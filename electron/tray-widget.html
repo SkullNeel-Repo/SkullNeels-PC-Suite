@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-start;
+  }
+  .hud {
+    display: inline-flex;
+    width: max-content;
+    height: var(--hud-height, 26px);
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    align-items: baseline;
+    padding: 2px 10px 2px 4px;
+    color: var(--hud-label, #f1f5f9);
+    gap: var(--hud-gap, 8px);
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94);
+  }
+  .metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .lbl {
+    font-size: var(--hud-lbl-size, 11px);
+    font-weight: 900;
+  }
+  .dl .lbl, .dl .val { color: var(--hud-dl, #22f3c4); }
+  .ul .lbl, .ul .val { color: var(--hud-ul, #ff7029); }
+  .val {
+    font-size: var(--hud-val-size, 14px);
+    font-weight: 900;
+  }
+  .unit {
+    font-size: var(--hud-unit-size, 10.5px);
+    font-weight: 800;
+    color: var(--hud-unit, #e2e8f0);
+  }
+  .total {
+    font-size: var(--hud-unit-size, 10.5px);
+    font-weight: 800;
+    color: var(--hud-unit, #e2e8f0);
+    opacity: 0.9;
+  }
+  .div {
+    width: 1px;
+    height: var(--hud-div-h, 12px);
+    align-self: center;
+    background: var(--hud-div, rgba(255, 255, 255, 0.38));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+  <div class="hud" id="hudRoot">
+    <div class="metric dl">
+      <span class="lbl">&#8595;</span>
+      <span class="val" id="dlVal">0</span>
+      <span class="unit" id="dlUnit">B/s</span>
+    </div>
+    <span class="div"></span>
+    <div class="metric ul">
+      <span class="lbl">&#8593;</span>
+      <span class="val" id="ulVal">0</span>
+      <span class="unit" id="ulUnit">B/s</span>
+    </div>
+    <span class="div"></span>
+    <div class="metric sess">
+      <span class="total" id="netTotal">0 B</span>
+    </div>
+  </div>
+  <script src="./hud-theme.js"></script>
+  <script>
+    var _lastNetState = { dl: '', dlUnit: '', ul: '', ulUnit: '', total: '', theme: '', font: '', w: 0, h: 0 };
+
+    window.updateNetSpeed = function (dl, dlUnit, ul, ulUnit, total) {
+      var d = document.getElementById('dlVal');
+      var du = document.getElementById('dlUnit');
+      var u = document.getElementById('ulVal');
+      var uu = document.getElementById('ulUnit');
+      var tot = document.getElementById('netTotal');
+      var changed = false;
+
+      if (d && _lastNetState.dl !== dl) { d.textContent = dl; _lastNetState.dl = dl; changed = true; }
+      if (du && dlUnit && _lastNetState.dlUnit !== dlUnit) { du.textContent = dlUnit; _lastNetState.dlUnit = dlUnit; changed = true; }
+      if (u && _lastNetState.ul !== ul) { u.textContent = ul; _lastNetState.ul = ul; changed = true; }
+      if (uu && ulUnit && _lastNetState.ulUnit !== ulUnit) { uu.textContent = ulUnit; _lastNetState.ulUnit = ulUnit; changed = true; }
+      if (tot && typeof total === 'string' && _lastNetState.total !== total) { tot.textContent = total; _lastNetState.total = total; changed = true; }
+      return changed;
+    };
+
+    var _resizeRaf = 0;
+    function scheduleNetMeasure(force) {
+      if (!window.measureHudRoot || !window.hudBridge || !window.hudBridge.notifySize) return;
+      var runMeasure = function () {
+        var size = window.measureHudRoot();
+        if (!size) return;
+        if (force || Math.abs(size.width - _lastNetState.w) > 0 || Math.abs(size.height - _lastNetState.h) > 0) {
+          _lastNetState.w = size.width;
+          _lastNetState.h = size.height;
+          window.hudBridge.notifySize(size);
+        }
+      };
+      runMeasure();
+      if (_resizeRaf) cancelAnimationFrame(_resizeRaf);
+      _resizeRaf = requestAnimationFrame(function () {
+        _resizeRaf = 0;
+        runMeasure();
+      });
+    }
+
+    if (window.hudBridge && window.hudBridge.onNetPayload) {
+      window.hudBridge.onNetPayload(function (payload) {
+        if (!payload) return;
+        var layoutDirty = Boolean(payload.remeasure);
+        if (payload.themeId && payload.themeId !== _lastNetState.theme) {
+          _lastNetState.theme = payload.themeId;
+          window.setOverlayTheme && window.setOverlayTheme(payload.themeId);
+        }
+        if (payload.fontSize && payload.fontSize !== _lastNetState.font) {
+          _lastNetState.font = payload.fontSize;
+          window.setOverlayFontSize && window.setOverlayFontSize(payload.fontSize);
+          layoutDirty = true;
+        }
+        if (typeof payload.dl === 'string' && typeof payload.ul === 'string') {
+          if (window.updateNetSpeed(payload.dl, payload.dlUnit || 'B/s', payload.ul, payload.ulUnit || 'B/s', payload.total || '0 B')) {
+            layoutDirty = true;
+          }
+        }
+        if (layoutDirty) {
+          scheduleNetMeasure(Boolean(payload.remeasure));
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      scheduleNetMeasure(true);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        scheduleNetMeasure(true);
+      }).catch(function () {});
+    }
+  </script>
+</body>
+</html>

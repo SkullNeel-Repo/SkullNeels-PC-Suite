@@ -1,0 +1,1515 @@
+const fs = require('fs');
+const path = require('path');
+const { execFile, spawn } = require('child_process');
+const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info');
+
+function discoverChromiumProfiles(userDataDir, fallbackList = []) {
+  const found = [];
+  try {
+    if (userDataDir && fs.existsSync(userDataDir)) {
+      const entries = fs.readdirSync(userDataDir, { withFileTypes: true });
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        if (ent.name === 'Default' || ent.name === 'Guest Profile' || /^Profile \d+$/i.test(ent.name)) {
+          found.push(path.join(userDataDir, ent.name));
+        }
+      }
+    }
+  } catch {}
+  return found.length > 0 ? found : fallbackList;
+}
+
+let activeDismProc = null;
+let cleanAbortRequested = false;
+
+function abortActiveClean() {
+  cleanAbortRequested = true;
+  if (activeDismProc && activeDismProc.pid) {
+    try {
+      execFile('taskkill.exe', ['/T', '/F', '/PID', String(activeDismProc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+    } catch {}
+    try { activeDismProc.kill(); } catch {}
+    activeDismProc = null;
+  }
+  return { aborted: true };
+}
+
+function safeUnlinkWithChmod(filePath) {
+  try {
+    fs.chmodSync(filePath, 0o666);
+  } catch {}
+  fs.unlinkSync(filePath);
+}
+
+/**
+ * Known applications that commonly lock temporary files, logs, and caches.
+ */
+const KNOWN_CONFLICTING_APPS = [
+  { id: 'edge', name: 'Microsoft Edge', processName: 'msedge.exe', category: 'browser' },
+  { id: 'brave', name: 'Brave Browser', processName: 'brave.exe', category: 'browser' },
+  { id: 'chrome', name: 'Google Chrome', processName: 'chrome.exe', category: 'browser' },
+  { id: 'firefox', name: 'Mozilla Firefox', processName: 'firefox.exe', category: 'browser' },
+  { id: 'opera', name: 'Opera', processName: 'opera.exe', category: 'browser' },
+  { id: 'discord', name: 'Discord', processName: 'Discord.exe', category: 'app' },
+  { id: 'steam', name: 'Steam', processName: 'steam.exe', category: 'app' },
+  { id: 'spotify', name: 'Spotify', processName: 'Spotify.exe', category: 'app' },
+  { id: 'slack', name: 'Slack', processName: 'slack.exe', category: 'app' },
+  { id: 'teams', name: 'Microsoft Teams', processName: 'ms-teams.exe', category: 'app' },
+  { id: 'code', name: 'Visual Studio Code', processName: 'code.exe', category: 'app' }
+];
+
+/**
+ * Detects currently running conflicting applications.
+ */
+async function getRunningConflictingApps() {
+  const script = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $names = @('msedge', 'brave', 'chrome', 'firefox', 'opera', 'discord', 'steam', 'spotify', 'slack', 'ms-teams', 'teams', 'code')
+    $found = Get-Process -Name $names -ErrorAction SilentlyContinue | Group-Object -Property ProcessName
+    $results = @()
+    foreach ($g in $found) {
+      $results += [PSCustomObject]@{
+        Name = $g.Name
+        Count = $g.Count
+      }
+    }
+    $results | ConvertTo-Json
+  `;
+
+  const res = await runPowerShell(script);
+  if (!res.stdout) return [];
+
+  try {
+    const raw = JSON.parse(res.stdout);
+    if (!raw) return [];
+    const items = (Array.isArray(raw) ? raw : [raw]).filter(item => item && typeof item.Name === 'string' && item.Name.trim());
+    return items.map(item => {
+      const match = KNOWN_CONFLICTING_APPS.find(k => 
+        k.processName.toLowerCase().startsWith(item.Name.toLowerCase()) ||
+        item.Name.toLowerCase().startsWith(k.id)
+      );
+      return {
+        id: match ? match.id : item.Name.toLowerCase(),
+        name: match ? match.name : item.Name,
+        processName: item.Name.endsWith('.exe') ? item.Name : `${item.Name}.exe`,
+        category: match ? match.category : 'app',
+        count: item.Count || 1,
+        processCount: item.Count || 1
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Closes selected conflicting applications safely so files can be cleaned completely.
+ */
+async function closeConflictingApps(processNames = []) {
+  if (!Array.isArray(processNames) || processNames.length === 0) return { success: true, closed: [] };
+
+  const valid = processNames
+    .filter(p => typeof p === 'string')
+    .map(p => ({ orig: p, base: p.replace(/\.exe$/i, '').trim() }))
+    .filter(x => /^[a-zA-Z0-9._\-\s]{1,100}$/.test(x.base) && /[a-zA-Z]/.test(x.base));
+  if (valid.length === 0) return { success: true, closed: [] };
+
+  const psList = valid.map(x => `'${escapePsSingle(x.base)}'`).join(', ');
+  try {
+    await runPowerShell(`Stop-Process -Name @(${psList}) -Force -ErrorAction SilentlyContinue`);
+  } catch {}
+
+  await new Promise(r => setTimeout(r, 700));
+  return { success: true, closed: valid.map(x => x.orig) };
+}
+
+async function runPool(items, concurrency, worker) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  let idx = 0;
+  const count = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      await worker(cur);
+    }
+  }));
+}
+
+/**
+ * Calculates size of a folder or file asynchronously without traversing NTFS junctions/symlinks
+ * or blocking Electron's Main Process event loop.
+ */
+async function getDirSizeAsync(dirPath, depth = 0) {
+  let totalSize = 0;
+  let fileCount = 0;
+  if (depth > 25 || !dirPath) return { size: 0, count: 0 };
+
+  try {
+    const stat = await fs.promises.lstat(dirPath);
+    if (stat.isSymbolicLink()) return { size: 0, count: 0 };
+    if (!stat.isDirectory()) {
+      return { size: stat.size, count: 1 };
+    }
+
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    await runPool(entries, depth === 0 ? 6 : 4, async (ent) => {
+      const fullPath = path.join(dirPath, ent.name);
+      try {
+        if (ent.isSymbolicLink()) return;
+        if (ent.isDirectory()) {
+          const sub = await getDirSizeAsync(fullPath, depth + 1);
+          totalSize += sub.size;
+          fileCount += sub.count;
+        } else {
+          const fileStat = await fs.promises.lstat(fullPath);
+          if (fileStat.isSymbolicLink()) return;
+          if (fileStat.isDirectory()) {
+            const sub = await getDirSizeAsync(fullPath, depth + 1);
+            totalSize += sub.size;
+            fileCount += sub.count;
+          } else {
+            totalSize += fileStat.size;
+            fileCount++;
+          }
+        }
+      } catch {
+        // Skip unreadable files
+      }
+    });
+  } catch {
+    // Skip unreadable directories
+  }
+
+  return { size: totalSize, count: fileCount };
+}
+
+/**
+ * Safely removes contents of a directory asynchronously without deleting the root directory itself.
+ * Skips NTFS junctions/symlinks, strips read-only attributes, and keeps UI/HUD event loop responsive.
+ */
+const ANTICHEAT_TEMP_EXCLUDE_REGEX = /(vanguard|vgk|riot[\s_-]?games|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode)/i;
+
+async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
+  let freedSize = 0;
+  let deletedCount = 0;
+  let lockedCount = 0;
+  let lockedSize = 0;
+  const sampleLocked = [];
+  if (depth > 25 || !dirPath) {
+    return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked };
+  }
+
+  try {
+    const rootStat = await fs.promises.lstat(dirPath);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked };
+    }
+
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    await runPool(entries, 8, async (ent) => {
+      const file = ent.name;
+      if (depth === 0 && options.skipSelfTemp && file === 'pccleaner_scripts') return;
+      const fullPath = path.join(dirPath, file);
+      if (ANTICHEAT_TEMP_EXCLUDE_REGEX.test(file) || ANTICHEAT_TEMP_EXCLUDE_REGEX.test(fullPath)) return;
+      try {
+        if (ent.isSymbolicLink()) return;
+        const stat = await fs.promises.lstat(fullPath);
+        if (stat.isSymbolicLink()) return;
+        if (stat.isDirectory()) {
+          const sub = await cleanDirectoryContentsAsync(fullPath, depth + 1, options);
+          freedSize += sub.freedSize;
+          deletedCount += sub.deletedCount;
+          lockedCount += sub.lockedCount;
+          lockedSize += sub.lockedSize;
+          for (const s of sub.sampleLocked) {
+            if (sampleLocked.length < 4 && !sampleLocked.includes(s)) sampleLocked.push(s);
+          }
+          try {
+            await fs.promises.rmdir(fullPath);
+          } catch {
+            if (sub.lockedCount === 0) lockedCount++;
+          }
+        } else {
+          const fileSize = stat.size;
+          try {
+            await fs.promises.chmod(fullPath, 0o666).catch(() => {});
+            await fs.promises.unlink(fullPath);
+            freedSize += fileSize;
+            deletedCount++;
+          } catch {
+            lockedCount++;
+            lockedSize += fileSize;
+            if (sampleLocked.length < 4) sampleLocked.push(file);
+          }
+        }
+      } catch {
+        lockedCount++;
+        if (sampleLocked.length < 4) sampleLocked.push(file);
+      }
+    });
+  } catch {}
+
+  return { freedSize, deletedCount, lockedCount, lockedSize, sampleLocked };
+}
+
+/**
+ * Definition of General Cleaning Targets
+ */
+function getGeneralTargets() {
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const appData = process.env.APPDATA || '';
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+
+  return [
+    {
+      id: 'user_temp',
+      category: 'general',
+      name: 'User Temporary Files',
+      description: 'Temporary files created by user applications (%TEMP%). Active files in use by running apps are protected.',
+      path: path.join(localAppData, 'Temp'),
+      type: 'directory',
+      enabledDefault: true
+    },
+    {
+      id: 'windows_temp',
+      category: 'general',
+      name: 'Windows System Temp',
+      description: 'OS temporary files generated by system background tasks (C:\\Windows\\Temp).',
+      path: path.join(winDir, 'Temp'),
+      type: 'directory',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'recycle_bin',
+      category: 'general',
+      name: 'Recycle Bin',
+      description: 'Deleted files stored in Windows Recycle Bin.',
+      type: 'special_recycle_bin',
+      enabledDefault: true
+    },
+    {
+      id: 'thumbnails',
+      category: 'general',
+      name: 'Thumbnail Cache',
+      description: 'Image and folder preview database files (thumbcache_*.db).',
+      path: path.join(localAppData, 'Microsoft', 'Windows', 'Explorer'),
+      pattern: /^thumbcache_.*\.db$/i,
+      type: 'pattern_directory',
+      enabledDefault: false
+    },
+    {
+      id: 'recent_items',
+      category: 'general',
+      name: 'Recent Documents & JumpLists',
+      description: 'Recently accessed file shortcuts and taskbar JumpList history.',
+      path: path.join(appData, 'Microsoft', 'Windows', 'Recent'),
+      type: 'directory',
+      enabledDefault: true
+    },
+    {
+      id: 'crash_dumps',
+      category: 'general',
+      name: 'Crash Dumps & Minidumps',
+      description: 'Application crash reports and Windows BSOD minidumps.',
+      paths: [
+        path.join(winDir, 'Minidump'),
+        path.join(localAppData, 'CrashDumps'),
+        path.join(winDir, 'MEMORY.DMP')
+      ],
+      type: 'multi_path',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'windows_logs',
+      category: 'general',
+      name: 'Windows Log Files',
+      description: 'System log files accumulated in C:\\Windows\\Logs.',
+      path: path.join(winDir, 'Logs'),
+      type: 'special_windows_logs',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'error_reporting',
+      category: 'general',
+      name: 'Windows Error Reporting (WER)',
+      description: 'Queued crash diagnostic telemetry and WER reports.',
+      paths: [
+        path.join(localAppData, 'Microsoft', 'Windows', 'WER'),
+        path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows', 'WER')
+      ],
+      type: 'multi_path',
+      enabledDefault: true
+    },
+    {
+      id: 'clipboard',
+      category: 'general',
+      name: 'Windows Clipboard',
+      description: 'Clears text, images, and binary clips from memory clipboard.',
+      type: 'special_clipboard',
+      enabledDefault: false
+    }
+  ];
+}
+
+/**
+ * Definition of System-Only Windows Targets
+ */
+function getSystemTargets() {
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const progData = process.env.PROGRAMDATA || 'C:\\ProgramData';
+
+  return [
+    {
+      id: 'software_distribution',
+      category: 'system',
+      name: 'Windows Update Cache',
+      description: 'Downloaded Windows updates installation files (SoftwareDistribution\\Download).',
+      path: path.join(winDir, 'SoftwareDistribution', 'Download'),
+      type: 'directory',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'delivery_optimization',
+      category: 'system',
+      name: 'Delivery Optimization Cache',
+      description: 'P2P cached update parts used by Windows Update sharing.',
+      path: path.join(winDir, 'SoftwareDistribution', 'DeliveryOptimization'),
+      type: 'directory',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'prefetch',
+      category: 'system',
+      name: 'Windows Prefetch',
+      description: 'Cached application launch traces (*.pf files).',
+      path: path.join(winDir, 'Prefetch'),
+      type: 'special_prefetch',
+      requiresAdmin: true,
+      enabledDefault: true
+    },
+    {
+      id: 'defender_scans',
+      category: 'system',
+      name: 'Windows Defender Scan History',
+      description: 'Antivirus scan logs and detection caches.',
+      path: path.join(progData, 'Microsoft', 'Windows Defender', 'Scans', 'History'),
+      type: 'special_defender',
+      requiresAdmin: true,
+      enabledDefault: false
+    },
+    {
+      id: 'event_logs',
+      category: 'system',
+      name: 'Windows Event Logs',
+      description: 'Clears accumulated Application, System, and Security event logs.',
+      type: 'special_event_logs',
+      requiresAdmin: true,
+      enabledDefault: false
+    },
+    {
+      id: 'dism_cleanup',
+      category: 'system',
+      name: 'DISM Component Store (WinSxS)',
+      description: 'Scans and prunes superseded Windows system components.',
+      type: 'special_dism',
+      requiresAdmin: true,
+      enabledDefault: false
+    }
+  ];
+}
+
+/**
+ * Definition of Browser Targets - AUTO-DETECTS INSTALLED BROWSERS ONLY!
+ */
+function getBrowserTargets() {
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const appData = process.env.APPDATA || '';
+  const progFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+  const progFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+
+  const candidateBrowsers = [
+    {
+      id: 'edge',
+      name: 'Microsoft Edge',
+      processName: 'msedge.exe',
+      executables: [
+        path.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+      ],
+      profiles: discoverChromiumProfiles(path.join(localAppData, 'Microsoft', 'Edge', 'User Data'), [
+        path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default'),
+        path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Profile 1')
+      ])
+    },
+    {
+      id: 'brave',
+      name: 'Brave Browser',
+      processName: 'brave.exe',
+      executables: [
+        path.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+        path.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')
+      ],
+      profiles: discoverChromiumProfiles(path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data'), [
+        path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default')
+      ])
+    },
+    {
+      id: 'chrome',
+      name: 'Google Chrome',
+      processName: 'chrome.exe',
+      executables: [
+        path.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      ],
+      profiles: discoverChromiumProfiles(path.join(localAppData, 'Google', 'Chrome', 'User Data'), [
+        path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default'),
+        path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Profile 1')
+      ])
+    },
+    {
+      id: 'firefox',
+      name: 'Mozilla Firefox',
+      processName: 'firefox.exe',
+      executables: [
+        path.join(progFiles, 'Mozilla Firefox', 'firefox.exe'),
+        path.join(progFilesX86, 'Mozilla Firefox', 'firefox.exe')
+      ],
+      isFirefox: true,
+      profilesDir: path.join(appData, 'Mozilla', 'Firefox', 'Profiles')
+    },
+    {
+      id: 'opera',
+      name: 'Opera',
+      processName: 'opera.exe',
+      executables: [
+        path.join(localAppData, 'Programs', 'Opera', 'launcher.exe'),
+        path.join(progFiles, 'Opera', 'launcher.exe')
+      ],
+      profiles: [
+        path.join(appData, 'Opera Software', 'Opera Stable')
+      ]
+    },
+    {
+      id: 'operagx',
+      name: 'Opera GX',
+      processName: 'opera.exe',
+      executables: [
+        path.join(localAppData, 'Programs', 'Opera GX', 'launcher.exe')
+      ],
+      profiles: [
+        path.join(appData, 'Opera Software', 'Opera GX Stable')
+      ]
+    }
+  ];
+
+  const installedBrowsers = candidateBrowsers.filter(b => {
+    const hasExe = b.executables.some(exe => fs.existsSync(exe));
+    const hasProfile = b.isFirefox 
+      ? fs.existsSync(b.profilesDir) 
+      : b.profiles.some(p => fs.existsSync(p));
+    return hasExe || hasProfile;
+  });
+
+  const targets = [];
+
+  for (const b of installedBrowsers) {
+    targets.push({
+      id: `${b.id}_cache`,
+      category: 'browser',
+      name: `${b.name} - Cache`,
+      description: `Temporary web page caches and image buffers from ${b.name}.`,
+      browserMeta: b,
+      itemType: 'cache',
+      enabledDefault: true
+    });
+
+    targets.push({
+      id: `${b.id}_history`,
+      category: 'browser',
+      name: `${b.name} - Browsing History`,
+      description: `Visited URLs and search queries stored by ${b.name}.`,
+      browserMeta: b,
+      itemType: 'history',
+      enabledDefault: false
+    });
+
+    targets.push({
+      id: `${b.id}_cookies`,
+      category: 'browser',
+      name: `${b.name} - Cookies & Sessions`,
+      description: `Web cookies and saved website session tokens from ${b.name}.`,
+      browserMeta: b,
+      itemType: 'cookies',
+      enabledDefault: false
+    });
+  }
+
+  return targets;
+}
+
+/**
+ * Checks if a specific process is running using lightweight tasklist.exe.
+ */
+async function isProcessRunning(processName) {
+  if (!processName || typeof processName !== 'string') return false;
+  const cleanName = path.basename(processName).trim();
+  const exeName = cleanName.toLowerCase().endsWith('.exe') ? cleanName : `${cleanName}.exe`;
+  if (!/^[a-zA-Z0-9._\-\s]{1,100}$/.test(exeName)) return false;
+
+  return new Promise((resolve) => {
+    execFile('tasklist.exe', ['/FI', `IMAGENAME eq ${exeName}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err || !stdout) return resolve(false);
+      resolve(stdout.toLowerCase().includes(`"${exeName.toLowerCase()}"`));
+    });
+  });
+}
+
+/**
+ * Scans an individual target dynamically and returns real sizes and file counts.
+ */
+async function analyzeTarget(target) {
+  if (!target || typeof target !== 'object') {
+    return { size: 0, count: 0, exists: false, sizeFormatted: '0 B' };
+  }
+  let size = 0;
+  let count = 0;
+  let exists = false;
+
+  try {
+    if (target.type === 'directory') {
+      if (fs.existsSync(target.path)) {
+        exists = true;
+        const res = await getDirSizeAsync(target.path);
+        size = res.size;
+        count = res.count;
+      }
+    } else if (target.type === 'pattern_directory') {
+      if (target.path && fs.existsSync(target.path) && target.pattern instanceof RegExp) {
+        exists = true;
+        const files = await fs.promises.readdir(target.path);
+        for (const f of files) {
+          if (target.pattern.test(f)) {
+            const p = path.join(target.path, f);
+            try {
+              const s = await fs.promises.stat(p);
+              size += s.size;
+              count++;
+            } catch {}
+          }
+        }
+      }
+    } else if (target.type === 'multi_path') {
+      const paths = Array.isArray(target.paths) ? target.paths : [];
+      await Promise.all(paths.map(async (p) => {
+        if (p && fs.existsSync(p)) {
+          exists = true;
+          const res = await getDirSizeAsync(p);
+          size += res.size;
+          count += res.count;
+        }
+      }));
+    } else if (target.type === 'special_recycle_bin') {
+      const script = `
+        $shell = New-Object -ComObject Shell.Application
+        $rb = $shell.Namespace(0xa)
+        $size = 0
+        $count = $rb.Items().Count
+        foreach ($item in $rb.Items()) {
+          $size += $item.Size
+        }
+        [PSCustomObject]@{ Size = $size; Count = $count } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script);
+      if (res.stdout) {
+        try {
+          const parsed = JSON.parse(res.stdout);
+          size = parsed.Size || 0;
+          count = parsed.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_windows_logs') {
+      const script = `
+        $logs = Get-ChildItem -Path "$env:SystemRoot\\Logs" -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+        [PSCustomObject]@{
+          Size = if ($logs.Sum) { $logs.Sum } else { 0 }
+          Count = if ($logs.Count) { $logs.Count } else { 0 }
+        } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          size = p.Size || 0;
+          count = p.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_prefetch') {
+      const script = `
+        $pf = Get-ChildItem -Path "$env:SystemRoot\\Prefetch\\*.pf" -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+        [PSCustomObject]@{
+          Size = if ($pf.Sum) { $pf.Sum } else { 0 }
+          Count = if ($pf.Count) { $pf.Count } else { 0 }
+        } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          size = p.Size || 0;
+          count = p.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_event_logs') {
+      // Check actual event log records rather than empty .evtx shell file size
+      const script = `
+        $ErrorActionPreference = 'SilentlyContinue'
+        $app = (Get-WinEvent -ListLog Application -ErrorAction SilentlyContinue).RecordCount
+        $sys = (Get-WinEvent -ListLog System -ErrorAction SilentlyContinue).RecordCount
+        $sec = (Get-WinEvent -ListLog Security -ErrorAction SilentlyContinue).RecordCount
+        $tot = 0
+        if ($app) { $tot += $app }
+        if ($sys) { $tot += $sys }
+        if ($sec) { $tot += $sec }
+        $s = if ($tot -gt 0) { $tot * 512 } else { 0 }
+        [PSCustomObject]@{ Size = $s; Count = $tot } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          size = p.Size || 0;
+          count = p.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_defender') {
+      const p = path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows Defender', 'Scans', 'History');
+      if (fs.existsSync(p)) {
+        const res = await getDirSizeAsync(p);
+        size = res.size;
+        count = res.count;
+        exists = count > 0;
+      }
+    } else if (target.type === 'special_dism') {
+      const script = `
+        $path = "$env:SystemRoot\\WinSxS\\ManifestCache"
+        $s = 0; $c = 0
+        if (Test-Path $path) {
+          $measure = Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+          if ($measure -and $measure.Sum) {
+            $s = $measure.Sum
+            $c = $measure.Count
+          }
+        }
+        [PSCustomObject]@{ Size = $s; Count = $c } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          size = p.Size || 0;
+          count = p.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_clipboard') {
+      exists = true;
+      count = 1;
+      size = 1024;
+    } else if (target.browserMeta) {
+      const b = target.browserMeta;
+      if (b.isFirefox && fs.existsSync(b.profilesDir)) {
+        exists = true;
+        try {
+          const entries = fs.readdirSync(b.profilesDir, { withFileTypes: true });
+          for (const ent of entries) {
+            if (!ent.isDirectory()) continue;
+            const profile = path.join(b.profilesDir, ent.name);
+            if (target.itemType === 'cache') {
+              const cPath = path.join(profile, 'cache2');
+              const res = await getDirSizeAsync(cPath);
+              size += res.size;
+              count += res.count;
+            } else if (target.itemType === 'history') {
+              const hFile = path.join(profile, 'places.sqlite');
+              if (fs.existsSync(hFile)) {
+                size += (await fs.promises.stat(hFile)).size;
+                count += 1;
+              }
+            } else if (target.itemType === 'cookies') {
+              const cFile = path.join(profile, 'cookies.sqlite');
+              if (fs.existsSync(cFile)) {
+                size += (await fs.promises.stat(cFile)).size;
+                count += 1;
+              }
+            }
+          }
+        } catch {}
+      } else if (b.profiles) {
+        for (const p of b.profiles) {
+          if (fs.existsSync(p)) {
+            exists = true;
+            if (target.itemType === 'cache') {
+              const cacheParts = await Promise.all(['Cache', 'Code Cache', 'GPUCache'].map(c => getDirSizeAsync(path.join(p, c))));
+              for (const res of cacheParts) {
+                size += res.size;
+                count += res.count;
+              }
+            } else if (target.itemType === 'history') {
+              for (const h of ['History', 'Visited Links']) {
+                const full = path.join(p, h);
+                if (fs.existsSync(full)) {
+                  size += (await fs.promises.stat(full)).size;
+                  count++;
+                }
+              }
+            } else if (target.itemType === 'cookies') {
+              const cFiles = [
+                path.join(p, 'Cookies'),
+                path.join(p, 'Network', 'Cookies'),
+                path.join(p, 'Current Session'),
+                path.join(p, 'Current Tabs')
+              ];
+              for (const c of cFiles) {
+                if (fs.existsSync(c)) {
+                  size += (await fs.promises.stat(c)).size;
+                  count++;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Analyze error for target:', target?.id, err);
+  }
+
+  return {
+    ...target,
+    size,
+    count,
+    exists,
+    sizeFormatted: formatBytes(size)
+  };
+}
+
+/**
+ * Cleans an individual target with elevated force, ownership acquisition, and locked file tracking.
+ */
+function isProtectedCleanPath(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return true;
+  const norm = path.resolve(rawPath).toLowerCase().replace(/\\+$/, '');
+  if (/^[a-z]:$/.test(norm)) return true;
+  const winDir = (process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows').toLowerCase().replace(/\\+$/, '');
+  const progFiles = (process.env.ProgramFiles || 'C:\\Program Files').toLowerCase().replace(/\\+$/, '');
+  const progX86 = (process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)').toLowerCase().replace(/\\+$/, '');
+  const userProf = (process.env.USERPROFILE || '').toLowerCase().replace(/\\+$/, '');
+  const exactBlocked = new Set([
+    winDir, `${winDir}\\system32`, `${winDir}\\syswow64`, `${winDir}\\winsxs`,
+    progFiles, progX86, 'c:\\users', userProf,
+    userProf ? `${userProf}\\desktop` : '', userProf ? `${userProf}\\documents` : ''
+  ].filter(Boolean));
+  if (exactBlocked.has(norm)) return true;
+  if (norm.startsWith(`${winDir}\\system32\\`) || norm.startsWith(`${winDir}\\syswow64\\`) || norm.startsWith(`${winDir}\\winsxs\\`)) return true;
+  return false;
+}
+
+async function cleanTarget(target) {
+  if (!target || typeof target !== 'object') {
+    return {
+      id: '',
+      name: 'Unknown Target',
+      freedSize: 0,
+      freedSizeFormatted: '0 B',
+      deletedCount: 0,
+      lockedCount: 0,
+      lockedSize: 0,
+      lockedSizeFormatted: '0 B',
+      sampleLocked: [],
+      status: 'error',
+      actionStatus: 'INVALID TARGET',
+      message: 'Invalid clean target.'
+    };
+  }
+  const pathsToCheck = [];
+  if (typeof target.path === 'string' && target.path.trim()) pathsToCheck.push(target.path);
+  if (Array.isArray(target.paths)) {
+    for (const tp of target.paths) {
+      if (typeof tp === 'string' && tp.trim()) pathsToCheck.push(tp);
+    }
+  }
+  if (pathsToCheck.some(p => isProtectedCleanPath(p))) {
+    return {
+      id: target.id || '',
+      name: target.name || 'Protected Path',
+      freedSize: 0,
+      freedSizeFormatted: '0 B',
+      deletedCount: 0,
+      lockedCount: 0,
+      lockedSize: 0,
+      lockedSizeFormatted: '0 B',
+      sampleLocked: [],
+      status: 'error',
+      actionStatus: 'PROTECTED PATH',
+      message: 'Blocked cleanup request targeting a protected Windows or user root directory.'
+    };
+  }
+  let freedSize = 0;
+  let deletedCount = 0;
+  let lockedCount = 0;
+  let lockedSize = 0;
+  let sampleLocked = [];
+  let status = 'success';
+  let actionStatus = '';
+  let message = '';
+
+  const applyOutcomeClassification = async (emptyMsg) => {
+    if (deletedCount > 0 && lockedCount === 0) {
+      status = 'success';
+      actionStatus = 'CLEANED';
+      if (!message) message = `Cleaned ${deletedCount.toLocaleString()} item(s) (${formatBytes(freedSize)}).`;
+    } else if (deletedCount > 0 && lockedCount > 0) {
+      status = 'partial';
+      actionStatus = 'PARTIAL';
+      if (!message) {
+        message = `Cleaned ${deletedCount.toLocaleString()} item(s) (${formatBytes(freedSize)}). ${lockedCount.toLocaleString()} active item(s) (${formatBytes(lockedSize)}) are locked by running processes.`;
+      }
+    } else if (deletedCount === 0 && lockedCount > 0) {
+      const needsElevation = target.requiresAdmin ? !(await checkIsAdmin()) : false;
+      if (needsElevation) {
+        status = 'error';
+        actionStatus = 'ADMIN REQUIRED';
+        message = `Requires Administrator elevation to clean protected items (${lockedCount.toLocaleString()} item(s), ${formatBytes(lockedSize)}).`;
+      } else {
+        status = 'locked';
+        actionStatus = 'IN USE / LOCKED';
+        const sampleHint = sampleLocked.length > 0 ? ` (${sampleLocked.slice(0, 3).join(', ')})` : '';
+        message = `0 B removed — ${lockedCount.toLocaleString()} file(s) (${formatBytes(lockedSize)}) are actively held open by running software or Windows services${sampleHint}.`;
+      }
+    } else {
+      status = 'skipped';
+      actionStatus = 'ALREADY CLEAN';
+      message = emptyMsg || 'Already clean — 0 files found to remove.';
+    }
+  };
+
+  try {
+    if (target.type === 'directory') {
+      if (target.id === 'software_distribution' || target.id === 'delivery_optimization') {
+        const isAdmin = await checkIsAdmin();
+        if (!isAdmin) {
+          return {
+            id: target.id,
+            name: target.name,
+            freedSize: 0,
+            freedSizeFormatted: '0 B',
+            deletedCount: 0,
+            lockedCount: 0,
+            lockedSize: 0,
+            lockedSizeFormatted: '0 B',
+            sampleLocked: [],
+            status: 'error',
+            actionStatus: 'ADMIN REQUIRED',
+            message: `Requires Administrator elevation to purge "${target.name}".`
+          };
+        }
+
+        const svcName = target.id === 'software_distribution' ? 'wuauserv' : 'DoSvc';
+        const subFolder = target.id === 'software_distribution'
+          ? '$env:SystemRoot\\SoftwareDistribution\\Download'
+          : '$env:SystemRoot\\SoftwareDistribution\\DeliveryOptimization';
+        const script = `
+          $ErrorActionPreference = 'SilentlyContinue'
+          $wasRunning = $false
+          $svc = Get-Service -Name "${svcName}" -ErrorAction SilentlyContinue
+          if ($svc -and $svc.Status -eq 'Running') {
+            $wasRunning = $true
+            Stop-Service -Name "${svcName}" -Force -ErrorAction SilentlyContinue
+          }
+          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
+          $targetPath = "${subFolder}"
+          if (Test-Path -LiteralPath $targetPath) {
+            Get-ChildItem -LiteralPath $targetPath -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+              try {
+                $len = $_.Length
+                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+                $count++
+                $freed += $len
+              } catch {
+                $locked++
+                $lockedBytes += $_.Length
+                if ($samples.Count -lt 4) { $samples += $_.Name }
+              }
+            }
+            Get-ChildItem -LiteralPath $targetPath -Recurse -Directory -Force -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+                try {
+                  if (-not $_.Attributes.ToString().Contains('ReparsePoint')) {
+                    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+                  }
+                } catch {}
+              }
+          }
+          if ($wasRunning) {
+            Start-Service -Name "${svcName}" -ErrorAction SilentlyContinue
+          }
+          [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
+        `;
+        const psRes = await runPowerShell(script, { timeoutMs: 45000 });
+        if (psRes.timedOut) {
+          status = 'info';
+          actionStatus = 'PARTIAL';
+          message = `${target.name} cleanup hit the 45s safety limit cleanly.`;
+        } else {
+          if (psRes.stdout) {
+            try {
+              const p = JSON.parse(psRes.stdout);
+              if (p && typeof p === 'object') {
+                deletedCount = p.Count || 0;
+                freedSize = p.Freed || 0;
+                lockedCount = p.Locked || 0;
+                lockedSize = p.LockedSize || 0;
+                if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+                else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+              }
+            } catch {}
+          }
+          await applyOutcomeClassification(`"${target.name}" is already empty (0 B).`);
+        }
+      } else {
+        // 1. Initial pass with async Node fs (safe against NTFS junctions & non-blocking)
+        const skipSelfTemp = target.id === 'user_temp';
+        const res = await cleanDirectoryContentsAsync(target.path, 0, { skipSelfTemp });
+        freedSize = res.freedSize;
+        deletedCount = res.deletedCount;
+        lockedCount = res.lockedCount;
+        lockedSize = res.lockedSize;
+        sampleLocked = [...res.sampleLocked];
+
+        // 2. Deep PowerShell force sweep if locked/protected items remain in Temp folders
+        if ((target.id === 'user_temp' || target.id === 'windows_temp') && lockedCount > 0) {
+          const psRoot = target.id === 'user_temp' ? '$env:LOCALAPPDATA\\Temp' : '$env:SystemRoot\\Temp';
+          const skipClause = target.id === 'user_temp' ? '-and $_.FullName -notlike "$env:LOCALAPPDATA\\Temp\\pccleaner_scripts*"' : '';
+          const script = `
+            $ErrorActionPreference = 'SilentlyContinue'
+            $root = "${psRoot}"
+            $count = 0; $freed = 0; $rem = 0; $remSize = 0; $samples = @()
+            if (Test-Path -LiteralPath $root) {
+              Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+                -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch 'vanguard|vgk|riot[\\s_-]?games|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode' ${skipClause}
+              } | ForEach-Object {
+                try {
+                  $len = $_.Length
+                  [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
+                  Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+                  $count++
+                  $freed += $len
+                } catch {
+                  $rem++
+                  $remSize += $_.Length
+                  if ($samples.Count -lt 4) { $samples += $_.Name }
+                }
+              }
+            }
+            [PSCustomObject]@{ Count = $count; Freed = $freed; Remaining = $rem; RemainingSize = $remSize; Samples = $samples } | ConvertTo-Json
+          `;
+          const psRes = await runPowerShell(script, { timeoutMs: 30000 });
+          if (psRes.stdout) {
+            try {
+              const p = JSON.parse(psRes.stdout);
+              if (p && typeof p === 'object') {
+                deletedCount += (p.Count || 0);
+                freedSize += (p.Freed || 0);
+                if (typeof p.Remaining === 'number') lockedCount = p.Remaining;
+                if (typeof p.RemainingSize === 'number') lockedSize = p.RemainingSize;
+                if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+                else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+              }
+            } catch {}
+          }
+        }
+
+        await applyOutcomeClassification(`"${target.name}" is already clean (0 B).`);
+      }
+    } else if (target.type === 'pattern_directory') {
+      if (target.path && fs.existsSync(target.path) && target.pattern instanceof RegExp) {
+        const files = fs.readdirSync(target.path);
+        for (const f of files) {
+          if (target.pattern.test(f)) {
+            const p = path.join(target.path, f);
+            try {
+              const s = fs.lstatSync(p);
+              if (s.isSymbolicLink() || s.isDirectory()) continue;
+              try {
+                fs.chmodSync(p, 0o666);
+                fs.unlinkSync(p);
+                freedSize += s.size;
+                deletedCount++;
+              } catch {
+                lockedCount++;
+                lockedSize += s.size;
+                if (sampleLocked.length < 4) sampleLocked.push(f);
+              }
+            } catch {}
+          }
+        }
+      }
+      await applyOutcomeClassification('No stale thumbnail cache databases found to purge.');
+    } else if (target.type === 'multi_path') {
+      for (const p of (Array.isArray(target.paths) ? target.paths : [])) {
+        if (!p || isProtectedCleanPath(p)) continue;
+        const res = await cleanDirectoryContentsAsync(p);
+        freedSize += res.freedSize;
+        deletedCount += res.deletedCount;
+        lockedCount += res.lockedCount;
+        lockedSize += res.lockedSize;
+        for (const s of res.sampleLocked) {
+          if (sampleLocked.length < 4 && !sampleLocked.includes(s)) sampleLocked.push(s);
+        }
+      }
+      await applyOutcomeClassification(`No crash dumps or diagnostic files present in "${target.name}".`);
+    } else if (target.type === 'special_recycle_bin') {
+      const script = `
+        $ErrorActionPreference = 'SilentlyContinue'
+        $shell = New-Object -ComObject Shell.Application
+        $rb = $shell.Namespace(0xa)
+        $preCount = 0; $preSize = 0
+        if ($rb) {
+          foreach ($item in $rb.Items()) {
+            $preCount++
+            $preSize += [int64]$item.Size
+          }
+        }
+        if ($preCount -eq 0) {
+          [PSCustomObject]@{ BeforeCount = 0; BeforeSize = 0; AfterCount = 0; AfterSize = 0 } | ConvertTo-Json
+        } else {
+          Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+          $afterCount = 0; $afterSize = 0
+          $rb2 = (New-Object -ComObject Shell.Application).Namespace(0xa)
+          if ($rb2) {
+            foreach ($item in $rb2.Items()) {
+              $afterCount++
+              $afterSize += [int64]$item.Size
+            }
+          }
+          [PSCustomObject]@{ BeforeCount = $preCount; BeforeSize = $preSize; AfterCount = $afterCount; AfterSize = $afterSize } | ConvertTo-Json
+        }
+      `;
+      const res = await runPowerShell(script, { timeoutMs: 25000 });
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          const preCount = p.BeforeCount || 0;
+          const preSize = p.BeforeSize || 0;
+          const afterCount = p.AfterCount || 0;
+          const afterSize = p.AfterSize || 0;
+          deletedCount = Math.max(0, preCount - afterCount);
+          freedSize = Math.max(0, preSize - afterSize);
+          lockedCount = afterCount;
+          lockedSize = afterSize;
+        } catch {}
+      }
+      await applyOutcomeClassification('Recycle Bin is already empty (0 B).');
+    } else if (target.type === 'special_clipboard') {
+      const res = await runPowerShell('Set-Clipboard -Value $null', { timeoutMs: 10000 });
+      if (res.code === 0) {
+        deletedCount = 1;
+        status = 'success';
+        actionStatus = 'CLEANED';
+        message = 'Windows Clipboard memory flushed cleanly.';
+      } else {
+        status = 'error';
+        actionStatus = 'FAILED';
+        message = res.stderr || 'Failed to flush clipboard.';
+      }
+    } else if (target.type === 'special_windows_logs') {
+      const isAdmin = await checkIsAdmin();
+      const before = await getDirSizeAsync(target.path);
+      if (!isAdmin) {
+        lockedCount = before.count;
+        lockedSize = before.size;
+        status = lockedCount > 0 ? 'error' : 'skipped';
+        actionStatus = lockedCount > 0 ? 'ADMIN REQUIRED' : 'ALREADY CLEAN';
+        message = lockedCount > 0
+          ? `Requires Administrator elevation to purge Windows log files (${lockedCount.toLocaleString()} file(s), ${formatBytes(lockedSize)}).`
+          : 'Windows Logs directory is already clean (0 B).';
+      } else {
+        const script = `
+          $ErrorActionPreference = 'SilentlyContinue'
+          $logsDir = "$env:SystemRoot\\Logs"
+          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
+          if (Test-Path -LiteralPath $logsDir) {
+            Get-ChildItem -LiteralPath $logsDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+              -not $_.Attributes.ToString().Contains('ReparsePoint')
+            } | ForEach-Object {
+              try {
+                $len = $_.Length
+                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+                $count++
+                $freed += $len
+              } catch {
+                try {
+                  $prevLen = $_.Length
+                  Clear-Content -LiteralPath $_.FullName -Force -ErrorAction Stop
+                  $freed += $prevLen
+                  $count++
+                } catch {
+                  $locked++
+                  $lockedBytes += $_.Length
+                  if ($samples.Count -lt 4) { $samples += $_.Name }
+                }
+              }
+            }
+          }
+          [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
+        `;
+        const res = await runPowerShell(script, { timeoutMs: 25000 });
+        if (res.stdout) {
+          try {
+            const p = JSON.parse(res.stdout);
+            deletedCount = p.Count || 0;
+            freedSize = p.Freed || 0;
+            lockedCount = p.Locked || 0;
+            lockedSize = p.LockedSize || 0;
+            if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+            else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+          } catch {}
+        }
+        await applyOutcomeClassification('Windows Logs directory is already clean (0 B).');
+      }
+    } else if (target.type === 'special_prefetch') {
+      const script = `
+        $count = 0; $freed = 0; $locked = 0
+        $pDir = "$env:SystemRoot\\Prefetch"
+        if (Test-Path -LiteralPath $pDir) {
+          Get-ChildItem -Path "$pDir\\*.pf" -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+              $len = $_.Length
+              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+              $count++
+              $freed += $len
+            } catch {
+              $locked++
+            }
+          }
+        }
+        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked } | ConvertTo-Json
+      `;
+      const res = await runPowerShell(script, { timeoutMs: 20000 });
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          deletedCount = p.Count || 0;
+          freedSize = p.Freed || 0;
+          lockedCount = p.Locked || 0;
+        } catch {}
+      }
+      if (deletedCount === 0 && lockedCount > 0) {
+        status = 'error';
+        message = 'Requires Administrator elevation to purge Windows Prefetch files.';
+      } else {
+        message = lockedCount > 0
+          ? `Purged ${deletedCount} prefetch trace files (${formatBytes(freedSize)}). ${lockedCount} protected files skipped.`
+          : `Purged ${deletedCount} prefetch trace files (${formatBytes(freedSize)}).`;
+      }
+    } else if (target.type === 'special_event_logs') {
+      const res = await runPowerShell(`
+        $cleared = 0; $denied = 0
+        foreach ($log in @('Application', 'System', 'Security', 'Setup')) {
+          wevtutil cl $log 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $cleared++ } else { $denied++ }
+        }
+        [PSCustomObject]@{ Cleared = $cleared; Denied = $denied } | ConvertTo-Json
+      `, { timeoutMs: 25000 });
+      let cleared = 0;
+      let denied = 0;
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          cleared = p.Cleared || 0;
+          denied = p.Denied || 0;
+        } catch {}
+      }
+      if (cleared > 0) {
+        freedSize = target.size || 0;
+        deletedCount = target.count || cleared;
+        message = denied > 0
+          ? `Cleared ${cleared} Windows event logs (${denied} restricted log channel(s) skipped).`
+          : 'Application, System, Security & Setup event logs cleared.';
+      } else {
+        status = 'error';
+        message = 'Requires Administrator elevation to clear Windows Event Logs.';
+      }
+    } else if (target.type === 'special_defender') {
+      const res = await runPowerShell(`
+        $p = "$env:ProgramData\\Microsoft\\Windows Defender\\Scans\\History\\Service"
+        $count = 0; $freed = 0; $locked = 0
+        if (Test-Path -LiteralPath $p) {
+          Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+              $len = $_.Length
+              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+              $count++
+              $freed += $len
+            } catch { $locked++ }
+          }
+        }
+        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked } | ConvertTo-Json
+      `, { timeoutMs: 25000 });
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          deletedCount = p.Count || 0;
+          freedSize = p.Freed || 0;
+          lockedCount = p.Locked || 0;
+        } catch {}
+      }
+      message = `Windows Defender scan history processed (${deletedCount} files purged, ${formatBytes(freedSize)}). Active shield files remain protected by Tamper Protection.`;
+    } else if (target.type === 'special_dism') {
+      const isAdmin = await checkIsAdmin();
+      if (!isAdmin) {
+        return {
+          id: target.id,
+          name: target.name,
+          freedSize: 0,
+          freedSizeFormatted: '0 B',
+          deletedCount: 0,
+          lockedCount: 0,
+          status: 'error',
+          message: 'DISM Component Store cleanup requires Administrator privileges.'
+        };
+      }
+      const winsxsTemp = path.join(process.env.SystemRoot || 'C:\\Windows', 'WinSxS', 'Temp');
+      if (fs.existsSync(winsxsTemp)) {
+        const tmpRes = await cleanDirectoryContentsAsync(winsxsTemp);
+        deletedCount += tmpRes.deletedCount;
+        freedSize += tmpRes.freedSize;
+      }
+
+      cleanAbortRequested = false;
+      const dismOutcome = await new Promise((resolve) => {
+        let finished = false;
+        let proc = null;
+        const finish = (payload) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          if (activeDismProc === proc) activeDismProc = null;
+          resolve(payload);
+        };
+        try {
+          proc = spawn('dism.exe', ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/Quiet'], {
+            windowsHide: true,
+            stdio: 'ignore'
+          });
+          activeDismProc = proc;
+          proc.on('exit', (code) => finish({ timedOut: false, aborted: cleanAbortRequested, code: code ?? 0 }));
+          proc.on('error', () => finish({ timedOut: false, aborted: cleanAbortRequested, code: 1 }));
+        } catch {
+          finish({ timedOut: false, aborted: false, code: 1 });
+        }
+        const timer = setTimeout(() => {
+          if (proc && proc.pid) {
+            try {
+              execFile('taskkill.exe', ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+            } catch {}
+            try { proc.kill(); } catch {}
+          }
+          finish({ timedOut: true, aborted: false, code: 1 });
+        }, 120000);
+      });
+
+      if (dismOutcome.aborted) {
+        status = 'info';
+        actionStatus = 'SKIPPED';
+        message = `DISM cleanup cancelled by user (${deletedCount} WinSxS Temp items cleared).`;
+      } else if (dismOutcome.timedOut) {
+        status = 'info';
+        message = `DISM servicing exceeded 120s and terminated cleanly (${deletedCount} WinSxS Temp items cleared).`;
+      } else if (dismOutcome.code === 0) {
+        message = `DISM Component Store cleaned successfully (${deletedCount} staging items purged).`;
+      } else {
+        status = 'error';
+        message = `DISM cleanup exited with code ${dismOutcome.code}. Ensure no Windows Update restart is pending.`;
+      }
+    } else if (target.browserMeta) {
+      const b = target.browserMeta;
+      const isRunning = await isProcessRunning(b.processName);
+      if (isRunning) {
+        status = 'locked';
+        message = `${b.name} is currently running. Please close it to allow full cleaning.`;
+      } else {
+        if (b.isFirefox && fs.existsSync(b.profilesDir)) {
+          const dirs = await fs.promises.readdir(b.profilesDir, { withFileTypes: true });
+          for (const ent of dirs) {
+            if (!ent.isDirectory()) continue;
+            const profile = path.join(b.profilesDir, ent.name);
+            if (target.itemType === 'cache') {
+              const res = await cleanDirectoryContentsAsync(path.join(profile, 'cache2'));
+              freedSize += res.freedSize;
+              deletedCount += res.deletedCount;
+              lockedCount += res.lockedCount;
+            } else if (target.itemType === 'history') {
+              for (const hf of ['places.sqlite', 'places.sqlite-wal', 'places.sqlite-shm']) {
+                const hFile = path.join(profile, hf);
+                if (fs.existsSync(hFile)) {
+                  try {
+                    const s = fs.statSync(hFile).size;
+                    safeUnlinkWithChmod(hFile);
+                    freedSize += s;
+                    deletedCount++;
+                  } catch { lockedCount++; }
+                }
+              }
+            } else if (target.itemType === 'cookies') {
+              for (const cf of ['cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm']) {
+                const cFile = path.join(profile, cf);
+                if (fs.existsSync(cFile)) {
+                  try {
+                    const s = fs.statSync(cFile).size;
+                    safeUnlinkWithChmod(cFile);
+                    freedSize += s;
+                    deletedCount++;
+                  } catch { lockedCount++; }
+                }
+              }
+            }
+          }
+        } else if (b.profiles) {
+          for (const p of b.profiles) {
+            if (fs.existsSync(p)) {
+              if (target.itemType === 'cache') {
+                for (const c of ['Cache', 'Code Cache', 'GPUCache']) {
+                  const res = await cleanDirectoryContentsAsync(path.join(p, c));
+                  freedSize += res.freedSize;
+                  deletedCount += res.deletedCount;
+                  lockedCount += res.lockedCount;
+                }
+              } else if (target.itemType === 'history') {
+                for (const h of ['History', 'History-journal', 'Visited Links']) {
+                  const full = path.join(p, h);
+                  if (fs.existsSync(full)) {
+                    try {
+                      const s = fs.statSync(full).size;
+                      safeUnlinkWithChmod(full);
+                      freedSize += s;
+                      deletedCount++;
+                    } catch { lockedCount++; }
+                  }
+                }
+              } else if (target.itemType === 'cookies') {
+                for (const c of ['Cookies', 'Cookies-journal', path.join('Network', 'Cookies'), path.join('Network', 'Cookies-journal'), 'Current Session', 'Current Tabs']) {
+                  const full = path.join(p, c);
+                  if (fs.existsSync(full)) {
+                    try {
+                      const s = fs.statSync(full).size;
+                      safeUnlinkWithChmod(full);
+                      freedSize += s;
+                      deletedCount++;
+                    } catch { lockedCount++; }
+                  }
+                }
+              }
+            }
+          }
+        }
+        message = `Cleaned ${deletedCount} files (${formatBytes(freedSize)}).`;
+      }
+    }
+  } catch (err) {
+    status = 'error';
+    actionStatus = 'FAILED';
+    message = err.message;
+  }
+
+  const resolvedActionStatus = actionStatus || (
+    status === 'error' ? 'FAILED'
+      : status === 'locked' ? 'IN USE / LOCKED'
+      : status === 'partial' ? 'PARTIAL'
+      : status === 'skipped' ? 'ALREADY CLEAN'
+      : deletedCount > 0 ? 'CLEANED' : 'ALREADY CLEAN'
+  );
+
+  return {
+    id: target.id,
+    name: target.name,
+    freedSize,
+    freedSizeFormatted: formatBytes(freedSize),
+    deletedCount,
+    lockedCount,
+    lockedSize,
+    lockedSizeFormatted: formatBytes(lockedSize),
+    sampleLocked,
+    status,
+    actionStatus: resolvedActionStatus,
+    message
+  };
+}
+
+function formatBytes(bytes, decimals = 1) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '0 B';
+  if (num < 1024) return `${Math.round(num)} B`;
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(num) / Math.log(k)));
+  return parseFloat((num / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+}
+
+/**
+ * Master One-Click Quick Clean Cache.
+ * Sweeps User Temp, Windows Temp, Recycle Bin, and Explorer Thumbcache.
+ */
+async function quickCleanCache() {
+  cleanAbortRequested = false;
+  const general = getGeneralTargets();
+  const safeTargets = general.filter(t => ['user_temp', 'windows_temp', 'recycle_bin', 'thumbnails'].includes(t.id));
+  
+  let totalFreed = 0;
+  let totalFiles = 0;
+  const results = [];
+
+  for (const t of safeTargets) {
+    if (cleanAbortRequested) break;
+    const res = await cleanTarget(t);
+    totalFreed += res.freedSize || 0;
+    totalFiles += res.deletedCount || 0;
+    results.push(res);
+  }
+
+  return {
+    success: true,
+    aborted: cleanAbortRequested,
+    totalFreed,
+    freedFormatted: formatBytes(totalFreed),
+    totalFiles,
+    details: results
+  };
+}
+
+module.exports = {
+  getGeneralTargets,
+  getSystemTargets,
+  getBrowserTargets,
+  analyzeTarget,
+  cleanTarget,
+  abortActiveClean,
+  formatBytes,
+  isProcessRunning,
+  getRunningConflictingApps,
+  closeConflictingApps,
+  quickCleanCache
+};

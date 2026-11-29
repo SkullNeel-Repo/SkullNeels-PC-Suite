@@ -1,0 +1,1679 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Management;
+using System.Net.NetworkInformation;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+public static class SkullNeelTelemetry {
+  // ── Optional Legacy Shared-Memory Readers (bonus only, zero dependency) ────
+  [StructLayout(LayoutKind.Sequential, Pack = 1)]
+  struct MahmHeader {
+    public uint sig; public uint ver; public uint hsz; public uint num; public uint esz;
+    public int time; public uint ngpu; public uint gsz;
+  }
+
+  [StructLayout(LayoutKind.Sequential, Pack = 1, CharSet = CharSet.Ansi)]
+  struct MahmEntry {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string srcName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string srcUnits;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string localName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string localUnits;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string fmt;
+    public float data; public float minL; public float maxL; public uint flags; public uint gpu; public uint srcId;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct FILETIME {
+    public uint dwLowDateTime;
+    public uint dwHighDateTime;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct NvmlUtilization {
+    public uint gpu;
+    public uint memory;
+  }
+
+  // ── Win32 Core + Window + Fullscreen Notification P/Invoke ──────────────────
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
+
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern IntPtr LoadLibrary(string lpFileName);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool FreeLibrary(IntPtr hModule);
+
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)]
+  static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct PROCESSENTRY32W {
+    public uint dwSize; public uint cntUsage; public uint th32ProcessID;
+    public IntPtr th32DefaultHeapID; public uint th32ModuleID; public uint cntThreads;
+    public uint th32ParentProcessID; public int pcPriClassBase; public uint dwFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CloseHandle(IntPtr hObject);
+
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out WIN_RECT lpRect);
+  delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int pquns);
+
+  const int GWL_EXSTYLE = -20;
+  const int WS_EX_TOOLWINDOW = 0x00000080;
+  const int DWMWA_CLOAKED = 14;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct WIN_RECT {
+    public int Left;
+    public int Top;
+    public int Right;
+    public int Bottom;
+  }
+
+  const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+  const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+  const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+  const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+  const uint EVENT_SYSTEM_SWITCHEND = 0x0015;
+  const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+  const uint WM_QUIT = 0x0012;
+  const int OBJID_WINDOW = 0;
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct WinEventPoint { public int x; public int y; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct WinEventMsg {
+    public IntPtr hwnd;
+    public uint message;
+    public IntPtr wParam;
+    public IntPtr lParam;
+    public uint time;
+    public WinEventPoint pt;
+  }
+
+  delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+  [DllImport("user32.dll")]
+  static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+  [DllImport("user32.dll")]
+  static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+  [DllImport("user32.dll")]
+  static extern int GetMessage(out WinEventMsg lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+  [DllImport("user32.dll")]
+  static extern bool TranslateMessage(ref WinEventMsg lpMsg);
+
+  [DllImport("user32.dll")]
+  static extern IntPtr DispatchMessage(ref WinEventMsg lpMsg);
+
+  [DllImport("user32.dll")]
+  static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+  [DllImport("kernel32.dll")]
+  static extern uint GetCurrentThreadId();
+
+  // ── In-Process NVIDIA NVML Delegates ──────────────────────────────────────
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlInitDel();
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlShutdownDel();
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetCountDel(out uint count);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvmlDeviceGetHandleDel(uint index, out IntPtr device);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+  delegate int NvmlDeviceGetNameDel(IntPtr device, StringBuilder name, uint length);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int NvmlDeviceGetUtilDel(IntPtr device, out NvmlUtilization util);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int NvmlDeviceGetTempDel(IntPtr device, uint sensorType, out uint temp);
+
+  // ── Native Windows ETW FPS Consumer Structs & P/Invoke ────────────────────
+  [StructLayout(LayoutKind.Sequential)]
+  struct WNODE_HEADER {
+    public uint BufferSize; public uint ProviderId; public ulong HistoricalContext;
+    public long TimeStamp; public Guid Guid; public uint ClientContext; public uint Flags;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_TRACE_PROPERTIES {
+    public WNODE_HEADER Wnode;
+    public uint BufferSize; public uint MinimumBuffers; public uint MaximumBuffers;
+    public uint MaximumFileSize; public uint LogFileMode; public uint FlushTimer;
+    public uint EnableFlags; public int AgeLimit; public uint NumberOfBuffers;
+    public uint FreeBuffers; public uint EventsLost; public uint BuffersWritten;
+    public uint LogBuffersLost; public uint RealTimeBuffersLost; public IntPtr LoggerThreadId;
+    public uint LogFileNameOffset; public uint LoggerNameOffset;
+  }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct TRACE_PROPS_RT {
+    public EVENT_TRACE_PROPERTIES Props;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string LoggerName;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_TRACE_HEADER {
+    public ushort Size; public ushort FieldTypeFlags; public byte Type; public byte Level;
+    public ushort Version; public int ThreadId; public int ProcessId; public long TimeStamp;
+    public Guid Guid; public uint KernelTime; public uint UserTime;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct ETW_BUFFER_CONTEXT { public byte ProcessorNumber; public byte Alignment; public ushort LoggerId; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_TRACE {
+    public EVENT_TRACE_HEADER Header;
+    public uint InstanceId; public uint ParentInstanceId; public Guid ParentGuid;
+    public IntPtr MofData; public uint MofLength; public ETW_BUFFER_CONTEXT BufferContext;
+  }
+
+  [StructLayout(LayoutKind.Sequential, Size = 0xac, CharSet = CharSet.Unicode)]
+  struct TIME_ZONE_INFORMATION {
+    public uint Bias;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string StandardName;
+    [MarshalAs(UnmanagedType.ByValArray, ArraySubType = UnmanagedType.U2, SizeConst = 8)] public ushort[] StandardDate;
+    public uint StandardBias;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DaylightName;
+    [MarshalAs(UnmanagedType.ByValArray, ArraySubType = UnmanagedType.U2, SizeConst = 8)] public ushort[] DaylightDate;
+    public uint DaylightBias;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct TRACE_LOGFILE_HEADER {
+    public uint BufferSize; public uint Version; public uint ProviderVersion; public uint NumberOfProcessors;
+    public long EndTime; public uint TimerResolution; public uint MaximumFileSize; public uint LogFileMode;
+    public uint BuffersWritten; public uint StartBuffers; public uint PointerSize; public uint EventsLost;
+    public uint CpuSpeedInMHz; public IntPtr LoggerName; public IntPtr LogFileName;
+    public TIME_ZONE_INFORMATION TimeZone;
+    public long BootTime; public long PerfFreq; public long StartTime; public uint ReservedFlags; public uint BuffersLost;
+  }
+
+  [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+  delegate uint BufferCallbackDel(IntPtr logfile);
+
+  [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+  delegate void EventRecordCallbackDel(IntPtr pEventRecord);
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct EVENT_TRACE_LOGFILE {
+    [MarshalAs(UnmanagedType.LPWStr)] public string LogFileName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string LoggerName;
+    public long CurrentTime;
+    public uint BuffersRead;
+    public uint ProcessTraceMode;
+    public EVENT_TRACE CurrentEvent;
+    public TRACE_LOGFILE_HEADER LogfileHeader;
+    public BufferCallbackDel BufferCallback;
+    public uint BufferSize;
+    public uint Filled;
+    public uint EventsLost;
+    public EventRecordCallbackDel EventRecordCallback;
+    public uint IsKernelTrace;
+    public IntPtr Context;
+  }
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+  static extern uint StartTraceW(out ulong sessionHandle, string sessionName, ref TRACE_PROPS_RT props);
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+  static extern uint ControlTraceW(ulong sessionHandle, string sessionName, ref TRACE_PROPS_RT props, uint controlCode);
+
+  [DllImport("advapi32.dll")]
+  static extern uint EnableTraceEx2(
+    ulong traceHandle, ref Guid providerId, uint controlCode, byte level,
+    ulong matchAnyKeyword, ulong matchAllKeyword, uint timeout, IntPtr enableParams
+  );
+
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern ulong OpenTraceW(ref EVENT_TRACE_LOGFILE logfile);
+
+  [DllImport("advapi32.dll")]
+  static extern uint ProcessTrace(ulong[] handles, uint handleCount, IntPtr startTime, IntPtr endTime);
+
+  [DllImport("advapi32.dll")]
+  static extern uint CloseTrace(ulong traceHandle);
+
+  // ── Shared Telemetry State ────────────────────────────────────────────────
+  static string _wmiGpuName = "";
+  static bool _wmiGpuAttempted = false;
+  static byte[] _mahmBuf = null;
+  static readonly byte[] _rtssNameBuf = new byte[260];
+
+  static ulong _prevIdle = 0, _prevKernel = 0, _prevUser = 0;
+  static bool _hasPrevCpu = false;
+
+  static volatile bool _running = true;
+  static volatile bool _wantHw = true;
+  static volatile bool _wantBw = true;
+  static volatile bool _wantFps = false;
+  static volatile int _intervalMs = 1000;
+  static readonly AutoResetEvent _wakeEvent = new AutoResetEvent(false);
+  static readonly AutoResetEvent _bwWakeEvent = new AutoResetEvent(false);
+  static readonly object _stdoutLock = new object();
+
+  static void EmitStdoutLine(string line) {
+    if (string.IsNullOrEmpty(line)) return;
+    lock (_stdoutLock) {
+      try {
+        Console.WriteLine(line);
+        Console.Out.Flush();
+      } catch {}
+    }
+  }
+
+  // Lazy in-process NVML fallback
+  static bool _nvmlAttempted = false;
+  static bool _nvmlReady = false;
+  static IntPtr _nvmlLib = IntPtr.Zero;
+  static IntPtr _nvmlDevice = IntPtr.Zero;
+  static string _nvmlGpuName = "";
+  static NvmlShutdownDel _nvmlShutdown = null;
+  static NvmlDeviceGetUtilDel _nvmlGetUtil = null;
+  static NvmlDeviceGetTempDel _nvmlGetTemp = null;
+  static long _lastNvmlPollTicks = 0;
+  static float _cachedNvmlUsage = -1f;
+  static float _cachedNvmlTemp = -1f;
+
+  // PDH GPU-Engine universal fallback (NVIDIA/AMD/Intel) only if LHM+NVML both absent
+  static bool _pdhGpuInitAttempted = false;
+  static bool _pdhGpuReady = false;
+  static readonly List<PerformanceCounter> _pdhGpuCounters = new List<PerformanceCounter>();
+  static long _lastPdhGpuPollTicks = 0;
+  static float _cachedPdhGpuUsage = -1f;
+
+  // PDH driverless ACPI Thermal Zone fallback (works on laptops & ACPI boards without kernel drivers)
+  static bool _pdhThermAttempted = false;
+  static readonly List<PerformanceCounter> _pdhThermCounters = new List<PerformanceCounter>();
+  static long _lastThermTicks = 0;
+  static float _cachedThermTemp = -1f;
+
+  static readonly Regex VirtualDescRegex = new Regex(
+    "Virtual|Hyper-V|WSL|Loopback|TAP|TUN|Wintun|KM-TEST|Bluetooth",
+    RegexOptions.IgnoreCase | RegexOptions.Compiled
+  );
+
+  static NetworkInterface[] _cachedNics = new NetworkInterface[0];
+  static int _bwTick = 0;
+  static readonly List<IntPtr> _hudHwnds = new List<IntPtr>();
+  static readonly object _hudLock = new object();
+  static WinEventDelegate _winEventProc = null;
+  static volatile uint _winEventThreadId = 0;
+  static long _lastWinEventAssertTicks = 0;
+  static System.Threading.Timer _winEventSettleTimer = null;
+
+  static bool IsOwnHudHwnd(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) return false;
+    lock (_hudLock) {
+      for (int i = 0; i < _hudHwnds.Count; i++) {
+        if (_hudHwnds[i] == hwnd) return true;
+      }
+    }
+    return false;
+  }
+
+  static void OnWinEventCallback(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime) {
+    if (!_running) return;
+    if (idObject != OBJID_WINDOW) return;
+    if (hwnd != IntPtr.Zero && IsOwnHudHwnd(hwnd)) return;
+
+    long nowTicks = Stopwatch.GetTimestamp();
+    long prevTicks = Interlocked.Read(ref _lastWinEventAssertTicks);
+    long minGap = (Stopwatch.Frequency * 40) / 1000;
+    if (nowTicks - prevTicks < minGap) return;
+    Interlocked.Exchange(ref _lastWinEventAssertTicks, nowTicks);
+
+    AssertHudTopmostNative();
+    System.Threading.Timer t = _winEventSettleTimer;
+    if (t != null) {
+      try { t.Change(220, System.Threading.Timeout.Infinite); } catch {}
+    }
+  }
+
+  static void WinEventLoop() {
+    IntPtr hookFg = IntPtr.Zero;
+    IntPtr hookMove = IntPtr.Zero;
+    IntPtr hookSwitch = IntPtr.Zero;
+    try {
+      _winEventThreadId = GetCurrentThreadId();
+      _winEventProc = new WinEventDelegate(OnWinEventCallback);
+      _winEventSettleTimer = new System.Threading.Timer(delegate(object state) {
+        if (_running) AssertHudTopmostNative();
+      }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+      uint flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+      hookFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _winEventProc, 0, 0, flags);
+      hookMove = SetWinEventHook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, _winEventProc, 0, 0, flags);
+      hookSwitch = SetWinEventHook(EVENT_SYSTEM_SWITCHEND, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _winEventProc, 0, 0, flags);
+
+      if (hookFg != IntPtr.Zero || hookMove != IntPtr.Zero || hookSwitch != IntPtr.Zero) {
+        WinEventMsg msg;
+        while (_running && GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+          TranslateMessage(ref msg);
+          DispatchMessage(ref msg);
+        }
+      }
+    } catch {
+    } finally {
+      if (hookFg != IntPtr.Zero) { try { UnhookWinEvent(hookFg); } catch {} }
+      if (hookMove != IntPtr.Zero) { try { UnhookWinEvent(hookMove); } catch {} }
+      if (hookSwitch != IntPtr.Zero) { try { UnhookWinEvent(hookSwitch); } catch {} }
+      System.Threading.Timer t = _winEventSettleTimer;
+      _winEventSettleTimer = null;
+      if (t != null) { try { t.Dispose(); } catch {} }
+      _winEventThreadId = 0;
+    }
+  }
+
+  static void StopWinEventLoop() {
+    uint tid = _winEventThreadId;
+    if (tid != 0) {
+      try { PostThreadMessage(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero); } catch {}
+    }
+  }
+
+  static void AssertHudTopmostNative() {
+    IntPtr[] list;
+    lock (_hudLock) {
+      if (_hudHwnds.Count == 0) return;
+      list = _hudHwnds.ToArray();
+    }
+    IntPtr HWND_TOPMOST = new IntPtr(-1);
+    // SWP_ASYNCWINDOWPOS (0x4000) ensures helper thread never stalls on target window's UI loop
+    const uint FLAGS = 0x0002 /* NOMOVE */ | 0x0001 /* NOSIZE */ | 0x0010 /* NOACTIVATE */ | 0x4000 /* ASYNCWINDOWPOS */;
+    foreach (IntPtr h in list) {
+      if (h != IntPtr.Zero && IsWindow(h) && IsWindowVisible(h)) {
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, FLAGS);
+      }
+    }
+  }
+
+  // ── 100% Driver-Free User-Mode Telemetry (Zero Ring-0 Kernel Drivers) ──────
+
+  // ── Standalone Native Windows ETW FPS Tracker ─────────────────────────────
+  static class EtwFpsTracker {
+    static readonly Guid DXGI_GUID = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
+    static readonly Guid D3D9_GUID = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
+    static readonly Guid DXGK_GUID = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
+
+    const string SESSION_NAME = "SkullNeelFpsTrace";
+    static string _activeSessionName = SESSION_NAME;
+    const int DXGI_ID_1 = unchecked((int)0xCA11C036);
+    const int D3D9_ID_1 = 0x783ACA0A;
+    const int DXGK_ID_1 = unchecked((int)0x802EC45A);
+    const int STREAM_COUNT = 5; // 0=DXGI(42), 1=DXGI_MPO(55), 2=D3D9(1), 3=DxgKrnl(171), 4=DxgKrnl(184)
+    const int RING_CAP = 512;
+
+    sealed class TimestampRing {
+      public readonly long[] Ts = new long[RING_CAP];
+      public int Head = 0;   // Next write index
+      public int Count = 0;  // Valid items <= RING_CAP
+      public long LastTs = 0;
+      public long LastRecvQpc = 0;
+
+      public void Push(long tsEvent, long recvQpc, long minGapQpc) {
+        if (tsEvent <= 0) return;
+        long gapFloor = tsEvent > 10000000000000000L ? 4000L : minGapQpc; // 0.4ms in 100ns or QPC ticks
+        if (Count > 0) {
+          // Discard out-of-order stale events or micro-duplicate Present triggers within same frame
+          if (tsEvent <= LastTs || (tsEvent - LastTs) < gapFloor) return;
+        }
+        Ts[Head] = tsEvent;
+        Head = (Head + 1) % RING_CAP;
+        if (Count < RING_CAP) Count++;
+        LastTs = tsEvent;
+        LastRecvQpc = recvQpc;
+      }
+    }
+
+    sealed class PidTracker {
+      public readonly uint Pid;
+      public readonly TimestampRing[] Streams = new TimestampRing[STREAM_COUNT];
+      public long LastRecvQpc = 0;
+
+      public PidTracker(uint pid) {
+        Pid = pid;
+        for (int i = 0; i < STREAM_COUNT; i++) Streams[i] = new TimestampRing();
+      }
+    }
+
+    struct TrackerSample {
+      public uint Pid;
+      public string Name;
+      public float Fps;
+      public string Source;
+      public int FrameCount;
+      public long LatestTs;
+      public int StreamIdx;
+    }
+
+    static readonly object _lock = new object();
+    static Dictionary<uint, PidTracker> _trackers = new Dictionary<uint, PidTracker>();
+    static long _qpcFreq = 0;
+    static long _minGapQpc = 0;
+
+    static Thread _traceThread = null;
+    static volatile bool _active = false;
+    static ulong _sessionHandle = 0;
+    static ulong _openHandle = 0;
+    static int _status = -1; // -1=off, 0=ok, 5=access_denied, >0=win32_err
+    static EventRecordCallbackDel _callbackKeepAlive = null;
+
+    // Sticky target tracking preserves locked game FPS when Alt-Tabbed / out of focus
+    static uint _stickyPid = 0;
+    static string _stickyName = "";
+    static long _stickyLastLiveQpc = 0;
+    static float _lastFps = -1f;
+    static string _lastSrc = "";
+    static string _lastApp = "";
+    static long _lastValidQpc = 0;
+
+    static readonly Dictionary<uint, string> _pidNames = new Dictionary<uint, string>();
+    static long _lastPidPruneTicks = 0;
+
+    [DllImport("kernel32.dll")] static extern bool QueryPerformanceFrequency(out long freq);
+    [DllImport("kernel32.dll")] static extern bool QueryPerformanceCounter(out long count);
+
+    static TRACE_PROPS_RT BuildSessionProps() {
+      var p = new TRACE_PROPS_RT();
+      p.Props.Wnode.BufferSize = (uint)Marshal.SizeOf(typeof(TRACE_PROPS_RT));
+      p.Props.Wnode.Flags = 0x00020000; // WNODE_FLAG_TRACED_GUID
+      p.Props.Wnode.ClientContext = 1;  // QPC clock
+      p.Props.LogFileMode = 0x00000100; // EVENT_TRACE_REAL_TIME_MODE
+      p.Props.BufferSize = 16;          // 16 KB buffers flush promptly without stalling Present timestamps
+      p.Props.MinimumBuffers = 8;
+      p.Props.MaximumBuffers = 32;
+      p.Props.FlushTimer = 1;           // Guarantee <= 1s kernel buffer flush
+      p.Props.LoggerNameOffset = (uint)Marshal.OffsetOf(typeof(TRACE_PROPS_RT), "LoggerName");
+      return p;
+    }
+
+    static void OnEtwRecord(IntPtr pRec) {
+      if (!_active || pRec == IntPtr.Zero) return;
+      uint pid = (uint)Marshal.ReadInt32(pRec, 12);
+      if (pid <= 4) return;
+      int prov1 = Marshal.ReadInt32(pRec, 24);
+      ushort eid = (ushort)Marshal.ReadInt16(pRec, 40);
+
+      int streamIdx = -1;
+      if (prov1 == DXGI_ID_1) {
+        if (eid == 42) streamIdx = 0;
+        else if (eid == 55) streamIdx = 1;
+      } else if (prov1 == D3D9_ID_1) {
+        if (eid == 1) streamIdx = 2;
+      } else if (prov1 == DXGK_ID_1) {
+        if (eid == 171) streamIdx = 3;
+        else if (eid == 184) streamIdx = 4;
+      }
+      if (streamIdx < 0) return;
+
+      long tsEvent = Marshal.ReadInt64(pRec, 16);
+      if (tsEvent <= 0) return;
+      long recvQpc;
+      QueryPerformanceCounter(out recvQpc);
+
+      lock (_lock) {
+        PidTracker tr;
+        if (!_trackers.TryGetValue(pid, out tr)) {
+          tr = new PidTracker(pid);
+          _trackers[pid] = tr;
+        }
+        tr.Streams[streamIdx].Push(tsEvent, recvQpc, _minGapQpc);
+        if (recvQpc > tr.LastRecvQpc) tr.LastRecvQpc = recvQpc;
+      }
+    }
+
+    public static bool IsIgnoredProcess(string name) {
+      if (string.IsNullOrEmpty(name)) return true;
+      string l = name.ToLowerInvariant();
+      if (l.EndsWith(".exe")) l = l.Substring(0, l.Length - 4);
+      return l == "dwm" || l == "explorer" || l == "shellexperiencehost" ||
+             l == "startmenuexperiencehost" || l == "searchhost" ||
+             l == "textinputhost" || l == "lockapp" || l == "applicationframehost" ||
+             l == "runtimebroker" || l == "systemsettings" || l == "widgets" ||
+             l == "widgetservice" || l == "gamebar" || l == "gamebarpresencewriter" ||
+             l == "gamebarftserver" || l == "steamwebhelper" || l == "epicwebhelper" ||
+             l == "nvidia overlay" || l == "nvidia share" || l == "geforce experience" ||
+             l == "nvcontainer" || l == "nvdisplay.container" || l == "nvcplui" ||
+             l == "rtss" || l == "rtsshooksloader64" || l == "msiafterburner" ||
+             l == "creatingquick" || l == "snippingtool" || l == "screenclippinghost" ||
+             l == "overwolf" || l == "overwolfbrowser" ||
+             l == "wallpaper32" || l == "wallpaper64" || l == "lively" ||
+             l == "rainmeter" || l == "translucenttb" || l == "msedgewebview2" ||
+             l == "sharex" || l == "phoneexperiencehost" || l == "yourphone" ||
+             l == "securityhealthsystray" || l == "ctfmon" ||
+             l.Contains("skullneel");
+    }
+
+    sealed class WindowContext {
+      public IntPtr FgWnd = IntPtr.Zero;
+      public uint FgPid = 0;
+      public string FgName = "";
+      public string FgClass = "";
+      public bool FgIsDesktopOrShell = false;
+      public bool FgIsMainVisible = false;
+      public readonly HashSet<uint> VisiblePids = new HashSet<uint>();
+      public readonly HashSet<string> VisibleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+      public bool HasVisibleWindow(uint pid, string procName) {
+        if (pid > 4 && VisiblePids.Contains(pid)) return true;
+        if (!string.IsNullOrEmpty(procName) && VisibleNames.Contains(procName)) return true;
+        return false;
+      }
+    }
+
+    static string GetClassNameSafe(IntPtr hWnd) {
+      if (hWnd == IntPtr.Zero) return "";
+      try {
+        var sb = new StringBuilder(96);
+        int len = GetClassNameW(hWnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString() : "";
+      } catch {
+        return "";
+      }
+    }
+
+    static bool IsWindowCloaked(IntPtr hWnd) {
+      if (hWnd == IntPtr.Zero) return true;
+      try {
+        int cloaked = 0;
+        if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0) {
+          return true;
+        }
+      } catch {}
+      return false;
+    }
+
+    static bool IsDesktopOrShellClass(string cls) {
+      if (string.IsNullOrEmpty(cls)) return false;
+      return string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(cls, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(cls, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(cls, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static WindowContext CollectWindowContext(IntPtr fgWnd, uint fgPid, string fgName) {
+      var ctx = new WindowContext();
+      ctx.FgWnd = fgWnd;
+      ctx.FgPid = fgPid;
+      ctx.FgName = fgName ?? "";
+      ctx.FgClass = GetClassNameSafe(fgWnd);
+      ctx.FgIsDesktopOrShell = (fgWnd == IntPtr.Zero) || IsDesktopOrShellClass(ctx.FgClass);
+      ctx.FgIsMainVisible = (fgWnd != IntPtr.Zero) && !ctx.FgIsDesktopOrShell &&
+                            IsWindowVisible(fgWnd) && !IsIconic(fgWnd) && !IsWindowCloaked(fgWnd);
+
+      bool seenProgman = false;
+      try {
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+          if (seenProgman) return true; // Everything below Progman is behind desktop wallpaper/icons
+          if (!IsWindowVisible(hWnd)) return true;
+
+          string cls = GetClassNameSafe(hWnd);
+          if (string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase)) {
+            seenProgman = true;
+            return true;
+          }
+          if (IsOwnHudHwnd(hWnd)) return true;
+          if (IsDesktopOrShellClass(cls)) return true;
+          if (IsIconic(hWnd) || IsWindowCloaked(hWnd)) return true;
+          if ((GetWindowLong(hWnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
+
+          WIN_RECT r;
+          if (!GetWindowRect(hWnd, out r)) return true;
+          int w = r.Right - r.Left;
+          int h = r.Bottom - r.Top;
+          if (w < 240 || h < 180) return true;
+
+          uint wpid = 0;
+          GetWindowThreadProcessId(hWnd, out wpid);
+          if (wpid <= 4) return true;
+
+          string pn = ResolvePidName(wpid);
+          if (string.Equals(pn, "applicationframehost", StringComparison.OrdinalIgnoreCase)) {
+            try {
+              EnumChildWindows(hWnd, delegate(IntPtr ch, IntPtr clp) {
+                uint cpid = 0;
+                GetWindowThreadProcessId(ch, out cpid);
+                if (cpid > 4 && cpid != wpid) {
+                  string cpn = ResolvePidName(cpid);
+                  if (!IsIgnoredProcess(cpn)) {
+                    ctx.VisiblePids.Add(cpid);
+                    if (!string.IsNullOrEmpty(cpn)) ctx.VisibleNames.Add(cpn);
+                  }
+                }
+                return true;
+              }, IntPtr.Zero);
+            } catch {}
+            return true;
+          }
+
+          if (!IsIgnoredProcess(pn)) {
+            ctx.VisiblePids.Add(wpid);
+            if (!string.IsNullOrEmpty(pn)) ctx.VisibleNames.Add(pn);
+          }
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
+
+      return ctx;
+    }
+
+    static WindowContext _lastWinCtx = null;
+
+    public static bool IsProcessWindowVisible(uint pid, string procName) {
+      WindowContext ctx = _lastWinCtx;
+      if (ctx == null) return true;
+      return ctx.HasVisibleWindow(pid, procName);
+    }
+
+    public static bool IsDesktopProductivityApp(string name) {
+      if (string.IsNullOrEmpty(name)) return false;
+      string l = name.ToLowerInvariant();
+      if (l.EndsWith(".exe")) l = l.Substring(0, l.Length - 4);
+      return l == "chrome" || l == "msedge" || l == "firefox" || l == "brave" ||
+             l == "opera" || l == "vivaldi" || l == "arc" || l == "waterfox" ||
+             l == "discord" || l == "slack" || l == "teams" || l == "ms-teams" ||
+             l == "telegram" || l == "whatsapp" || l == "spotify" ||
+             l == "code" || l == "cursor" || l == "antigravity" || l == "devenv" ||
+             l == "windowsterminal" || l == "wt" || l == "powershell" || l == "cmd" ||
+             l == "taskmgr" || l == "steam" || l == "epicgameslauncher" ||
+             l == "riotclientservices" || l == "riotclientux" || l == "battle.net" ||
+             l == "eadesktop" || l == "upc" || l == "galaxyclient";
+    }
+
+    static long _lastSnapTicks = 0;
+
+    static void RefreshPidSnapshot() {
+      long now = Environment.TickCount;
+      if (_lastSnapTicks != 0 && unchecked(now - _lastSnapTicks) < 2000) return;
+      _lastSnapTicks = now;
+      IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+      if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return;
+      try {
+        var pe = new PROCESSENTRY32W();
+        pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+        if (Process32FirstW(snap, ref pe)) {
+          if (_pidNames.Count > 512) _pidNames.Clear();
+          do {
+            string exe = (pe.szExeFile ?? "").Trim();
+            if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+              exe = exe.Substring(0, exe.Length - 4);
+            }
+            if (!string.IsNullOrEmpty(exe)) _pidNames[pe.th32ProcessID] = exe;
+          } while (Process32NextW(snap, ref pe));
+        }
+      } catch {} finally {
+        CloseHandle(snap);
+      }
+    }
+
+    static string ResolvePidName(uint pid) {
+      if (pid == 0) return "";
+      string cached;
+      if (_pidNames.TryGetValue(pid, out cached)) return cached;
+      RefreshPidSnapshot();
+      return _pidNames.TryGetValue(pid, out cached) ? cached : "";
+    }
+
+    static string StreamLabel(int idx) {
+      if (idx == 0 || idx == 1) return "ETW DXGI";
+      if (idx == 2) return "ETW D3D9";
+      if (idx == 3) return "ETW Vulkan/GL";
+      return "ETW Present";
+    }
+
+    // Exact Present-interval FPS over a 1.0s QPC window anchored to latest Present timestamp (zero ETW flush jitter)
+    static float ComputeRingFps(TimestampRing ring, long nowQpc, long maxStaleQpc, out int usedCount, out long latestTs) {
+      usedCount = 0;
+      latestTs = 0;
+      if (ring == null || ring.Count < 2 || _qpcFreq <= 0) return -1f;
+      if (ring.LastRecvQpc <= 0 || (nowQpc - ring.LastRecvQpc) > maxStaleQpc) return -1f;
+
+      int count = ring.Count;
+      int newestIdx = (ring.Head - 1 + RING_CAP) % RING_CAP;
+      latestTs = ring.Ts[newestIdx];
+      if (latestTs <= 0) return -1f;
+
+      // Support both raw QPC ticks (RAW_TIMESTAMP) and 100ns FILETIME fallback automatically
+      long tickFreq = latestTs > 10000000000000000L ? 10000000L : _qpcFreq;
+      long winSpan = tickFreq; // Primary 1.0-second window
+      long winStart = latestTs - winSpan;
+      long firstTs = latestTs;
+      int inWin = 1;
+
+      for (int offset = 1; offset < count; offset++) {
+        int idx = (newestIdx - offset + RING_CAP) % RING_CAP;
+        long ts = ring.Ts[idx];
+        if (ts < winStart) {
+          // If < 3 frames fell inside 1.0s (very low FPS menu <= 2 FPS), include 1 more frame up to 2.0s span
+          if (inWin < 3 && (latestTs - ts) <= (tickFreq * 2L)) {
+            firstTs = ts;
+            inWin++;
+          }
+          break;
+        }
+        firstTs = ts;
+        inWin++;
+      }
+
+      if (inWin < 2) return -1f;
+      double spanSec = (double)(latestTs - firstTs) / (double)tickFreq;
+      if (spanSec < 0.04) return -1f;
+
+      float fps = (float)((inWin - 1) / spanSec);
+      if (fps < 1f || fps > 2000f) return -1f;
+      usedCount = inWin;
+      return fps;
+    }
+
+    static readonly int[] _streamPriority = new[] { 0, 2, 1, 3, 4 };
+
+    static bool EvaluateTracker(PidTracker tr, string procName, long nowQpc, long maxStaleQpc, out TrackerSample sample) {
+      sample = new TrackerSample();
+      sample.Pid = tr.Pid;
+      sample.Name = procName;
+
+      // Pass 1: Prefer higher-priority swapchain stream with steady >= 3 frames
+      for (int pass = 0; pass < 2; pass++) {
+        int minFrames = pass == 0 ? 3 : 2;
+        for (int s = 0; s < _streamPriority.Length; s++) {
+          int si = _streamPriority[s];
+          int fc;
+          long latestTs;
+          float fps = ComputeRingFps(tr.Streams[si], nowQpc, maxStaleQpc, out fc, out latestTs);
+          if (fps >= 1f && fc >= minFrames) {
+            sample.Fps = fps;
+            sample.FrameCount = fc;
+            sample.LatestTs = latestTs;
+            sample.StreamIdx = si;
+            sample.Source = StreamLabel(si);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    public static int Status { get { return _status; } }
+
+    public static void ResetAndRetry(bool enable) {
+      if (_status == 5 || _status > 0) _status = -1;
+      if (enable && !_active) StartSession();
+    }
+
+    public static void SetActive(bool enable) {
+      if (enable == _active) {
+        if (enable && _status == 0 && (_traceThread == null || !_traceThread.IsAlive)) {
+          // Ensure started if thread died unexpectedly
+        } else {
+          return;
+        }
+      }
+
+      if (!enable) {
+        StopSession();
+        return;
+      }
+
+      // If previous attempt hit ACCESS_DENIED (5), don't tight-loop retry every tick
+      if (_status == 5) return;
+
+      StartSession();
+    }
+
+    static void StartSession() {
+      if (_active) return;
+      try {
+        QueryPerformanceFrequency(out _qpcFreq);
+        _minGapQpc = _qpcFreq > 0 ? (_qpcFreq / 2500L) : 4000L; // 0.4ms min distinct frame spacing
+
+        _activeSessionName = SESSION_NAME;
+        var p = BuildSessionProps();
+        ControlTraceW(0, _activeSessionName, ref p, 1);
+
+        p = BuildSessionProps();
+        ulong h = 0;
+        uint rc = StartTraceW(out h, _activeSessionName, ref p);
+        if (rc == 183) {
+          ControlTraceW(0, _activeSessionName, ref p, 1);
+          p = BuildSessionProps();
+          rc = StartTraceW(out h, _activeSessionName, ref p);
+        }
+        if (rc == 183) {
+          // Recover cleanly if an orphaned elevated session holds the base name
+          _activeSessionName = SESSION_NAME + "_" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+          p = BuildSessionProps();
+          ControlTraceW(0, _activeSessionName, ref p, 1);
+          p = BuildSessionProps();
+          rc = StartTraceW(out h, _activeSessionName, ref p);
+        }
+        if (rc != 0) {
+          _status = (int)rc;
+          return;
+        }
+
+        _sessionHandle = h;
+        Guid gDxgi = DXGI_GUID;
+        Guid gD3d9 = D3D9_GUID;
+        Guid gDxgk = DXGK_GUID;
+
+        EnableTraceEx2(h, ref gDxgi, 1, 5, 0x2UL, 0UL, 0, IntPtr.Zero);
+        EnableTraceEx2(h, ref gD3d9, 1, 5, 0x2UL, 0UL, 0, IntPtr.Zero);
+        EnableTraceEx2(h, ref gDxgk, 1, 5, 0x8000000UL, 0x8000000UL, 0, IntPtr.Zero);
+
+        _active = true;
+        _status = 0;
+        lock (_lock) { _trackers.Clear(); }
+
+        _traceThread = new Thread(TraceThreadLoop) {
+          IsBackground = true,
+          Priority = ThreadPriority.BelowNormal,
+          Name = "SkullNeelEtwFps"
+        };
+        _traceThread.Start();
+      } catch {
+        _status = 1;
+        StopSession();
+      }
+    }
+
+    static void TraceThreadLoop() {
+      try {
+        var lf = new EVENT_TRACE_LOGFILE();
+        lf.LoggerName = _activeSessionName;
+        lf.ProcessTraceMode = 0x00000100 | 0x10000000 | 0x00001000; // REAL_TIME | EVENT_RECORD | RAW_TIMESTAMP
+        _callbackKeepAlive = OnEtwRecord;
+        lf.EventRecordCallback = _callbackKeepAlive;
+
+        ulong th = OpenTraceW(ref lf);
+        if (th == 0 || th == ulong.MaxValue) {
+          _status = Marshal.GetLastWin32Error();
+          _active = false;
+          return;
+        }
+        _openHandle = th;
+        ProcessTrace(new ulong[] { th }, 1, IntPtr.Zero, IntPtr.Zero);
+      } catch {
+      } finally {
+        if (_openHandle != 0 && _openHandle != ulong.MaxValue) {
+          try { CloseTrace(_openHandle); } catch {}
+          _openHandle = 0;
+        }
+        _callbackKeepAlive = null;
+      }
+    }
+
+    public static void StopSession() {
+      _active = false;
+      if (_status == 0) _status = -1;
+      try {
+        var p = BuildSessionProps();
+        ControlTraceW(_sessionHandle, _activeSessionName, ref p, 1);
+      } catch {}
+      _sessionHandle = 0;
+      if (_openHandle != 0 && _openHandle != ulong.MaxValue) {
+        try { CloseTrace(_openHandle); } catch {}
+        _openHandle = 0;
+      }
+      lock (_lock) { _trackers.Clear(); }
+      _stickyPid = 0;
+      _stickyName = "";
+      _stickyLastLiveQpc = 0;
+      _lastFps = -1f;
+      _lastSrc = "";
+      _lastApp = "";
+      _lastValidQpc = 0;
+    }
+
+    public static void Sample(uint fgPid, out float fps, out string src, out string app) {
+      Sample(GetForegroundWindow(), fgPid, out fps, out src, out app);
+    }
+
+    public static void Sample(IntPtr fgWnd, uint fgPid, out float fps, out string src, out string app) {
+      fps = -1f; src = ""; app = "";
+      if (!_active || _status != 0 || _qpcFreq <= 0) return;
+
+      long tickNow = Environment.TickCount;
+      if (unchecked(tickNow - _lastPidPruneTicks) > 30000) {
+        _lastPidPruneTicks = tickNow;
+        _pidNames.Clear();
+      }
+      RefreshPidSnapshot();
+      string fgName = ResolvePidName(fgPid);
+      WindowContext winCtx = CollectWindowContext(fgWnd, fgPid, fgName);
+      _lastWinCtx = winCtx;
+      SampleWithContext(winCtx, out fps, out src, out app);
+    }
+
+    static void SampleWithContext(WindowContext winCtx, out float fps, out string src, out string app) {
+      fps = -1f; src = ""; app = "";
+      if (!_active || _status != 0 || _qpcFreq <= 0 || winCtx == null) return;
+
+      long nowQpc;
+      QueryPerformanceCounter(out nowQpc);
+
+      long maxStaleQpc = (long)(_qpcFreq * 2.2);
+      long pruneAgeQpc = _qpcFreq * 12L;
+
+      uint fgPid = winCtx.FgPid;
+      string fgName = winCtx.FgName;
+
+      var liveList = new List<TrackerSample>();
+      lock (_lock) {
+        if (_trackers.Count > 32) {
+          var stalePids = new List<uint>();
+          foreach (KeyValuePair<uint, PidTracker> kv in _trackers) {
+            if ((nowQpc - kv.Value.LastRecvQpc) > pruneAgeQpc) stalePids.Add(kv.Key);
+          }
+          for (int i = 0; i < stalePids.Count; i++) _trackers.Remove(stalePids[i]);
+        }
+
+        foreach (KeyValuePair<uint, PidTracker> kv in _trackers) {
+          if ((nowQpc - kv.Value.LastRecvQpc) > maxStaleQpc) continue;
+          string pn = ResolvePidName(kv.Key);
+          if (IsIgnoredProcess(pn)) continue;
+          // Only track apps/games that currently have a real visible, unminimized, uncloaked main window above Desktop
+          if (!winCtx.HasVisibleWindow(kv.Key, pn)) continue;
+          TrackerSample smp;
+          if (EvaluateTracker(kv.Value, pn, nowQpc, maxStaleQpc, out smp)) {
+            liveList.Add(smp);
+          }
+        }
+      }
+
+      // Identify sticky game, active foreground main window, and best unminimized game window
+      TrackerSample stickySmp = new TrackerSample();
+      bool hasSticky = false;
+      TrackerSample fgSmp = new TrackerSample();
+      bool hasFg = false;
+      TrackerSample bestGameSmp = new TrackerSample();
+      bool hasBestGame = false;
+
+      for (int i = 0; i < liveList.Count; i++) {
+        TrackerSample s = liveList[i];
+        bool isUtil = IsDesktopProductivityApp(s.Name);
+
+        if (_stickyPid > 4 && (s.Pid == _stickyPid || (!string.IsNullOrEmpty(_stickyName) && string.Equals(s.Name, _stickyName, StringComparison.OrdinalIgnoreCase)))) {
+          if (!hasSticky || s.Pid == _stickyPid || s.FrameCount > stickySmp.FrameCount) {
+            stickySmp = s;
+            hasSticky = true;
+          }
+        }
+
+        if (!winCtx.FgIsDesktopOrShell && winCtx.FgIsMainVisible && fgPid > 4 &&
+            (s.Pid == fgPid || (!string.IsNullOrEmpty(fgName) && !IsIgnoredProcess(fgName) && string.Equals(s.Name, fgName, StringComparison.OrdinalIgnoreCase)))) {
+          if (!hasFg || s.Pid == fgPid || s.FrameCount > fgSmp.FrameCount) {
+            fgSmp = s;
+            hasFg = true;
+          }
+        }
+
+        if (!isUtil && s.FrameCount >= 4) {
+          if (!hasBestGame || s.StreamIdx < bestGameSmp.StreamIdx || (s.StreamIdx == bestGameSmp.StreamIdx && s.FrameCount > bestGameSmp.FrameCount)) {
+            bestGameSmp = s;
+            hasBestGame = true;
+          }
+        }
+      }
+
+      // Check if previous sticky game still has a visible unminimized window (e.g., short loading stall vs minimized/closed)
+      bool stickyWindowStillVisible = _stickyPid > 4 && winCtx.HasVisibleWindow(_stickyPid, _stickyName);
+      if (!stickyWindowStillVisible) {
+        _stickyPid = 0;
+        _stickyName = "";
+        _stickyLastLiveQpc = 0;
+      }
+
+      TrackerSample chosen = new TrackerSample();
+      bool hasChosen = false;
+
+      if (hasSticky) {
+        // Only switch off active unminimized game lock if user focused a DIFFERENT active non-utility 3D game
+        if (hasFg && fgSmp.Pid != stickySmp.Pid && !IsDesktopProductivityApp(fgSmp.Name) && fgSmp.FrameCount >= 4) {
+          chosen = fgSmp;
+          hasChosen = true;
+          _stickyPid = fgSmp.Pid;
+          _stickyName = fgSmp.Name;
+          _stickyLastLiveQpc = nowQpc;
+        } else {
+          chosen = stickySmp;
+          hasChosen = true;
+          _stickyPid = stickySmp.Pid;
+          _stickyName = stickySmp.Name;
+          _stickyLastLiveQpc = nowQpc;
+        }
+      } else {
+        if (hasFg && !IsDesktopProductivityApp(fgSmp.Name) && fgSmp.FrameCount >= 4) {
+          // Dedicated game/3D app in focus
+          chosen = fgSmp;
+          hasChosen = true;
+          _stickyPid = fgSmp.Pid;
+          _stickyName = fgSmp.Name;
+          _stickyLastLiveQpc = nowQpc;
+        } else if (hasBestGame) {
+          // Visible unminimized main game rendering on screen while out-of-focus (e.g., Start/Taskbar/2nd window)
+          chosen = bestGameSmp;
+          hasChosen = true;
+          _stickyPid = bestGameSmp.Pid;
+          _stickyName = bestGameSmp.Name;
+          _stickyLastLiveQpc = nowQpc;
+        } else if (hasFg && fgSmp.FrameCount >= 18) {
+          // Active foreground browser/video/3D viewport sustaining smooth >=18 FPS playback (never idle/scroll spikes, never desktop)
+          chosen = fgSmp;
+          hasChosen = true;
+        }
+      }
+
+      if (hasChosen && chosen.Fps >= 1f) {
+        // Apply light micro-jitter damping (< 4% noise when steady) without lagging real FPS shifts
+        float outFps = chosen.Fps;
+        if (_lastFps > 0f && string.Equals(_lastApp, chosen.Name, StringComparison.OrdinalIgnoreCase)) {
+          float diffRatio = Math.Abs(outFps - _lastFps) / Math.Max(outFps, _lastFps);
+          if (diffRatio < 0.04f) {
+            outFps = (_lastFps * 0.4f) + (outFps * 0.6f);
+          }
+        }
+        _lastFps = outFps;
+        _lastSrc = chosen.Source;
+        _lastApp = chosen.Name;
+        _lastValidQpc = nowQpc;
+        fps = outFps;
+        src = chosen.Source;
+        app = chosen.Name;
+        return;
+      }
+
+      // Only hold across short loading frames if that sticky main window is STILL visible & unminimized;
+      // If user minimized to Desktop or closed the app/game, clear to idle (--) immediately!
+      if (_lastFps > 0f && stickyWindowStillVisible && (nowQpc - _lastValidQpc) < (_qpcFreq * 2L)) {
+        fps = _lastFps;
+        src = _lastSrc;
+        app = _lastApp;
+      } else {
+        _lastFps = -1f;
+        _lastSrc = "";
+        _lastApp = "";
+      }
+    }
+  }
+
+  // ── Standalone Native Helpers ─────────────────────────────────────────────
+  static string GetWmiGpuNameFallback() {
+    if (_wmiGpuAttempted) return _wmiGpuName;
+    _wmiGpuAttempted = true;
+    try {
+      string firstValid = "";
+      using (var searcher = new ManagementObjectSearcher(@"root\CIMV2", "SELECT Name FROM Win32_VideoController"))
+      using (var results = searcher.Get()) {
+        foreach (ManagementBaseObject obj in results) {
+          using (obj) {
+            string n = (obj["Name"] as string ?? "").Trim();
+            if (string.IsNullOrEmpty(n)) continue;
+            string u = n.ToUpperInvariant();
+            if (u.Contains("MICROSOFT BASIC")) continue;
+            if (string.IsNullOrEmpty(firstValid)) firstValid = n;
+            if (!u.Contains("INTEL(R) UHD") && !u.Contains("INTEL(R) IRIS") && u != "AMD RADEON(TM) GRAPHICS") {
+              _wmiGpuName = n;
+              return _wmiGpuName;
+            }
+          }
+        }
+      }
+      _wmiGpuName = firstValid;
+    } catch {}
+    return _wmiGpuName;
+  }
+
+  static ulong FtToU64(FILETIME ft) {
+    return ((ulong)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+  }
+
+  static float SampleOsCpuUsage() {
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(out idle, out kernel, out user)) return -1f;
+    ulong i = FtToU64(idle);
+    ulong k = FtToU64(kernel);
+    ulong u = FtToU64(user);
+    if (!_hasPrevCpu) {
+      _prevIdle = i; _prevKernel = k; _prevUser = u;
+      _hasPrevCpu = true;
+      return -1f;
+    }
+    ulong di = i >= _prevIdle ? (i - _prevIdle) : 0;
+    ulong dk = k >= _prevKernel ? (k - _prevKernel) : 0;
+    ulong du = u >= _prevUser ? (u - _prevUser) : 0;
+    _prevIdle = i; _prevKernel = k; _prevUser = u;
+    ulong total = dk + du;
+    if (total == 0) return -1f;
+    float pct = (float)((total - di) * 100.0 / total);
+    if (pct < 0f) pct = 0f;
+    if (pct > 100f) pct = 100f;
+    return pct;
+  }
+
+  static void EnsureNvmlInitialized() {
+    if (_nvmlAttempted) return;
+    _nvmlAttempted = true;
+    try {
+      string sysDir = Environment.SystemDirectory;
+      string progDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+      string[] candidates = new[] {
+        string.IsNullOrEmpty(sysDir) ? "nvml.dll" : Path.Combine(sysDir, "nvml.dll"),
+        string.IsNullOrEmpty(progDir) ? "nvml.dll" : Path.Combine(progDir, "NVIDIA Corporation", "NVSMI", "nvml.dll"),
+        "nvml.dll"
+      };
+      foreach (string c in candidates) {
+        _nvmlLib = LoadLibrary(c);
+        if (_nvmlLib != IntPtr.Zero) break;
+      }
+      if (_nvmlLib == IntPtr.Zero) return;
+
+      IntPtr pInit = GetProcAddress(_nvmlLib, "nvmlInit_v2");
+      if (pInit == IntPtr.Zero) pInit = GetProcAddress(_nvmlLib, "nvmlInit");
+      IntPtr pShut = GetProcAddress(_nvmlLib, "nvmlShutdown");
+      IntPtr pCnt = GetProcAddress(_nvmlLib, "nvmlDeviceGetCount_v2");
+      IntPtr pHnd = GetProcAddress(_nvmlLib, "nvmlDeviceGetHandleByIndex_v2");
+      IntPtr pName = GetProcAddress(_nvmlLib, "nvmlDeviceGetName");
+      IntPtr pUtil = GetProcAddress(_nvmlLib, "nvmlDeviceGetUtilizationRates");
+      IntPtr pTemp = GetProcAddress(_nvmlLib, "nvmlDeviceGetTemperature");
+
+      if (pInit == IntPtr.Zero || pUtil == IntPtr.Zero || pTemp == IntPtr.Zero || pHnd == IntPtr.Zero) {
+        FreeLibrary(_nvmlLib); _nvmlLib = IntPtr.Zero; return;
+      }
+
+      var fnInit = (NvmlInitDel)Marshal.GetDelegateForFunctionPointer(pInit, typeof(NvmlInitDel));
+      if (fnInit() != 0) { FreeLibrary(_nvmlLib); _nvmlLib = IntPtr.Zero; return; }
+      if (pShut != IntPtr.Zero) _nvmlShutdown = (NvmlShutdownDel)Marshal.GetDelegateForFunctionPointer(pShut, typeof(NvmlShutdownDel));
+
+      uint devCount = 1;
+      if (pCnt != IntPtr.Zero) {
+        var fnCnt = (NvmlDeviceGetCountDel)Marshal.GetDelegateForFunctionPointer(pCnt, typeof(NvmlDeviceGetCountDel));
+        if (fnCnt(out devCount) != 0 || devCount == 0) devCount = 0;
+      }
+      if (devCount == 0) { ShutdownNvml(); return; }
+
+      var fnHnd = (NvmlDeviceGetHandleDel)Marshal.GetDelegateForFunctionPointer(pHnd, typeof(NvmlDeviceGetHandleDel));
+      if (fnHnd(0, out _nvmlDevice) != 0 || _nvmlDevice == IntPtr.Zero) { ShutdownNvml(); return; }
+
+      if (pName != IntPtr.Zero) {
+        var fnName = (NvmlDeviceGetNameDel)Marshal.GetDelegateForFunctionPointer(pName, typeof(NvmlDeviceGetNameDel));
+        var sb = new StringBuilder(96);
+        if (fnName(_nvmlDevice, sb, 96) == 0) _nvmlGpuName = sb.ToString().Trim();
+      }
+
+      _nvmlGetUtil = (NvmlDeviceGetUtilDel)Marshal.GetDelegateForFunctionPointer(pUtil, typeof(NvmlDeviceGetUtilDel));
+      _nvmlGetTemp = (NvmlDeviceGetTempDel)Marshal.GetDelegateForFunctionPointer(pTemp, typeof(NvmlDeviceGetTempDel));
+      _nvmlReady = true;
+    } catch {
+      ShutdownNvml();
+    }
+  }
+
+  static void ShutdownNvml() {
+    try { if (_nvmlReady && _nvmlShutdown != null) _nvmlShutdown(); } catch {}
+    _nvmlReady = false;
+    _nvmlDevice = IntPtr.Zero;
+    if (_nvmlLib != IntPtr.Zero) {
+      try { FreeLibrary(_nvmlLib); } catch {}
+      _nvmlLib = IntPtr.Zero;
+    }
+  }
+
+  static void ReadNvmlThrottled(out float gpuUsage, out float gpuTemp, out string gpuName) {
+    EnsureNvmlInitialized();
+    gpuName = _nvmlGpuName;
+    if (!_nvmlReady || _nvmlDevice == IntPtr.Zero) { gpuUsage = -1f; gpuTemp = -1f; return; }
+
+    long nowMs = Environment.TickCount;
+    if (_lastNvmlPollTicks != 0 && unchecked(nowMs - _lastNvmlPollTicks) < 1500) {
+      gpuUsage = _cachedNvmlUsage; gpuTemp = _cachedNvmlTemp; return;
+    }
+    _lastNvmlPollTicks = nowMs;
+
+    try {
+      NvmlUtilization util;
+      if (_nvmlGetUtil(_nvmlDevice, out util) == 0) {
+        _cachedNvmlUsage = util.gpu <= 100 ? (float)util.gpu : -1f;
+      }
+      uint t;
+      if (_nvmlGetTemp(_nvmlDevice, 0, out t) == 0) {
+        _cachedNvmlTemp = (t > 0 && t < 150) ? (float)t : -1f;
+      }
+    } catch {}
+
+    gpuUsage = _cachedNvmlUsage;
+    gpuTemp = _cachedNvmlTemp;
+  }
+
+  static float ReadPdhGpuFallback() {
+    long nowMs = Environment.TickCount;
+    if (_lastPdhGpuPollTicks != 0 && unchecked(nowMs - _lastPdhGpuPollTicks) < 2000) {
+      return _cachedPdhGpuUsage;
+    }
+    _lastPdhGpuPollTicks = nowMs;
+
+    if (!_pdhGpuInitAttempted) {
+      _pdhGpuInitAttempted = true;
+      try {
+        var cat = new PerformanceCounterCategory("GPU Engine");
+        foreach (string inst in cat.GetInstanceNames()) {
+          if (inst.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0) {
+            var ctr = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+            try { ctr.NextValue(); _pdhGpuCounters.Add(ctr); } catch { ctr.Dispose(); }
+          }
+        }
+        _pdhGpuReady = _pdhGpuCounters.Count > 0;
+      } catch {
+        _pdhGpuReady = false;
+      }
+      return -1f;
+    }
+    if (!_pdhGpuReady) return -1f;
+
+    try {
+      double sum = 0.0;
+      foreach (var ctr in _pdhGpuCounters) {
+        try { sum += ctr.NextValue(); } catch {}
+      }
+      if (sum < 0) sum = 0;
+      if (sum > 100) sum = 100;
+      _cachedPdhGpuUsage = (float)sum;
+    } catch {}
+    return _cachedPdhGpuUsage;
+  }
+
+  static float ReadAcpiCpuTempFallback() {
+    long nowMs = Environment.TickCount;
+    if (_lastThermTicks != 0 && unchecked(nowMs - _lastThermTicks) < 5000) {
+      return _cachedThermTemp;
+    }
+    _lastThermTicks = nowMs;
+
+    float maxC = -1f;
+
+    // 1. Locale-independent WMI ACPI thermal zones (works on laptops & OEM boards on any OS language)
+    try {
+      using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+      using (var results = searcher.Get()) {
+        foreach (ManagementBaseObject obj in results) {
+          using (obj) {
+            object raw = obj["CurrentTemperature"];
+            if (raw == null) continue;
+            float dk = Convert.ToSingle(raw, CultureInfo.InvariantCulture);
+            float c = (dk / 10.0f) - 273.15f;
+            if (c > 10f && c < 125f && c > maxC) maxC = c;
+          }
+        }
+      }
+    } catch {}
+
+    // 2. Driverless PDH fallback if WMI returned nothing
+    if (maxC <= 0f) {
+      if (!_pdhThermAttempted) {
+        _pdhThermAttempted = true;
+        try {
+          var cat = new PerformanceCounterCategory("Thermal Zone Information");
+          foreach (string inst in cat.GetInstanceNames()) {
+            var c = new PerformanceCounter("Thermal Zone Information", "Temperature", inst, true);
+            try { c.NextValue(); _pdhThermCounters.Add(c); } catch { c.Dispose(); }
+          }
+        } catch {}
+      }
+      foreach (var c in _pdhThermCounters) {
+        try {
+          float k = c.NextValue();
+          float celsius = k > 200f ? (k - 273.15f) : k;
+          if (celsius > 10f && celsius < 125f && celsius > maxC) maxC = celsius;
+        } catch {}
+      }
+    }
+
+    _cachedThermTemp = maxC;
+    return maxC;
+  }
+
+  static string ReadHardwareLine() {
+    float cpuUsage = -1f, cpuTemp = -1f;
+    float bestGpuUsage = -1f, bestGpuTemp = -1f;
+    string gpuName = "";
+
+    // 1. User-mode Win32 GetSystemTimes CPU load (exact OS delta, zero ring-0 driver)
+    float osCpu = SampleOsCpuUsage();
+    if (osCpu >= 0f) cpuUsage = osCpu;
+
+    // 2. Driverless ACPI Thermal Zone CPU temperature (WMI / PDH)
+    float acpiT = ReadAcpiCpuTempFallback();
+    if (acpiT > 0.5f) cpuTemp = acpiT;
+
+    // 3. Official User-Mode NVIDIA NVML & Windows PDH GPU Engine (NVIDIA/AMD/Intel)
+    float nvUsage, nvTemp; string nvName;
+    ReadNvmlThrottled(out nvUsage, out nvTemp, out nvName);
+    if (bestGpuUsage < 0f && nvUsage >= 0f) bestGpuUsage = nvUsage;
+    if (bestGpuTemp <= 0f && nvTemp > 0f) bestGpuTemp = nvTemp;
+    if (string.IsNullOrEmpty(gpuName) && !string.IsNullOrEmpty(nvName)) gpuName = nvName;
+
+    if (bestGpuUsage < 0f) {
+      float pdhGpu = ReadPdhGpuFallback();
+      if (pdhGpu >= 0f) bestGpuUsage = pdhGpu;
+    }
+    if (string.IsNullOrEmpty(gpuName)) {
+      gpuName = GetWmiGpuNameFallback();
+    }
+
+    // 4. Optional Read-Only Shared Memory (MAHM/RTSS if user already runs Afterburner/RivaTuner)
+    bool hasMahm = false;
+    float mahmFps = -1f;
+    if (cpuTemp <= 0f || bestGpuUsage < 0f || bestGpuTemp <= 0f) {
+      try {
+        using (var mmf = MemoryMappedFile.OpenExisting("MAHMSharedMemory", MemoryMappedFileRights.Read))
+        using (var acc = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read)) {
+          MahmHeader h;
+          acc.Read(0, out h);
+          if (h.num > 0 && h.num < 512 && h.esz >= 1300) {
+            hasMahm = true;
+            int sz = Marshal.SizeOf(typeof(MahmEntry));
+            int reqLen = Math.Max(sz, (int)h.esz);
+            if (_mahmBuf == null || _mahmBuf.Length < reqLen) _mahmBuf = new byte[reqLen];
+            GCHandle gch = GCHandle.Alloc(_mahmBuf, GCHandleType.Pinned);
+            try {
+              IntPtr ptr = gch.AddrOfPinnedObject();
+              for (int i = 0; i < (int)h.num; i++) {
+                acc.ReadArray(h.hsz + (long)i * h.esz, _mahmBuf, 0, (int)h.esz);
+                MahmEntry e = (MahmEntry)Marshal.PtrToStructure(ptr, typeof(MahmEntry));
+                if (e.data > 1e30f || float.IsNaN(e.data) || string.IsNullOrEmpty(e.srcName)) continue;
+                string n = e.srcName;
+                if (cpuTemp <= 0f && (n == "CPU temperature" || n == "CPU package" || n == "CPU1 temperature") && e.data > 0f && e.data < 130f) cpuTemp = e.data;
+                else if (n == "Framerate" && e.data > 0f) mahmFps = e.data;
+                else if (bestGpuUsage < 0f && n.StartsWith("GPU") && n.EndsWith(" usage") && !n.Contains("FB") && !n.Contains("VID") && !n.Contains("BUS") && !n.Contains("memory")) {
+                  bestGpuUsage = e.data;
+                } else if (bestGpuTemp <= 0f && n.StartsWith("GPU") && n.EndsWith(" temperature")) {
+                  bestGpuTemp = e.data;
+                }
+              }
+            } finally { gch.Free(); }
+          }
+        }
+      } catch {}
+    }
+
+    // 4. Standalone Native Windows ETW FPS (Foreground app / game)
+    uint fgPid = 0;
+    IntPtr fgWnd = GetForegroundWindow();
+    if (fgWnd != IntPtr.Zero) GetWindowThreadProcessId(fgWnd, out fgPid);
+
+    float finalFps = -1f;
+    string fpsSrc = "";
+    string fpsApp = "";
+    if (_wantFps) {
+      EtwFpsTracker.Sample(fgWnd, fgPid, out finalFps, out fpsSrc, out fpsApp);
+    }
+
+    // Optional RTSS/MAHM FPS fallback ONLY if ETW had no active sample & RTSS happens to be running (strictly read-only)
+    if (finalFps <= 0f && _wantFps) {
+      try {
+        using (var mmf = MemoryMappedFile.OpenExisting("RTSSSharedMemoryV2", MemoryMappedFileRights.Read))
+        using (var acc = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read)) {
+          uint sig = acc.ReadUInt32(0);
+          if (sig == 0x52545353) {
+            uint entrySz = acc.ReadUInt32(8);
+            uint arrOff = acc.ReadUInt32(12);
+            uint arrCnt = acc.ReadUInt32(16);
+            float anyGameFps = -1f; string anyGameName = "";
+            float fgUtilFps = -1f; string fgUtilName = "";
+            for (uint i = 0; i < Math.Min(arrCnt, 64); i++) {
+              long off = arrOff + (long)i * entrySz;
+              uint pid = acc.ReadUInt32(off);
+              if (pid == 0) continue;
+              uint t0 = acc.ReadUInt32(off + 268);
+              uint t1 = acc.ReadUInt32(off + 272);
+              uint frames = acc.ReadUInt32(off + 276);
+              uint frameTimeUs = acc.ReadUInt32(off + 280);
+              float f = -1f;
+              if (t1 > t0 && frames > 0) f = (frames * 1000.0f) / (float)(t1 - t0);
+              else if (frameTimeUs > 0 && frameTimeUs < 1000000) f = 1000000.0f / (float)frameTimeUs;
+              if (f > 1f && f < 2000f) {
+                acc.ReadArray(off + 4, _rtssNameBuf, 0, 260);
+                int nul = Array.IndexOf(_rtssNameBuf, (byte)0);
+                string app = Encoding.ASCII.GetString(_rtssNameBuf, 0, nul >= 0 ? nul : 260);
+                int bs = app.LastIndexOf('\\');
+                if (bs >= 0) app = app.Substring(bs + 1);
+                if (EtwFpsTracker.IsIgnoredProcess(app)) continue;
+                if (!EtwFpsTracker.IsProcessWindowVisible(pid, app)) continue;
+                if (pid == fgPid && !EtwFpsTracker.IsDesktopProductivityApp(app)) { finalFps = f; fpsSrc = "RTSS"; fpsApp = app; break; }
+                if (!EtwFpsTracker.IsDesktopProductivityApp(app) && anyGameFps < 0) { anyGameFps = f; anyGameName = app; }
+                else if (pid == fgPid && f >= 18f && fgUtilFps < 0) { fgUtilFps = f; fgUtilName = app; }
+              }
+            }
+            if (finalFps <= 0f) {
+              if (anyGameFps > 0f) { finalFps = anyGameFps; fpsSrc = "RTSS"; fpsApp = anyGameName; }
+              else if (fgUtilFps > 0f) { finalFps = fgUtilFps; fpsSrc = "RTSS"; fpsApp = fgUtilName; }
+            }
+          }
+        }
+      } catch {}
+    }
+    if (finalFps <= 0f && mahmFps > 0f) { finalFps = mahmFps; fpsSrc = "Afterburner"; }
+
+    // 5. Exclusive Fullscreen D3D Detection (SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN = 3)
+    int d3dFs = 0;
+    try {
+      int quns;
+      if (SHQueryUserNotificationState(out quns) == 0 && quns == 3) {
+        d3dFs = 1;
+      }
+    } catch {}
+
+    string safeApp = (fpsApp ?? "").Replace("|", " ").Trim();
+    string safeGpuName = (gpuName ?? "").Replace("|", " ").Trim();
+
+    return string.Format(
+      CultureInfo.InvariantCulture,
+      "HW|{0}|{1:F1}|{2:F1}|{3:F1}|{4:F1}|{5:F1}|{6}|{7}|{8}|{9}|0|{10}",
+      hasMahm ? 1 : 0, cpuUsage, cpuTemp, bestGpuUsage, bestGpuTemp,
+      finalFps, fpsSrc, safeApp, safeGpuName,
+      EtwFpsTracker.Status, d3dFs
+    );
+  }
+
+  static long _lastBwTotalBytes = -1;
+  static int _bwFlatTicks = 0;
+
+  static string ReadBandwidthLine() {
+    try {
+      bool forceRefresh = (_bwTick % 10 == 0) || _cachedNics.Length == 0 || _bwFlatTicks >= 5;
+      if (forceRefresh) {
+        var all = NetworkInterface.GetAllNetworkInterfaces();
+        var filtered = new List<NetworkInterface>();
+        foreach (var ni in all) {
+          if (ni.OperationalStatus == OperationalStatus.Up &&
+              ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+              ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
+              !VirtualDescRegex.IsMatch(ni.Description ?? "")) {
+            filtered.Add(ni);
+          }
+        }
+        // Fallback: if physical NICs are absent or show 0 while VPN/Tunnel moves data, include all Up non-loopback NICs
+        if (filtered.Count == 0 || _bwFlatTicks >= 5) {
+          var withTraffic = new List<NetworkInterface>();
+          foreach (var ni in all) {
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            try {
+              var st = ni.GetIPStatistics();
+              if (st.BytesReceived > 0 || st.BytesSent > 0) withTraffic.Add(ni);
+            } catch {}
+          }
+          if (filtered.Count == 0) {
+            _cachedNics = withTraffic.ToArray();
+          } else {
+            // Keep physical NICs plus any active tunnel only if physical NICs stayed completely idle
+            long physBytes = 0;
+            foreach (var pni in filtered) {
+              try {
+                var pst = pni.GetIPStatistics();
+                physBytes += pst.BytesReceived + pst.BytesSent;
+              } catch {}
+            }
+            _cachedNics = (physBytes == 0 && withTraffic.Count > 0) ? withTraffic.ToArray() : filtered.ToArray();
+          }
+          _bwFlatTicks = 0;
+        } else {
+          _cachedNics = filtered.ToArray();
+        }
+      }
+      _bwTick++;
+
+      long rx = 0, tx = 0;
+      var names = new List<string>();
+      foreach (var ni in _cachedNics) {
+        try {
+          var s = ni.GetIPStatistics();
+          rx += s.BytesReceived;
+          tx += s.BytesSent;
+          string n = (ni.Name ?? "").Trim();
+          if (!string.IsNullOrEmpty(n) && !names.Contains(n)) names.Add(n);
+        } catch {}
+      }
+      long sum = rx + tx;
+      if (sum == _lastBwTotalBytes) _bwFlatTicks++;
+      else { _lastBwTotalBytes = sum; _bwFlatTicks = 0; }
+      string lbl = names.Count > 0 ? string.Join(", ", names.ToArray()).Replace("|", " ") : "Offline";
+      return "BW|" + rx.ToString(CultureInfo.InvariantCulture) + "|" + tx.ToString(CultureInfo.InvariantCulture) + "|" + lbl;
+    } catch {
+      _cachedNics = new NetworkInterface[0];
+      return "BW|0|0|Offline";
+    }
+  }
+
+  static void BwLoop() {
+    while (_running) {
+      try {
+        if (_wantBw) {
+          EmitStdoutLine(ReadBandwidthLine());
+        }
+      } catch {}
+      _bwWakeEvent.WaitOne(_wantBw ? 1000 : _intervalMs);
+    }
+  }
+
+  static void StdinLoop() {
+    try {
+      string line;
+      while ((line = Console.ReadLine()) != null) {
+        string t = line.Trim();
+        if (t.Equals("QUIT", StringComparison.OrdinalIgnoreCase)) break;
+        if (t.Equals("REINIT", StringComparison.OrdinalIgnoreCase)) {
+          EtwFpsTracker.ResetAndRetry(_wantHw && _wantFps);
+          _wakeEvent.Set();
+          continue;
+        }
+        if (t.StartsWith("HUD ", StringComparison.OrdinalIgnoreCase)) {
+          string[] hp = t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+          lock (_hudLock) {
+            _hudHwnds.Clear();
+            for (int idx = 1; idx < hp.Length; idx++) {
+              long rawPtr;
+              if (long.TryParse(hp[idx], out rawPtr) && rawPtr != 0) {
+                _hudHwnds.Add(new IntPtr(rawPtr));
+              }
+            }
+          }
+          AssertHudTopmostNative();
+          continue;
+        }
+        if (t.StartsWith("MODE ", StringComparison.OrdinalIgnoreCase)) {
+          string[] p = t.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+          if (p.Length >= 4) {
+            _wantHw = p[1] == "1";
+            _wantBw = p[2] == "1";
+            _wantFps = p[3] == "1";
+            if (p.Length >= 5) {
+              int ms;
+              if (int.TryParse(p[4], out ms) && ms >= 500 && ms <= 10000) _intervalMs = ms;
+            }
+            EtwFpsTracker.SetActive(_wantHw && _wantFps);
+            _wakeEvent.Set();
+            _bwWakeEvent.Set();
+          }
+        }
+      }
+    } catch {}
+    _running = false;
+    _wakeEvent.Set();
+    _bwWakeEvent.Set();
+  }
+
+  public static int Main(string[] args) {
+    try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch {}
+
+    SampleOsCpuUsage();
+
+    var stdinThread = new Thread(StdinLoop) { IsBackground = true };
+    stdinThread.Start();
+
+    var winEventThread = new Thread(WinEventLoop) { IsBackground = true };
+    winEventThread.Start();
+
+    var bwThread = new Thread(BwLoop) { IsBackground = true };
+    bwThread.Start();
+
+    try {
+      while (_running) {
+        if (_wantHw) {
+          EmitStdoutLine(ReadHardwareLine());
+          AssertHudTopmostNative();
+          _wakeEvent.WaitOne(_intervalMs);
+        } else {
+          // WinEventLoop already enforces topmost on focus/move events; avoid waking 1Hz in tray idle mode
+          _wakeEvent.WaitOne(5000);
+        }
+      }
+    } finally {
+      _bwWakeEvent.Set();
+      StopWinEventLoop();
+      EtwFpsTracker.StopSession();
+      ShutdownNvml();
+      foreach (var c in _pdhGpuCounters) {
+        try { c.Dispose(); } catch {}
+      }
+      foreach (var c in _pdhThermCounters) {
+        try { c.Dispose(); } catch {}
+      }
+    }
+    return 0;
+  }
+}

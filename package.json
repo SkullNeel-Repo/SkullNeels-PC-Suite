@@ -1,0 +1,95 @@
+{
+  "name": "skullneels-pc-suite",
+  "version": "1.2.0",
+  "description": "SkullNeel's PC Suite - Ultimate Windows Optimizer, Debloater & Network Suite",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev:vite": "vite",
+    "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:5173 concurrently -k \"vite\" \"electron .\"",
+    "build:native": "node electron/engines/telemetry-service.js --precompile",
+    "build": "vite build && npm run build:native",
+    "start": "vite build && npm run build:native && electron .",
+    "launch": "electron .",
+    "dist:portable": "vite build && electron-builder --win portable --x64",
+    "dist:installer": "vite build && electron-builder --win nsis --x64",
+    "dist": "vite build && electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.skullneel.pcsuite",
+    "productName": "SkullNeel's PC Suite",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "public/**/*",
+      "electron/**/*",
+      "package.json",
+      "!**/node_modules/**/*"
+    ],
+    "asarUnpack": [
+      "electron/native/**/*",
+      "public/favicon.ico",
+      "public/logo.png",
+      "dist/favicon.ico",
+      "dist/logo.png"
+    ],
+    "win": {
+      "icon": "public/favicon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "requestedExecutionLevel": "highestAvailable"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SkullNeel's PC Suite",
+      "include": "build/installer.nsh",
+      "installerIcon": "public/favicon.ico",
+      "uninstallerIcon": "public/favicon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "SkullNeels-PC-Suite-Setup-${version}-x64.${ext}"
+    }
+  },
+  "keywords": [
+    "pc-cleaner",
+    "network-troubleshooter",
+    "dns-changer",
+    "ccleaner",
+    "nextdns",
+    "cloudflare"
+  ],
+  "author": "Antigravity",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "lucide-react": "^1.78.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.7.0",
+    "concurrently": "^10.0.7",
+    "cross-env": "^7.0.3",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.7.0",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.3.8"
+  }
+}

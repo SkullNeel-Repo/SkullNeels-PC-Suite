@@ -1,0 +1,449 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Cpu, 
+  HardDrive, 
+  ShieldCheck, 
+  ShieldAlert, 
+  Sparkles, 
+  Server, 
+  Globe, 
+  Gauge, 
+  Network,
+  Gamepad2,
+  Flame,
+  Wrench,
+  History,
+  Loader2,
+  CheckCircle2
+} from 'lucide-react';
+import ChronoGaugeCard from '../components/ChronoGaugeCard';
+import ForgedIcon from '../components/ForgedIcon';
+import { useActionModal } from '../context/ActionModalContext';
+import { getTabCache, patchTabCache } from '../utils/tabDataCache';
+
+export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats }) {
+  const { showToast } = useActionModal();
+  const [gamingStatus, setGamingStatus] = useState(() => getTabCache('overview')?.gamingStatus || { active: false, powerPlan: 'Balanced' });
+  const [drives, setDrives] = useState(() => getTabCache('overview')?.drives || []);
+  const [debloaterStats, setDebloaterStats] = useState(() => getTabCache('overview')?.debloaterStats || { applied: 0, total: 10, percent: 0 });
+  const [adapters, setAdapters] = useState(() => getTabCache('overview')?.adapters || []);
+
+  const [isFlushingRam, setIsFlushingRam] = useState(false);
+  const [ramFlashBadge, setRamFlashBadge] = useState(null);
+  const [isQuickCleaning, setIsQuickCleaning] = useState(false);
+  const [quickCleanBadge, setQuickCleanBadge] = useState(null);
+  const [isTogglingGaming, setIsTogglingGaming] = useState(false);
+  const [isRevertingDns, setIsRevertingDns] = useState(false);
+  const [dnsBadge, setDnsBadge] = useState(null);
+
+  useEffect(() => {
+    loadOverviewTelemetry();
+  }, []);
+
+  const loadOverviewTelemetry = async () => {
+    try {
+      const pGame = Promise.resolve(window.electronAPI?.getGamingUltraModeStatus?.()).then((gm) => {
+        if (gm) {
+          setGamingStatus(gm);
+          patchTabCache('overview', { gamingStatus: gm });
+        }
+      }).catch(() => {});
+
+      const pDrives = Promise.resolve(window.electronAPI?.getDriveSpace?.()).then((drv) => {
+        if (Array.isArray(drv)) {
+          setDrives(drv);
+          patchTabCache('overview', { drives: drv });
+        }
+      }).catch(() => {});
+
+      const pDebloat = Promise.resolve(window.electronAPI?.getDebloaterTweaks?.()).then((deb) => {
+        if (Array.isArray(deb) && deb.length > 0) {
+          const applied = deb.filter(d => d.isApplied).length;
+          const stats = {
+            applied,
+            total: deb.length,
+            percent: Math.round((applied / deb.length) * 100)
+          };
+          setDebloaterStats(stats);
+          patchTabCache('overview', { debloaterStats: stats });
+        }
+      }).catch(() => {});
+
+      const pAdapters = Promise.resolve(window.electronAPI?.getAdapters?.()).then((adps) => {
+        if (Array.isArray(adps)) {
+          setAdapters(adps);
+          patchTabCache('overview', { adapters: adps });
+        }
+      }).catch(() => {});
+
+      await Promise.all([pGame, pDrives, pDebloat, pAdapters]);
+    } catch (e) {
+      console.warn('Overview telemetry load warning:', e);
+    }
+  };
+
+  const handleTrimRam = async () => {
+    if (isFlushingRam) return;
+    setIsFlushingRam(true);
+    try {
+      const res = await window.electronAPI?.flushRamWorkingSet?.();
+      if (res?.success) {
+        setRamFlashBadge(res.freedFormatted ? `-${res.freedFormatted}` : 'TRIMMED');
+        const msg = `Reclaimed ${res.freedFormatted || 'idle cached memory'}. Available RAM: ${res.newFreeGB || sysStats?.freeMemGB || ''} GB.`;
+        showToast?.({ title: 'Kernel RAM Working Set Trim', message: msg, type: 'success', statusLabel: 'COMPLETED' });
+        onLog?.({ title: 'Kernel RAM Working Set Flush', type: 'success', message: msg });
+        if (onRefreshStats) onRefreshStats();
+        setTimeout(() => setRamFlashBadge(null), 3000);
+      } else {
+        showToast?.({ title: 'RAM Trim Notice', message: res?.error || 'Windows Memory Manager did not release additional working set pages.', type: 'warning' });
+      }
+    } catch (e) {
+      showToast?.({ title: 'RAM Trim Failed', message: e.message, type: 'error', statusLabel: 'FAILED' });
+      onLog?.({ title: 'RAM Trim Failed', type: 'error', message: e.message });
+    } finally {
+      setIsFlushingRam(false);
+    }
+  };
+
+  const handleQuickCleanCache = async () => {
+    if (isQuickCleaning) return;
+    setIsQuickCleaning(true);
+    onLog?.({
+      title: 'Quick Clean Cache Sweep',
+      type: 'info',
+      message: 'Purging user %TEMP%, Windows temp caches, and Recycle Bin safely...'
+    });
+
+    try {
+      const res = await window.electronAPI?.quickCleanCache?.();
+      if (res?.success) {
+        setQuickCleanBadge(`Freed ${res.freedFormatted || '0 B'}`);
+        const count = res.totalFiles || 0;
+        const msg = `Swept ${res.freedFormatted || '0 B'} (${count.toLocaleString()} item(s) removed). Active app locks safely skipped.`;
+        showToast?.({ title: 'Quick Clean Complete', message: msg, type: 'success', statusLabel: count > 0 ? 'CLEANED' : 'ALREADY CLEAN' });
+        onLog?.({ title: 'Quick Clean Completed', type: 'success', message: msg });
+        loadOverviewTelemetry();
+        if (onRefreshStats) onRefreshStats();
+        setTimeout(() => setQuickCleanBadge(null), 3500);
+      } else {
+        const err = res?.error || 'Could not clean some protected targets.';
+        showToast?.({ title: 'Quick Clean Warning', message: err, type: 'error', requiresAdmin: !isAdmin, statusLabel: 'WARNING' });
+        onLog?.({ title: 'Quick Clean Warning', type: 'error', message: err });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Quick Clean Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+      onLog?.({ title: 'Quick Clean Error', type: 'error', message: e.message });
+    } finally {
+      setIsQuickCleaning(false);
+    }
+  };
+
+  const handleToggleGamingUltra = async () => {
+    if (isTogglingGaming) return;
+    setIsTogglingGaming(true);
+    const target = !gamingStatus.active;
+    onLog?.({
+      title: `${target ? 'Engaging' : 'Disengaging'} Gaming Ultra Mode`,
+      type: 'info',
+      message: target
+        ? 'Unparking CPU cores, disabling network throttling, pausing indexing, and switching power scheme...'
+        : 'Restoring balanced power profile and background services...'
+    });
+
+    try {
+      const res = await window.electronAPI?.setGamingUltraMode?.(target);
+      if (res?.success) {
+        setGamingStatus({ active: target, powerPlan: target ? 'Ultimate Performance' : 'Balanced' });
+        const msg = res.message || (target ? 'Ultimate Performance active and network throttling disabled.' : 'Standard balanced power plan restored.');
+        showToast?.({ title: `Gaming Ultra Mode ${target ? 'Engaged' : 'Restored'}`, message: msg, type: 'success', statusLabel: target ? 'APPLIED' : 'REVERTED' });
+        onLog?.({ title: `Gaming Ultra Mode ${target ? 'ENGAGED' : 'STANDBY'}`, type: 'success', message: msg });
+        if (onRefreshStats) onRefreshStats();
+      } else {
+        const err = res?.error || 'Administrator privileges required to switch kernel power scheme & throttling.';
+        showToast?.({ title: 'Gaming Mode Failed', message: err, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
+        onLog?.({ title: 'Gaming Mode Failed', type: 'error', message: err });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Gaming Mode Error', message: e.message, type: 'error', requiresAdmin: true, statusLabel: 'FAILED' });
+      onLog?.({ title: 'Gaming Mode Error', type: 'error', message: e.message });
+    } finally {
+      setIsTogglingGaming(false);
+    }
+  };
+
+  const handleQuickRevertDns = async () => {
+    if (isRevertingDns) return;
+    const activeAdp = adapters.length > 0 ? adapters[0].Name : 'Ethernet';
+    setIsRevertingDns(true);
+    onLog?.({
+      title: 'Reverting DNS to DHCP',
+      type: 'info',
+      message: `Resetting adapter "${activeAdp}" back to router automatic DHCP DNS...`
+    });
+
+    try {
+      const res = await window.electronAPI?.revertToDefaultDns?.(activeAdp);
+      if (res?.success) {
+        setDnsBadge('DHCP RESTORED');
+        const msg = `Restored automatic router DHCP DNS on "${activeAdp}" and flushed resolver cache.`;
+        showToast?.({ title: 'DNS Reverted to DHCP', message: msg, type: 'success', statusLabel: 'REVERTED' });
+        onLog?.({ title: 'DNS Reverted to DHCP', type: 'success', message: msg });
+        setTimeout(() => setDnsBadge(null), 3500);
+      } else {
+        const err = res?.error || 'Administrator privileges required to reset network adapter DNS.';
+        showToast?.({ title: 'DNS Reset Failed', message: err, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
+        onLog?.({ title: 'DNS Reset Failed', type: 'error', message: err });
+      }
+    } catch (e) {
+      showToast?.({ title: 'DNS Reset Error', message: e.message, type: 'error', requiresAdmin: true, statusLabel: 'FAILED' });
+      onLog?.({ title: 'DNS Reset Error', type: 'error', message: e.message });
+    } finally {
+      setIsRevertingDns(false);
+    }
+  };
+
+  const ramPercent = sysStats?.memUsagePercent ?? 0;
+  const primaryDrive = drives.find(d => (d.root || '').toUpperCase().startsWith('C')) || drives[0];
+  const diskPercent = primaryDrive?.usedPercent ?? 0;
+  const diskRoot = primaryDrive?.root ? primaryDrive.root.replace('\\', '') : 'C:';
+
+  return (
+    <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
+      
+      {/* 1. Primary Trio of Circular Chronograph Telemetry Pods (Exact Concept A Layout) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1">
+        {/* Pod 1: RAM Working Set with Overlapping [ TRIM ] Pill */}
+        <ChronoGaugeCard
+          label="RAM"
+          valueText={`${ramPercent}%`}
+          subLabel={ramFlashBadge ? `FREED ${ramFlashBadge}` : (sysStats ? `${sysStats.usedMemGB} / ${sysStats.totalMemGB} GB` : 'Reading RAM...')}
+          percent={ramPercent}
+          accentColor={ramPercent > 85 ? '#ef4444' : '#ff661a'}
+          actionLabel={isFlushingRam ? 'TRIMMING' : ramFlashBadge ? ramFlashBadge : 'TRIM'}
+          actionLoading={isFlushingRam}
+          onAction={handleTrimRam}
+          size="lg"
+        />
+
+        {/* Pod 2: Primary System Drive (Disk C:) */}
+        <ChronoGaugeCard
+          label={`DISK ${diskRoot}`}
+          valueText={`${diskPercent}%`}
+          subLabel={primaryDrive ? `${primaryDrive.freeFormatted} FREE` : 'Scanning drives...'}
+          percent={diskPercent}
+          accentColor={diskPercent > 88 ? '#ef4444' : '#ff661a'}
+          secondaryPill="DRIVES →"
+          onClick={() => onSelectTab('optimizer')}
+          size="lg"
+        />
+
+        {/* Pod 3: Kernel Debloat Optimization Gauge */}
+        <ChronoGaugeCard
+          label="DEBLOAT"
+          valueText={`${debloaterStats.percent}%`}
+          subLabel={`${debloaterStats.applied}/${debloaterStats.total} OPTIMIZED`}
+          percent={debloaterStats.percent}
+          accentColor="#22f3c4"
+          secondaryPill="TWEAKS →"
+          onClick={() => onSelectTab('debloaters')}
+          size="lg"
+        />
+      </div>
+
+      {/* 2. Raised 3D Frosted Glass Quick Action Pads */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
+        {/* Tile 1: QUICK CLEAN */}
+        <button
+          onClick={handleQuickCleanCache}
+          disabled={isQuickCleaning}
+          className="glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+        >
+          <div className="w-11 h-11 flex items-center justify-center">
+            {isQuickCleaning ? (
+              <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
+            ) : (
+              <ForgedIcon name="general" size={34} active className="group-hover:scale-110 transition-transform" />
+            )}
+          </div>
+          <div>
+            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              {isQuickCleaning ? 'CLEANING...' : quickCleanBadge ? quickCleanBadge : 'QUICK CLEAN'}
+            </div>
+            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+              Temp & Cache Sweep
+            </div>
+          </div>
+          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#ff621a]/80 to-transparent" />
+        </button>
+
+        {/* Tile 2: GAMING ULTRA */}
+        <button
+          onClick={handleToggleGamingUltra}
+          disabled={isTogglingGaming}
+          className={`glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden ${
+            gamingStatus.active ? 'border-[#ff661a]/60 bg-[#ff5500]/[0.08]' : ''
+          }`}
+        >
+          <div className="w-11 h-11 flex items-center justify-center">
+            {isTogglingGaming ? (
+              <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
+            ) : (
+              <ForgedIcon name="debloaters" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
+            )}
+          </div>
+          <div>
+            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase flex items-center justify-center space-x-1.5">
+              <span>GAMING ULTRA</span>
+              {gamingStatus.active && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff661a] shadow-[0_0_8px_#ff5500]" />
+              )}
+            </div>
+            <div className={`text-[10px] font-mono mt-0.5 ${gamingStatus.active ? 'text-[#ff7a2f] font-bold' : 'text-slate-400'}`}>
+              {gamingStatus.active ? 'ENGAGED • 0% PARK' : '1-Click Boost Mode'}
+            </div>
+          </div>
+          <div className={`absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent ${gamingStatus.active ? 'via-[#ff5500]' : 'via-[#ff621a]/75'} to-transparent`} />
+        </button>
+
+        {/* Tile 3: REVERT DNS */}
+        <button
+          onClick={handleQuickRevertDns}
+          disabled={isRevertingDns}
+          className="glass-action-tile glass-action-cyan rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+        >
+          <div className="w-11 h-11 flex items-center justify-center">
+            {isRevertingDns ? (
+              <Loader2 className="w-7 h-7 animate-spin text-cyan-300" />
+            ) : (
+              <ForgedIcon name="browser" size={34} className="group-hover:scale-110 transition-transform" />
+            )}
+          </div>
+          <div>
+            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              {isRevertingDns ? 'RESETTING...' : dnsBadge ? dnsBadge : 'REVERT DNS'}
+            </div>
+            <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate w-full">
+              {adapters[0]?.Name || 'Adapter'} DHCP Reset
+            </div>
+          </div>
+          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
+        </button>
+
+        {/* Tile 4: RESTORE POINT */}
+        <button
+          onClick={() => onSelectTab('checkpoints')}
+          className="glass-action-tile glass-action-mint rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+        >
+          <div className="w-11 h-11 flex items-center justify-center">
+            <ForgedIcon name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
+          </div>
+          <div>
+            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              RESTORE POINT
+            </div>
+            <div className="text-[10px] font-mono text-[#22f3c4]/90 mt-0.5">
+              Snapshots & Rollback
+            </div>
+          </div>
+          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#22f3c4]/80 to-transparent" />
+        </button>
+      </div>
+
+      {/* 3. Compact Hardware Spec & Access Telemetry Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
+        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span className="font-bold tracking-wider">PRIVILEGE</span>
+            {isAdmin ? <ShieldCheck className="w-3.5 h-3.5 text-[#22f3c4]" /> : <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />}
+          </div>
+          <div className="font-bold text-white text-[11px]">
+            {isAdmin ? 'ADMINISTRATOR' : 'STANDARD USER'}
+          </div>
+          {!isAdmin && (
+            <button onClick={onRestartAdmin} className="text-[10px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
+              Elevate Access
+            </button>
+          )}
+        </div>
+
+        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span className="font-bold tracking-wider">PROCESSOR</span>
+            <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+          </div>
+          <div className="font-bold text-white text-[11px] truncate" title={sysStats?.cpuModel}>
+            {sysStats?.cpuModel || 'Windows CPU'}
+          </div>
+          <div className="text-[10px] text-slate-400">
+            {sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}
+          </div>
+        </div>
+
+        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span className="font-bold tracking-wider">OS KERNEL</span>
+            <HardDrive className="w-3.5 h-3.5 text-[#ff661a]" />
+          </div>
+          <div className="font-bold text-white text-[11px]">
+            WINDOWS {sysStats?.arch?.toUpperCase() || 'X64'}
+          </div>
+          <div className="text-[10px] text-slate-400">
+            Build {sysStats?.osRelease || '...'} ({sysStats?.uptimeHours || 0}h up)
+          </div>
+        </div>
+
+        <div className="chrono-plate rounded-2xl p-3.5 space-y-1 cursor-pointer hover:border-[#ff661a]/50 transition" onClick={() => onSelectTab('dns')}>
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span className="font-bold tracking-wider">ACTIVE ADAPTER</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <div className="font-bold text-white text-[11px] truncate">
+            {adapters[0]?.Name || 'Detecting...'}
+          </div>
+          <div className="text-[10px] text-cyan-400">
+            Configure DoH & DNS →
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Suite Modules Glass Matrix */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-[0.18em]">
+            SUITE WORKSTATIONS
+          </span>
+          <span className="text-[10px] font-mono text-slate-500">CLICK TO LAUNCH MODULE</span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            { route: 'cleaner', sub: 'general', icon: 'general', title: 'Quick & Temp Clean', desc: 'Temp, Recycle & Logs' },
+            { route: 'cleaner', sub: 'system', icon: 'system', title: 'Windows OS Clean', desc: 'DISM, Updates & Prefetch' },
+            { route: 'storage', sub: 'largefiles', icon: 'largefiles', title: 'Storage Analyzer', desc: 'Large Files & Duplicates' },
+            { route: 'optimizer', sub: 'memory', icon: 'optimizer', title: 'PC Optimization', desc: 'RAM, Startup & Services' },
+            { route: 'debloaters', sub: null, icon: 'debloaters', title: 'Game & Debloater', desc: '10 Kernel Speed Tweaks' },
+            { route: 'apps', sub: 'uninstaller', icon: 'tools', title: 'Apps & Scheduler', desc: 'Uninstaller & Scheduler' },
+            { route: 'network', sub: 'sockets', icon: 'network', title: 'Network & Wi-Fi', desc: 'Sockets, Resets & Wi-Fi' },
+            { route: 'security', sub: 'dns', icon: 'dns', title: 'DNS & Recovery', desc: 'DoH Shield & Rollback' }
+          ].map(mod => (
+              <button
+                key={mod.title}
+                onClick={() => onSelectTab(mod.route, mod.sub)}
+                className="chrono-plate chrono-plate-hover p-3.5 rounded-2xl text-left cursor-pointer flex items-center space-x-3 group"
+              >
+                <ForgedIcon name={mod.icon} size={30} className="group-hover:scale-110 transition-transform shrink-0" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-bold text-xs text-white group-hover:text-[#ff7029] transition truncate">
+                    {mod.title}
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug font-sans truncate">
+                    {mod.desc}
+                  </p>
+                </div>
+              </button>
+          ))}
+        </div>
+      </div>
+
+    </div>
+  );
+}

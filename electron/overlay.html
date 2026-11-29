@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+  }
+  .hud {
+    display: inline-flex;
+    width: max-content;
+    height: var(--hud-height, 26px);
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    align-items: baseline;
+    padding: 2px 6px 2px 10px;
+    color: var(--hud-label, #f1f5f9);
+    gap: var(--hud-gap, 8px);
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94);
+  }
+  .metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .lbl {
+    font-size: var(--hud-lbl-size, 11px);
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: var(--hud-label, #f1f5f9);
+  }
+  .val {
+    font-size: var(--hud-val-size, 14px);
+    font-weight: 900;
+  }
+  .fps .val {
+    color: var(--hud-fps, #22f3c4);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94), 0 0 7px rgba(0, 0, 0, 0.7);
+  }
+  .fps-warn {
+    font-size: 9px;
+    font-weight: 700;
+    color: #fbbf24;
+    letter-spacing: 0.03em;
+    opacity: 0.92;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.98);
+    display: none;
+    align-self: center;
+    padding-left: 2px;
+  }
+  .temp {
+    font-size: var(--hud-temp-size, 13px);
+    font-weight: 900;
+  }
+  .div {
+    width: 1px;
+    height: var(--hud-div-h, 12px);
+    align-self: center;
+    background: var(--hud-div, rgba(255, 255, 255, 0.38));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+  <div class="hud" id="hudRoot">
+    <div class="metric fps">
+      <span class="lbl">FPS</span>
+      <span class="val" id="fpsVal">--</span>
+      <span class="fps-warn" id="fpsWarn" title="Run as Administrator for standalone ETW FPS">ADM</span>
+    </div>
+    <span class="div"></span>
+    <div class="metric cpu">
+      <span class="lbl">CPU</span>
+      <span class="val" id="cpuUsageVal">0%</span>
+      <span class="temp" id="cpuTempVal"></span>
+    </div>
+    <span class="div"></span>
+    <div class="metric gpu">
+      <span class="lbl">GPU</span>
+      <span class="val" id="gpuUsageVal">0%</span>
+      <span class="temp" id="gpuTempVal"></span>
+    </div>
+  </div>
+  <script src="./hud-theme.js"></script>
+  <script>
+    var _lastHudState = { fps: '', warn: '', cpuU: '', cpuT: '', gpuU: '', gpuT: '', theme: '', font: '', w: 0, h: 0 };
+
+    window.updateHudStats = function (data) {
+      if (!data) return;
+      var fpsEl = document.getElementById('fpsVal');
+      var cpuU = document.getElementById('cpuUsageVal');
+      var cpuT = document.getElementById('cpuTempVal');
+      var gpuU = document.getElementById('gpuUsageVal');
+      var gpuT = document.getElementById('gpuTempVal');
+
+      var nextFps = (data.fps !== null && data.fps !== undefined && data.fps > 0) ? String(data.fps) : '--';
+      if (fpsEl && _lastHudState.fps !== nextFps) {
+        fpsEl.textContent = nextFps;
+        _lastHudState.fps = nextFps;
+      }
+
+      // Standalone FPS permission badge: shown only when ETW trace returned ACCESS_DENIED (5)
+      var warnEl = document.getElementById('fpsWarn');
+      if (warnEl) {
+        var nextWarn = (nextFps === '--' && data.fpsAdvisory === 'needs-admin') ? 'ADM' : '';
+        if (_lastHudState.warn !== nextWarn) {
+          warnEl.style.display = nextWarn ? 'inline' : 'none';
+          if (nextWarn) {
+            warnEl.textContent = nextWarn;
+            warnEl.title = 'Run as Administrator for standalone ETW FPS tracing';
+          }
+          _lastHudState.warn = nextWarn;
+        }
+      }
+
+      var cpuVal = (data.cpuUsage !== null && data.cpuUsage !== undefined) ? data.cpuUsage : 0;
+      var nextCpuU = cpuVal + '%';
+      if (cpuU && _lastHudState.cpuU !== nextCpuU) {
+        cpuU.textContent = nextCpuU;
+        window.applyMetricTone(cpuU, cpuVal, 'usage');
+        _lastHudState.cpuU = nextCpuU;
+      }
+
+      var nextCpuT = (data.cpuTemp !== null && data.cpuTemp !== undefined) ? (data.cpuTemp + '°C') : '';
+      if (cpuT && _lastHudState.cpuT !== nextCpuT) {
+        cpuT.textContent = nextCpuT;
+        cpuT.style.display = nextCpuT ? '' : 'none';
+        if (nextCpuT) window.applyMetricTone(cpuT, data.cpuTemp, 'temp');
+        _lastHudState.cpuT = nextCpuT;
+      }
+
+      var gpuVal = (data.gpuUsage !== null && data.gpuUsage !== undefined) ? data.gpuUsage : 0;
+      var nextGpuU = gpuVal + '%';
+      if (gpuU && _lastHudState.gpuU !== nextGpuU) {
+        gpuU.textContent = nextGpuU;
+        window.applyMetricTone(gpuU, gpuVal, 'usage');
+        _lastHudState.gpuU = nextGpuU;
+      }
+
+      var nextGpuT = (data.gpuTemp !== null && data.gpuTemp !== undefined) ? (data.gpuTemp + '°C') : '';
+      if (gpuT && _lastHudState.gpuT !== nextGpuT) {
+        gpuT.textContent = nextGpuT;
+        gpuT.style.display = nextGpuT ? '' : 'none';
+        if (nextGpuT) window.applyMetricTone(gpuT, data.gpuTemp, 'temp');
+        _lastHudState.gpuT = nextGpuT;
+      }
+    };
+
+    var _ovResizeRaf = 0;
+    function scheduleHudMeasure(force) {
+      if (!window.measureHudRoot || !window.hudBridge || !window.hudBridge.notifySize) return;
+      var runMeasure = function () {
+        var size = window.measureHudRoot();
+        if (!size) return;
+        if (force || Math.abs(size.width - _lastHudState.w) > 0 || Math.abs(size.height - _lastHudState.h) > 0) {
+          _lastHudState.w = size.width;
+          _lastHudState.h = size.height;
+          window.hudBridge.notifySize(size);
+        }
+      };
+      runMeasure();
+      if (_ovResizeRaf) cancelAnimationFrame(_ovResizeRaf);
+      _ovResizeRaf = requestAnimationFrame(function () {
+        _ovResizeRaf = 0;
+        runMeasure();
+      });
+    }
+
+    if (window.hudBridge && window.hudBridge.onOverlayPayload) {
+      window.hudBridge.onOverlayPayload(function (payload) {
+        if (!payload) return;
+        var layoutDirty = Boolean(payload.remeasure);
+        if (payload.themeId && payload.themeId !== _lastHudState.theme) {
+          _lastHudState.theme = payload.themeId;
+          window.setOverlayTheme && window.setOverlayTheme(payload.themeId);
+        }
+        if (payload.fontSize && payload.fontSize !== _lastHudState.font) {
+          _lastHudState.font = payload.fontSize;
+          window.setOverlayFontSize && window.setOverlayFontSize(payload.fontSize);
+          layoutDirty = true;
+        }
+        if (payload.stats) {
+          window.updateHudStats(payload.stats);
+          layoutDirty = true;
+        }
+        if (layoutDirty) {
+          scheduleHudMeasure(Boolean(payload.remeasure));
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      scheduleHudMeasure(true);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        scheduleHudMeasure(true);
+      }).catch(function () {});
+    }
+  </script>
+</body>
+</html>

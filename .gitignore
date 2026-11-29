@@ -1,0 +1,21 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+release/
+
+# Local runtime & caches
+*.log
+*.tmp
+*.bak
+.cache/
+pccleaner_scripts/
+
+# Environment & secrets
+.env
+.env.*
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

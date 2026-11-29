@@ -1,0 +1,309 @@
+import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react';
+import { resolveActionDiagnostics } from '../utils/actionDiagnostics';
+import { formatBytes, nowTimestamp } from '../utils/actionHelpers';
+
+const ActionModalContext = createContext(null);
+
+export function useActionModal() {
+  return useContext(ActionModalContext);
+}
+
+export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
+  const [modalState, setModalState] = useState({
+    isOpen: false,
+    phase: 'idle', // 'running' | 'completed'
+    title: '',
+    subtitle: '',
+    iconName: 'general',
+    mode: 'actions', // 'clean' | 'actions'
+    items: [],
+    currentIndex: -1,
+    totalCount: 0,
+    liveNote: '',
+    footerNote: '',
+    startedAt: '',
+    completedAt: ''
+  });
+
+  const [lastCompletedReport, setLastCompletedReport] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const runIdRef = useRef(0);
+  const abortCtrlRef = useRef(null);
+  const toastTimersRef = useRef(new Map());
+
+  const dismissToast = useCallback((id) => {
+    const t = toastTimersRef.current.get(id);
+    if (t) {
+      clearTimeout(t);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts(prev => prev.filter(item => item.id !== id));
+  }, []);
+
+  const showToast = useCallback(({
+    title,
+    message = '',
+    type = 'success', // 'success' | 'info' | 'warning' | 'error'
+    statusLabel = '',
+    requiresAdmin = false,
+    durationMs
+  }) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const autoMs = typeof durationMs === 'number'
+      ? durationMs
+      : (type === 'error' || requiresAdmin ? 7500 : 4500);
+    setToasts(prev => [...prev.slice(-3), {
+      id,
+      title: title || 'Action Completed',
+      message: String(message || ''),
+      type,
+      statusLabel,
+      requiresAdmin: Boolean(requiresAdmin)
+    }]);
+    if (autoMs > 0) {
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts(prev => prev.filter(item => item.id !== id));
+      }, autoMs);
+      toastTimersRef.current.set(id, timer);
+    }
+    return id;
+  }, []);
+
+  useEffect(() => {
+    if (modalState.phase === 'completed' && modalState.completedAt) {
+      setLastCompletedReport(modalState);
+    }
+  }, [modalState]);
+
+  /**
+   * Immediately opens a live-progress & final-confirmation popup modal and runs `executor`.
+   */
+  const runActionModal = useCallback(async ({
+    title,
+    subtitle = '',
+    iconName = 'general',
+    mode = 'actions',
+    steps = [],
+    footerNote = '',
+    executor
+  }) => {
+    const myRunId = ++runIdRef.current;
+    const ctrl = new AbortController();
+    abortCtrlRef.current = ctrl;
+    const initialItems = steps.map((s, idx) => ({
+      id: s.id || `step_${idx}`,
+      name: s.name || `Step ${idx + 1}`,
+      detailBadge: s.detailBadge || '',
+      state: 'pending', // 'pending' | 'running' | 'done'
+      actionStatus: 'QUEUED',
+      message: s.pendingMessage || 'Waiting in queue...',
+      reasoning: '',
+      solution: '',
+      freedSize: 0,
+      freedSizeFormatted: '0 B',
+      deletedCount: 0,
+      lockedCount: 0,
+      lockedSize: 0,
+      lockedSizeFormatted: '0 B',
+      sampleLocked: []
+    }));
+
+    setModalState({
+      isOpen: true,
+      phase: 'running',
+      title,
+      subtitle,
+      iconName,
+      mode,
+      items: initialItems,
+      currentIndex: initialItems.length > 0 ? 0 : -1,
+      totalCount: initialItems.length,
+      liveNote: initialItems[0]?.name ? `Starting: ${initialItems[0].name}...` : 'Executing...',
+      footerNote,
+      startedAt: nowTimestamp(),
+      completedAt: ''
+    });
+
+    const startStep = (index, note) => {
+      if (runIdRef.current !== myRunId) return;
+      setModalState(prev => {
+        const nextItems = prev.items.map((item, i) =>
+          i === index
+            ? { ...item, state: 'running', actionStatus: 'RUNNING', message: note || `Executing ${item.name}...` }
+            : item
+        );
+        return {
+          ...prev,
+          currentIndex: index,
+          liveNote: note || `Processing (${index + 1}/${prev.totalCount}): ${nextItems[index]?.name || ''}`,
+          items: nextItems
+        };
+      });
+    };
+
+    const finishStep = (index, outcome = {}) => {
+      if (runIdRef.current !== myRunId) return;
+      setModalState(prev => {
+        const target = prev.items[index] || { id: `step_${index}`, name: outcome.name || `Step ${index + 1}` };
+        const diag = resolveActionDiagnostics({
+          category: outcome.category || (mode === 'clean' ? 'general' : 'system'),
+          name: outcome.name || target.name,
+          success: outcome.success !== false,
+          actionStatus: outcome.actionStatus,
+          message: outcome.message,
+          error: outcome.error,
+          res: outcome.res,
+          isAdmin,
+          requiresAdmin: outcome.requiresAdmin,
+          reverted: outcome.reverted
+        });
+
+        const nextItems = prev.items.map((item, i) =>
+          i === index
+            ? {
+                ...item,
+                name: outcome.name || item.name,
+                detailBadge: outcome.detailBadge || item.detailBadge,
+                state: 'done',
+                ...diag
+              }
+            : item
+        );
+        return { ...prev, items: nextItems };
+      });
+    };
+
+    const setNote = (note) => {
+      if (runIdRef.current !== myRunId) return;
+      setModalState(prev => ({ ...prev, liveNote: note }));
+    };
+
+    try {
+      await executor({ startStep, finishStep, setNote, signal: ctrl.signal });
+    } catch (unexpectedErr) {
+      if (runIdRef.current === myRunId) {
+        setModalState(prev => {
+          const nextItems = prev.items.map((item) => {
+            if (item.state === 'done') return item;
+            const diag = resolveActionDiagnostics({
+              category: mode === 'clean' ? 'general' : 'system',
+              name: item.name,
+              success: false,
+              error: unexpectedErr?.message || 'Unexpected error during execution.',
+              isAdmin
+            });
+            return { ...item, state: 'done', ...diag };
+          });
+          return { ...prev, items: nextItems };
+        });
+      }
+    }
+
+    if (runIdRef.current !== myRunId) return;
+
+    const doneTime = nowTimestamp();
+    setModalState(prev => {
+      const finalizedItems = prev.items.map(item =>
+        item.state === 'done'
+          ? item
+          : {
+              ...item,
+              state: 'done',
+              ...resolveActionDiagnostics({
+                category: mode === 'clean' ? 'general' : 'system',
+                name: item.name,
+                success: false,
+                actionStatus: 'SKIPPED',
+                message: 'Skipped before completion.',
+                isAdmin
+              })
+            }
+      );
+
+      return {
+        ...prev,
+        phase: 'completed',
+        items: finalizedItems,
+        currentIndex: finalizedItems.length,
+        liveNote: 'All operations finalized.',
+        completedAt: doneTime
+      };
+    });
+  }, [isAdmin]);
+
+  const cancelRunningAction = useCallback(() => {
+    if (modalState.phase !== 'running') return;
+    runIdRef.current += 1;
+    try { abortCtrlRef.current?.abort(); } catch {}
+    try { window.electronAPI?.abortActiveClean?.(); } catch {}
+    const doneTime = nowTimestamp();
+    setModalState(prev => {
+      const finalizedItems = prev.items.map(item =>
+        item.state === 'done'
+          ? item
+          : {
+              ...item,
+              state: 'done',
+              ...resolveActionDiagnostics({
+                category: prev.mode === 'clean' ? 'general' : 'system',
+                name: item.name,
+                success: false,
+                actionStatus: 'SKIPPED',
+                message: 'Cancelled by user.',
+                isAdmin
+              })
+            }
+      );
+      return {
+        ...prev,
+        phase: 'completed',
+        items: finalizedItems,
+        currentIndex: finalizedItems.length,
+        liveNote: 'Cancelled by user.',
+        completedAt: doneTime
+      };
+    });
+  }, [modalState.phase, isAdmin]);
+
+  const closeModal = useCallback(() => {
+    setModalState(prev => (prev.phase === 'running' ? prev : { ...prev, isOpen: false }));
+  }, []);
+
+  const reopenLastReport = useCallback(() => {
+    if (!lastCompletedReport) return;
+    setModalState({ ...lastCompletedReport, isOpen: true });
+  }, [lastCompletedReport]);
+
+  const totalFreed = modalState.items.reduce((s, i) => s + (i.freedSize || 0), 0);
+  const totalDeleted = modalState.items.reduce((s, i) => s + (i.deletedCount || 0), 0);
+  const totalLocked = modalState.items.reduce((s, i) => s + (i.lockedCount || 0), 0);
+  const totalLockedSize = modalState.items.reduce((s, i) => s + (i.lockedSize || 0), 0);
+
+  return (
+    <ActionModalContext.Provider
+      value={{
+        modalState: {
+          ...modalState,
+          freedFormatted: formatBytes(totalFreed),
+          deletedCount: totalDeleted,
+          lockedCount: totalLocked,
+          lockedSizeFormatted: formatBytes(totalLockedSize)
+        },
+        hasLastReport: Boolean(lastCompletedReport),
+        lastCompletedReport,
+        toasts,
+        showToast,
+        dismissToast,
+        runActionModal,
+        cancelRunningAction,
+        closeModal,
+        reopenLastReport,
+        isAdmin,
+        onRestartAdmin
+      }}
+    >
+      {children}
+    </ActionModalContext.Provider>
+  );
+}

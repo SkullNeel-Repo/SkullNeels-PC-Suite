@@ -1,0 +1,533 @@
+const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+try { process.stdout?.on?.('error', () => {}); } catch {}
+try { process.stderr?.on?.('error', () => {}); } catch {}
+
+app.setName("SkullNeel's PC Suite");
+app.setAppUserModelId(app.isPackaged ? 'com.skullneel.pcsuite' : 'com.skullneel.pcsuite.dev');
+
+// Ensure UserData is always in a user-writable directory even when launched elevated
+const userDataDir = path.join(process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(), 'PCCleanerSuite');
+if (!fs.existsSync(userDataDir)) {
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+  } catch {}
+}
+app.setPath('userData', userDataDir);
+
+// Isolate HTTP cache by elevation token and disable on-disk GPU shader cache locks
+// while keeping hardware GPU compositing enabled (avoids CPU SwiftShader software blur/compositing spikes)
+const isElevatedLaunch = process.argv.includes('--as-admin');
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+app.commandLine.appendSwitch('disable-gpu-program-cache');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disk-cache-dir', path.join(userDataDir, isElevatedLaunch ? 'HttpCacheAdmin' : 'HttpCache'));
+
+const systemInfo = require('./engines/system-info');
+const network = require('./engines/network');
+const dns = require('./engines/dns');
+const cleaner = require('./engines/cleaner');
+const optimizer = require('./engines/optimizer');
+const restorePoint = require('./engines/restore-point');
+const dnsVerifier = require('./engines/dns-verifier');
+const scheduler = require('./engines/scheduler');
+const tools = require('./engines/tools');
+const speedtest = require('./engines/speedtest');
+const bandwidth = require('./engines/bandwidth');
+const hardware = require('./engines/hardware');
+const overlay = require('./overlay');
+const trayModule = require('./tray');
+const { getPreferredWindowIcon, getAppNativeIcon } = require('./hud-layout');
+const { applyMainWindowBranding, ensureWindowsAppBrandingAndShortcuts, cleanupDevElectronShortcut } = require('./win-branding');
+
+let mainWindow;
+let trayManager = null;
+let guardTimer = null;
+let guardBusy = false;
+let isQuitting = false;
+
+const gotInstanceLock = app.requestSingleInstanceLock();
+if (!gotInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (app.isReady()) {
+      showMainWindow();
+    }
+  });
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ forceShow: true });
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function computeInitialWindowBounds() {
+  let defaultWidth = 1400;
+  let defaultHeight = 880;
+  let minWidth = 940;
+  let minHeight = 620;
+  try {
+    const wa = screen.getPrimaryDisplay().workAreaSize;
+    if (wa && wa.width && wa.height) {
+      if (wa.width <= 1380 || wa.height <= 780) {
+        // 720p / 768p laptops & compact monitors: maximize usable workspace cleanly
+        defaultWidth = Math.min(1260, wa.width - 20);
+        defaultHeight = Math.min(700, wa.height - 16);
+      } else if (wa.width <= 2000) {
+        // 1080p desktop / workstation
+        defaultWidth = Math.min(1440, wa.width - 80);
+        defaultHeight = Math.min(900, wa.height - 60);
+      } else if (wa.width <= 2800) {
+        // 2K / QHD (2560x1440)
+        defaultWidth = Math.min(1760, Math.round(wa.width * 0.72));
+        defaultHeight = Math.min(1060, Math.round(wa.height * 0.78));
+      } else {
+        // 4K UHD (3840x2160+)
+        defaultWidth = Math.min(2200, Math.round(wa.width * 0.65));
+        defaultHeight = Math.min(1280, Math.round(wa.height * 0.72));
+      }
+      minWidth = Math.min(940, Math.max(820, wa.width - 40));
+      minHeight = Math.min(620, Math.max(540, wa.height - 40));
+    }
+  } catch {}
+  return { width: defaultWidth, height: defaultHeight, minWidth, minHeight };
+}
+
+function createWindow({ forceShow = false } = {}) {
+  const winIcon = getPreferredWindowIcon() || getAppNativeIcon();
+  const bounds = computeInitialWindowBounds();
+
+  mainWindow = new BrowserWindow({
+    width: bounds.width,
+    height: bounds.height,
+    minWidth: bounds.minWidth,
+    minHeight: bounds.minHeight,
+    center: true,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false
+    },
+    ...(winIcon ? { icon: winIcon } : {})
+  });
+
+  applyMainWindowBranding(mainWindow);
+
+  const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+
+  if (devServerUrl) {
+    mainWindow.loadURL(devServerUrl);
+  } else if (fs.existsSync(distIndex)) {
+    mainWindow.loadFile(distIndex);
+  } else {
+    mainWindow.loadURL('http://localhost:5173').catch(() => {
+      if (fs.existsSync(distIndex)) {
+        mainWindow.loadFile(distIndex);
+      }
+    });
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    applyMainWindowBranding(mainWindow);
+    const traySettings = trayModule.loadSettings();
+    const openedAsTray = process.argv.includes('--tray') ||
+      (traySettings.startMinimized && !process.argv.includes('--as-admin'));
+    if (forceShow || !openedAsTray) {
+      mainWindow.show();
+    } else {
+      trayManager?.notifyHideToTrayFirstTime();
+    }
+    syncBackgroundMonitors();
+  });
+
+  mainWindow.on('close', (event) => {
+    const traySettings = trayModule.loadSettings();
+    if (!isQuitting && traySettings.closeToTray) {
+      event.preventDefault();
+      mainWindow.hide();
+      trayManager?.syncWidgetVisibility?.();
+      trayManager?.notifyHideToTrayFirstTime();
+      return;
+    }
+  });
+
+  mainWindow.on('show', () => { applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
+  mainWindow.on('focus', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
+  mainWindow.on('maximize', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
+  mainWindow.on('unmaximize', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
+  mainWindow.on('hide', () => { trayManager?.syncWidgetVisibility?.(); syncBackgroundMonitors(); });
+  mainWindow.on('minimize', () => { trayManager?.syncWidgetVisibility?.(); syncBackgroundMonitors(); });
+  mainWindow.on('restore', () => { applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    syncBackgroundMonitors();
+  });
+}
+
+let shutdownRan = false;
+function shutdownApp({ releaseLock = false } = {}) {
+  if (shutdownRan) return;
+  shutdownRan = true;
+  isQuitting = true;
+  if (guardTimer) {
+    clearInterval(guardTimer);
+    guardTimer = null;
+  }
+  bandwidth.stop();
+  hardware.stop();
+  overlay.destroyOverlay();
+  trayManager?.destroy();
+  cleanupDevElectronShortcut();
+  systemInfo.shutdownPowerShellWorker?.();
+  if (releaseLock) {
+    try {
+      app.releaseSingleInstanceLock();
+    } catch {}
+  }
+}
+
+global.skullNeelPrepareElevation = () => {
+  shutdownApp({ releaseLock: true });
+};
+
+function syncBackgroundMonitors() {
+  if (isQuitting) return;
+  try {
+    const winVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+    const s = trayModule.loadSettings();
+    hardware.setDemand(winVisible || Boolean(s.showStatsOverlay));
+    bandwidth.setDemand(winVisible || Boolean(s.showTraySpeedWidget));
+  } catch {}
+}
+
+global.skullNeelSyncBackgroundMonitors = syncBackgroundMonitors;
+global.skullNeelUpdateOverlayFontSize = (sz) => overlay.updateOverlayFontSize(sz);
+
+function setStatsOverlayEnabled(enabled) {
+  const nextFlag = Boolean(enabled);
+  const nextSettings = trayModule.saveSettings({ showStatsOverlay: nextFlag });
+  if (nextFlag) {
+    hardware.setOverlayActive(true);
+    overlay.createOrShowOverlay({
+      themeId: nextSettings.theme || 'forged-carbon',
+      fontSize: nextSettings.hudFontSize || 'medium',
+      stats: hardware.getLatest()
+    });
+  } else {
+    hardware.setOverlayActive(false);
+    overlay.destroyOverlay();
+  }
+  syncBackgroundMonitors();
+  try {
+    mainWindow?.webContents?.send('overlay:stateChanged', nextFlag);
+    mainWindow?.webContents?.send('app:traySettingsChanged', nextSettings);
+  } catch {}
+  trayManager?.rebuildMenu();
+  return nextFlag;
+}
+
+global.skullNeelToggleStatsOverlay = setStatsOverlayEnabled;
+
+async function runNetworkGuardSweep() {
+  if (guardBusy || isQuitting) return;
+  const userData = app.getPath('userData');
+  if (typeof network.hasBlockedRules === 'function' && !network.hasBlockedRules(userData)) {
+    syncGuardTimer();
+    return;
+  }
+  guardBusy = true;
+  try {
+    const caught = await network.enforceBlockedProcessGuard(userData);
+    if (Array.isArray(caught) && caught.length > 0) {
+      try {
+        mainWindow?.webContents?.send('network:guardBlockedEvent', caught);
+      } catch {}
+    }
+  } catch {} finally {
+    guardBusy = false;
+  }
+}
+
+function syncGuardTimer() {
+  if (isQuitting) return;
+  const userData = app.getPath('userData');
+  const hasBlocked = typeof network.hasBlockedRules === 'function'
+    ? network.hasBlockedRules(userData)
+    : (network.getSecurityPolicy(userData)?.blocked?.length > 0);
+  if (hasBlocked && !guardTimer) {
+    guardTimer = setInterval(runNetworkGuardSweep, 15000);
+    setTimeout(runNetworkGuardSweep, 3000);
+  } else if (!hasBlocked && guardTimer) {
+    clearInterval(guardTimer);
+    guardTimer = null;
+  }
+}
+
+app.whenReady().then(() => {
+  if (!gotInstanceLock) return;
+  ensureWindowsAppBrandingAndShortcuts().catch(() => {});
+  setupIpc();
+  createWindow();
+  bandwidth.on('traffic', (bw) => {
+    try {
+      mainWindow?.webContents?.send('network:liveBandwidth', bw);
+    } catch {}
+  });
+
+  hardware.on('stats', (hw) => {
+    overlay.updateOverlayStats(hw);
+    try {
+      mainWindow?.webContents?.send('system:hardwareStats', hw);
+    } catch {}
+  });
+
+  const initTraySettings = trayModule.loadSettings();
+  if (initTraySettings.showStatsOverlay) {
+    setStatsOverlayEnabled(true);
+  }
+
+  trayManager = trayModule.createTrayManager({
+    getMainWindow: () => mainWindow,
+    showMainWindow,
+    onRequestQuit: () => {
+      shutdownApp();
+      app.quit();
+    }
+  });
+
+  syncBackgroundMonitors();
+  syncGuardTimer();
+
+  // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
+  // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
+  systemInfo.checkIsAdmin().then((admin) => {
+    if (admin && !isQuitting) {
+      hardware.ensureStandalonePrerequisites().catch(() => {});
+    }
+  }).catch(() => {});
+
+  app.on('activate', () => {
+    showMainWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  shutdownApp();
+});
+
+app.on('window-all-closed', () => {
+  if (isQuitting && process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+function setupIpc() {
+  // Window & System Tray controls
+  ipcMain.on('window:minimize', () => mainWindow?.minimize());
+  ipcMain.on('window:maximize', () => {
+    if (mainWindow?.isMaximized()) {
+      mainWindow.unmaximize();
+    } else {
+      mainWindow?.maximize();
+    }
+  });
+  ipcMain.on('window:close', () => mainWindow?.close());
+  ipcMain.handle('tray:getSettings', () => trayModule.loadSettings());
+  ipcMain.handle('tray:updateSettings', async (e, partial) => {
+    const next = trayModule.saveSettings({ ...partial, _skipStartupSync: true });
+    let startupSync = null;
+    if (typeof partial?.runAtStartup === 'boolean' || typeof partial?.startMinimized === 'boolean') {
+      startupSync = await trayModule.syncWindowsLogonStartup(next);
+    }
+    if (partial?.hudFontSize) {
+      overlay.updateOverlayFontSize(next.hudFontSize);
+      trayManager?.updateFontSize?.(next.hudFontSize);
+    }
+    trayManager?.syncWidgetVisibility?.();
+    syncBackgroundMonitors();
+    trayManager?.rebuildMenu();
+    const payload = {
+      ...next,
+      ...(startupSync && !startupSync.success
+        ? { startupError: startupSync.error, startupRequiresAdmin: Boolean(startupSync.requiresAdmin) }
+        : {})
+    };
+    try { mainWindow?.webContents?.send('app:traySettingsChanged', payload); } catch {}
+    return payload;
+  });
+  ipcMain.on('tray:hideToTray', () => {
+    mainWindow?.hide();
+    trayManager?.notifyHideToTrayFirstTime();
+  });
+  ipcMain.on('tray:quitApp', () => {
+    shutdownApp();
+    app.quit();
+  });
+
+  // System Info & Real-Time Hardware / Overlay / Theme
+  ipcMain.handle('system:checkIsAdmin', async () => await systemInfo.checkIsAdmin());
+  ipcMain.handle('system:restartAsAdmin', () => systemInfo.restartAsAdmin());
+  ipcMain.handle('system:enableStandaloneTelemetry', async () => {
+    const admin = await systemInfo.checkIsAdmin();
+    if (!admin) {
+      systemInfo.restartAsAdmin();
+      return { elevating: true };
+    }
+    const res = await hardware.ensureStandalonePrerequisites();
+    return { elevating: false, ...res };
+  });
+  ipcMain.handle('system:getSystemStats', async () => await systemInfo.getSystemStats());
+  ipcMain.handle('system:getHardwareStats', () => hardware.getLatest());
+  ipcMain.handle('overlay:toggle', (_e, enabled) => {
+    const next = typeof enabled === 'boolean' ? enabled : !overlay.isOverlayVisible();
+    return setStatsOverlayEnabled(next);
+  });
+  ipcMain.handle('overlay:getState', () => Boolean(trayModule.loadSettings().showStatsOverlay || overlay.isOverlayVisible()));
+  ipcMain.handle('theme:get', () => trayModule.loadSettings().theme || 'forged-carbon');
+  ipcMain.handle('theme:set', (_e, themeId) => {
+    const next = trayModule.saveSettings({ theme: themeId });
+    overlay.updateOverlayTheme(next.theme);
+    trayManager?.updateTheme?.(next.theme);
+    try { mainWindow?.webContents?.send('app:traySettingsChanged', next); } catch {}
+    return next.theme;
+  });
+
+  // Cleaner
+  ipcMain.handle('cleaner:getTargets', (e, category) => {
+    if (category === 'general') return cleaner.getGeneralTargets();
+    if (category === 'system') return cleaner.getSystemTargets();
+    if (category === 'browser') return cleaner.getBrowserTargets();
+    return [];
+  });
+  ipcMain.handle('cleaner:analyzeTarget', async (e, target) => await cleaner.analyzeTarget(target));
+  ipcMain.handle('cleaner:cleanTarget', async (e, target) => await cleaner.cleanTarget(target));
+  ipcMain.handle('cleaner:abortActiveClean', () => cleaner.abortActiveClean());
+  ipcMain.handle('cleaner:isProcessRunning', async (e, procName) => await cleaner.isProcessRunning(procName));
+  ipcMain.handle('cleaner:getConflictingApps', async () => await cleaner.getRunningConflictingApps());
+  ipcMain.handle('cleaner:closeConflictingApps', async (e, names) => await cleaner.closeConflictingApps(names));
+  ipcMain.handle('cleaner:quickCleanCache', async () => await cleaner.quickCleanCache());
+
+  // Network
+  ipcMain.handle('network:flushDns', async () => await network.flushDnsCache());
+  ipcMain.handle('network:releaseRenewIp', async () => await network.releaseAndRenewIp());
+  ipcMain.handle('network:resetWinsock', async () => await network.resetWinsock());
+  ipcMain.handle('network:resetTcpIp', async () => await network.resetTcpIp());
+  ipcMain.handle('network:clearArp', async () => await network.clearArpCache());
+  ipcMain.handle('network:resetFirewall', async () => await network.resetFirewall());
+  ipcMain.handle('network:restartAdapter', async (e, name) => await network.restartAdapter(name));
+  ipcMain.handle('network:getAdapters', async () => await network.getNetworkAdapters());
+  ipcMain.handle('network:getPublicIp', async () => await network.getPublicIp());
+  ipcMain.handle('network:runPing', async (e, host) => await network.runPing(host));
+  ipcMain.handle('network:getActiveConnections', async (e, options) => await network.getActiveConnections({ ...(options || {}), userDataPath: app.getPath('userData') }));
+  ipcMain.handle('network:killProcess', async (e, pid) => await network.killProcess(pid));
+  ipcMain.handle('network:getSecurityPolicy', () => network.getSecurityPolicy(app.getPath('userData')));
+  ipcMain.handle('network:blockProcess', async (e, target) => {
+    const res = await network.blockProcess(target, app.getPath('userData'));
+    syncGuardTimer();
+    return res;
+  });
+  ipcMain.handle('network:unblockProcess', async (e, target) => {
+    const res = await network.unblockProcess(target, app.getPath('userData'));
+    syncGuardTimer();
+    return res;
+  });
+  ipcMain.handle('network:markFalsePositive', async (e, target) => await network.markFalsePositive(target, app.getPath('userData')));
+  ipcMain.handle('network:revokeFalsePositive', (e, idOrTarget) => network.revokeTrustedFalsePositive(idOrTarget, app.getPath('userData')));
+  ipcMain.handle('network:getLiveBandwidth', () => bandwidth.getLatest());
+
+  // Speedtest Engine
+  ipcMain.handle('speedtest:run', async () => {
+    return await speedtest.runSpeedtest(app.getPath('userData'), (progress) => {
+      try {
+        mainWindow?.webContents?.send('speedtest:progress', progress);
+      } catch {}
+    });
+  });
+  ipcMain.handle('speedtest:abort', () => speedtest.abortSpeedtest());
+  ipcMain.handle('speedtest:getHistory', () => speedtest.getSpeedtestHistory(app.getPath('userData')));
+  ipcMain.handle('speedtest:clearHistory', () => speedtest.clearSpeedtestHistory(app.getPath('userData')));
+
+  // DNS & Security Verifier
+  ipcMain.handle('dns:getPresets', () => dns.PRESETS);
+  ipcMain.handle('dns:getBenchmarkDnsList', () => dns.BENCHMARK_DNS_SERVERS);
+  ipcMain.handle('dns:loadCustomProfiles', () => dns.loadCustomProfiles(app.getPath('userData')));
+  ipcMain.handle('dns:saveCustomProfiles', (e, profiles) => dns.saveCustomProfiles(profiles, app.getPath('userData')));
+  ipcMain.handle('dns:syncNextDnsLinkedIp', async (e, url) => await dns.syncNextDnsLinkedIp(url));
+  ipcMain.handle('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, options));
+  ipcMain.handle('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName));
+  ipcMain.handle('dns:getCurrentDns', async (e, adapterName) => await dns.getCurrentDns(adapterName, app.getPath('userData')));
+  ipcMain.handle('dns:runLeakTest', async (e, adapterName) => await dnsVerifier.runDnsLeakTest(adapterName, app.getPath('userData')));
+
+  // System Restore & Checkpoint History
+  ipcMain.handle('system:getRestorePoints', async () => await restorePoint.getRestorePoints());
+  ipcMain.handle('system:createRestorePoint', async (e, desc) => await restorePoint.createRestorePoint(desc));
+  ipcMain.handle('system:openSystemRestoreWizard', async () => await restorePoint.openSystemRestoreWizard());
+  ipcMain.handle('system:getActionHistory', () => restorePoint.getActionHistory(app.getPath('userData')));
+  ipcMain.handle('system:recordActionCheckpoint', (e, entry) => restorePoint.recordActionCheckpoint(entry, app.getPath('userData')));
+
+  // Optimizer & Gaming Mode
+  ipcMain.handle('optimizer:getStartupPrograms', async () => await optimizer.getStartupPrograms());
+  ipcMain.handle('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location));
+  ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
+  ipcMain.handle('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode));
+  ipcMain.handle('optimizer:flushRamWorkingSet', async () => await optimizer.flushRamWorkingSet());
+  ipcMain.handle('optimizer:getDriveSpace', async () => await optimizer.getDriveSpace());
+  ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
+  ipcMain.handle('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable));
+  ipcMain.handle('optimizer:getGamingUltraModeStatus', async () => await optimizer.getGamingUltraModeStatus());
+  ipcMain.handle('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable));
+
+  // Scheduler (Automated Silent Maintenance Task)
+  ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus());
+  ipcMain.handle('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time));
+  ipcMain.handle('scheduler:runNow', async () => await scheduler.runScheduledTaskNow());
+  ipcMain.handle('scheduler:remove', async () => await scheduler.removeScheduledTask());
+
+  // Tools & Revo-Style Uninstaller
+  const sendUninstallProgress = (payload) => {
+    try {
+      mainWindow?.webContents?.send('tools:uninstallProgress', payload);
+    } catch {}
+  };
+  ipcMain.handle('tools:getInstalledApplications', async (_e, forceRefresh) => await tools.getInstalledApplications(Boolean(forceRefresh)));
+  ipcMain.handle('tools:getApplicationIcons', async (e, apps) => await tools.getApplicationIcons(apps));
+  ipcMain.handle('tools:uninstallApplication', async (e, name, str) => await tools.uninstallApplication(name, str));
+  ipcMain.handle('tools:inspectApplicationPreUninstall', async (e, appObj) => await tools.inspectApplicationPreUninstall(appObj));
+  ipcMain.handle('tools:closeApplicationProcesses', async (e, pids) => await tools.closeApplicationProcesses(pids));
+  ipcMain.handle('tools:runNativeUninstaller', async (e, appObj, opts) => await tools.runNativeUninstaller(appObj, opts, sendUninstallProgress));
+  ipcMain.handle('tools:skipWaitingNativeUninstaller', () => tools.skipWaitingNativeUninstaller());
+  ipcMain.handle('tools:scanApplicationLeftovers', async (e, appObj, mode) => await tools.scanApplicationLeftovers(appObj, mode, sendUninstallProgress));
+  ipcMain.handle('tools:deleteApplicationLeftovers', async (e, payload) => await tools.deleteApplicationLeftovers(payload, sendUninstallProgress));
+  ipcMain.handle('tools:verifyApplicationRemoved', async (e, appObj) => await tools.verifyApplicationRemoved(appObj));
+  ipcMain.handle('tools:scanEmptyDirsAndBrokenShortcuts', async () => await tools.scanEmptyDirsAndBrokenShortcuts());
+  ipcMain.handle('tools:cleanEmptyDirsAndBrokenShortcuts', async (e, paths) => await tools.cleanEmptyDirsAndBrokenShortcuts(paths));
+  ipcMain.handle('tools:getLargeFiles', async (e, minSize) => await tools.getLargeFiles(minSize));
+  ipcMain.handle('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath));
+  ipcMain.handle('tools:showItemInFolder', (e, filePath) => {
+    if (filePath && fs.existsSync(filePath)) {
+      shell.showItemInFolder(path.resolve(filePath));
+      return { success: true };
+    }
+    return { success: false };
+  });
+  ipcMain.handle('tools:findDuplicateFiles', async (e, folder) => await tools.findDuplicateFiles(folder));
+  ipcMain.handle('tools:getWifiProfilesAndKey', async () => await tools.getWifiProfilesAndKey());
+}

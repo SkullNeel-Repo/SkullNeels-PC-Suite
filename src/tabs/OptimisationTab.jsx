@@ -1,0 +1,346 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Gauge, 
+  Cpu, 
+  HardDrive, 
+  Trash2, 
+  CheckCircle2, 
+  AlertTriangle, 
+  Loader2, 
+  Zap, 
+  RefreshCw,
+  Power,
+  ShieldCheck,
+  ShieldAlert,
+  Layers,
+  Settings
+} from 'lucide-react';
+import CircularRamInstrument from '../components/CircularRamInstrument';
+import ChronoGaugeCard from '../components/ChronoGaugeCard';
+import ForgedIcon from '../components/ForgedIcon';
+import SubTabBar from '../components/SubTabBar';
+import { useActionModal } from '../context/ActionModalContext';
+import { getTabCache, patchTabCache } from '../utils/tabDataCache';
+
+export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
+  const { showToast } = useActionModal();
+  const [subTab, setSubTab] = useState(
+    ['memory', 'startup', 'services'].includes(initialSubTab) ? initialSubTab : 'memory'
+  );
+
+  useEffect(() => {
+    if (['memory', 'startup', 'services'].includes(initialSubTab)) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab, subTabKey]);
+  const [startupItems, setStartupItems] = useState(() => getTabCache('optimizer')?.startupItems || []);
+  const [services, setServices] = useState(() => getTabCache('optimizer')?.services || []);
+  const [drives, setDrives] = useState(() => getTabCache('optimizer')?.drives || []);
+  const [isLoading, setIsLoading] = useState(false);
+  const [busyService, setBusyService] = useState(null);
+  const [busyStartup, setBusyStartup] = useState(null);
+
+  useEffect(() => {
+    loadOptData(false);
+  }, []);
+
+  const loadOptData = async (force = true) => {
+    const cached = getTabCache('optimizer');
+    const hasWarm = Boolean(cached && (cached.drives?.length || cached.startupItems?.length || cached.services?.length));
+    if (force || !hasWarm) setIsLoading(true);
+    try {
+      if (window.electronAPI) {
+        const pDrives = Promise.resolve(window.electronAPI.getDriveSpace?.()).then((drvs) => {
+          const safeDrvs = Array.isArray(drvs) ? drvs.filter(Boolean) : [];
+          setDrives(safeDrvs);
+          patchTabCache('optimizer', { drives: safeDrvs });
+        }).catch(() => {});
+
+        const pStartup = Promise.resolve(window.electronAPI.getStartupPrograms?.()).then((items) => {
+          const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+          setStartupItems(safeItems);
+          patchTabCache('optimizer', { startupItems: safeItems });
+        }).catch(() => {});
+
+        const pServices = Promise.resolve(window.electronAPI.getServicesStatus?.()).then((svcs) => {
+          const safeSvcs = Array.isArray(svcs) ? svcs.filter(Boolean) : [];
+          setServices(safeSvcs);
+          patchTabCache('optimizer', { services: safeSvcs });
+        }).catch(() => {});
+
+        await Promise.all([pDrives, pStartup, pServices]);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleToggleService = async (service) => {
+    const newMode = service.isOptimized ? 'Automatic' : 'Disabled';
+    setBusyService(service.name);
+    onLog?.({
+      title: `Configuring Service: ${service.name}`,
+      type: 'info',
+      message: `Setting start type to ${newMode}...`
+    });
+
+    try {
+      const res = await window.electronAPI?.setServiceMode?.(service.name, newMode);
+      if (res?.success) {
+        const msg = `Service "${service.displayName}" (${service.name}) startup mode verified as ${newMode}.`;
+        showToast?.({ title: `Service Updated: ${service.name}`, message: msg, type: 'success', statusLabel: newMode === 'Disabled' ? 'DISABLED' : 'AUTOMATIC' });
+        onLog?.({ title: `Service Updated: ${service.name}`, type: 'success', message: msg });
+        const svcs = await window.electronAPI?.getServicesStatus?.();
+        const safeSvcs = Array.isArray(svcs) ? svcs.filter(Boolean) : [];
+        setServices(safeSvcs);
+        patchTabCache('optimizer', { services: safeSvcs });
+      } else {
+        const errMsg = res?.error || 'Requires Administrator rights to modify Windows service startup mode.';
+        showToast?.({ title: 'Service Update Failed', message: errMsg, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
+        onLog?.({ title: 'Service Update Failed', type: 'error', message: errMsg });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Service Error', message: e.message, type: 'error', requiresAdmin: !isAdmin, statusLabel: 'FAILED' });
+      onLog?.({ title: 'Service Error', type: 'error', message: e.message });
+    } finally {
+      setBusyService(null);
+    }
+  };
+
+  const handleRemoveStartup = async (item) => {
+    setBusyStartup(item.Path || item.Name);
+    onLog?.({
+      title: `Removing Startup App: ${item.Name}`,
+      type: 'info',
+      message: `Deleting startup entry from ${item.Location}...`
+    });
+
+    try {
+      const res = await window.electronAPI?.removeStartupProgram?.(item.Name, item.Path);
+      if (res?.success) {
+        const msg = `Removed "${item.Name}" from Windows auto-start (${item.Location || 'Startup Registry'}).`;
+        showToast?.({ title: `Removed Startup: ${item.Name}`, message: msg, type: 'success', statusLabel: 'REMOVED' });
+        onLog?.({ title: 'Startup App Removed', type: 'success', message: msg });
+        const items = await window.electronAPI?.getStartupPrograms?.();
+        const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+        setStartupItems(safeItems);
+        patchTabCache('optimizer', { startupItems: safeItems });
+      } else {
+        const errMsg = res?.error || 'Could not delete startup entry (may require Administrator rights for HKLM entries).';
+        showToast?.({ title: 'Remove Startup Failed', message: errMsg, type: 'error', requiresAdmin: !isAdmin, statusLabel: 'FAILED' });
+        onLog?.({ title: 'Failed to Remove', type: 'error', message: errMsg });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Startup Error', message: e.message, type: 'error', requiresAdmin: !isAdmin, statusLabel: 'FAILED' });
+      onLog?.({ title: 'Startup Error', type: 'error', message: e.message });
+    } finally {
+      setBusyStartup(null);
+    }
+  };
+
+  return (
+    <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
+      {/* Header Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1b2230] pb-4">
+        <div>
+          <div className="flex items-center space-x-3">
+            <ForgedIcon name="optimizer" size={34} active />
+            <div>
+              <div className="flex items-center space-x-2">
+                <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
+                  PC Optimization & System Tuning
+                </h2>
+                <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono">
+                  TUNING ENGINE
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Memory working set trimmer, drive health visualizer, boot startup apps, and system services.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={loadOptData}
+          disabled={isLoading}
+          className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-300 transition cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#ff5500]' : ''}`} />
+          <span>REFRESH TELEMETRY</span>
+        </button>
+      </div>
+
+      <SubTabBar
+        tabs={[
+          { id: 'memory', label: 'RAM & Storage Drives', icon: 'optimizer', badge: `${drives.length} DRIVES` },
+          { id: 'startup', label: 'Boot Startup Apps', badge: startupItems.length },
+          { id: 'services', label: 'Background Services', badge: services.length }
+        ]}
+        activeId={subTab}
+        onChange={setSubTab}
+        ariaLabel="PC Optimization views"
+      />
+
+      {subTab === 'memory' && (
+        <div className="space-y-5">
+          {/* 1. Circular 3D RAM Working Set Instrument */}
+          <CircularRamInstrument 
+            sysStats={sysStats} 
+            onRefresh={onRefreshStats} 
+            onLog={onLog} 
+          />
+
+          {/* 2. Storage Drive Space Visualizer */}
+          <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
+            <div className="flex items-center space-x-2">
+              <HardDrive className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
+                Drive Storage Telemetry
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 font-mono">
+              {drives.map((d, idx) => {
+                const driveRoot = String(d?.root ?? d?.drive ?? `Drive ${idx}`);
+                const driveTag = driveRoot.replace(/\\+$/, '');
+                const pct = Number(d?.usedPercent) || 0;
+                return (
+                <div key={driveRoot || idx} className="chrono-well p-3.5 rounded-2xl flex items-center space-x-4">
+                  <ChronoGaugeCard
+                    size="sm"
+                    percent={pct}
+                    valueText={`${pct}%`}
+                    label={driveTag}
+                    accentColor={pct > 90 ? '#ef4444' : pct > 75 ? '#f59e0b' : '#ff661a'}
+                  />
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="text-xs font-extrabold text-white tracking-wider uppercase">
+                      Drive {driveRoot}
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {d?.usedFormatted || `${d?.usedGB ?? 0} GB`} used / {d?.totalFormatted || `${d?.totalGB ?? 0} GB`}
+                    </div>
+                    <div className="text-[10px] text-[#22f3c4] font-bold">
+                      {d?.freeFormatted || `${d?.freeGB ?? 0} GB`} Available
+                    </div>
+                  </div>
+                </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Startup Applications Manager */}
+      {subTab === 'startup' && (
+        <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
+          <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+            <div className="flex items-center space-x-2">
+              <Power className="w-4 h-4 text-[#ff5500]" />
+              <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
+                Windows Boot Startup Registry
+              </h3>
+            </div>
+            <span className="text-[10px] bg-black/60 text-slate-400 border border-white/10 px-2 py-0.5 rounded font-mono">
+              {startupItems.length} REGISTERED
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
+            {startupItems.length === 0 ? (
+              <div className="chrono-well p-6 text-center text-xs text-slate-500 font-mono rounded-xl xl:col-span-2">
+                No startup apps registered in standard registry locations.
+              </div>
+            ) : (
+              startupItems.map((item, idx) => (
+                <div key={idx} className="chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between">
+                  <div className="truncate pr-3 space-y-0.5">
+                    <div className="text-xs font-bold text-white tracking-wide">{item.Name}</div>
+                    <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
+                  </div>
+
+                  <button
+                    onClick={() => handleRemoveStartup(item)}
+                    disabled={busyStartup === (item.Path || item.Name)}
+                    className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
+                    title="Remove from Startup"
+                  >
+                    {busyStartup === (item.Path || item.Name)
+                      ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                      : <Trash2 className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Windows Services Optimizer */}
+      {subTab === 'services' && (
+        <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
+          <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+            <div className="flex items-center space-x-2">
+              <Cpu className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
+                Background Services Subsystem
+              </h3>
+            </div>
+            <span className="text-[10px] text-slate-500 font-mono">SYSTEM SERVICES</span>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
+            {services.map(svc => {
+              const isBusy = busyService === svc.name;
+              return (
+              <div key={svc.name} className="chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between">
+                <div className="space-y-0.5 pr-4">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-xs font-bold text-white">{svc.displayName}</span>
+                    <span className="text-[10px] font-mono text-slate-500">({svc.name})</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-tight">{svc.description}</p>
+                  <div className="text-[10px] text-slate-500 font-mono">
+                    State: <strong className={svc.status === 'Running' ? 'text-amber-400' : 'text-slate-400'}>{svc.status}</strong> ({svc.startType})
+                  </div>
+                </div>
+
+                <div className="shrink-0">
+                  <button
+                    onClick={() => handleToggleService(svc)}
+                    disabled={Boolean(busyService)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer flex items-center space-x-1.5 disabled:opacity-60 ${
+                      svc.isOptimized
+                        ? 'bg-emerald-950/80 border border-emerald-500/60 text-emerald-300'
+                        : 'chrono-btn-subtle text-slate-200'
+                    }`}
+                  >
+                    {isBusy ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" />
+                        <span>APPLYING...</span>
+                      </>
+                    ) : svc.isOptimized ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>OPTIMIZED</span>
+                      </>
+                    ) : (
+                      <span>DEBLOAT</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}

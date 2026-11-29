@@ -1,0 +1,159 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  // System & Real-Time Overlay / Theme
+  checkIsAdmin: () => ipcRenderer.invoke('system:checkIsAdmin'),
+  restartAsAdmin: () => ipcRenderer.invoke('system:restartAsAdmin'),
+  enableStandaloneTelemetry: () => ipcRenderer.invoke('system:enableStandaloneTelemetry'),
+  getSystemStats: () => ipcRenderer.invoke('system:getSystemStats'),
+  getHardwareStats: () => ipcRenderer.invoke('system:getHardwareStats'),
+  onHardwareStats: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('system:hardwareStats', listener);
+    return () => ipcRenderer.removeListener('system:hardwareStats', listener);
+  },
+  toggleStatsOverlay: (enabled) => ipcRenderer.invoke('overlay:toggle', enabled),
+  getOverlayState: () => ipcRenderer.invoke('overlay:getState'),
+  onOverlayStateChanged: (callback) => {
+    const listener = (_event, enabled) => callback(enabled);
+    ipcRenderer.on('overlay:stateChanged', listener);
+    return () => ipcRenderer.removeListener('overlay:stateChanged', listener);
+  },
+  getAppTheme: () => ipcRenderer.invoke('theme:get'),
+  setAppTheme: (themeId) => ipcRenderer.invoke('theme:set', themeId),
+
+  // Cleaner
+  getTargets: (category) => ipcRenderer.invoke('cleaner:getTargets', category),
+  analyzeTarget: (target) => ipcRenderer.invoke('cleaner:analyzeTarget', target),
+  cleanTarget: (target) => ipcRenderer.invoke('cleaner:cleanTarget', target),
+  abortActiveClean: () => ipcRenderer.invoke('cleaner:abortActiveClean'),
+  isProcessRunning: (procName) => ipcRenderer.invoke('cleaner:isProcessRunning', procName),
+  getConflictingApps: () => ipcRenderer.invoke('cleaner:getConflictingApps'),
+  closeConflictingApps: (processNames) => ipcRenderer.invoke('cleaner:closeConflictingApps', processNames),
+  quickCleanCache: () => ipcRenderer.invoke('cleaner:quickCleanCache'),
+
+  // Network
+  flushDns: () => ipcRenderer.invoke('network:flushDns'),
+  releaseRenewIp: () => ipcRenderer.invoke('network:releaseRenewIp'),
+  resetWinsock: () => ipcRenderer.invoke('network:resetWinsock'),
+  resetTcpIp: () => ipcRenderer.invoke('network:resetTcpIp'),
+  clearArp: () => ipcRenderer.invoke('network:clearArp'),
+  resetFirewall: () => ipcRenderer.invoke('network:resetFirewall'),
+  restartAdapter: (name) => ipcRenderer.invoke('network:restartAdapter', name),
+  getAdapters: () => ipcRenderer.invoke('network:getAdapters'),
+  getPublicIp: () => ipcRenderer.invoke('network:getPublicIp'),
+  runPing: (host) => ipcRenderer.invoke('network:runPing', host),
+  getActiveConnections: (options) => ipcRenderer.invoke('network:getActiveConnections', options),
+  killProcess: (pid) => ipcRenderer.invoke('network:killProcess', pid),
+  getSecurityPolicy: () => ipcRenderer.invoke('network:getSecurityPolicy'),
+  blockProcess: (target) => ipcRenderer.invoke('network:blockProcess', target),
+  unblockProcess: (target) => ipcRenderer.invoke('network:unblockProcess', target),
+  markFalsePositive: (target) => ipcRenderer.invoke('network:markFalsePositive', target),
+  revokeFalsePositive: (idOrTarget) => ipcRenderer.invoke('network:revokeFalsePositive', idOrTarget),
+  getLiveBandwidth: () => ipcRenderer.invoke('network:getLiveBandwidth'),
+  onLiveBandwidth: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('network:liveBandwidth', listener);
+    return () => ipcRenderer.removeListener('network:liveBandwidth', listener);
+  },
+  onNetworkGuardBlocked: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('network:guardBlockedEvent', listener);
+    return () => ipcRenderer.removeListener('network:guardBlockedEvent', listener);
+  },
+
+  // Speedtest (Ookla-Grade Bench)
+  runSpeedtest: () => ipcRenderer.invoke('speedtest:run'),
+  abortSpeedtest: () => ipcRenderer.invoke('speedtest:abort'),
+  getSpeedtestHistory: () => ipcRenderer.invoke('speedtest:getHistory'),
+  clearSpeedtestHistory: () => ipcRenderer.invoke('speedtest:clearHistory'),
+  onSpeedtestProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('speedtest:progress', listener);
+    return () => ipcRenderer.removeListener('speedtest:progress', listener);
+  },
+
+  // DNS
+  getDnsPresets: () => ipcRenderer.invoke('dns:getPresets'),
+  getBenchmarkDnsList: () => ipcRenderer.invoke('dns:getBenchmarkDnsList'),
+  loadCustomProfiles: () => ipcRenderer.invoke('dns:loadCustomProfiles'),
+  saveCustomProfiles: (profiles) => ipcRenderer.invoke('dns:saveCustomProfiles', profiles),
+  syncNextDnsLinkedIp: (url) => ipcRenderer.invoke('dns:syncNextDnsLinkedIp', url),
+  setDns: (adapterName, ipv4, ipv6, options) => ipcRenderer.invoke('dns:setDns', adapterName, ipv4, ipv6, options),
+  revertToDefaultDns: (adapterName) => ipcRenderer.invoke('dns:revertToDefaultDns', adapterName),
+  getCurrentDns: (adapterName) => ipcRenderer.invoke('dns:getCurrentDns', adapterName),
+  runDnsLeakTest: (adapterName) => ipcRenderer.invoke('dns:runLeakTest', adapterName),
+
+  // System Restore & Checkpoint History
+  getRestorePoints: () => ipcRenderer.invoke('system:getRestorePoints'),
+  createRestorePoint: (desc) => ipcRenderer.invoke('system:createRestorePoint', desc),
+  openSystemRestoreWizard: () => ipcRenderer.invoke('system:openSystemRestoreWizard'),
+  getActionHistory: () => ipcRenderer.invoke('system:getActionHistory'),
+  recordActionCheckpoint: (entry) => ipcRenderer.invoke('system:recordActionCheckpoint', entry),
+
+  // Optimizer & Gaming Ultra Mode
+  getStartupPrograms: () => ipcRenderer.invoke('optimizer:getStartupPrograms'),
+  removeStartupProgram: (name, location) => ipcRenderer.invoke('optimizer:removeStartupProgram', name, location),
+  getServicesStatus: () => ipcRenderer.invoke('optimizer:getServicesStatus'),
+  setServiceMode: (name, mode) => ipcRenderer.invoke('optimizer:setServiceMode', name, mode),
+  flushRamWorkingSet: () => ipcRenderer.invoke('optimizer:flushRamWorkingSet'),
+  getDriveSpace: () => ipcRenderer.invoke('optimizer:getDriveSpace'),
+  getDebloaterTweaks: () => ipcRenderer.invoke('optimizer:getDebloaterTweaks'),
+  setDebloaterTweak: (id, enable) => ipcRenderer.invoke('optimizer:setDebloaterTweak', id, enable),
+  getGamingUltraModeStatus: () => ipcRenderer.invoke('optimizer:getGamingUltraModeStatus'),
+  setGamingUltraMode: (enable) => ipcRenderer.invoke('optimizer:setGamingUltraMode', enable),
+
+  // Scheduler (Automated Silent Maintenance Task)
+  getScheduledTaskStatus: () => ipcRenderer.invoke('scheduler:getStatus'),
+  createScheduledTask: (freq, time) => ipcRenderer.invoke('scheduler:create', freq, time),
+  runScheduledTaskNow: () => ipcRenderer.invoke('scheduler:runNow'),
+  removeScheduledTask: () => ipcRenderer.invoke('scheduler:remove'),
+
+  // Advanced Tools (Revo-Style App Uninstaller, Broken Shortcuts, Large Files, Wi-Fi Keys)
+  getInstalledApplications: (forceRefresh = false) => ipcRenderer.invoke('tools:getInstalledApplications', forceRefresh),
+  getApplicationIcons: (apps) => ipcRenderer.invoke('tools:getApplicationIcons', apps),
+  uninstallApplication: (appName, uninstallString) => ipcRenderer.invoke('tools:uninstallApplication', appName, uninstallString),
+  inspectApplicationPreUninstall: (appObj) => ipcRenderer.invoke('tools:inspectApplicationPreUninstall', appObj),
+  closeApplicationProcesses: (pids) => ipcRenderer.invoke('tools:closeApplicationProcesses', pids),
+  runNativeUninstaller: (appObj, options) => ipcRenderer.invoke('tools:runNativeUninstaller', appObj, options),
+  skipWaitingNativeUninstaller: () => ipcRenderer.invoke('tools:skipWaitingNativeUninstaller'),
+  scanApplicationLeftovers: (appObj, scanMode) => ipcRenderer.invoke('tools:scanApplicationLeftovers', appObj, scanMode),
+  deleteApplicationLeftovers: (payload) => ipcRenderer.invoke('tools:deleteApplicationLeftovers', payload),
+  verifyApplicationRemoved: (appObj) => ipcRenderer.invoke('tools:verifyApplicationRemoved', appObj),
+  onUninstallProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('tools:uninstallProgress', listener);
+    return () => ipcRenderer.removeListener('tools:uninstallProgress', listener);
+  },
+  scanEmptyDirsAndBrokenShortcuts: () => ipcRenderer.invoke('tools:scanEmptyDirsAndBrokenShortcuts'),
+  cleanEmptyDirsAndBrokenShortcuts: (paths) => ipcRenderer.invoke('tools:cleanEmptyDirsAndBrokenShortcuts', paths),
+  getLargeFiles: (minSizeMB) => ipcRenderer.invoke('tools:getLargeFiles', minSizeMB),
+  deleteFilePermanently: (filePath) => ipcRenderer.invoke('tools:deleteFilePermanently', filePath),
+  showItemInFolder: (filePath) => ipcRenderer.invoke('tools:showItemInFolder', filePath),
+  findDuplicateFiles: (targetFolder) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder),
+  getWifiProfilesAndKey: () => ipcRenderer.invoke('tools:getWifiProfilesAndKey'),
+
+  // Window & System Tray Controls
+  minimizeWindow: () => ipcRenderer.send('window:minimize'),
+  maximizeWindow: () => ipcRenderer.send('window:maximize'),
+  closeWindow: () => ipcRenderer.send('window:close'),
+  getTraySettings: () => ipcRenderer.invoke('tray:getSettings'),
+  updateTraySettings: (partial) => ipcRenderer.invoke('tray:updateSettings', partial),
+  hideToTray: () => ipcRenderer.send('tray:hideToTray'),
+  quitApp: () => ipcRenderer.send('tray:quitApp'),
+  onNavigateTab: (callback) => {
+    const listener = (_event, tabId) => callback(tabId);
+    ipcRenderer.on('app:navigate', listener);
+    return () => ipcRenderer.removeListener('app:navigate', listener);
+  },
+  onTrayActionResult: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('app:trayActionResult', listener);
+    return () => ipcRenderer.removeListener('app:trayActionResult', listener);
+  },
+  onTraySettingsChanged: (callback) => {
+    const listener = (_event, settings) => callback(settings);
+    ipcRenderer.on('app:traySettingsChanged', listener);
+    return () => ipcRenderer.removeListener('app:traySettingsChanged', listener);
+  }
+});
