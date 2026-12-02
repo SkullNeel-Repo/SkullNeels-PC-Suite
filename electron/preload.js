@@ -131,7 +131,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   deleteFilePermanently: (filePath) => ipcRenderer.invoke('tools:deleteFilePermanently', filePath),
   showItemInFolder: (filePath) => ipcRenderer.invoke('tools:showItemInFolder', filePath),
   findDuplicateFiles: (targetFolder) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder),
-  getWifiProfilesAndKey: () => ipcRenderer.invoke('tools:getWifiProfilesAndKey'),
+  getWifiProfilesAndKey: (forceRefresh = false) => ipcRenderer.invoke('tools:getWifiProfilesAndKey', Boolean(forceRefresh)),
+  revealWifiKey: (ssid) => ipcRenderer.invoke('tools:revealWifiKey', ssid),
 
   // Window & System Tray Controls
   minimizeWindow: () => ipcRenderer.send('window:minimize'),

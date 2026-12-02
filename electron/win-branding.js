@@ -1,12 +1,15 @@
-const { app, shell } = require('electron');
+const electronMod = require('electron');
+const app = electronMod && typeof electronMod === 'object' ? electronMod.app : null;
+const shell = electronMod && typeof electronMod === 'object' ? electronMod.shell : null;
 const path = require('path');
 const fs = require('fs');
 const systemInfo = require('./engines/system-info');
+const telemetryService = require('./engines/telemetry-service');
 const { resolveAppIconPaths, getAppNativeIcon, getPreferredWindowIcon } = require('./hud-layout');
 
 const APP_AUMID = 'com.skullneel.pcsuite';
 const DEV_AUMID = 'com.skullneel.pcsuite.dev';
-const RUNTIME_AUMID = app.isPackaged ? APP_AUMID : DEV_AUMID;
+const RUNTIME_AUMID = (app && app.isPackaged) ? APP_AUMID : DEV_AUMID;
 const APP_DISPLAY_NAME = "SkullNeel's PC Suite";
 
 function escapePsSingle(s) {
@@ -99,13 +102,16 @@ foreach ($lnkPath in @('${escapePsSingle(commonLnk)}', '${escapePsSingle(userLnk
     } catch {}
   }
 }
-if ($changed) {
-  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class SNShId { [DllImport("shell32.dll")] public static extern void SHChangeNotify(int id, uint flags, IntPtr i1, IntPtr i2); }'
-  [SNShId]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
-}
 Write-Output ("AUMID_OK changed=" + $changed)
 `.trim();
-  return systemInfo.runPowerShell(ps, { timeoutMs: 8000 });
+  const psRes = await systemInfo.runPowerShell(ps, { timeoutMs: 8000 });
+  const changed = Boolean(shouldNotifyShell) || /changed=True/i.test(psRes?.stdout || '');
+  let shellNotified = false;
+  if (changed) {
+    const notifyRes = await telemetryService.runOneShot(['--notify-shell-change'], { timeoutMs: 8000 });
+    shellNotified = Boolean(notifyRes && notifyRes.ok);
+  }
+  return { ...psRes, shellNotified };
 }
 
 async function ensureWindowsAppBrandingAndShortcuts() {
@@ -268,5 +274,6 @@ module.exports = {
   applyMainWindowBranding,
   ensureWindowsAppBrandingAndShortcuts,
   cleanupDevElectronShortcut,
-  getPreferredShortcutTarget
+  getPreferredShortcutTarget,
+  registerWindowsAumidAndRefreshAsync
 };

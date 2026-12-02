@@ -7,12 +7,40 @@ const path = require('path');
 const { runPowerShell, checkIsAdmin } = require('./system-info');
 
 const CS_SOURCE_PATH = path.join(__dirname, 'telemetry_native.cs');
+const APP_ICON_PATH = unpackAsarPath(path.join(__dirname, '..', '..', 'public', 'favicon.ico'));
 const WIN_DIR = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
 const CSC_CANDIDATES = [
   path.join(WIN_DIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
   path.join(WIN_DIR, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
 ];
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function resolveAppIconPath() {
+  try {
+    if (APP_ICON_PATH && fs.existsSync(APP_ICON_PATH)) {
+      return path.resolve(APP_ICON_PATH);
+    }
+  } catch {}
+  return '';
+}
+
+function buildCscArgs(outExePath, csSourcePath) {
+  const platformFlag = process.arch === 'x64' ? '/platform:x64' : '/platform:anycpu';
+  const args = [
+    '/nologo',
+    '/optimize+',
+    '/target:exe',
+    platformFlag,
+    `/out:${outExePath}`,
+    '/r:System.Management.dll'
+  ];
+  const iconPath = resolveAppIconPath();
+  if (iconPath) {
+    args.push(`/win32icon:${iconPath}`);
+  }
+  args.push(csSourcePath);
+  return args;
+}
 
 function unpackAsarPath(targetPath) {
   return targetPath ? targetPath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1') : targetPath;
@@ -227,9 +255,11 @@ class NativeTelemetryService extends EventEmitter {
     const compileTask = (async () => {
       try {
         const src = fs.readFileSync(CS_SOURCE_PATH, 'utf8');
+        const iconPath = resolveAppIconPath();
+        const iconDigest = iconPath ? computeFileSha256(iconPath) : 'no-icon';
         const srcHash = crypto
           .createHash('sha256')
-          .update(`${src}|driverfree|${process.arch}`)
+          .update(`${src}|driverfree|${process.arch}|icon:${iconDigest}`)
           .digest('hex');
         const shortSrcHash = srcHash.slice(0, 12);
 
@@ -249,16 +279,7 @@ class NativeTelemetryService extends EventEmitter {
 
           const nativeDir = path.dirname(prebuiltExe);
           if (!fs.existsSync(nativeDir)) fs.mkdirSync(nativeDir, { recursive: true });
-          const platformFlag = process.arch === 'x64' ? '/platform:x64' : '/platform:anycpu';
-          const args = [
-            '/nologo',
-            '/optimize+',
-            '/target:exe',
-            platformFlag,
-            `/out:${prebuiltExe}`,
-            '/r:System.Management.dll',
-            CS_SOURCE_PATH
-          ];
+          const args = buildCscArgs(prebuiltExe, CS_SOURCE_PATH);
           const compiled = await new Promise((resolve) => {
             execFile(
               cscPath,
@@ -314,8 +335,7 @@ class NativeTelemetryService extends EventEmitter {
         const tmpCs = path.join(binDir, `sn_telemetry_${shortSrcHash}.cs`);
         fs.writeFileSync(tmpCs, src, 'utf8');
 
-        const platformFlag = process.arch === 'x64' ? '/platform:x64' : '/platform:anycpu';
-        const args = ['/nologo', '/optimize+', '/target:exe', platformFlag, `/out:${exePath}`, '/r:System.Management.dll', tmpCs];
+        const args = buildCscArgs(exePath, tmpCs);
 
         const compiled = await new Promise((resolve) => {
           execFile(
@@ -384,6 +404,77 @@ class NativeTelemetryService extends EventEmitter {
     }
   }
 
+  verifyResolvedExecutable(exePath, ctx) {
+    if (!exePath) return null;
+    const resolvedExe = path.resolve(exePath);
+    const resolvedPrebuilt = path.resolve(this.resolvePrebuiltBinary());
+    if (ctx.restricted) {
+      if (isInLocalAppData(resolvedExe) || resolvedExe !== resolvedPrebuilt) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return null;
+      }
+      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return null;
+      }
+      return resolvedExe;
+    }
+    if (resolvedExe === resolvedPrebuilt) {
+      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return null;
+      }
+      return resolvedExe;
+    }
+    if (!this.cachedExeSha256 || !verifyBinaryIntegrity(resolvedExe, this.cachedExeSha256)) {
+      this.cachedExePath = null;
+      this.cachedExeSha256 = null;
+      return null;
+    }
+    return resolvedExe;
+  }
+
+  /**
+   * Executes a verified one-shot helper command (e.g. `--trim-ram`, `--notify-shell-change`)
+   * using the same 64-char SHA-256 integrity verification and path restrictions as the telemetry daemon.
+   */
+  async runOneShot(args = [], options = {}) {
+    if (process.platform !== 'win32') {
+      return { ok: false, code: 1, stdout: '', stderr: 'Unsupported platform' };
+    }
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 15000;
+    const ctx = await this.getExecutionContext(options);
+    const exePath = await this.ensureCompiledBinary(options);
+    const verifiedExe = this.verifyResolvedExecutable(exePath, ctx);
+    if (!verifiedExe) {
+      return {
+        ok: false,
+        code: 1,
+        stdout: '',
+        stderr: 'Verified native telemetry helper unavailable or failed SHA-256 integrity check.'
+      };
+    }
+
+    return await new Promise((resolve) => {
+      execFile(
+        verifiedExe,
+        Array.isArray(args) ? args : [],
+        { windowsHide: true, timeout: timeoutMs },
+        (err, stdout, stderr) => {
+          resolve({
+            ok: !err,
+            code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+            stdout: String(stdout || '').trim(),
+            stderr: String(stderr || '').trim()
+          });
+        }
+      );
+    });
+  }
+
   async syncProcess(options = {}) {
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
@@ -403,36 +494,12 @@ class NativeTelemetryService extends EventEmitter {
     const ctx = await this.getExecutionContext(options);
     const exePath = await this.ensureCompiledBinary(options);
     if (this.isStopping || (!this.wantHw && !this.wantBw) || this.proc) return;
-    if (!exePath) return;
-
-    const resolvedExe = path.resolve(exePath);
-    const resolvedPrebuilt = path.resolve(this.resolvePrebuiltBinary());
-    if (ctx.restricted) {
-      if (isInLocalAppData(resolvedExe) || resolvedExe !== resolvedPrebuilt) {
-        this.cachedExePath = null;
-        this.cachedExeSha256 = null;
-        return;
-      }
-      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
-        this.cachedExePath = null;
-        this.cachedExeSha256 = null;
-        return;
-      }
-    } else if (resolvedExe === resolvedPrebuilt) {
-      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
-        this.cachedExePath = null;
-        this.cachedExeSha256 = null;
-        return;
-      }
-    } else if (!this.cachedExeSha256 || !verifyBinaryIntegrity(resolvedExe, this.cachedExeSha256)) {
-      this.cachedExePath = null;
-      this.cachedExeSha256 = null;
-      return;
-    }
+    const verifiedExe = this.verifyResolvedExecutable(exePath, ctx);
+    if (!verifiedExe) return;
 
     try {
       this.buffer = '';
-      const child = spawn(resolvedExe, [], {
+      const child = spawn(verifiedExe, [], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore']
       });

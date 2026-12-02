@@ -67,7 +67,20 @@ echo.
 
 :: Build standalone x64 Windows NSIS Installer
 echo [5/5] Packaging standalone x64 Windows NSIS Setup Installer...
-set CSC_IDENTITY_AUTO_DISCOVERY=false
+set SN_SIGNING_ACTIVE=0
+if not "%WIN_CERT_SHA1%"=="" (
+    echo [5/5] Code signing enabled via WIN_CERT_SHA1 ^(SHA-256 + RFC 3161^).
+    set SN_SIGNING_ACTIVE=1
+) else if not "%CSC_LINK%"=="" (
+    echo [5/5] Code signing enabled via CSC_LINK ^(SHA-256 + RFC 3161^).
+    set SN_SIGNING_ACTIVE=1
+) else if not "%WIN_CSC_LINK%"=="" (
+    echo [5/5] Code signing enabled via WIN_CSC_LINK ^(SHA-256 + RFC 3161^).
+    set SN_SIGNING_ACTIVE=1
+) else (
+    echo [5/5] Unsigned local build ^(set WIN_CERT_SHA1 or CSC_LINK to sign^).
+    set CSC_IDENTITY_AUTO_DISCOVERY=false
+)
 set ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES=true
 call "node_modules\.bin\electron-builder.cmd" --win nsis --x64
 if %ERRORLEVEL% NEQ 0 (
@@ -78,6 +91,16 @@ if %ERRORLEVEL% NEQ 0 (
     echo       2. Enable Windows Settings ^> System ^> For developers ^> Developer Mode.
     if /I not "%~1"=="--nopause" pause
     exit /b 1
+)
+
+if "%SN_SIGNING_ACTIVE%"=="1" (
+    echo [VERIFY] Checking Authenticode signatures and post-sign SHA-256...
+    powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\verify-signatures.ps1" -ReleaseDir "%cd%\release"
+    if %ERRORLEVEL% NEQ 0 (
+        echo [ERROR] Signature verification failed!
+        if /I not "%~1"=="--nopause" pause
+        exit /b 1
+    )
 )
 
 echo.

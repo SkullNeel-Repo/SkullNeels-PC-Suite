@@ -1,4 +1,5 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const telemetryService = require('./telemetry-service');
 const {
   PS_PROTECTED_PROCESS_PATTERN,
   PS_PROTECTED_PATH_PATTERN,
@@ -323,28 +324,42 @@ function buildSafeMemoryTrimPs({ countVar = '$trimCnt' } = {}) {
 
 /**
  * Triggers non-destructive OS Working Set memory flush on non-game/non-AC background processes
- * using minimal PROCESS_SET_QUOTA handles and CIM pre-filtering (anti-cheat safe).
+ * via the SHA-256-verified native helper (`sn_telemetry.exe --trim-ram`), avoiding PowerShell `Add-Type`.
  */
 async function flushRamWorkingSet() {
   const initialMem = os.freemem();
+  const res = await telemetryService.runOneShot(['--trim-ram'], { timeoutMs: 20000 });
+  if (!res.ok) {
+    return {
+      success: false,
+      freedBytes: 0,
+      freedFormatted: formatBytes(0),
+      initialFreeGB: (initialMem / (1024 ** 3)).toFixed(2),
+      newFreeGB: (initialMem / (1024 ** 3)).toFixed(2),
+      trimmedCount: 0,
+      skippedCount: 0,
+      error: res.stderr || 'Verified native helper unavailable or failed integrity check.'
+    };
+  }
 
-  const script = `
-    ${buildSafeMemoryTrimPs({ countVar: '$trimCnt' })}
-    "TRIMMED"
-  `;
+  let parsed = {};
+  try {
+    parsed = JSON.parse(res.stdout || '{}');
+  } catch {}
 
-  const res = await runPowerShell(script);
   // Wait brief moment for memory manager to update
   await new Promise(r => setTimeout(r, 400));
   const postMem = os.freemem();
   const freedBytes = Math.max(0, postMem - initialMem);
 
   return {
-    success: res.stdout.includes('TRIMMED'),
+    success: true,
     freedBytes,
     freedFormatted: formatBytes(freedBytes),
     initialFreeGB: (initialMem / (1024 ** 3)).toFixed(2),
-    newFreeGB: (postMem / (1024 ** 3)).toFixed(2)
+    newFreeGB: (postMem / (1024 ** 3)).toFixed(2),
+    trimmedCount: Number(parsed.trimmedCount) || 0,
+    skippedCount: Number(parsed.skippedCount) || 0
   };
 }
 

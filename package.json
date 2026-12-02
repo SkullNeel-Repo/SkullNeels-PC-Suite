@@ -19,6 +19,7 @@
   "build": {
     "appId": "com.skullneel.pcsuite",
     "productName": "SkullNeel's PC Suite",
+    "afterPack": "./scripts/sign-windows.js",
     "electronLanguages": [
       "en-US"
     ],
@@ -49,7 +50,13 @@
           ]
         }
       ],
-      "requestedExecutionLevel": "highestAvailable"
+      "requestedExecutionLevel": "highestAvailable",
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "sign": "./scripts/sign-windows.js"
+      }
     },
     "nsis": {
       "oneClick": false,

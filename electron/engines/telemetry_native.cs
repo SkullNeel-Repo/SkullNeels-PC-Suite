@@ -15,6 +15,13 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
+[assembly: AssemblyTitle("SkullNeel's PC Suite Telemetry Helper")]
+[assembly: AssemblyDescription("User-mode hardware and ETW telemetry service")]
+[assembly: AssemblyCompany("SkullNeel")]
+[assembly: AssemblyProduct("SkullNeel's PC Suite")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+
 public static class SkullNeelTelemetry {
   // ── Optional Legacy Shared-Memory Readers (bonus only, zero dependency) ────
   [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -74,6 +81,12 @@ public static class SkullNeelTelemetry {
   static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool CloseHandle(IntPtr hObject);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+  [DllImport("psapi.dll", SetLastError = true)]
+  static extern int EmptyWorkingSet(IntPtr hProcess);
 
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -90,6 +103,7 @@ public static class SkullNeelTelemetry {
   [DllImport("user32.dll", SetLastError = true)]
   static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int pquns);
+  [DllImport("shell32.dll")] static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
   const int GWL_EXSTYLE = -20;
   const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -1637,7 +1651,137 @@ public static class SkullNeelTelemetry {
     _bwWakeEvent.Set();
   }
 
+  const uint PROCESS_SET_QUOTA = 0x0100;
+  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  const int SHCNE_ASSOCCHANGED = 0x08000000;
+
+  // Synchronized with electron/engines/anticheat-guard.js
+  static readonly Regex ProtectedTrimProcessRegex = new Regex(
+    @"^(?:system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|anticheat.*|anti-cheat.*|steam.*|riot.*|leagueclient.*|valorant.*|epicgames.*|epicwebhelper.*|battle\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*)$",
+    RegexOptions.IgnoreCase | RegexOptions.Compiled
+  );
+
+  static readonly Regex TrimExtraProtectedProcessRegex = new Regex(
+    @"^(?:explorer|sihost|ctfmon|runtimebroker|searchhost|startmenuexperiencehost|shellexperiencehost|powershell|pwsh|conhost|windowsterminal|overwolf.*|obs64|obs32|streamlabs.*|discord.*|rtss.*|msiafterburner|nvcontainer|nvdisplay.*|amdrsserv|radeonsoftware|steelseries.*|razer.*|lghub.*|icue.*)$",
+    RegexOptions.IgnoreCase | RegexOptions.Compiled
+  );
+
+  static readonly Regex ProtectedTrimPathRegex = new Regex(
+    @"(?:^|[\\/._\-\s])(?:riot[\s._-]*vanguard|vanguard[^\\/]*|(?:vgc|vgk|vgtray)(?:[\\/._\-\s]|$)|vgk[a-z0-9._-]*|faceit[^\\/]*|easyanticheat[^\\/]*|eac(?:[\\/._\-\s]|$)|battleye[^\\/]*|(?:beservice|bedaisy|beclient)[^\\/]*|ricochet[^\\/]*|randgrid[^\\/]*|(?:punkbuster|pnkbstr)[^\\/]*|(?:nprotect|gameguard|npgg)[^\\/]*|(?:xigncode|wellbia|xhunter)[^\\/]*|(?:hoyokprotect|mhyprot)[^\\/]*|(?:sguard|tenprotect|anti[-_\s]?cheat[-_\s]?expert)[^\\/]*|(?:equ8|neac|akros|esportal|challengermode|fairfight)[^\\/]*|anti[\s._-]*cheat[^\\/]*|riot[\s._-]*games|riotclient[^\\/]*|steam(?:apps|library|client|works|service)?(?:[\\/._\-\s]|$)|epic[\s._-]*games|epicgameslauncher|epicwebhelper|battle\.net|battlenet|blizzard|ea[\s._-]*(?:desktop|games|app)|electronic[\s._-]*arts|origin[\s._-]*games|origin(?:[\\/]|$)|ubisoft(?:[\s._-]*(?:connect|game[\s._-]*launcher))?|uplay|gog[\s._-]*galaxy|galaxyclient|gog\.com|xboxgames|gamingservices|windowsapps|xbox(?:[\\/._\-\s]|$)|windows[\\/](?:system32|syswow64)(?:[\\/]|$)|(?:windows[\s._-]*defender(?![\\/]scans[\\/]history)|windefend|securityhealth|smartscreen)(?:[\\/._\-\s]|$))",
+    RegexOptions.IgnoreCase | RegexOptions.Compiled
+  );
+
+  static string NormalizeProcessToken(string rawName) {
+    if (string.IsNullOrWhiteSpace(rawName)) return "";
+    string trimmed = rawName.Trim();
+    if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) {
+      trimmed = trimmed.Substring(0, trimmed.Length - 4);
+    }
+    return trimmed.Trim();
+  }
+
+  static int TrimWorkingSetsOneShot() {
+    int trimmedCount = 0;
+    int skippedCount = 0;
+    uint selfPid = (uint)Process.GetCurrentProcess().Id;
+    uint fgPid = 0;
+    try {
+      IntPtr fgWnd = GetForegroundWindow();
+      if (fgWnd != IntPtr.Zero) GetWindowThreadProcessId(fgWnd, out fgPid);
+    } catch {}
+
+    IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+    if (snap == IntPtr.Zero || snap == new IntPtr(-1)) {
+      Console.WriteLine("{\"trimmedCount\":0,\"skippedCount\":0}");
+      return 1;
+    }
+
+    try {
+      var pe = new PROCESSENTRY32W();
+      pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+      if (Process32FirstW(snap, ref pe)) {
+        var pathBuf = new StringBuilder(1024);
+        do {
+          uint pid = pe.th32ProcessID;
+          if (pid <= 4 || pid == selfPid || (fgPid != 0 && pid == fgPid)) {
+            skippedCount++;
+            continue;
+          }
+
+          string procToken = NormalizeProcessToken(pe.szExeFile);
+          if (string.IsNullOrEmpty(procToken) ||
+              ProtectedTrimProcessRegex.IsMatch(procToken) ||
+              TrimExtraProtectedProcessRegex.IsMatch(procToken)) {
+            skippedCount++;
+            continue;
+          }
+
+          // Least-privilege handle only: PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION
+          IntPtr hProc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+          if (hProc == IntPtr.Zero) {
+            skippedCount++;
+            continue;
+          }
+
+          try {
+            pathBuf.Length = 0;
+            uint cap = (uint)pathBuf.Capacity;
+            if (!QueryFullProcessImageNameW(hProc, 0, pathBuf, ref cap) || cap == 0) {
+              skippedCount++;
+              continue;
+            }
+            string exePath = pathBuf.ToString();
+            if (string.IsNullOrWhiteSpace(exePath) || ProtectedTrimPathRegex.IsMatch(exePath)) {
+              skippedCount++;
+              continue;
+            }
+            string fileToken = NormalizeProcessToken(Path.GetFileName(exePath));
+            if (string.IsNullOrEmpty(fileToken) ||
+                ProtectedTrimProcessRegex.IsMatch(fileToken) ||
+                TrimExtraProtectedProcessRegex.IsMatch(fileToken)) {
+              skippedCount++;
+              continue;
+            }
+
+            if (EmptyWorkingSet(hProc) != 0) {
+              trimmedCount++;
+            } else {
+              skippedCount++;
+            }
+          } catch {
+            skippedCount++;
+          } finally {
+            CloseHandle(hProc);
+          }
+        } while (Process32NextW(snap, ref pe));
+      }
+    } finally {
+      CloseHandle(snap);
+    }
+
+    Console.WriteLine(string.Format(
+      CultureInfo.InvariantCulture,
+      "{{\"trimmedCount\":{0},\"skippedCount\":{1}}}",
+      trimmedCount,
+      skippedCount
+    ));
+    return 0;
+  }
+
   public static int Main(string[] args) {
+    if (args != null && args.Length > 0) {
+      for (int i = 0; i < args.Length; i++) {
+        string arg = (args[i] ?? "").Trim();
+        if (arg.Equals("--trim-ram", StringComparison.OrdinalIgnoreCase)) {
+          return TrimWorkingSetsOneShot();
+        }
+        if (arg.Equals("--notify-shell-change", StringComparison.OrdinalIgnoreCase)) {
+          SHChangeNotify(SHCNE_ASSOCCHANGED, 0, IntPtr.Zero, IntPtr.Zero);
+          return 0;
+        }
+      }
+    }
+
     try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch {}
 
     SampleOsCpuUsage();

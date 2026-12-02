@@ -358,9 +358,102 @@ function execNetsh(args) {
   });
 }
 
+function execNetshDetailed(args) {
+  return new Promise((resolve) => {
+    execFile('netsh.exe', args, { windowsHide: true, timeout: 6000 }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        stdout: stdout ? String(stdout) : '',
+        stderr: stderr ? String(stderr) : ''
+      });
+    });
+  });
+}
+
+function validateWifiSsid(ssid) {
+  if (typeof ssid !== 'string') {
+    return { valid: false, error: 'SSID must be a string.' };
+  }
+  if (!ssid || !ssid.trim()) {
+    return { valid: false, error: 'SSID cannot be empty.' };
+  }
+  if (ssid.length > 64 || Buffer.byteLength(ssid, 'utf8') > 64) {
+    return { valid: false, error: 'SSID exceeds maximum length.' };
+  }
+  if (/[\x00-\x1f\x7f]/.test(ssid)) {
+    return { valid: false, error: 'SSID contains invalid control characters.' };
+  }
+  if (/["`$;|<>\\/*?%]/.test(ssid) || ssid.includes('..')) {
+    return { valid: false, error: 'SSID contains disallowed characters.' };
+  }
+  return { valid: true, ssid };
+}
+
+function decodeXmlEntities(text) {
+  return String(text || '')
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function extractKeyFromWlanXml(xmlText) {
+  const xml = String(xmlText || '');
+  if (!xml.trim()) {
+    return { success: false, password: '', error: 'Exported Wi-Fi XML profile is empty.' };
+  }
+  const sharedKeyMatch = xml.match(/<sharedKey>([\s\S]*?)<\/sharedKey>/i);
+  if (sharedKeyMatch) {
+    const block = sharedKeyMatch[1];
+    const protectedMatch = block.match(/<protected>\s*([^<\s]+)\s*<\/protected>/i);
+    if (protectedMatch && protectedMatch[1].toLowerCase() === 'true') {
+      return { success: false, password: '', error: 'Wi-Fi key remains encrypted (requires user/admin permission).' };
+    }
+    const keyMatch = block.match(/<keyMaterial>([\s\S]*?)<\/keyMaterial>/i);
+    if (keyMatch) {
+      return { success: true, password: decodeXmlEntities(keyMatch[1]), isOpen: false };
+    }
+  }
+  const fallbackKeyMatch = xml.match(/<keyMaterial>([\s\S]*?)<\/keyMaterial>/i);
+  if (fallbackKeyMatch) {
+    return { success: true, password: decodeXmlEntities(fallbackKeyMatch[1]), isOpen: false };
+  }
+  const authMatch = xml.match(/<authentication>\s*([^<\s]+)\s*<\/authentication>/i);
+  const authVal = authMatch ? authMatch[1].toLowerCase() : '';
+  if (authVal === 'open' || !sharedKeyMatch) {
+    return { success: true, password: 'None / Open', isOpen: true };
+  }
+  return { success: false, password: '', error: 'No key material found in profile XML.' };
+}
+
+function restrictTempDirToCurrentUser(dirPath) {
+  return new Promise((resolve) => {
+    try { fs.chmodSync(dirPath, 0o700); } catch {}
+    if (process.platform !== 'win32') return resolve();
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+      { windowsHide: true, timeout: 4000 },
+      (err, stdout) => {
+        const sid = !err && stdout ? String(stdout).trim() : '';
+        if (!/^S-1-[\d-]+$/i.test(sid)) return resolve();
+        execFile(
+          'icacls.exe',
+          [dirPath, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`],
+          { windowsHide: true, timeout: 4000 },
+          () => resolve()
+        );
+      }
+    );
+  });
+}
+
 /**
- * Queries connected Wi-Fi interfaces, signal quality, and extracts all saved Wi-Fi security keys
- * in parallel natively via netsh.exe (zero PowerShell spawn) with 10s TTL caching.
+ * Queries connected Wi-Fi interfaces, signal quality, and saved profile metadata
+ * natively via netsh.exe WITHOUT extracting plaintext keys in bulk.
  */
 async function getWifiProfilesAndKey(forceRefresh = false) {
   if (forceRefresh) wifiCache.invalidate();
@@ -391,13 +484,14 @@ async function getWifiProfilesAndKey(forceRefresh = false) {
 
       const savedNetworks = await Promise.all(
         profileNames.map(async (pName) => {
-          const details = await execNetsh(['wlan', 'show', 'profile', `name=${pName}`, 'key=clear']);
+          const details = await execNetsh(['wlan', 'show', 'profile', `name=${pName}`]);
+          const isCurrent = pName === ssid;
           return {
             ssid: safeStr(pName),
             auth: safeStr(matchField(details, /^\s*Authentication\s*:\s*(.+)$/im, 'WPA2/WPA3'), 'WPA2'),
             cipher: safeStr(matchField(details, /^\s*Cipher\s*:\s*(.+)$/im, 'AES'), 'AES'),
-            password: safeStr(matchField(details, /^\s*Key Content\s*:\s*(.+)$/im, 'None / Open'), 'None / Open'),
-            isCurrent: pName === ssid
+            signal: isCurrent ? safeStr(signal, 'N/A') : 'N/A',
+            isCurrent
           };
         })
       );
@@ -419,6 +513,86 @@ async function getWifiProfilesAndKey(forceRefresh = false) {
       };
     }
   });
+}
+
+/**
+ * Explicitly reveals ONE user-selected Wi-Fi profile key on demand using locale-independent
+ * XML export into a private owner-scoped temp directory that is deleted unconditionally in `finally`.
+ */
+async function revealWifiKey(ssid, options = {}) {
+  const validation = validateWifiSsid(ssid);
+  if (!validation.valid) {
+    return { success: false, ssid: '', password: '', error: validation.error };
+  }
+
+  const execNetshFn = typeof options.execNetshFn === 'function' ? options.execNetshFn : execNetshDetailed;
+  let tmpDir = null;
+  try {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-wifi-'));
+    if (!options.skipAclHardening) {
+      await restrictTempDirToCurrentUser(tmpDir);
+    }
+
+    const exportRes = await execNetshFn([
+      'wlan',
+      'export',
+      'profile',
+      `name=${validation.ssid}`,
+      `folder=${tmpDir}`,
+      'key=clear'
+    ]);
+
+    const xmlFiles = fs.readdirSync(tmpDir).filter(f => f.toLowerCase().endsWith('.xml'));
+    if (xmlFiles.length === 0) {
+      return {
+        success: false,
+        ssid: validation.ssid,
+        password: '',
+        error: (exportRes && (exportRes.stderr || exportRes.stdout)) || 'Wi-Fi profile not found or access denied.'
+      };
+    }
+
+    let matchedXml = '';
+    for (const fileName of xmlFiles) {
+      const content = fs.readFileSync(path.join(tmpDir, fileName), 'utf8');
+      const nameMatch = content.match(/<name>([\s\S]*?)<\/name>/i);
+      if (!nameMatch || decodeXmlEntities(nameMatch[1].trim()) === validation.ssid) {
+        matchedXml = content;
+        break;
+      }
+      if (!matchedXml) matchedXml = content;
+    }
+
+    const extracted = extractKeyFromWlanXml(matchedXml);
+    if (!extracted.success) {
+      return {
+        success: false,
+        ssid: validation.ssid,
+        password: '',
+        error: extracted.error || 'Unable to extract Wi-Fi security key.'
+      };
+    }
+
+    return {
+      success: true,
+      ssid: validation.ssid,
+      password: extracted.password,
+      isOpen: Boolean(extracted.isOpen)
+    };
+  } catch (e) {
+    return {
+      success: false,
+      ssid: validation.ssid,
+      password: '',
+      error: e?.message || 'Failed to reveal Wi-Fi key.'
+    };
+  } finally {
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
 }
 
 /**
@@ -479,5 +653,8 @@ module.exports = {
   getLargeFiles,
   deleteFilePermanently,
   findDuplicateFiles,
-  getWifiProfilesAndKey
+  getWifiProfilesAndKey,
+  revealWifiKey,
+  validateWifiSsid,
+  extractKeyFromWlanXml
 };

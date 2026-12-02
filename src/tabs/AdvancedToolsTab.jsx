@@ -61,11 +61,20 @@ export default function AdvancedToolsTab({
     setActiveSubTab(resolveValidSubTab(initialSubTab));
   }, [sectionMode, initialSubTab, subTabKey]);
 
-  // Wi-Fi state
+  // Wi-Fi state (keys are never fetched in bulk; only on explicit user click per SSID)
   const [wifiData, setWifiData] = useState(() => getTabCache('tools:wifi')?.wifiData || { currentSsid: '', signalQuality: '', savedNetworks: [] });
   const [revealedKeys, setRevealedKeys] = useState({});
-  const [copiedSsid, setCopiedSsid] = useState(null);
+  const [visibleKeys, setVisibleKeys] = useState({});
+  const [revealingSsid, setRevealingSsid] = useState(null);
+  const [wifiKeyErrors, setWifiKeyErrors] = useState({});
+  const [copyStatus, setCopyStatus] = useState(null);
+  const copyTimerRef = React.useRef(null);
+  const lastCopyAnnouncementRef = React.useRef('');
   const [isWifiLoading, setIsWifiLoading] = useState(false);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   // Uninstaller state
   const [apps, setApps] = useState(() => getTabCache('tools:apps')?.apps || []);
@@ -136,13 +145,20 @@ export default function AdvancedToolsTab({
     }
   }, [sectionMode, emptyDirs, brokenShortcuts, largeFiles, dupFolder, duplicateGroups]);
 
-  // 1. Wi-Fi Loader
+  // 1. Wi-Fi Loader (metadata only; plaintext keys require explicit per-SSID click)
   const loadWifi = async (force = true) => {
     const cached = getTabCache('tools:wifi')?.wifiData;
     if (force || !cached?.savedNetworks?.length) setIsWifiLoading(true);
     try {
-      const data = await window.electronAPI?.getWifiProfilesAndKey?.();
-      if (data) setWifiData(data);
+      const data = await window.electronAPI?.getWifiProfilesAndKey?.(Boolean(force));
+      if (data) {
+        setWifiData(data);
+        if (force) {
+          setRevealedKeys({});
+          setVisibleKeys({});
+          setWifiKeyErrors({});
+        }
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -150,14 +166,87 @@ export default function AdvancedToolsTab({
     }
   };
 
-  const toggleRevealKey = (ssid) => {
-    setRevealedKeys(prev => ({ ...prev, [ssid]: !prev[ssid] }));
+  const revealSingleWifiKey = async (ssid) => {
+    if (Object.prototype.hasOwnProperty.call(revealedKeys, ssid)) {
+      return revealedKeys[ssid];
+    }
+    setRevealingSsid(ssid);
+    setWifiKeyErrors(prev => {
+      const next = { ...prev };
+      delete next[ssid];
+      return next;
+    });
+    try {
+      const res = await window.electronAPI?.revealWifiKey?.(ssid);
+      if (res && res.success) {
+        setRevealedKeys(prev => ({ ...prev, [ssid]: res.password || 'None / Open' }));
+        return res.password || 'None / Open';
+      }
+      const errMsg = res?.error || 'Unable to reveal Wi-Fi key.';
+      setWifiKeyErrors(prev => ({ ...prev, [ssid]: errMsg }));
+      return null;
+    } catch (e) {
+      setWifiKeyErrors(prev => ({ ...prev, [ssid]: e?.message || 'Unable to reveal Wi-Fi key.' }));
+      return null;
+    } finally {
+      setRevealingSsid(null);
+    }
   };
 
-  const copyPassword = (pwd, ssid) => {
-    navigator.clipboard.writeText(pwd);
-    setCopiedSsid(ssid);
-    setTimeout(() => setCopiedSsid(null), 2500);
+  const toggleRevealKey = async (ssid) => {
+    if (Object.prototype.hasOwnProperty.call(revealedKeys, ssid)) {
+      setVisibleKeys(prev => ({ ...prev, [ssid]: !prev[ssid] }));
+      return;
+    }
+    const pwd = await revealSingleWifiKey(ssid);
+    if (pwd !== null) {
+      setVisibleKeys(prev => ({ ...prev, [ssid]: true }));
+    }
+  };
+
+  const legacyCopyText = (text) => {
+    const previousFocus = document.activeElement;
+    const field = Object.assign(document.createElement('textarea'), { value: text });
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      field.remove();
+      previousFocus?.focus?.({ preventScroll: true });
+    }
+  };
+
+  const announceCopyFeedback = (ssid, ok) => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    let label = ok ? 'Copied' : 'Copy failed';
+    if (label === lastCopyAnnouncementRef.current) {
+      label += '\u00A0';
+    }
+    lastCopyAnnouncementRef.current = label;
+    setCopyStatus({ ssid, ok, label });
+    copyTimerRef.current = setTimeout(() => {
+      setCopyStatus(null);
+    }, 2000);
+  };
+
+  const copyPassword = async (ssid) => {
+    const pwd = Object.prototype.hasOwnProperty.call(revealedKeys, ssid)
+      ? revealedKeys[ssid]
+      : await revealSingleWifiKey(ssid);
+    if (pwd == null) {
+      announceCopyFeedback(ssid, false);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(pwd);
+      announceCopyFeedback(ssid, true);
+    } catch {
+      const ok = legacyCopyText(pwd);
+      announceCopyFeedback(ssid, ok);
+    }
   };
 
   // 2. Apps Loader + Lazy Progressive Icon Resolution
@@ -678,11 +767,12 @@ export default function AdvancedToolsTab({
               </div>
 
               <button
+                type="button"
                 onClick={() => loadWifi(true)}
                 disabled={isWifiLoading}
                 className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-300 transition cursor-pointer self-start sm:self-auto"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isWifiLoading ? 'animate-spin text-[#ff5500]' : ''}`} />
+                <RefreshCw aria-hidden="true" className={`w-3.5 h-3.5 ${isWifiLoading ? 'animate-spin text-[#ff5500]' : ''}`} />
                 <span>REFRESH NETWORKS</span>
               </button>
             </div>
@@ -694,8 +784,11 @@ export default function AdvancedToolsTab({
                 </div>
               ) : (
                 wifiData.savedNetworks.map((net) => {
-                  const isRevealed = revealedKeys[net.ssid];
-                  const isCopied = copiedSsid === net.ssid;
+                  const hasFetchedKey = Object.prototype.hasOwnProperty.call(revealedKeys, net.ssid);
+                  const isVisible = Boolean(hasFetchedKey && visibleKeys[net.ssid]);
+                  const isRevealing = revealingSsid === net.ssid;
+                  const rowError = wifiKeyErrors[net.ssid];
+                  const rowCopyState = copyStatus && copyStatus.ssid === net.ssid ? copyStatus : null;
 
                   return (
                     <div 
@@ -717,33 +810,66 @@ export default function AdvancedToolsTab({
                             )}
                           </div>
                           <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
-                            Auth: {net.auth} ({net.cipher})
+                            Auth: {net.auth} ({net.cipher}){net.signal && net.signal !== 'N/A' ? ` • Signal: ${net.signal}` : ''}
                           </span>
                         </div>
-                        <Key className="w-4 h-4 text-slate-500" />
+                        <Key aria-hidden="true" className="w-4 h-4 text-slate-500" />
                       </div>
 
-                      <div className="chrono-well p-2.5 rounded-xl flex items-center justify-between font-mono text-xs">
-                        <span className="text-slate-400 select-all font-bold">
-                          {isRevealed ? net.password : '••••••••••••'}
-                        </span>
+                      <div className="space-y-1.5">
+                        <div className="chrono-well p-2.5 rounded-xl flex items-center justify-between gap-2 font-mono text-xs">
+                          <span className="text-slate-300 select-all font-bold truncate">
+                            {isVisible ? revealedKeys[net.ssid] : '••••••••••••'}
+                          </span>
 
-                        <div className="flex items-center space-x-1.5">
-                          <button
-                            onClick={() => toggleRevealKey(net.ssid)}
-                            className="p-1.5 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-                            title={isRevealed ? 'Hide Password' : 'Show Password'}
-                          >
-                            {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                          <button
-                            onClick={() => copyPassword(net.password, net.ssid)}
-                            className="p-1.5 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-                            title="Copy Password"
-                          >
-                            {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                          </button>
+                          <div className="flex items-center space-x-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleRevealKey(net.ssid)}
+                              disabled={isRevealing}
+                              className="min-w-7 min-h-7 px-2 py-1 rounded chrono-btn-subtle text-[10px] font-mono font-bold text-slate-300 hover:text-white inline-flex items-center space-x-1 transition cursor-pointer"
+                            >
+                              {isRevealing ? (
+                                <Loader2 aria-hidden="true" className="w-3 h-3 animate-spin" />
+                              ) : isVisible ? (
+                                <EyeOff aria-hidden="true" className="w-3 h-3" />
+                              ) : (
+                                <Eye aria-hidden="true" className="w-3 h-3" />
+                              )}
+                              <span>{isVisible ? 'Hide Key' : 'Reveal Key'}</span>
+                            </button>
+                            <span className="relative inline-flex items-center">
+                              <button
+                                type="button"
+                                onClick={() => copyPassword(net.ssid)}
+                                data-copied={rowCopyState?.ok ? '' : undefined}
+                                data-failed={rowCopyState && !rowCopyState.ok ? '' : undefined}
+                                className="min-w-7 min-h-7 p-1.5 rounded hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center transition cursor-pointer"
+                                aria-label={`Copy Wi-Fi key for ${net.ssid}`}
+                                title={`Copy Wi-Fi key for ${net.ssid}`}
+                              >
+                                {rowCopyState?.ok ? (
+                                  <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400" />
+                                ) : (
+                                  <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <span
+                                role="status"
+                                className={`ml-1 text-[10px] font-mono transition-opacity ${
+                                  rowCopyState
+                                    ? (rowCopyState.ok ? 'opacity-100 text-emerald-400' : 'opacity-100 text-rose-400')
+                                    : 'opacity-0 pointer-events-none w-0 overflow-hidden'
+                                }`}
+                              >
+                                {rowCopyState ? rowCopyState.label : ''}
+                              </span>
+                            </span>
+                          </div>
                         </div>
+                        {rowError && (
+                          <p className="text-[10px] font-mono text-rose-400 px-1">{rowError}</p>
+                        )}
                       </div>
                     </div>
                   );

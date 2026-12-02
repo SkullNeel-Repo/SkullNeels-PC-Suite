@@ -529,5 +529,6 @@ function setupIpc() {
     return { success: false };
   });
   ipcMain.handle('tools:findDuplicateFiles', async (e, folder) => await tools.findDuplicateFiles(folder));
-  ipcMain.handle('tools:getWifiProfilesAndKey', async () => await tools.getWifiProfilesAndKey());
+  ipcMain.handle('tools:getWifiProfilesAndKey', async (_e, forceRefresh) => await tools.getWifiProfilesAndKey(Boolean(forceRefresh)));
+  ipcMain.handle('tools:revealWifiKey', async (_e, ssid) => await tools.revealWifiKey(ssid));
 }
