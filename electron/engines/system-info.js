@@ -26,6 +26,139 @@ function isValidHostOrIp(host) {
   return /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(s);
 }
 
+function parseIpv4Octets(ip) {
+  if (net.isIP(ip) !== 4) return null;
+  const parts = ip.split('.').map(Number);
+  return parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : null;
+}
+
+function parseIpv6Hextets(ip) {
+  const clean = String(ip ?? '').trim().replace(/^\[|\]$/g, '');
+  if (!clean || clean.includes('%') || net.isIP(clean) !== 6) return null;
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const parseSegment = (seg) => {
+    if (!seg) return [];
+    const tokens = seg.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.') && i === tokens.length - 1) {
+        const v4 = parseIpv4Octets(tok);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSegment(halves[0]);
+  const right = halves.length === 2 ? parseSegment(halves[1]) : [];
+  if (!left || !right) return null;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function classifyIpScope(ip) {
+  const clean = String(ip ?? '').trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const ver = net.isIP(clean);
+  if (ver === 4) {
+    const [o1, o2] = parseIpv4Octets(clean);
+    const isUnspecified = o1 === 0;
+    const isLoopback = o1 === 127;
+    const isLinkLocal = o1 === 169 && o2 === 254;
+    const isPrivateLan = o1 === 10 || (o1 === 172 && o2 >= 16 && o2 <= 31) || (o1 === 192 && o2 === 168);
+    const isCgnat = o1 === 100 && o2 >= 64 && o2 <= 127;
+    const isMulticast = o1 >= 224 && o1 <= 239;
+    const isReserved = o1 >= 240;
+    const isPublic = !isUnspecified && !isLoopback && !isLinkLocal && !isPrivateLan && !isCgnat && !isMulticast && !isReserved;
+    return { isValid: true, version: 4, isUnspecified, isLoopback, isLinkLocal, isPrivateLan, isCgnat, isMulticast, isReserved, isPublic };
+  }
+  if (ver === 6) {
+    const h = parseIpv6Hextets(clean);
+    if (!h) {
+      return { isValid: false, version: 6, isUnspecified: false, isLoopback: false, isLinkLocal: false, isPrivateLan: false, isCgnat: false, isMulticast: false, isReserved: false, isPublic: false };
+    }
+    const isAllZero = h.every(w => w === 0);
+    if (isAllZero) {
+      return { isValid: true, version: 6, isUnspecified: true, isLoopback: false, isLinkLocal: false, isPrivateLan: false, isCgnat: false, isMulticast: false, isReserved: false, isPublic: false };
+    }
+    if (h.slice(0, 7).every(w => w === 0) && h[7] === 1) {
+      return { isValid: true, version: 6, isUnspecified: false, isLoopback: true, isLinkLocal: false, isPrivateLan: false, isCgnat: false, isMulticast: false, isReserved: false, isPublic: false };
+    }
+    // IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d)
+    if (h.slice(0, 5).every(w => w === 0) && (h[5] === 0xffff || h[5] === 0)) {
+      const v4 = `${(h[6] >> 8) & 0xff}.${h[6] & 0xff}.${(h[7] >> 8) & 0xff}.${h[7] & 0xff}`;
+      return { ...classifyIpScope(v4), version: 6 };
+    }
+    const isLinkLocal = (h[0] & 0xffc0) === 0xfe80;
+    const isPrivateLan = (h[0] & 0xfe00) === 0xfc00;
+    const isMulticast = (h[0] & 0xff00) === 0xff00;
+    const isPublic = !isLinkLocal && !isPrivateLan && !isMulticast;
+    return { isValid: true, version: 6, isUnspecified: false, isLoopback: false, isLinkLocal, isPrivateLan, isCgnat: false, isMulticast, isReserved: false, isPublic };
+  }
+  return { isValid: false, version: 0, isUnspecified: false, isLoopback: false, isLinkLocal: false, isPrivateLan: false, isCgnat: false, isMulticast: false, isReserved: false, isPublic: false };
+}
+
+/**
+ * Checks whether a hostname or IP belongs to localhost, loopback, link-local, RFC1918/ULA private, or reserved ranges.
+ * @param {string} hostname
+ * @param {{ allowLocalLan?: boolean }} [options]
+ */
+function isPrivateOrRestrictedHost(hostname, options = {}) {
+  const { allowLocalLan = false } = options;
+  let host = String(hostname ?? '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || /\s|%/.test(host)) return true;
+
+  // Normalize decimal/hex/octal IPv4 forms via WHATWG URL parser
+  if (!net.isIP(host)) {
+    try {
+      const normalized = new URL(`https://${host}`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      if (normalized) host = normalized;
+    } catch {
+      return true;
+    }
+  }
+
+  if (net.isIP(host)) {
+    const scope = classifyIpScope(host);
+    if (!scope.isValid || scope.isUnspecified || scope.isLinkLocal || scope.isMulticast || scope.isReserved) {
+      return true;
+    }
+    if (allowLocalLan) {
+      return !(scope.isPublic || scope.isPrivateLan || scope.isLoopback);
+    }
+    return !scope.isPublic;
+  }
+
+  const isLocalHost =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === 'ip6-localhost' ||
+    host === 'ip6-loopback';
+  const isLanDomain =
+    host.endsWith('.local') ||
+    host.endsWith('.localdomain') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.home') ||
+    !host.includes('.');
+
+  if (isLocalHost || isLanDomain) {
+    return !allowLocalLan;
+  }
+  return false;
+}
+
 /**
  * Lightweight short-TTL cache with in-flight deduplication and write invalidation.
  */
@@ -94,7 +227,7 @@ async function checkIsAdmin() {
  * Auto-closes after idle period so background Tray RAM returns cleanly to 0 MB.
  */
 class PersistentPsWorker {
-  constructor() {
+  constructor(options = {}) {
     this.proc = null;
     this.busy = false;
     this.queue = [];
@@ -103,6 +236,7 @@ class PersistentPsWorker {
     this.cmdCounter = 0;
     this.activeJob = null;
     this.disabled = false;
+    this.spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
   }
 
   scheduleIdleReap() {
@@ -166,7 +300,7 @@ class PersistentPsWorker {
       ].join(' ');
       const encodedBootstrap = Buffer.from(loopScript, 'utf16le').toString('base64');
 
-      const child = spawn('powershell.exe', [
+      const child = this.spawnFn('powershell.exe', [
         '-NoLogo',
         '-NoProfile',
         '-NonInteractive',
@@ -217,11 +351,10 @@ class PersistentPsWorker {
       if (job.timer) clearTimeout(job.timer);
       job.resolve(null); // Trigger clean fallback to isolated runPowerShellFile
     }
-    while (this.queue.length > 0 && !this.proc) {
-      const next = this.queue.shift();
+    if (this.queue.length > 0 && !this.disabled) {
       this.pump();
-      if (!this.proc && next) next.resolve(null);
-      break;
+    } else if (!this.busy && this.queue.length === 0) {
+      this.scheduleIdleReap();
     }
   }
 
@@ -283,8 +416,10 @@ class PersistentPsWorker {
       this.idleTimer = null;
     }
     if (!this.spawnWorker()) {
-      const job = this.queue.shift();
-      job?.resolve(null);
+      while (this.queue.length > 0) {
+        const job = this.queue.shift();
+        job?.resolve(null);
+      }
       return;
     }
 
@@ -594,6 +729,7 @@ function safeStrArray(val) {
 
 module.exports = {
   PS_ENCODED_COMMAND_MAX_CHARS,
+  PersistentPsWorker,
   runPowerShell,
   runPowerShellFile,
   ensurePrivatePsTempDir,
@@ -605,5 +741,7 @@ module.exports = {
   safeStr,
   safeStrArray,
   escapePsSingle,
-  isValidHostOrIp
+  isValidHostOrIp,
+  classifyIpScope,
+  isPrivateOrRestrictedHost
 };

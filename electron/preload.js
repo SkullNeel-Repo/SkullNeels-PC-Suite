@@ -63,7 +63,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Speedtest (Ookla-Grade Bench)
-  runSpeedtest: () => ipcRenderer.invoke('speedtest:run'),
+  runSpeedtest: (options) => ipcRenderer.invoke('speedtest:run', options),
+  getSpeedtestProviders: () => ipcRenderer.invoke('speedtest:getProviders'),
   abortSpeedtest: () => ipcRenderer.invoke('speedtest:abort'),
   getSpeedtestHistory: () => ipcRenderer.invoke('speedtest:getHistory'),
   clearSpeedtestHistory: () => ipcRenderer.invoke('speedtest:clearHistory'),

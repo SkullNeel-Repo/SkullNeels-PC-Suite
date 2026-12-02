@@ -454,13 +454,20 @@ function setupIpc() {
   ipcMain.handle('network:getLiveBandwidth', () => bandwidth.getLatest());
 
   // Speedtest Engine
-  ipcMain.handle('speedtest:run', async () => {
+  ipcMain.handle('speedtest:run', async (_e, options) => {
+    const safeOpts = options && typeof options === 'object' ? {
+      providerId: typeof options.providerId === 'string' ? options.providerId : 'auto',
+      endpointId: typeof options.endpointId === 'string' ? options.endpointId : '',
+      customEndpoint: typeof options.customEndpoint === 'string' ? options.customEndpoint : '',
+      allowLocalLan: Boolean(options.allowLocalLan)
+    } : {};
     return await speedtest.runSpeedtest(app.getPath('userData'), (progress) => {
       try {
         mainWindow?.webContents?.send('speedtest:progress', progress);
       } catch {}
-    });
+    }, safeOpts);
   });
+  ipcMain.handle('speedtest:getProviders', () => speedtest.getSpeedtestProviders());
   ipcMain.handle('speedtest:abort', () => speedtest.abortSpeedtest());
   ipcMain.handle('speedtest:getHistory', () => speedtest.getSpeedtestHistory(app.getPath('userData')));
   ipcMain.handle('speedtest:clearHistory', () => speedtest.clearSpeedtestHistory(app.getPath('userData')));

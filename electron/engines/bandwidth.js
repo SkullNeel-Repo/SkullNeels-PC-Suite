@@ -39,7 +39,7 @@ function formatDataVolume(bytes) {
 }
 
 class LiveBandwidthMonitor extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
     this.lastSample = null;
     this.sessionRxBytes = 0;
@@ -74,7 +74,9 @@ class LiveBandwidthMonitor extends EventEmitter {
     this.watchdogTimer = null;
 
     this._onBwLine = (line) => this.handleBwLine(line);
-    telemetryService.on('bw', this._onBwLine);
+    if (options.subscribeTelemetry !== false) {
+      telemetryService.on('bw', this._onBwLine);
+    }
   }
 
   startStaleWatchdog() {
@@ -123,9 +125,36 @@ class LiveBandwidthMonitor extends EventEmitter {
     const rx = Number(parts[1]);
     const tx = Number(parts[2]);
     const adapterLabel = parts.slice(3).join('|').trim() || 'Active NIC';
-    if (!Number.isFinite(rx) || !Number.isFinite(tx)) return;
+    if (!Number.isFinite(rx) || !Number.isFinite(tx) || rx < 0 || tx < 0) return;
 
     const now = Date.now();
+    if (this.lastSample && this.lastSample.adapterLabel !== adapterLabel) {
+      // Adapter changed: reset baseline without emitting a counter spike or inflating session totals
+      this.lastSample = { rx, tx, ts: now, adapterLabel };
+      this.current = {
+        ...this.current,
+        downBytesPerSec: 0,
+        upBytesPerSec: 0,
+        downValue: '0',
+        downUnit: 'B/s',
+        downFormattedText: '0 B/s',
+        upValue: '0',
+        upUnit: 'B/s',
+        upFormattedText: '0 B/s',
+        downMBps: 0,
+        upMBps: 0,
+        downMbps: 0,
+        upMbps: 0,
+        totalRxMB: Number((rx / 1e6).toFixed(1)),
+        totalTxMB: Number((tx / 1e6).toFixed(1)),
+        adapterLabel,
+        updatedAt: now
+      };
+      this.lastEmitAt = now;
+      this.emit('traffic', this.current);
+      return;
+    }
+
     if (this.lastSample && now > this.lastSample.ts) {
       const dtSec = (now - this.lastSample.ts) / 1000;
       const dRx = rx >= this.lastSample.rx ? (rx - this.lastSample.rx) : 0;
@@ -169,7 +198,7 @@ class LiveBandwidthMonitor extends EventEmitter {
         this.emit('traffic', this.current);
       }
     }
-    this.lastSample = { rx, tx, ts: now };
+    this.lastSample = { rx, tx, ts: now, adapterLabel };
   }
 
   start() {
@@ -206,6 +235,7 @@ class LiveBandwidthMonitor extends EventEmitter {
 }
 
 module.exports = new LiveBandwidthMonitor();
+module.exports.LiveBandwidthMonitor = LiveBandwidthMonitor;
 module.exports.VIRTUAL_DESC_REGEX = VIRTUAL_DESC_REGEX;
 module.exports.formatTrafficRate = formatTrafficRate;
 module.exports.formatDataVolume = formatDataVolume;

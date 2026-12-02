@@ -95,11 +95,51 @@ function safeText(val, fallback = '') {
   return s === '[object Object]' ? fallback : s;
 }
 
+function validateCustomEndpointInput(rawUrl, allowLocalLan) {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return 'Enter an HTTPS speedtest endpoint URL (e.g. https://speed.example.com).';
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return 'Enter a valid URL starting with https://.';
+  }
+  if (parsed.protocol !== 'https:') {
+    return 'Endpoint URL must start with https://.';
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const isPrivateOrLocal =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === '::1' ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^(fc|fd|fe80)/i.test(host);
+  if (/^169\.254\./.test(host) || /^fe80/i.test(host)) {
+    return 'Link-local endpoints (169.254.0.0/16, fe80::/10) are not permitted.';
+  }
+  if (isPrivateOrLocal && !allowLocalLan) {
+    return 'Private or loopback hosts require enabling the Local LAN opt-in checkbox.';
+  }
+  return '';
+}
+
 export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onToggleNetOverlay }) {
   const { theme } = useTheme();
   const isLight = Boolean(theme?.isLight);
   const _cachedSpd = getTabCache('speedtest');
   const [unit, setUnit] = useState(() => _cachedSpd?.unit || 'Mbps');
+  const [providerId, setProviderId] = useState(() => _cachedSpd?.providerId || 'auto');
+  const [endpointId, setEndpointId] = useState(() => _cachedSpd?.endpointId || '');
+  const [customEndpoint, setCustomEndpoint] = useState(() => _cachedSpd?.customEndpoint || '');
+  const [allowLocalLan, setAllowLocalLan] = useState(() => Boolean(_cachedSpd?.allowLocalLan));
+  const [customEndpointError, setCustomEndpointError] = useState('');
+  const [providersInfo, setProvidersInfo] = useState(() => _cachedSpd?.providersInfo || { librespeedPool: [] });
   const [isRunning, setIsRunning] = useState(false);
   const [stage, setStage] = useState(() => (_cachedSpd?.stage && !['connecting', 'ping', 'download', 'upload'].includes(_cachedSpd.stage)) ? _cachedSpd.stage : 'idle');
   const [progressPct, setProgressPct] = useState(() => _cachedSpd?.progressPct || 0);
@@ -137,12 +177,13 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
   useEffect(() => {
     if (!isRunning) {
       patchTabCache('speedtest', {
-        unit, stage, progressPct, statusMessage, meta,
+        unit, providerId, endpointId, customEndpoint, allowLocalLan, providersInfo,
+        stage, progressPct, statusMessage, meta,
         pingMs, jitterMs, minPingMs, maxPingMs, downloadPingMs, uploadPingMs,
         downloadBps, uploadBps, dlWave, ulWave, lastResult, history
       });
     }
-  }, [isRunning, unit, stage, progressPct, statusMessage, meta, pingMs, jitterMs, minPingMs, maxPingMs, downloadPingMs, uploadPingMs, downloadBps, uploadBps, dlWave, ulWave, lastResult, history]);
+  }, [isRunning, unit, providerId, endpointId, customEndpoint, allowLocalLan, providersInfo, stage, progressPct, statusMessage, meta, pingMs, jitterMs, minPingMs, maxPingMs, downloadPingMs, uploadPingMs, downloadBps, uploadBps, dlWave, ulWave, lastResult, history]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -195,17 +236,28 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
 
   const loadInitialState = async () => {
     try {
-      const [hist, bw] = await Promise.all([
+      const [hist, bw, provs] = await Promise.all([
         window.electronAPI?.getSpeedtestHistory?.().catch(() => []),
-        window.electronAPI?.getLiveBandwidth?.().catch(() => null)
+        window.electronAPI?.getLiveBandwidth?.().catch(() => null),
+        window.electronAPI?.getSpeedtestProviders?.().catch(() => null)
       ]);
       if (Array.isArray(hist)) setHistory(hist);
       if (bw) setLiveNicBw(bw);
+      if (provs && typeof provs === 'object') setProvidersInfo(provs);
     } catch {}
   };
 
   const handleStartTest = async () => {
     if (isRunning) return;
+    if (providerId === 'custom') {
+      const err = validateCustomEndpointInput(customEndpoint, allowLocalLan);
+      if (err) {
+        setCustomEndpointError(err);
+        setErrorMsg(err);
+        return;
+      }
+      setCustomEndpointError('');
+    }
     setIsRunning(true);
     setErrorMsg('');
     setStage('connecting');
@@ -222,16 +274,27 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
     setDlWave([]);
     setUlWave([]);
     setLastResult(null);
-    setStatusMessage('Contacting Cloudflare Anycast Edge network...');
+    setStatusMessage(
+      providerId === 'librespeed'
+        ? 'Probing LibreSpeed HTTPS server pool...'
+        : providerId === 'custom'
+          ? 'Validating and probing custom HTTPS speedtest endpoint...'
+          : 'Contacting Cloudflare Anycast Edge (with LibreSpeed failover)...'
+    );
 
     onLog?.({
       title: 'Speedtest Started',
       type: 'info',
-      message: 'Running Ookla-grade multi-stream Ping, Download, and Upload benchmark...'
+      message: `Running multi-stream Ping, Download, and Upload benchmark (${providerId})...`
     });
 
     try {
-      const res = await window.electronAPI?.runSpeedtest?.();
+      const res = await window.electronAPI?.runSpeedtest?.({
+        providerId,
+        endpointId,
+        customEndpoint: customEndpoint.trim(),
+        allowLocalLan
+      });
       if (!isMountedRef.current) return;
 
       if (res?.success) {
@@ -546,6 +609,128 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
               </div>
             </div>
 
+            {/* Endpoint / Provider Selector */}
+            <form
+              className="w-full max-w-sm chrono-well p-3 rounded-xl border border-white/10 space-y-2 text-xs font-mono"
+              aria-labelledby="speedtest-endpoint-heading"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleStartTest();
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <label id="speedtest-endpoint-heading" htmlFor="speedtest-provider-select" className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  Benchmark Endpoint
+                </label>
+                <span className="text-[10px] text-cyan-300">
+                  {providerId === 'auto' ? 'Auto-Failover' : providerId.toUpperCase()}
+                </span>
+              </div>
+
+              <select
+                id="speedtest-provider-select"
+                name="providerId"
+                disabled={isRunning}
+                value={providerId}
+                onChange={(e) => {
+                  setProviderId(e.target.value);
+                  setCustomEndpointError('');
+                  setErrorMsg('');
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white focus-visible:outline-2 focus-visible:outline-cyan-400"
+              >
+                <option value="auto">Auto (Cloudflare Primary → LibreSpeed Fallback)</option>
+                <option value="cloudflare">Cloudflare Anycast Edge Only</option>
+                <option value="librespeed">LibreSpeed HTTPS Fallback Pool</option>
+                <option value="custom">Custom HTTPS Endpoint (LibreSpeed-compatible)</option>
+              </select>
+
+              {providerId === 'librespeed' && (
+                <div className="space-y-1">
+                  <label htmlFor="speedtest-ls-node" className="text-[10px] text-slate-400 block">
+                    LibreSpeed Server Node
+                  </label>
+                  <select
+                    id="speedtest-ls-node"
+                    name="endpointId"
+                    disabled={isRunning}
+                    value={endpointId}
+                    onChange={(e) => setEndpointId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white focus-visible:outline-2 focus-visible:outline-cyan-400"
+                  >
+                    <option value="">Auto-Select Fastest Node (≤ 3s Probe)</option>
+                    {(providersInfo?.librespeedPool || []).map((ep) => (
+                      <option key={ep.id} value={ep.id}>
+                        {ep.name} ({ep.host})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {providerId === 'custom' && (
+                <div className="space-y-2 pt-1">
+                  <div className="space-y-1">
+                    <label htmlFor="speedtest-custom-url" className="text-[10px] text-slate-300 block">
+                      Custom HTTPS Base URL
+                    </label>
+                    <input
+                      id="speedtest-custom-url"
+                      name="customEndpoint"
+                      type="url"
+                      disabled={isRunning}
+                      value={customEndpoint}
+                      onChange={(e) => {
+                        setCustomEndpoint(e.target.value);
+                        if (customEndpointError) setCustomEndpointError('');
+                      }}
+                      onBlur={() => {
+                        if (customEndpoint.trim()) {
+                          setCustomEndpointError(validateCustomEndpointInput(customEndpoint, allowLocalLan));
+                        }
+                      }}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      aria-invalid={Boolean(customEndpointError)}
+                      aria-describedby="speedtest-custom-help speedtest-custom-error"
+                      placeholder="https://speed.example.com/backend"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-cyan-400"
+                    />
+                    <span id="speedtest-custom-help" className="text-[10px] text-slate-400 block">
+                      HTTPS required. Exposes LibreSpeed empty.php &amp; garbage.php.
+                    </span>
+                    {customEndpointError && (
+                      <span id="speedtest-custom-error" role="alert" className="text-[10px] text-rose-300 block">
+                        {customEndpointError}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <input
+                      id="speedtest-allow-lan"
+                      name="allowLocalLan"
+                      type="checkbox"
+                      disabled={isRunning}
+                      checked={allowLocalLan}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAllowLocalLan(checked);
+                        if (customEndpointError) {
+                          setCustomEndpointError(validateCustomEndpointInput(customEndpoint, checked));
+                        }
+                      }}
+                      className="rounded border-white/30 accent-cyan-400 cursor-pointer"
+                    />
+                    <label htmlFor="speedtest-allow-lan" className="text-[10px] text-slate-300 cursor-pointer">
+                      Allow private LAN / loopback IPs (opt-in)
+                    </label>
+                  </div>
+                </div>
+              )}
+            </form>
+
             {/* GO / ABORT Control & Live Progress */}
             <div className="w-full max-w-sm space-y-2.5">
               {!isRunning ? (
@@ -801,12 +986,20 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
           <div className="chrono-well p-3 rounded-xl flex items-center space-x-3">
             <Server className="w-5 h-5 text-[#ff661a] shrink-0" />
             <div className="min-w-0">
-              <div className="text-[10px] text-slate-500 uppercase font-bold">Nearest Edge Server</div>
+              <div className="text-[10px] text-slate-500 uppercase font-bold">
+                Active Benchmark Endpoint
+                {meta?.providerId ? ` • ${String(meta.providerId).toUpperCase()}` : ''}
+              </div>
               <div className="font-bold text-white truncate">
                 {meta ? meta.serverName : 'Cloudflare Anycast Edge (Auto)'}
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                {lastResult ? `${lastResult.totalDataMB} MB sampled in ${lastResult.durationSec}s` : 'Multi-stream HTTP/TLS PoP'}
+                {meta?.failoverFrom
+                  ? `Failover from ${meta.failoverFrom} (${meta.failoverReason || 'unavailable'}) • `
+                  : ''}
+                {lastResult
+                  ? `${lastResult.totalDataMB} MB in ${lastResult.durationSec}s (${lastResult.endpointHost || meta?.endpointHost || 'auto'})`
+                  : (meta?.endpointHost || 'Multi-stream HTTP/TLS PoP')}
               </div>
             </div>
           </div>
@@ -879,7 +1072,9 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-500 truncate">
-                  {safeText(h.isp, 'ISP')} • Jitter {h.jitterMs ?? '--'} ms • {h.totalDataMB ?? 0} MB
+                  {safeText(h.isp, 'ISP')}
+                  {h.providerId || h.endpointHost ? ` • ${String(h.providerId || 'edge').toUpperCase()}${h.endpointHost ? ` (${h.endpointHost})` : ''}` : ''}
+                  {` • Jitter ${h.jitterMs ?? '--'} ms • ${h.totalDataMB ?? 0} MB`}
                 </div>
               </div>
               );

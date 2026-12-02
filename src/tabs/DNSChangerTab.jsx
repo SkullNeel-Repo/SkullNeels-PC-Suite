@@ -412,14 +412,28 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
     try {
       const res = await window.electronAPI?.runDnsLeakTest?.(selectedAdapter);
       setAuditResult(res);
-      if (res && res.isZeroLeak) {
-        const msg = res.verdict || `Zero DNS leaks verified — Native DoH tunnel confirmed encrypted on "${selectedAdapter}".`;
-        showToast?.({ title: 'DNS Leak Audit: PASSED', message: msg, type: 'success', statusLabel: 'ZERO LEAK' });
-        onLog({ title: 'DNS Leak Audit: PASSED', type: 'success', message: msg });
+      const verdictCode = res?.leakVerdict;
+      if (verdictCode === 'SECURE_DOH_VERIFIED') {
+        const msg = res.verdict || `Verified encrypted via Windows 11 Native DoH on "${selectedAdapter}".`;
+        showToast?.({ title: 'DNS Leak Audit: SECURE DoH', message: msg, type: 'success', statusLabel: 'ENCRYPTED' });
+        onLog({ title: 'DNS Leak Audit: SECURE DoH', type: 'success', message: msg });
+      } else if (verdictCode === 'CUSTOM_PLAINTEXT_NO_LEAK') {
+        const msg = res.verdict || `No ISP leak detected, but DoH is disabled (plaintext UDP 53) on "${selectedAdapter}".`;
+        showToast?.({ title: 'DNS Leak Audit: Plaintext (No Leak)', message: msg, type: 'info', statusLabel: 'UDP 53' });
+        onLog({ title: 'DNS Leak Audit: Plaintext (No Leak)', type: 'info', message: msg });
+      } else if (verdictCode === 'OFFLINE_OR_INCONCLUSIVE') {
+        const msg = res.verdict || 'OS resolver probes returned offline or inconclusive results.';
+        showToast?.({ title: 'DNS Leak Audit: Inconclusive', message: msg, type: 'warning', statusLabel: 'INCONCLUSIVE' });
+        onLog({ title: 'DNS Leak Audit: Inconclusive', type: 'warning', message: msg });
       } else {
-        const msg = res?.verdict || `Plaintext or fallback DNS detected on "${selectedAdapter}".`;
-        showToast?.({ title: 'DNS Leak Audit Complete', message: msg, type: res?.isEncrypted ? 'info' : 'warning', statusLabel: res?.isEncrypted ? 'ENCRYPTED' : 'PLAINTEXT' });
-        onLog({ title: 'DNS Leak Audit Completed', type: res?.isEncrypted ? 'success' : 'info', message: msg });
+        const msg = res?.verdict || `DNS leak detected on "${selectedAdapter}".`;
+        showToast?.({
+          title: 'DNS Leak Audit: LEAK DETECTED',
+          message: msg,
+          type: 'warning',
+          statusLabel: verdictCode === 'MIXED_RESOLVER_LEAK' ? 'MIXED LEAK' : 'ISP LEAK'
+        });
+        onLog({ title: 'DNS Leak Audit: Leak Detected', type: 'warning', message: msg });
       }
     } catch (err) {
       showToast?.({ title: 'DNS Leak Audit Error', message: err.message, type: 'error', statusLabel: 'FAILED' });
@@ -725,90 +739,210 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         {/* Audit Results Dashboard */}
         {auditResult ? (
           <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs font-mono">
-              {/* Box 1: Public Gateway IP */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
+              {/* Box 1: Public Gateway IP & Client ISP */}
               <div className="chrono-well p-3 rounded-xl space-y-1">
                 <span className="text-[10px] text-slate-500 uppercase tracking-widest font-sans font-bold block">
                   Public Ingress IP
                 </span>
-                <span className="text-white font-bold text-sm block">
-                  {auditResult.publicIp || 'Protected'}
+                <span className="text-white font-bold text-sm block truncate">
+                  {auditResult.publicIp || 'Unknown'}
                 </span>
-                <span className="text-[10px] text-slate-500">
-                  Location: {auditResult.cloudflareTrace?.loc || 'Global'} ({auditResult.cloudflareTrace?.colo || 'POP'})
-                </span>
-              </div>
-
-              {/* Box 2: Cloudflare Trace DoH Status */}
-              <div className="chrono-well p-3 rounded-xl space-y-1">
-                <span className="text-[10px] text-slate-500 uppercase tracking-widest font-sans font-bold block">
-                  Cloudflare DoH Probe
-                </span>
-                <div className="flex items-center space-x-1.5">
-                  <span className={`w-2 h-2 rounded-full ${auditResult.cloudflareTrace?.doh === 'on' ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-amber-400'}`} />
-                  <span className={`font-bold ${auditResult.cloudflareTrace?.doh === 'on' ? 'text-emerald-300' : 'text-slate-300'}`}>
-                    {auditResult.cloudflareTrace?.doh === 'on' ? 'DOH ACTIVE (ON)' : 'Plaintext / Fallback'}
-                  </span>
-                </div>
-                <span className="text-[10px] text-slate-500 block">
-                  TLS: {auditResult.cloudflareTrace?.tls || 'TLSv1.3'}
+                <span className="text-[10px] text-slate-400 block truncate">
+                  {auditResult.clientIspOrg
+                    ? `${auditResult.clientIspOrg}${auditResult.clientIspAsn ? ` (${auditResult.clientIspAsn})` : ''}`
+                    : `${auditResult.location || 'Global'} (${auditResult.datacenter || 'POP'})`}
                 </span>
               </div>
 
-              {/* Box 3: NextDNS Resolution Match */}
+              {/* Box 2: Windows 11 DoH & AllowFallbackToUdp */}
               <div className="chrono-well p-3 rounded-xl space-y-1">
                 <span className="text-[10px] text-slate-500 uppercase tracking-widest font-sans font-bold block">
-                  NextDNS Telemetry
+                  Windows 11 DoH &amp; Fallback
                 </span>
                 <div className="flex items-center space-x-1.5">
-                  <span className={`w-2 h-2 rounded-full ${auditResult.isNextDnsMatched ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-slate-500'}`} />
-                  <span className={`font-bold ${auditResult.isNextDnsMatched ? 'text-emerald-300' : 'text-slate-300'}`}>
-                    {auditResult.isNextDnsMatched ? (auditResult.matchedProfileName || 'NEXTDNS PROFILE') : auditResult.nextDnsInfo?.status || 'Direct'}
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${auditResult.win11DohActive ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-amber-400'}`} />
+                  <span className={`font-bold truncate ${auditResult.win11DohActive ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    {auditResult.win11DohActive ? `WIN11 DOH (FLAGS=${auditResult.dohFlags ?? 1})` : 'DOH DISABLED (UDP 53)'}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">
-                  Proto: {auditResult.nextDnsInfo?.protocol || 'DoH Interface'}
+                <span className="text-[10px] text-slate-400 block truncate">
+                  {auditResult.allowFallbackToUdp === true
+                    ? 'AllowFallbackToUdp: True (Fallback Allowed)'
+                    : auditResult.allowFallbackToUdp === false
+                      ? 'AllowFallbackToUdp: False (Strict DoH)'
+                      : 'AllowFallbackToUdp: Default / N/A'}
                 </span>
               </div>
 
-              {/* Box 4: Interface Registry DoH Flags */}
+              {/* Box 3: Expected vs Egress Provider */}
               <div className="chrono-well p-3 rounded-xl space-y-1">
                 <span className="text-[10px] text-slate-500 uppercase tracking-widest font-sans font-bold block">
-                  Windows 11 Kernel Flag
+                  Expected Resolver Profile
                 </span>
                 <div className="flex items-center space-x-1.5">
-                  <span className={`w-2 h-2 rounded-full ${auditResult.dohFlags === 1 ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-slate-500'}`} />
-                  <span className={`font-bold ${auditResult.dohFlags === 1 ? 'text-emerald-300' : 'text-slate-400'}`}>
-                    {auditResult.dohFlags === 1 ? 'DOHFLAGS = 1 (ENFORCED)' : 'SYSTEM DEFAULT'}
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${!auditResult.isLeakDetected && (auditResult.observedResolvers || []).length > 0 ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-slate-500'}`} />
+                  <span className="font-bold text-white truncate">
+                    {auditResult.expectedProviderLabel || auditResult.matchedProfileName || 'Router / DHCP'}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-500 block">
-                  Registry: Verified in HKLM
+                <span className="text-[10px] text-slate-400 block truncate">
+                  {(auditResult.observedResolvers || []).length} egress IP{(auditResult.observedResolvers || []).length === 1 ? '' : 's'} observed
+                  {auditResult.nextDnsPop ? ` • PoP: ${auditResult.nextDnsPop}` : ''}
                 </span>
               </div>
+
+              {/* Box 4: OS Stub Probe Sources */}
+              <div className="chrono-well p-3 rounded-xl space-y-1">
+                <span className="text-[10px] text-slate-500 uppercase tracking-widest font-sans font-bold block">
+                  OS Stub Probes
+                </span>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {[
+                    ['bash.ws', auditResult.probeSummary?.bashWsOk],
+                    ['nextdns', auditResult.probeSummary?.nextDnsEchoOk],
+                    ['akahelp', auditResult.probeSummary?.akahelpOk]
+                  ].map(([label, ok]) => (
+                    <span
+                      key={label}
+                      className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                        ok
+                          ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                          : 'bg-black/40 border-white/10 text-slate-500'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+                <span className="text-[10px] text-slate-400 block">
+                  Latency: {auditResult.latencyMs ?? '--'} ms • Nonce verified
+                </span>
+              </div>
+            </div>
+
+            {/* Observed Egress Resolvers Table */}
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="dns-egress-table-caption"
+              className="chrono-well rounded-xl overflow-x-auto border border-white/10 focus-visible:outline-2 focus-visible:outline-cyan-400"
+            >
+              <table className="w-full text-left border-collapse text-xs font-mono">
+                <caption id="dns-egress-table-caption" className="sr-only">
+                  Observed OS-resolver egress DNS servers, ASNs, probe sources, and leak verification status
+                </caption>
+                <thead>
+                  <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400 font-sans">
+                    <th scope="col" className="px-3 py-2 font-bold whitespace-nowrap">Egress Resolver IP</th>
+                    <th scope="col" className="px-3 py-2 font-bold whitespace-nowrap">ASN</th>
+                    <th scope="col" className="px-3 py-2 font-bold whitespace-nowrap">Provider / Org</th>
+                    <th scope="col" className="px-3 py-2 font-bold whitespace-nowrap">OS Probe Source</th>
+                    <th scope="col" className="px-3 py-2 font-bold whitespace-nowrap">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {(auditResult.observedResolvers || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-3 text-center text-slate-400">
+                        No egress DNS resolver observed through Windows OS stub probes (offline or blocked).
+                      </td>
+                    </tr>
+                  ) : (
+                    (auditResult.observedResolvers || []).map((r) => (
+                      <tr key={r.ip} className="hover:bg-white/[0.03]">
+                        <th scope="row" className="px-3 py-2 font-bold text-white whitespace-nowrap">
+                          {r.ip}
+                        </th>
+                        <td className="px-3 py-2 text-cyan-300 whitespace-nowrap">
+                          {r.asn || 'Unknown'}
+                        </td>
+                        <td className="px-3 py-2 text-slate-300 max-w-[260px] truncate" title={`${r.providerName || ''}${r.org ? ` — ${r.org}` : ''}`}>
+                          {r.providerName || 'Unknown'}
+                          {r.org && r.org !== r.providerName ? ` (${r.org})` : ''}
+                        </td>
+                        <td className="px-3 py-2 text-slate-400 whitespace-nowrap">
+                          {(r.sources || []).join(', ') || 'OS Stub'}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {r.status === 'matched' ? (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>MATCHED</span>
+                            </span>
+                          ) : r.status === 'isp_leak' ? (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/40 text-rose-300 text-[10px] font-bold">
+                              <ShieldAlert className="w-3 h-3" />
+                              <span>ISP LEAK</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                              <AlertCircle className="w-3 h-3" />
+                              <span>UNEXPECTED</span>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
 
             {/* Verdict Banner */}
-            <div className={`p-3.5 rounded-xl border flex items-center justify-between text-xs ${
-              auditResult.isZeroLeak
-                ? 'bg-[#091a13] border-emerald-500/60 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
-                : 'bg-[#151b27] border-[#1b2230] text-slate-300'
-            }`}>
-              <div className="flex items-center space-x-2.5">
-                <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-                <div>
-                  <span className="font-mono font-extrabold uppercase tracking-wider block">
-                    {auditResult.isZeroLeak ? 'ZERO DNS LEAKS VERIFIED • 100% ENCRYPTED' : 'AUDIT VERDICT'}
-                  </span>
-                  <span className="text-slate-400 text-[11px]">
-                    {auditResult.verdict}
+            {(() => {
+              const v = auditResult.leakVerdict;
+              const bannerStyle =
+                v === 'SECURE_DOH_VERIFIED'
+                  ? 'bg-[#091a13] border-emerald-500/60 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
+                  : v === 'CUSTOM_PLAINTEXT_NO_LEAK'
+                    ? 'bg-cyan-950/40 border-cyan-500/50 text-cyan-300'
+                    : v === 'LEAK_ISP_DETECTED' || v === 'MIXED_RESOLVER_LEAK'
+                      ? 'bg-rose-950/50 border-rose-500/55 text-rose-200'
+                      : 'bg-amber-950/40 border-amber-500/45 text-amber-200';
+              const heading =
+                v === 'SECURE_DOH_VERIFIED'
+                  ? 'SECURE DoH VERIFIED • OS EGRESS & WIN11 DoH MATCH'
+                  : v === 'CUSTOM_PLAINTEXT_NO_LEAK'
+                    ? 'NO ISP LEAK • PLAINTEXT UDP 53 (DoH DISABLED)'
+                    : v === 'MIXED_RESOLVER_LEAK'
+                      ? 'MIXED RESOLVER LEAK DETECTED'
+                      : v === 'LEAK_ISP_DETECTED'
+                        ? 'ISP / UNEXPECTED DNS LEAK DETECTED'
+                        : 'OFFLINE OR INCONCLUSIVE PROBE';
+              const VerdictIcon =
+                v === 'SECURE_DOH_VERIFIED'
+                  ? ShieldCheck
+                  : v === 'CUSTOM_PLAINTEXT_NO_LEAK'
+                    ? Lock
+                    : v === 'OFFLINE_OR_INCONCLUSIVE'
+                      ? AlertCircle
+                      : ShieldAlert;
+
+              return (
+                <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${bannerStyle}`}>
+                  <div className="flex items-start sm:items-center space-x-2.5">
+                    <VerdictIcon className="w-5 h-5 shrink-0 mt-0.5 sm:mt-0" />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-extrabold uppercase tracking-wider">
+                          {heading}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-black/35 border border-white/15 font-mono text-[10px]">
+                          {v || 'AUDITED'}
+                        </span>
+                      </div>
+                      <span className="text-slate-300 text-[11px] block mt-0.5">
+                        {auditResult.verdict}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] text-slate-400 whitespace-nowrap shrink-0">
+                    AUDITED: {new Date(auditResult.timestamp).toLocaleTimeString()}
                   </span>
                 </div>
-              </div>
-              <span className="font-mono text-[10px] text-slate-500">
-                AUDITED: {new Date(auditResult.timestamp).toLocaleTimeString()}
-              </span>
-            </div>
+              );
+            })()}
           </div>
         ) : (
           <div className="chrono-well p-4 rounded-xl text-center text-xs text-slate-400 font-mono">

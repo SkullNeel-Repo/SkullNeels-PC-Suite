@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const net = require('net');
-const { runPowerShell, safeStr, safeStrArray, escapePsSingle } = require('./system-info');
+const { runPowerShell, safeStr, safeStrArray, escapePsSingle, isPrivateOrRestrictedHost } = require('./system-info');
 
 // Top-ranking public and privacy DNS presets
 const PRESETS = {
@@ -82,11 +82,16 @@ function sanitizeIpList(list, expectedVersion) {
     .filter(s => net.isIP(s) === expectedVersion);
 }
 
-function isValidDohUrl(url) {
+function isValidDohUrl(url, options = {}) {
   if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
   try {
-    const parsed = new URL(url.trim());
-    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    if (isPrivateOrRestrictedHost(parsed.hostname, options)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -137,51 +142,56 @@ function saveCustomProfiles(profiles, userDataPath) {
 /**
  * Syncs a user-configured NextDNS / Dynamic DNS HTTPS Linked IP URL.
  */
-function syncNextDnsLinkedIp(url) {
+function syncNextDnsLinkedIp(url, options = {}) {
   return new Promise((resolve) => {
     const targetUrl = String(url ?? '').trim();
     if (!isValidDohUrl(targetUrl)) {
-      return resolve({ success: false, error: 'Missing or invalid HTTPS Linked IP URL. Add your provider Linked IP URL to your custom profile first.' });
+      return resolve({
+        success: false,
+        error: 'Missing, non-HTTPS, or restricted/private Linked IP URL. Provide a valid public HTTPS Linked IP URL.'
+      });
     }
-    https.get(targetUrl, { timeout: 6000 }, (res) => {
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
+    let settled = false;
+    const done = (payload) => {
+      if (!settled) {
+        settled = true;
+        resolve(payload);
+      }
+    };
+    const req = https.get(targetUrl, { timeout: timeoutMs }, (res) => {
       let data = '';
       res.on('data', chunk => { data += chunk; });
       res.on('end', () => {
         const text = data.trim();
-        resolve({
+        done({
           success: res.statusCode >= 200 && res.statusCode < 300,
           statusCode: res.statusCode,
           linkedIp: text,
           message: res.statusCode >= 200 && res.statusCode < 300 ? `Linked IP updated to ${text}` : `Failed: HTTP ${res.statusCode}`
         });
       });
-    }).on('error', (err) => {
-      resolve({ success: false, error: err.message });
+      res.on('error', (err) => {
+        done({ success: false, error: err.message });
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timed out (6s)'));
+      done({ success: false, error: 'Request timed out (6s)' });
+    });
+    req.on('error', (err) => {
+      done({ success: false, error: err.message });
     });
   });
 }
 
-/**
- * Applies DNS servers to the target adapter (IPv4, IPv6) and configures Windows 11 Native DoH strictly on that adapter.
- */
-async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], options = {}) {
-  if (!adapterName) {
-    return { success: false, error: 'No adapter specified.' };
-  }
-
+function buildSetDnsScript(adapterName, validIpv4 = [], validIpv6 = [], dohTemplate = '') {
   const safeAdapter = escapePsSingle(adapterName);
-  const validIpv4 = sanitizeIpList(ipv4Servers, 4);
-  const validIpv6 = sanitizeIpList(ipv6Servers, 6);
   const allServers = [...validIpv4, ...validIpv6];
-  if (allServers.length === 0) {
-    return { success: false, error: 'No valid IPv4 or IPv6 DNS server addresses provided.' };
-  }
-
   const formattedServers = allServers.map(s => `'${s}'`).join(',');
-  const dohTemplate = isValidDohUrl(options.dohTemplate) ? options.dohTemplate.trim() : '';
   const safeDoh = escapePsSingle(dohTemplate);
 
-  const script = `
+  return `
     $ErrorActionPreference = 'Stop'
     try {
       $adapterName = '${safeAdapter}'
@@ -207,8 +217,12 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
             $appliedPrimary = $true
           }
           $primary6 = ${validIpv6.length > 0 ? `'${validIpv6[0]}'` : '$null'}
+          $secondary6 = ${validIpv6.length > 1 ? `'${validIpv6[1]}'` : '$null'}
           if ($primary6) {
             & netsh.exe interface ipv6 set dns ("name=" + $adapterName) static $primary6 primary 2>$null | Out-Null
+            if ($secondary6) {
+              & netsh.exe interface ipv6 add dns ("name=" + $adapterName) $secondary6 index=2 2>$null | Out-Null
+            }
             $appliedPrimary = $true
           }
         } catch {}
@@ -304,6 +318,25 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
       Write-Error $_.Exception.Message
     }
   `;
+}
+
+/**
+ * Applies DNS servers to the target adapter (IPv4, IPv6) and configures Windows 11 Native DoH strictly on that adapter.
+ */
+async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], options = {}) {
+  if (!adapterName) {
+    return { success: false, error: 'No adapter specified.' };
+  }
+
+  const validIpv4 = sanitizeIpList(ipv4Servers, 4);
+  const validIpv6 = sanitizeIpList(ipv6Servers, 6);
+  const allServers = [...validIpv4, ...validIpv6];
+  if (allServers.length === 0) {
+    return { success: false, error: 'No valid IPv4 or IPv6 DNS server addresses provided.' };
+  }
+
+  const dohTemplate = isValidDohUrl(options.dohTemplate) ? options.dohTemplate.trim() : '';
+  const script = buildSetDnsScript(adapterName, validIpv4, validIpv6, dohTemplate);
 
   const result = await runPowerShell(script);
   const success = result.stdout.includes('SUCCESS');
@@ -550,6 +583,8 @@ async function getCurrentDns(adapterName, userDataPath) {
 module.exports = {
   PRESETS,
   BENCHMARK_DNS_SERVERS,
+  isValidDohUrl,
+  buildSetDnsScript,
   loadCustomProfiles,
   saveCustomProfiles,
   syncNextDnsLinkedIp,

@@ -1,50 +1,437 @@
 const https = require('https');
-const { runPowerShell, escapePsSingle } = require('./system-info');
+const dns = require('dns');
+const crypto = require('crypto');
+const net = require('net');
+const { runPowerShell, escapePsSingle, classifyIpScope, safeStr, safeStrArray } = require('./system-info');
 const { loadCustomProfiles } = require('./dns');
 
+const KNOWN_DNS_ASNS = {
+  AS13335: { providerId: 'cloudflare', providerName: 'Cloudflare' },
+  AS15169: { providerId: 'google', providerName: 'Google Public DNS' },
+  AS19281: { providerId: 'quad9', providerName: 'Quad9' },
+  AS34939: { providerId: 'nextdns', providerName: 'NextDNS' },
+  AS205157: { providerId: 'adguard', providerName: 'AdGuard DNS' },
+  AS212904: { providerId: 'adguard', providerName: 'AdGuard DNS' },
+  AS36692: { providerId: 'opendns', providerName: 'OpenDNS' },
+  AS398324: { providerId: 'controld', providerName: 'Control D' }
+};
+
+const PROVIDER_LABELS = {
+  cloudflare: 'Cloudflare',
+  google: 'Google Public DNS',
+  quad9: 'Quad9',
+  nextdns: 'NextDNS',
+  adguard: 'AdGuard DNS',
+  opendns: 'OpenDNS',
+  controld: 'Control D',
+  custom: 'Custom DNS',
+  isp_dhcp: 'Router / ISP Default'
+};
+
 /**
- * Performs an HTTPS GET request and returns the body as a string.
+ * Performs an HTTPS GET request with strict socket timeout and clean abort.
  */
 function httpsGet(url, options = {}) {
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 4500;
   return new Promise((resolve) => {
-    const opts = {
-      timeout: 6000,
+    let settled = false;
+    const done = (payload) => {
+      if (!settled) {
+        settled = true;
+        resolve(payload);
+      }
+    };
+
+    const req = https.get(url, {
+      timeout: timeoutMs,
       headers: {
         'User-Agent': 'PCCleanerSuite/1.2 (Windows NT 10.0; Win64; x64)',
         ...(options.headers || {})
       }
-    };
-
-    const req = https.get(url, opts, (res) => {
+    }, (res) => {
       let data = '';
       res.on('data', chunk => { data += chunk; });
       res.on('end', () => {
-        resolve({ success: res.statusCode >= 200 && res.statusCode < 300, statusCode: res.statusCode, data });
+        done({ success: res.statusCode >= 200 && res.statusCode < 300, statusCode: res.statusCode, data });
+      });
+      res.on('error', (err) => {
+        done({ success: false, error: err.message, data: '' });
       });
     });
 
-    req.on('error', (err) => {
-      resolve({ success: false, error: err.message, data: '' });
-    });
-
     req.on('timeout', () => {
-      req.destroy();
-      resolve({ success: false, error: 'Request timed out (6s)', data: '' });
+      req.destroy(new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s)`));
+      done({ success: false, error: `Request timed out (${Math.round(timeoutMs / 1000)}s)`, data: '' });
+    });
+    req.on('error', (err) => {
+      done({ success: false, error: err.message, data: '' });
     });
   });
 }
 
 /**
- * Runs an in-depth DNS Leak & DoH Encryption Audit.
+ * Resolves a hostname through the Windows OS stub resolver (getaddrinfo / Dnscache / Win11 DoH),
+ * never Node's c-ares dns.resolve* UDP client.
  */
-async function runDnsLeakTest(adapterName, userDataPath) {
-  const startTime = Date.now();
-  const safeAdapter = escapePsSingle(adapterName || '');
+function osStubLookup(hostname, timeoutMs = 3500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({ success: false, error: 'OS lookup timed out' });
+      }
+    }, timeoutMs);
 
+    dns.lookup(hostname, { all: true }, (err, addresses) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      if (err) {
+        return resolve({ success: false, error: err.message, addresses: [] });
+      }
+      resolve({ success: true, addresses: Array.isArray(addresses) ? addresses : [] });
+    });
+  });
+}
+
+function normalizeAsn(raw) {
+  if (raw === null || raw === undefined) return '';
+  const m = /(?:AS)?(\d+)/i.exec(String(raw).trim());
+  return m ? `AS${m[1]}` : '';
+}
+
+function stripAsnPrefixFromOrg(rawOrg, asn) {
+  const s = String(rawOrg ?? '').trim();
+  if (!s) return '';
+  if (asn) {
+    return s.replace(new RegExp(`^${asn}\\b[\\s:-]*`, 'i'), '').trim() || s;
+  }
+  return s.replace(/^AS\d+\b[\s:-]*/i, '').trim() || s;
+}
+
+function mapAsnToProvider(rawAsn, org = '', ip = '', extra = {}) {
+  const asn = normalizeAsn(rawAsn);
+  if (asn && KNOWN_DNS_ASNS[asn]) {
+    const known = KNOWN_DNS_ASNS[asn];
+    return {
+      asn,
+      providerId: known.providerId,
+      providerName: known.providerName
+    };
+  }
+
+  const orgText = String(org ?? '').trim();
+  const ipStr = String(ip ?? '').trim().toLowerCase();
+  if (
+    extra.nextdnsStatus === 'ok' ||
+    ipStr.startsWith('45.90.28.') ||
+    ipStr.startsWith('45.90.30.') ||
+    ipStr.startsWith('2a07:a8c') ||
+    /\bnextdns\b/i.test(orgText)
+  ) {
+    return { asn, providerId: 'nextdns', providerName: 'NextDNS' };
+  }
+  if (/\bcloudflare\b/i.test(orgText)) {
+    return { asn, providerId: 'cloudflare', providerName: 'Cloudflare' };
+  }
+  if (/\bgoogle\b/i.test(orgText) && /\bdns\b|15169/i.test(`${asn} ${orgText}`)) {
+    return { asn, providerId: 'google', providerName: 'Google Public DNS' };
+  }
+  if (/\bquad9\b/i.test(orgText)) {
+    return { asn, providerId: 'quad9', providerName: 'Quad9' };
+  }
+  if (/\badguard\b/i.test(orgText)) {
+    return { asn, providerId: 'adguard', providerName: 'AdGuard DNS' };
+  }
+  if (/\bopendns\b|\bcisco\s+opendns\b/i.test(orgText)) {
+    return { asn, providerId: 'opendns', providerName: 'OpenDNS' };
+  }
+  if (/\bcontrol\s*d\b/i.test(orgText)) {
+    return { asn, providerId: 'controld', providerName: 'Control D' };
+  }
+
+  return {
+    asn,
+    providerId: 'unknown',
+    providerName: stripAsnPrefixFromOrg(orgText, asn) || asn || 'Unknown Provider'
+  };
+}
+
+function detectExpectedProvider({ activeIpv4 = [], activeIpv6 = [], dohTemplate = '', matchedProfile = null }) {
+  const tpl = String(dohTemplate || matchedProfile?.doh || '').toLowerCase();
+  const profileProv = String(matchedProfile?.provider || '').toLowerCase();
+  const v4 = Array.isArray(activeIpv4) ? activeIpv4 : [];
+  const v6 = Array.isArray(activeIpv6) ? activeIpv6.map(s => String(s).toLowerCase()) : [];
+
+  if (
+    profileProv.includes('nextdns') ||
+    tpl.includes('nextdns.io') ||
+    v4.some(ip => ip.startsWith('45.90.')) ||
+    v6.some(ip => ip.startsWith('2a07:a8c'))
+  ) {
+    return 'nextdns';
+  }
+  if (
+    profileProv.includes('cloudflare') ||
+    tpl.includes('cloudflare-dns.com') ||
+    v4.some(ip => ['1.1.1.1', '1.0.0.1', '1.1.1.2', '1.0.0.2', '1.1.1.3', '1.0.0.3'].includes(ip)) ||
+    v6.some(ip => ip.startsWith('2606:4700:4700::'))
+  ) {
+    return 'cloudflare';
+  }
+  if (
+    profileProv.includes('google') ||
+    tpl.includes('dns.google') ||
+    v4.some(ip => ['8.8.8.8', '8.8.4.4'].includes(ip)) ||
+    v6.some(ip => ip.startsWith('2001:4860:4860::'))
+  ) {
+    return 'google';
+  }
+  if (
+    profileProv.includes('quad9') ||
+    tpl.includes('quad9.net') ||
+    v4.some(ip => ['9.9.9.9', '149.112.112.112', '9.9.9.10', '9.9.9.11'].includes(ip)) ||
+    v6.some(ip => ip.startsWith('2620:fe::'))
+  ) {
+    return 'quad9';
+  }
+  if (
+    profileProv.includes('adguard') ||
+    tpl.includes('adguard-dns.com') ||
+    v4.some(ip => ip.startsWith('94.140.14.') || ip.startsWith('94.140.15.')) ||
+    v6.some(ip => ip.startsWith('2a10:50c0::'))
+  ) {
+    return 'adguard';
+  }
+  if (
+    profileProv.includes('opendns') ||
+    tpl.includes('opendns.com') ||
+    v4.some(ip => ['208.67.222.222', '208.67.220.220', '208.67.222.123', '208.67.220.123'].includes(ip)) ||
+    v6.some(ip => ip.startsWith('2620:119:'))
+  ) {
+    return 'opendns';
+  }
+  if (
+    profileProv.includes('control') ||
+    tpl.includes('controld.com') ||
+    v4.some(ip => ip.startsWith('76.76.2.') || ip.startsWith('76.76.10.')) ||
+    v6.some(ip => ip.startsWith('2606:1a40:'))
+  ) {
+    return 'controld';
+  }
+
+  const allIps = [...v4, ...v6];
+  const hasPublicConfiguredIp = allIps.some((ip) => {
+    const scope = classifyIpScope(ip);
+    return scope.isValid && scope.isPublic;
+  });
+
+  if (matchedProfile || tpl || hasPublicConfiguredIp) {
+    return 'custom';
+  }
+  return 'isp_dhcp';
+}
+
+function parseAkahelpTxtRecords(records) {
+  const items = Array.isArray(records) ? records : (records ? [records] : []);
+  const resolvers = [];
+  let clientIp = null;
+  let ecs = null;
+
+  for (const rec of items) {
+    const tokens = Array.isArray(rec?.Strings)
+      ? rec.Strings
+      : (Array.isArray(rec?.Text) ? rec.Text : (Array.isArray(rec) ? rec : []));
+    if (tokens.length >= 2) {
+      const key = String(tokens[0] || '').toLowerCase().trim();
+      const val = String(tokens[1] || '').trim();
+      if (key === 'ns' && net.isIP(val.split('%')[0])) {
+        resolvers.push(val);
+      } else if (key === 'ip' && net.isIP(val.split('%')[0])) {
+        clientIp = val;
+      } else if (key === 'ecs') {
+        ecs = val;
+      }
+    }
+  }
+  return { resolvers, clientIp, ecs };
+}
+
+async function lookupIpAsn(ip, httpGetFn = httpsGet) {
+  const cleanIp = String(ip ?? '').trim().split('%')[0];
+  if (!net.isIP(cleanIp)) return null;
+
+  // 1. ipinfo.io
+  const r1 = await httpGetFn(`https://ipinfo.io/${encodeURIComponent(cleanIp)}/json`, { timeoutMs: 3000 });
+  if (r1.success && r1.data) {
+    try {
+      const d = JSON.parse(r1.data);
+      const asn = normalizeAsn(d.org);
+      const org = stripAsnPrefixFromOrg(d.org, asn);
+      if (asn || org) {
+        return { ip: cleanIp, asn, org, country: d.country || '' };
+      }
+    } catch {}
+  }
+
+  // 2. ipwho.is fallback
+  const r2 = await httpGetFn(`https://ipwho.is/${encodeURIComponent(cleanIp)}`, { timeoutMs: 3000 });
+  if (r2.success && r2.data) {
+    try {
+      const d = JSON.parse(r2.data);
+      const asn = normalizeAsn(d?.connection?.asn);
+      const org = safeStr(d?.connection?.org || d?.connection?.isp);
+      if (asn || org) {
+        return { ip: cleanIp, asn, org, country: d.country_code || d.country || '' };
+      }
+    } catch {}
+  }
+
+  // 3. RIPEstat prefix-overview fallback
+  const r3 = await httpGetFn(`https://stat.ripe.net/data/prefix-overview/data.json?resource=${encodeURIComponent(cleanIp)}`, { timeoutMs: 3000 });
+  if (r3.success && r3.data) {
+    try {
+      const d = JSON.parse(r3.data);
+      const first = d?.data?.asns?.[0];
+      if (first) {
+        const asn = normalizeAsn(first.asn);
+        const org = safeStr(first.holder);
+        if (asn || org) {
+          return { ip: cleanIp, asn, org, country: '' };
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+async function probeBashWs(nonce, deps = {}) {
+  const lookupFn = deps.osStubLookup || osStubLookup;
+  const httpGetFn = deps.httpGet || httpsGet;
+
+  // Trigger multiple randomized-nonce OS-stub lookups to catch split IPv4/IPv6 or secondary DNS leaks
+  await Promise.all([
+    lookupFn(`1.${nonce}.bash.ws`, 3500),
+    lookupFn(`2.${nonce}.bash.ws`, 3500),
+    lookupFn(`3.${nonce}.bash.ws`, 3500)
+  ]);
+
+  const res = await httpGetFn(`https://bash.ws/dnsleak/test/${encodeURIComponent(nonce)}?json`, { timeoutMs: 4500 });
+  if (!res.success || !res.data) {
+    return { ok: false, resolvers: [], clientIp: null, clientIspAsn: '', clientIspOrg: '' };
+  }
+
+  try {
+    const arr = JSON.parse(res.data);
+    if (!Array.isArray(arr)) {
+      return { ok: false, resolvers: [], clientIp: null, clientIspAsn: '', clientIspOrg: '' };
+    }
+    const resolvers = [];
+    let clientIp = null;
+    let clientIspAsn = '';
+    let clientIspOrg = '';
+    let clientCountry = '';
+
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.type === 'ip' && net.isIP(String(item.ip || ''))) {
+        clientIp = item.ip;
+        clientIspAsn = normalizeAsn(item.asn);
+        clientIspOrg = stripAsnPrefixFromOrg(item.org, clientIspAsn);
+        clientCountry = safeStr(item.country_name || item.country);
+      } else if (item.type === 'dns' && net.isIP(String(item.ip || ''))) {
+        const asn = normalizeAsn(item.asn);
+        resolvers.push({
+          ip: item.ip,
+          asn,
+          org: stripAsnPrefixFromOrg(item.org, asn),
+          country: safeStr(item.country_name || item.country),
+          source: 'bash.ws'
+        });
+      }
+    }
+    return { ok: resolvers.length > 0, resolvers, clientIp, clientIspAsn, clientIspOrg, clientCountry };
+  } catch {
+    return { ok: false, resolvers: [], clientIp: null, clientIspAsn: '', clientIspOrg: '' };
+  }
+}
+
+async function probeNextDnsEcho(nonce, deps = {}) {
+  const httpGetFn = deps.httpGet || httpsGet;
+  const res = await httpGetFn(`https://${nonce}.test.nextdns.io/`, { timeoutMs: 4500 });
+  if (!res.success || !res.data) {
+    return { ok: false, resolvers: [] };
+  }
+  try {
+    const d = JSON.parse(res.data);
+    const resolverIp = safeStr(d.resolver).split('%')[0];
+    const resolvers = net.isIP(resolverIp)
+      ? [{
+          ip: resolverIp,
+          source: 'test.nextdns.io',
+          nextdnsStatus: safeStr(d.status),
+          nextdnsProtocol: safeStr(d.protocol),
+          nextdnsServer: safeStr(d.server),
+          nextdnsProfile: safeStr(d.profile)
+        }]
+      : [];
+    return {
+      ok: resolvers.length > 0,
+      resolvers,
+      clientIp: net.isIP(safeStr(d.srcIP || d.client)) ? safeStr(d.srcIP || d.client) : null,
+      status: safeStr(d.status),
+      protocol: safeStr(d.protocol),
+      server: safeStr(d.server),
+      profile: safeStr(d.profile)
+    };
+  } catch {
+    return { ok: false, resolvers: [] };
+  }
+}
+
+async function probeAkahelpOsResolver(deps = {}) {
+  const psRunner = deps.runPowerShell || runPowerShell;
+  // Query through the Windows OS stub resolver (no -Server flag, never raw UDP c-ares or nslookup)
+  const script = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $r1 = Resolve-DnsName -Name 'whoami.ds.akahelp.net' -Type TXT -ErrorAction SilentlyContinue
+    if (-not $r1) {
+      $r1 = Resolve-DnsName -Name 'whoami.ipv4.akahelp.net' -Type TXT -ErrorAction SilentlyContinue
+    }
+    if ($r1) {
+      @($r1 | Select-Object Name, Strings) | ConvertTo-Json -Compress
+    }
+  `;
+  try {
+    const psRes = await psRunner(script, { timeoutMs: 4500 });
+    if (!psRes?.stdout) return { ok: false, resolvers: [], clientIp: null };
+    const parsed = JSON.parse(psRes.stdout);
+    const { resolvers, clientIp } = parseAkahelpTxtRecords(parsed);
+    return {
+      ok: resolvers.length > 0,
+      resolvers: resolvers.map(ip => ({ ip, source: 'whoami.ds.akahelp.net' })),
+      clientIp
+    };
+  } catch {
+    return { ok: false, resolvers: [], clientIp: null };
+  }
+}
+
+async function getLocalDnsState(adapterName, deps = {}) {
+  const psRunner = deps.runPowerShell || runPowerShell;
+  const safeAdapter = escapePsSingle(adapterName || '');
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $adapterName = '${safeAdapter}'
     $adapter = if ($adapterName) { Get-NetAdapter -Name $adapterName -ErrorAction SilentlyContinue } else { $null }
+    if (!$adapter) {
+      $defaultRoute = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1
+      if ($defaultRoute) {
+        $adapter = Get-NetAdapter -InterfaceIndex $defaultRoute.InterfaceIndex -ErrorAction SilentlyContinue
+      }
+    }
     if (!$adapter) {
       $adapter = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1
     }
@@ -58,6 +445,7 @@ async function runDnsLeakTest(adapterName, userDataPath) {
       if ($d.AddressFamily -eq 2 -and $d.ServerAddresses) { $ipv4 += $d.ServerAddresses }
       if ($d.AddressFamily -eq 23 -and $d.ServerAddresses) { $ipv6 += $d.ServerAddresses }
     }
+    $allIps = @($ipv4 + $ipv6)
 
     $dohFlags = 0
     $dohTemplate = ""
@@ -66,7 +454,22 @@ async function runDnsLeakTest(adapterName, userDataPath) {
       foreach ($k in $dohKeys) {
         $prop = Get-ItemProperty -LiteralPath $k.PsPath -ErrorAction SilentlyContinue
         if ($prop.DohFlags) { $dohFlags = [int]$prop.DohFlags }
-        if ($prop.DohTemplate) { $dohTemplate = $prop.DohTemplate }
+        if ($prop.DohTemplate) { $dohTemplate = [string]$prop.DohTemplate }
+      }
+    }
+
+    $allowFallback = $null
+    $autoUpgrade = $null
+    if ($allIps.Count -gt 0) {
+      $dohEntries = Get-DnsClientDohServerAddress -ErrorAction SilentlyContinue | Where-Object { $allIps -contains $_.ServerAddress }
+      if ($dohEntries) {
+        $allowFallback = $false
+        $autoUpgrade = $false
+        foreach ($entry in $dohEntries) {
+          if ($entry.AllowFallbackToUdp -eq $true) { $allowFallback = $true }
+          if ($entry.AutoUpgrade -eq $true) { $autoUpgrade = $true }
+          if (-not $dohTemplate -and $entry.DohTemplate) { $dohTemplate = [string]$entry.DohTemplate }
+        }
       }
     }
 
@@ -75,28 +478,227 @@ async function runDnsLeakTest(adapterName, userDataPath) {
       IPv6 = $ipv6
       DohFlags = $dohFlags
       DohTemplate = $dohTemplate
+      AllowFallbackToUdp = $allowFallback
+      AutoUpgrade = $autoUpgrade
       InterfaceGuid = $guid
-    } | ConvertTo-Json
+      AdapterAlias = $alias
+    } | ConvertTo-Json -Compress
   `;
 
-  let localInfo = { IPv4: [], IPv6: [], DohFlags: 0, DohTemplate: '' };
   try {
-    const psRes = await runPowerShell(script);
-    if (psRes.stdout) {
+    const psRes = await psRunner(script, { timeoutMs: 6000 });
+    if (psRes?.stdout) {
       const parsed = JSON.parse(psRes.stdout);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        localInfo = parsed;
+        return {
+          IPv4: safeStrArray(parsed.IPv4),
+          IPv6: safeStrArray(parsed.IPv6),
+          DohFlags: Number(parsed.DohFlags) || 0,
+          DohTemplate: safeStr(parsed.DohTemplate),
+          AllowFallbackToUdp: typeof parsed.AllowFallbackToUdp === 'boolean' ? parsed.AllowFallbackToUdp : null,
+          AutoUpgrade: typeof parsed.AutoUpgrade === 'boolean' ? parsed.AutoUpgrade : null,
+          InterfaceGuid: safeStr(parsed.InterfaceGuid),
+          AdapterAlias: safeStr(parsed.AdapterAlias)
+        };
       }
     }
   } catch {}
 
-  const activeIpv4 = Array.isArray(localInfo.IPv4) ? localInfo.IPv4 : (localInfo.IPv4 ? [localInfo.IPv4] : []);
-  const activeIpv6 = Array.isArray(localInfo.IPv6) ? localInfo.IPv6 : (localInfo.IPv6 ? [localInfo.IPv6] : []);
+  return {
+    IPv4: [],
+    IPv6: [],
+    DohFlags: 0,
+    DohTemplate: '',
+    AllowFallbackToUdp: null,
+    AutoUpgrade: null,
+    InterfaceGuid: '',
+    AdapterAlias: adapterName || ''
+  };
+}
+
+/**
+ * Classifies DNS leak audit state purely from OS-observed egress resolvers, ASN mappings,
+ * local Windows 11 DoH interface settings, and AllowFallbackToUdp state.
+ */
+function classifyLeakVerdict({
+  activeIpv4 = [],
+  activeIpv6 = [],
+  win11DohActive = false,
+  allowFallbackToUdp = null,
+  dohTemplate = '',
+  matchedProfile = null,
+  observedResolvers = [],
+  clientIspAsn = '',
+  clientIspOrg = ''
+}) {
+  const expectedProvider = detectExpectedProvider({ activeIpv4, activeIpv6, dohTemplate, matchedProfile });
+  const expectedLabel = matchedProfile?.name || PROVIDER_LABELS[expectedProvider] || 'Configured DNS';
+  const resolvers = Array.isArray(observedResolvers) ? observedResolvers : [];
+
+  if (resolvers.length === 0) {
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'OFFLINE_OR_INCONCLUSIVE',
+      isEncrypted: false,
+      isLeakDetected: false,
+      isZeroLeak: false,
+      protocolName: 'Inconclusive (No OS Resolver Egress Observed)',
+      observedResolvers: [],
+      message: 'Could not observe any egress DNS resolver from the Windows OS stub resolver (offline, blocked, or probe timed out).'
+    };
+  }
+
+  const normalizedClientIspAsn = normalizeAsn(clientIspAsn);
+
+  const annotated = resolvers.map((r) => {
+    const mapped = mapAsnToProvider(r.asn, r.org, r.ip, r);
+    const asn = mapped.asn || normalizeAsn(r.asn);
+    const providerId = mapped.providerId;
+    const providerName = mapped.providerName;
+    const isClientIsp = Boolean(normalizedClientIspAsn && asn && asn === normalizedClientIspAsn && !KNOWN_DNS_ASNS[asn]);
+
+    let matchesExpected = false;
+    if (expectedProvider === 'isp_dhcp') {
+      matchesExpected = false;
+    } else if (expectedProvider === 'custom') {
+      matchesExpected = !isClientIsp;
+    } else {
+      matchesExpected = providerId === expectedProvider;
+    }
+
+    return {
+      ip: r.ip,
+      asn: asn || 'Unknown',
+      org: r.org || providerName || 'Unknown',
+      country: r.country || '',
+      providerId,
+      providerName,
+      sources: Array.isArray(r.sources) ? r.sources : (r.source ? [r.source] : []),
+      matchesExpected,
+      isClientIsp,
+      status: matchesExpected ? 'matched' : (isClientIsp || expectedProvider === 'isp_dhcp' ? 'isp_leak' : 'unexpected')
+    };
+  });
+
+  const matched = annotated.filter(r => r.matchesExpected);
+  const mismatched = annotated.filter(r => !r.matchesExpected);
+
+  if (expectedProvider === 'isp_dhcp') {
+    const anyPrivacyMatch = annotated.some(r => r.providerId !== 'unknown' && !r.isClientIsp);
+    const anyIsp = annotated.some(r => r.isClientIsp || r.providerId === 'unknown');
+    if (anyPrivacyMatch && anyIsp) {
+      return {
+        expectedProvider,
+        expectedLabel,
+        leakVerdict: 'MIXED_RESOLVER_LEAK',
+        isEncrypted: false,
+        isLeakDetected: true,
+        isZeroLeak: false,
+        protocolName: 'Plaintext / Mixed Resolver Routing (UDP Port 53)',
+        observedResolvers: annotated,
+        message: 'Mixed DNS egress detected across ISP and third-party resolvers while adapter is set to Router/DHCP.'
+      };
+    }
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'LEAK_ISP_DETECTED',
+      isEncrypted: false,
+      isLeakDetected: true,
+      isZeroLeak: false,
+      protocolName: 'Plaintext DNS (UDP Port 53)',
+      observedResolvers: annotated,
+      message: `DNS queries are unencrypted over Router/ISP default${clientIspOrg ? ` (${clientIspOrg})` : ''}. Your ISP can view and log queried domains.`
+    };
+  }
+
+  if (matched.length > 0 && mismatched.length > 0) {
+    const leakedNames = [...new Set(mismatched.map(r => `${r.providerName}${r.asn && r.asn !== 'Unknown' ? ` (${r.asn})` : ''}`))].join(', ');
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'MIXED_RESOLVER_LEAK',
+      isEncrypted: false,
+      isLeakDetected: true,
+      isZeroLeak: false,
+      protocolName: win11DohActive ? 'Mixed DoH / Plaintext Split Leak' : 'Mixed Plaintext Resolvers (UDP Port 53)',
+      observedResolvers: annotated,
+      message: `Mixed resolver leak detected: expected ${expectedLabel}, but some OS queries also egressed via ${leakedNames}. Check IPv6 or secondary DNS servers.`
+    };
+  }
+
+  if (matched.length === 0 && mismatched.length > 0) {
+    const observedNames = [...new Set(mismatched.map(r => `${r.providerName}${r.asn && r.asn !== 'Unknown' ? ` (${r.asn})` : ''}`))].join(', ');
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'LEAK_ISP_DETECTED',
+      isEncrypted: false,
+      isLeakDetected: true,
+      isZeroLeak: false,
+      protocolName: 'Plaintext / Hijacked DNS (UDP Port 53)',
+      observedResolvers: annotated,
+      message: `DNS leak detected! Expected ${expectedLabel}, but Windows OS queries egressed through ${observedNames}.`
+    };
+  }
+
+  // matched.length > 0 && mismatched.length === 0
+  if (win11DohActive === true) {
+    const fallbackNote = allowFallbackToUdp === true
+      ? 'AllowFallbackToUdp is Enabled (Windows may fall back to plaintext UDP 53 if the DoH server is unreachable).'
+      : allowFallbackToUdp === false
+        ? 'AllowFallbackToUdp is Disabled (strict encrypted DoH enforced).'
+        : 'Windows 11 DoH interface flag active.';
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'SECURE_DOH_VERIFIED',
+      isEncrypted: true,
+      isLeakDetected: false,
+      isZeroLeak: true,
+      protocolName: allowFallbackToUdp === false
+        ? 'DNS-over-HTTPS (Strict Win11 DoH • No UDP Fallback)'
+        : 'DNS-over-HTTPS (Win11 Native DoH • UDP Fallback Allowed)',
+      observedResolvers: annotated,
+      message: `Verified via Windows OS resolver: all egress resolvers match ${expectedLabel} with Win11 DoH active. ${fallbackNote}`
+    };
+  }
+
+  return {
+    expectedProvider,
+    expectedLabel,
+    leakVerdict: 'CUSTOM_PLAINTEXT_NO_LEAK',
+    isEncrypted: false,
+    isLeakDetected: false,
+    isZeroLeak: true,
+    protocolName: 'Plaintext DNS (UDP Port 53)',
+    observedResolvers: annotated,
+    message: `Egress resolvers match ${expectedLabel} with no ISP leak detected, but Windows 11 Native DoH is disabled — queries travel in plaintext over UDP 53.`
+  };
+}
+
+/**
+ * Runs a genuine Windows OS-stub-resolver DNS Leak & DoH Verification Audit.
+ */
+async function runDnsLeakTest(adapterName, userDataPath, deps = {}) {
+  const startTime = Date.now();
+  const nonce = deps.nonce || crypto.randomBytes(6).toString('hex');
+  const httpGetFn = deps.httpGet || httpsGet;
+  const loadProfilesFn = deps.loadCustomProfiles || loadCustomProfiles;
+
+  const localInfo = deps.getLocalDnsState
+    ? await deps.getLocalDnsState(adapterName)
+    : await getLocalDnsState(adapterName, deps);
+
+  const activeIpv4 = safeStrArray(localInfo.IPv4);
+  const activeIpv6 = safeStrArray(localInfo.IPv6);
   const allDns = [...activeIpv4, ...activeIpv6];
   const win11DohActive = (Number(localInfo.DohFlags) || 0) > 0;
+  const allowFallbackToUdp = typeof localInfo.AllowFallbackToUdp === 'boolean' ? localInfo.AllowFallbackToUdp : null;
+  const autoUpgrade = typeof localInfo.AutoUpgrade === 'boolean' ? localInfo.AutoUpgrade : null;
 
-  // Match any saved user custom profile dynamically instead of hardcoding personal profile IDs
-  const customProfiles = loadCustomProfiles(userDataPath);
+  const customProfiles = loadProfilesFn(userDataPath);
   const matchedProfile = (Array.isArray(customProfiles) ? customProfiles : []).find((cp) => {
     if (!cp || typeof cp !== 'object') return false;
     const m4 = Array.isArray(cp.ipv4) && cp.ipv4.some(ip => activeIpv4.includes(ip));
@@ -105,13 +707,22 @@ async function runDnsLeakTest(adapterName, userDataPath) {
     return m4 || m6 || mDoh;
   }) || null;
 
-  const cfTrace = await httpsGet('https://1.1.1.1/cdn-cgi/trace');
+  // Run genuine OS-stub DNS-echo probes + auxiliary public IP trace concurrently (never treating HTTPS trace as OS DoH proof)
+  const [bashRes, nextRes, akaRes, traceRes] = await Promise.all([
+    deps.probeBashWs ? deps.probeBashWs(nonce) : probeBashWs(nonce, deps),
+    deps.probeNextDnsEcho ? deps.probeNextDnsEcho(nonce) : probeNextDnsEcho(nonce, deps),
+    deps.probeAkahelp ? deps.probeAkahelp() : probeAkahelpOsResolver(deps),
+    deps.fetchCfTrace
+      ? deps.fetchCfTrace()
+      : httpGetFn('https://1.1.1.1/cdn-cgi/trace', { timeoutMs: 3500 })
+  ]);
+
   const cfData = {};
   let publicIp = 'Unknown';
   let loc = 'Unknown';
   let colo = 'Unknown';
-  if (cfTrace.success && cfTrace.data) {
-    for (const line of cfTrace.data.split('\n')) {
+  if (traceRes?.success && traceRes.data) {
+    for (const line of String(traceRes.data).split('\n')) {
       const idx = line.indexOf('=');
       if (idx > 0) {
         const k = line.substring(0, idx).trim();
@@ -123,99 +734,125 @@ async function runDnsLeakTest(adapterName, userDataPath) {
       }
     }
   }
-
-  const nextDnsInfo = await httpsGet('https://dns.nextdns.io/info');
-  let nextDnsLocation = null;
-  let nextDnsPop = null;
-  if (nextDnsInfo.success && nextDnsInfo.data) {
-    try {
-      const parsed = JSON.parse(nextDnsInfo.data);
-      nextDnsLocation = parsed.locationName || null;
-      nextDnsPop = parsed.pop || null;
-    } catch {}
+  if (publicIp === 'Unknown') {
+    publicIp = bashRes?.clientIp || nextRes?.clientIp || akaRes?.clientIp || 'Unknown';
+  }
+  if (loc === 'Unknown' && bashRes?.clientCountry) {
+    loc = bashRes.clientCountry;
   }
 
-  const probeEndpoint = (localInfo.DohTemplate && /^https:\/\/.+/.test(localInfo.DohTemplate))
-    ? `${localInfo.DohTemplate}?name=google.com&type=A`
-    : (matchedProfile?.doh && /^https:\/\/.+/.test(matchedProfile.doh))
-      ? `${matchedProfile.doh}?name=google.com&type=A`
-      : 'https://cloudflare-dns.com/dns-query?name=google.com&type=A';
+  // Merge unique observed egress resolver IPs across all OS-stub probes
+  const resolverMap = new Map();
+  const addObserved = (entry) => {
+    if (!entry || !entry.ip) return;
+    const ip = String(entry.ip).trim().split('%')[0];
+    if (!net.isIP(ip)) return;
+    const existing = resolverMap.get(ip) || {
+      ip,
+      asn: '',
+      org: '',
+      country: '',
+      sources: [],
+      nextdnsStatus: '',
+      nextdnsProtocol: '',
+      nextdnsServer: '',
+      nextdnsProfile: ''
+    };
+    if (entry.asn && !existing.asn) existing.asn = normalizeAsn(entry.asn);
+    if (entry.org && !existing.org) existing.org = entry.org;
+    if (entry.country && !existing.country) existing.country = entry.country;
+    if (entry.source && !existing.sources.includes(entry.source)) existing.sources.push(entry.source);
+    if (entry.nextdnsStatus) existing.nextdnsStatus = entry.nextdnsStatus;
+    if (entry.nextdnsProtocol) existing.nextdnsProtocol = entry.nextdnsProtocol;
+    if (entry.nextdnsServer) existing.nextdnsServer = entry.nextdnsServer;
+    if (entry.nextdnsProfile) existing.nextdnsProfile = entry.nextdnsProfile;
+    resolverMap.set(ip, existing);
+  };
 
-  const dohProbe = await httpsGet(probeEndpoint, { headers: { accept: 'application/dns-json' } });
-  const dohProbeSuccess = dohProbe.success && dohProbe.data.includes('"Status":0');
+  for (const r of (bashRes?.resolvers || [])) addObserved(r);
+  for (const r of (nextRes?.resolvers || [])) addObserved(r);
+  for (const r of (akaRes?.resolvers || [])) addObserved(r);
+
+  const asnLookupFn = deps.lookupIpAsn || ((ip) => lookupIpAsn(ip, httpGetFn));
+
+  let clientIspAsn = bashRes?.clientIspAsn || '';
+  let clientIspOrg = bashRes?.clientIspOrg || '';
+  if ((!clientIspAsn || !clientIspOrg) && net.isIP(publicIp)) {
+    const clientMeta = await asnLookupFn(publicIp).catch(() => null);
+    if (clientMeta) {
+      if (!clientIspAsn) clientIspAsn = clientMeta.asn || '';
+      if (!clientIspOrg) clientIspOrg = clientMeta.org || '';
+    }
+  }
+
+  const rawResolvers = [...resolverMap.values()];
+  await Promise.all(rawResolvers.map(async (entry) => {
+    if (!entry.asn || !entry.org) {
+      const info = await asnLookupFn(entry.ip).catch(() => null);
+      if (info) {
+        if (!entry.asn && info.asn) entry.asn = info.asn;
+        if (!entry.org && info.org) entry.org = info.org;
+        if (!entry.country && info.country) entry.country = info.country;
+      }
+    }
+  }));
+
+  const classification = classifyLeakVerdict({
+    activeIpv4,
+    activeIpv6,
+    win11DohActive,
+    allowFallbackToUdp,
+    dohTemplate: localInfo.DohTemplate || matchedProfile?.doh || '',
+    matchedProfile,
+    observedResolvers: rawResolvers,
+    clientIspAsn,
+    clientIspOrg
+  });
 
   const durationMs = Date.now() - startTime;
-  const isRouterDefault = activeIpv4.some(ip => ip === '192.168.1.1' || ip.startsWith('192.168.') || ip.startsWith('10.') || /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip));
-  const isNextDnsConfigured = Boolean(matchedProfile?.doh?.includes('nextdns')) ||
-    activeIpv4.some(ip => ip.startsWith('45.90.')) ||
-    activeIpv6.some(ip => ip.toLowerCase().startsWith('2a07:a8c'));
-  const isCloudflareConfigured = activeIpv4.includes('1.1.1.1') || activeIpv4.includes('1.0.0.1');
-
-  let leakVerdict = 'PASS_DOH';
-  let protocolName = 'DNS-over-HTTPS (DoH / Port 443 TLS 1.3)';
-  let isEncrypted = false;
-  let isLeakDetected = false;
-  let message = '';
-
-  if ((matchedProfile || isNextDnsConfigured) && (win11DohActive || dohProbeSuccess)) {
-    isEncrypted = true;
-    isLeakDetected = false;
-    leakVerdict = 'SECURE_DOH';
-    message = `100% Encrypted via ${matchedProfile?.name || 'Private DoH Profile'}. Zero DNS queries leaking to ISP.`;
-  } else if (isCloudflareConfigured && win11DohActive) {
-    isEncrypted = true;
-    isLeakDetected = false;
-    leakVerdict = 'SECURE_DOH';
-    message = '100% Encrypted via Cloudflare 1.1.1.1 DoH. Zero DNS queries leaking to ISP.';
-  } else if (win11DohActive) {
-    isEncrypted = true;
-    isLeakDetected = false;
-    leakVerdict = 'SECURE_DOH';
-    message = '100% Encrypted via Windows 11 Native DoH.';
-  } else if (isRouterDefault) {
-    isEncrypted = false;
-    isLeakDetected = true;
-    leakVerdict = 'LEAK_ISP';
-    protocolName = 'Plaintext DNS (UDP Port 53)';
-    message = 'DNS queries are unencrypted and handled by your Router/ISP gateway. Your ISP can view and log visited domains.';
-  } else {
-    isEncrypted = false;
-    isLeakDetected = false;
-    leakVerdict = 'UNENCRYPTED_PUBLIC';
-    protocolName = 'Plaintext DNS (UDP Port 53)';
-    message = 'Custom DNS servers are active, but DoH encryption is not enforced. Queries travel in plaintext UDP 53.';
-  }
-
-  const isZeroLeak = !isLeakDetected && (isEncrypted || !isRouterDefault);
+  const isNextDnsConfigured = classification.expectedProvider === 'nextdns';
 
   return {
     success: true,
-    isEncrypted,
-    isLeakDetected,
-    isZeroLeak,
-    verdict: message,
-    leakVerdict,
-    protocolName,
-    message,
+    isEncrypted: classification.isEncrypted,
+    isLeakDetected: classification.isLeakDetected,
+    isZeroLeak: classification.isZeroLeak,
+    verdict: classification.message,
+    leakVerdict: classification.leakVerdict,
+    protocolName: classification.protocolName,
+    message: classification.message,
+    expectedProvider: classification.expectedProvider,
+    expectedProviderLabel: classification.expectedLabel,
     publicIp,
     location: loc,
     datacenter: colo,
+    clientIspAsn: clientIspAsn || null,
+    clientIspOrg: clientIspOrg || null,
     cloudflareTrace: cfData,
+    observedResolvers: classification.observedResolvers,
+    probeSummary: {
+      nonce,
+      bashWsOk: Boolean(bashRes?.ok),
+      nextDnsEchoOk: Boolean(nextRes?.ok),
+      akahelpOk: Boolean(akaRes?.ok)
+    },
     nextDnsInfo: {
-      status: matchedProfile ? 'profile' : (isNextDnsConfigured ? 'anycast' : 'direct'),
-      profile: matchedProfile?.profileId || matchedProfile?.name || null,
-      protocol: isEncrypted ? 'DoH' : 'UDP 53',
-      location: nextDnsLocation,
-      pop: nextDnsPop
+      status: nextRes?.status || (matchedProfile ? 'profile' : (isNextDnsConfigured ? 'anycast' : 'direct')),
+      profile: nextRes?.profile || matchedProfile?.profileId || matchedProfile?.name || null,
+      protocol: nextRes?.protocol || (classification.isEncrypted ? 'DoH' : 'UDP 53'),
+      location: nextRes?.server || null,
+      pop: nextRes?.server || null
     },
     matchedProfileName: matchedProfile?.name || null,
-    isNextDnsMatched: Boolean(matchedProfile || isNextDnsConfigured),
+    isNextDnsMatched: Boolean(matchedProfile || isNextDnsConfigured || nextRes?.status === 'ok'),
     configuredDns: allDns,
     win11DohActive,
-    dohFlags: localInfo.DohFlags,
+    allowFallbackToUdp,
+    autoUpgrade,
+    dohFlags: Number(localInfo.DohFlags) || 0,
     dohTemplate: localInfo.DohTemplate || matchedProfile?.doh || null,
-    nextDnsPop,
-    nextDnsLocation,
+    nextDnsPop: nextRes?.server || null,
+    nextDnsLocation: nextRes?.server || null,
     latencyMs: durationMs,
     timestamp: new Date().toISOString(),
     testedAt: new Date().toLocaleTimeString()
@@ -223,5 +860,11 @@ async function runDnsLeakTest(adapterName, userDataPath) {
 }
 
 module.exports = {
+  KNOWN_DNS_ASNS,
+  normalizeAsn,
+  mapAsnToProvider,
+  detectExpectedProvider,
+  parseAkahelpTxtRecords,
+  classifyLeakVerdict,
   runDnsLeakTest
 };
