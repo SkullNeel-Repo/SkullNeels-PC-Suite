@@ -14,7 +14,8 @@ import {
   HelpCircle,
   Clock
 } from 'lucide-react';
-import ForgedIcon from './ForgedIcon';
+import Icon3D from './Icon3D';
+import ActionStageHost from './ActionStageHost';
 import { useActionModal } from '../context/ActionModalContext';
 
 const STATUS_STYLES = {
@@ -198,6 +199,7 @@ export default function ActionExecutionModal() {
   const isRunning = phase === 'running';
   const doneCount = items.filter(i => i.state === 'done').length;
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : (isRunning ? 25 : 100);
+  const totalFreedBytes = items.reduce((sum, i) => sum + (Number(i.freedSize) || 0), 0);
 
   const succeededCount = items.filter(i =>
     ['CLEANED', 'COMPLETED', 'APPLIED', 'REVERTED', 'BLOCKED', 'RE-ENABLED', 'TRUSTED'].includes(i.actionStatus)
@@ -267,7 +269,7 @@ export default function ActionExecutionModal() {
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-black/45 shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
-            <ForgedIcon name={iconName} size={32} active />
+            <Icon3D name={iconName} size={32} active />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-extrabold text-white tracking-wider uppercase truncate">
@@ -301,6 +303,20 @@ export default function ActionExecutionModal() {
 
         {/* Live Progress Strip (Highlighted while running; summary strip once done) */}
         <div className="px-5 py-3.5 bg-black/30 border-b border-white/[0.06] space-y-3 shrink-0 font-mono">
+          <ActionStageHost
+            active={isRunning}
+            iconName={iconName}
+            title={title}
+            mode={mode}
+            items={items}
+            progressPct={progressPct}
+            metricValue={mode === 'clean' ? (totalFreedBytes > 0 ? totalFreedBytes / (1024 * 1024) : deletedCount) : progressPct}
+            metricUnit={mode === 'clean' ? (totalFreedBytes > 0 ? 'MB' : 'items') : '%'}
+            metricLabel={mode === 'clean' ? (totalFreedBytes > 0 ? 'Reclaimed' : 'Items') : 'Progress'}
+            metricDecimals={mode === 'clean' && totalFreedBytes > 0 ? 1 : 0}
+            statusLabel={liveNote || (isRunning ? 'Executing...' : 'Finalized')}
+            compact
+          />
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
               <div className="flex items-center space-x-2 text-slate-200 min-w-0">

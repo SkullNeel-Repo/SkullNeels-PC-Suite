@@ -18,7 +18,7 @@ import {
   Check
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
@@ -421,7 +421,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
         ) : (
         <div>
           <div className="flex items-center space-x-3">
-            <ForgedIcon name="checkpoints" size={34} active />
+            <Icon3D name="checkpoints" size={34} active />
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">

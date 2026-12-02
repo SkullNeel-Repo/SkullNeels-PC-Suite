@@ -22,11 +22,18 @@ import {
 
 import { useActionModal } from '../context/ActionModalContext';
 import { useTheme } from '../context/ThemeContext';
+import Icon3D from './Icon3D';
 
 const FONT_SIZE_OPTIONS = [
   { id: 'medium', label: 'Medium' },
   { id: 'large', label: 'Large' },
   { id: 'xlarge', label: 'X-Large' }
+];
+
+const VISUAL_MODE_OPTIONS = [
+  { id: 'full_3d', label: 'Full 3D' },
+  { id: 'lite', label: 'Lite' },
+  { id: 'reduced_motion', label: 'Reduced' }
 ];
 
 const CORNER_OPTIONS = [
@@ -120,7 +127,9 @@ export default React.memo(function Header({
     hudToggleHotkey: 'Alt+Shift+O',
     statsHudMetrics: DEFAULT_STATS_METRICS,
     netHudMetrics: DEFAULT_NET_METRICS,
-    enablePerAppBandwidth: false
+    enablePerAppBandwidth: false,
+    visualMode: 'full_3d',
+    hibernateWindowInTray: false
   },
   onUpdateTraySetting,
   onHideToTray,
@@ -137,7 +146,7 @@ export default React.memo(function Header({
   isCheckingUpdates = false
 }) {
   const { showToast } = useActionModal();
-  const { theme } = useTheme();
+  const { theme, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode } = useTheme();
   const [isFlushingRam, setIsFlushingRam] = useState(false);
   const [flushSuccess, setFlushSuccess] = useState(false);
   const [freedNotice, setFreedNotice] = useState(null);
@@ -324,6 +333,7 @@ export default React.memo(function Header({
         {sysStats && (
           <div className="hidden md:flex items-center space-x-2">
             <div className="flex items-center space-x-2 chrono-well px-3 py-1.5 rounded-full">
+              <Icon3D name="ram" size={16} />
               <div className="relative w-5 h-5 flex items-center justify-center shrink-0">
                 <svg className="w-5 h-5 -rotate-90" viewBox="0 0 24 24">
                   <circle cx="12" cy="12" r="9.5" stroke="#161c28" strokeWidth="2.5" fill="none" />
@@ -411,9 +421,9 @@ export default React.memo(function Header({
               {/* Popover Title + Privilege Pill */}
               <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
                 <div className="flex items-center space-x-2">
-                  <Settings className="w-3.5 h-3.5 text-[#ff661a]" />
+                  <Icon3D name="overview" size={18} active />
                   <span className="text-[11px] font-extrabold text-white uppercase tracking-wider">
-                    App & Telemetry Settings
+                    App &amp; Telemetry Settings
                   </span>
                 </div>
                 {isAdmin ? (
@@ -456,6 +466,40 @@ export default React.memo(function Header({
                     THEME STUDIO
                   </span>
                 </button>
+
+                {/* 3D Visual Engine Mode */}
+                <div className="bg-black/35 border border-white/10 rounded-xl p-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <span className="text-slate-300 font-bold uppercase tracking-wider">
+                      3D Visual Stage Mode
+                    </span>
+                    <span className="text-[9px] text-cyan-300 font-bold uppercase">
+                      {visualSleep ? 'SLEEP (0% GPU)' : (prefersReducedMotion ? 'OS REDUCED' : effectiveVisualMode.replace('_', ' '))}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 bg-black/45 p-1 rounded-lg border border-white/10" role="group" aria-label="3D visual engine mode">
+                    {VISUAL_MODE_OPTIONS.map((opt) => {
+                      const active = (traySettings.visualMode || visualMode) === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            selectVisualMode?.(opt.id);
+                            onUpdateTraySetting?.({ visualMode: opt.id });
+                          }}
+                          className={`py-1 rounded-md text-[10px] font-mono font-bold transition cursor-pointer ${
+                            active
+                              ? 'chrono-btn'
+                              : 'text-slate-400 hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Overlay Font Size & Opacity */}
@@ -808,6 +852,34 @@ export default React.memo(function Header({
                       <span
                         className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
                           traySettings.startMinimized ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-center justify-between gap-2 cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">
+                  <div className="min-w-0">
+                    <div className="text-slate-200 text-[11px] font-medium">Hibernate window after 60s in Tray</div>
+                    <div className="text-[9px] font-mono text-slate-400">Destroys hidden window to minimize RAM; tray &amp; HUDs stay active</div>
+                  </div>
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(traySettings.hibernateWindowInTray)}
+                      onChange={(e) => onUpdateTraySetting?.({ hibernateWindowInTray: e.target.checked })}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`w-9 h-5 rounded-full border transition-colors flex items-center px-0.5 ${
+                        traySettings.hibernateWindowInTray
+                          ? 'bg-[var(--th-accent)] border-[var(--th-accent)]'
+                          : 'bg-black/45 border-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
+                          traySettings.hibernateWindowInTray ? 'translate-x-4' : 'translate-x-0'
                         }`}
                       />
                     </span>

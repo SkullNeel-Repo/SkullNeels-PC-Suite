@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import SubTabBar from '../components/SubTabBar';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import GeneralCleanTab from './GeneralCleanTab';
 import SystemCleanTab from './SystemCleanTab';
 import BrowserCleanTab from './BrowserCleanTab';
@@ -26,7 +26,7 @@ export default function CleanerHub({ onLog, isAdmin, onRestartAdmin, initialSubT
     <div className="w-full max-w-[104rem] mx-auto space-y-5 font-sans">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="flex items-center space-x-3">
-          <ForgedIcon name={subTab} size={34} active />
+          <Icon3D name={subTab} size={34} active />
           <div>
             <div className="flex items-center space-x-2">
               <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isLaptopRig, isOnBatteryRig } from '../hooks/useSafetyAndRig';
@@ -407,7 +407,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div>
           <div className="flex items-center space-x-3">
-            <ForgedIcon name="debloaters" size={34} active />
+            <Icon3D name="debloaters" size={34} active />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
@@ -489,10 +489,10 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
             />
             <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-all ${
               gamingMode.active 
-                ? 'bg-[#ff5500] text-white shadow-[0_0_20px_#ff5500]' 
+                ? 'bg-[#ff5500]/20 border border-[#ff5500] shadow-[0_0_20px_rgba(var(--th-accent-rgb),0.4)]' 
                 : 'chrono-well text-slate-300 border border-white/[0.1]'
             }`}>
-              <Gamepad2 className="w-5 h-5" />
+              <Icon3D name="gaming" size={28} active={gamingMode.active} />
             </div>
 
             <div className="space-y-2">

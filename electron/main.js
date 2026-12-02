@@ -53,6 +53,8 @@ const {
 } = require('./hud-layout');
 const { applyMainWindowBranding, ensureWindowsAppBrandingAndShortcuts, cleanupDevElectronShortcut } = require('./win-branding');
 
+const TRAY_HIBERNATE_DELAY_MS = 60000;
+
 let mainWindow;
 let trayManager = null;
 let guardTimer = null;
@@ -63,6 +65,8 @@ let registeredHudHotkey = '';
 let updateNotifier = null;
 let updateStartupTimer = null;
 let updatePeriodicTimer = null;
+let trayHibernateTimer = null;
+let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
 
 const gotInstanceLock = app.requestSingleInstanceLock();
@@ -76,7 +80,69 @@ if (!gotInstanceLock) {
   });
 }
 
+function cancelTrayHibernation() {
+  if (trayHibernateTimer) {
+    clearTimeout(trayHibernateTimer);
+    trayHibernateTimer = null;
+  }
+}
+
+function syncTrayHibernation() {
+  if (isQuitting) {
+    cancelTrayHibernation();
+    return;
+  }
+  const s = trayModule.loadSettings();
+  const isHiddenInTray = Boolean(mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible());
+  if (!s.hibernateWindowInTray || !isHiddenInTray) {
+    cancelTrayHibernation();
+    return;
+  }
+  if (trayHibernateTimer) return;
+  trayHibernateTimer = setTimeout(() => {
+    trayHibernateTimer = null;
+    if (isQuitting) return;
+    const latest = trayModule.loadSettings();
+    if (latest.hibernateWindowInTray && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      try {
+        mainWindow.destroy();
+      } catch {}
+    }
+  }, TRAY_HIBERNATE_DELAY_MS);
+  trayHibernateTimer.unref?.();
+}
+
+function computeVisualSleepState() {
+  const winVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+  const d3dFs = Boolean(hardware.getLatest()?.d3dFullscreen === true);
+  return {
+    sleeping: !winVisible || d3dFs,
+    reason: !winVisible ? 'window-hidden' : (d3dFs ? 'fullscreen-game' : 'active'),
+    d3dFullscreen: d3dFs,
+    winVisible
+  };
+}
+
+function syncVisualSleep() {
+  if (isQuitting) return;
+  const state = computeVisualSleepState();
+  if (
+    lastVisualSleep &&
+    lastVisualSleep.sleeping === state.sleeping &&
+    lastVisualSleep.reason === state.reason
+  ) {
+    return;
+  }
+  lastVisualSleep = state;
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('app:visualSleep', state);
+    }
+  } catch {}
+}
+
 function showMainWindow() {
+  cancelTrayHibernation();
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow({ forceShow: true });
     return;
@@ -184,16 +250,18 @@ function createWindow({ forceShow = false } = {}) {
     }
   });
 
-  mainWindow.on('show', () => { applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
+  mainWindow.on('show', () => { cancelTrayHibernation(); applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
   mainWindow.on('focus', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
   mainWindow.on('maximize', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
   mainWindow.on('unmaximize', () => { trayManager?.bumpHudTopmost?.(); overlay.bumpTopmostIfVisible?.(); });
-  mainWindow.on('hide', () => { trayManager?.syncWidgetVisibility?.(); syncBackgroundMonitors(); });
+  mainWindow.on('hide', () => { trayManager?.syncWidgetVisibility?.(); syncBackgroundMonitors(); syncTrayHibernation(); });
   mainWindow.on('minimize', () => { trayManager?.syncWidgetVisibility?.(); syncBackgroundMonitors(); });
-  mainWindow.on('restore', () => { applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
+  mainWindow.on('restore', () => { cancelTrayHibernation(); applyMainWindowBranding(mainWindow); trayManager?.syncWidgetVisibility?.(); overlay.bumpTopmostIfVisible?.(); syncBackgroundMonitors(); });
 
   mainWindow.on('closed', () => {
+    cancelTrayHibernation();
     mainWindow = null;
+    lastVisualSleep = null;
     syncBackgroundMonitors();
   });
 }
@@ -204,6 +272,7 @@ function shutdownApp({ releaseLock = false } = {}) {
   shutdownRan = true;
   isQuitting = true;
   appBandwidthWatch = false;
+  cancelTrayHibernation();
   if (guardTimer) {
     clearInterval(guardTimer);
     guardTimer = null;
@@ -248,6 +317,8 @@ function syncBackgroundMonitors() {
     hardware.setDemand(winVisible || statsHudActive);
     bandwidth.setDemand(winVisible || netHudActive);
     bandwidth.setAppBwDemand(Boolean(winVisible && s.enablePerAppBandwidth && appBandwidthWatch));
+    syncVisualSleep();
+    syncTrayHibernation();
   } catch {}
 }
 
@@ -371,6 +442,7 @@ app.whenReady().then(() => {
   hardware.on('stats', (hw) => {
     overlay.updateOverlayStats(hw);
     updateNotifier?.handleHardwareTelemetry?.(hw);
+    syncVisualSleep();
     try {
       mainWindow?.webContents?.send('system:hardwareStats', hw);
     } catch {}
@@ -487,6 +559,7 @@ function setupIpc() {
   });
   ipcMain.on('window:close', () => mainWindow?.close());
   ipcMain.handle('tray:getSettings', () => trayModule.loadSettings());
+  ipcMain.handle('app:getVisualSleepState', () => computeVisualSleepState());
   ipcMain.handle('tray:updateSettings', async (e, partial) => {
     const safePartial = (partial && typeof partial === 'object' && !Array.isArray(partial)) ? { ...partial } : {};
     let hotkeyError = '';

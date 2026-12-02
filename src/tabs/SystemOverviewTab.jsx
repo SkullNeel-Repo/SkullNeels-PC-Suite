@@ -24,7 +24,8 @@ import {
   RefreshCw
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
+import ActionStageHost from '../components/ActionStageHost';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
@@ -47,6 +48,14 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
   const [isRefreshingRig, setIsRefreshingRig] = useState(false);
   const [includePublicIpInDiag, setIncludePublicIpInDiag] = useState(false);
   const [isExportingDiag, setIsExportingDiag] = useState(false);
+  const [quickStage, setQuickStage] = useState({
+    actionType: 'ram_trim',
+    metricValue: 0,
+    metricUnit: '%',
+    metricLabel: 'Progress',
+    metricDecimals: 0,
+    statusLabel: ''
+  });
 
   useEffect(() => {
     loadOverviewTelemetry();
@@ -97,9 +106,28 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
   const handleTrimRam = async () => {
     if (isFlushingRam) return;
     setIsFlushingRam(true);
+    setQuickStage({
+      actionType: 'ram_trim',
+      metricValue: sysStats?.memUsagePercent ?? 0,
+      metricUnit: '%',
+      metricLabel: 'Memory Load',
+      metricDecimals: 0,
+      statusLabel: 'Trimming idle working sets...'
+    });
     try {
       const res = await window.electronAPI?.flushRamWorkingSet?.();
       if (res?.success) {
+        const freedMb = typeof res.freedBytes === 'number' && res.freedBytes > 0 ? res.freedBytes / (1024 * 1024) : null;
+        if (freedMb !== null) {
+          setQuickStage({
+            actionType: 'ram_trim',
+            metricValue: freedMb,
+            metricUnit: 'MB',
+            metricLabel: 'Reclaimed',
+            metricDecimals: 1,
+            statusLabel: 'Working set trimmed'
+          });
+        }
         setRamFlashBadge(res.freedFormatted ? `-${res.freedFormatted}` : 'TRIMMED');
         const msg = `Reclaimed ${res.freedFormatted || 'idle cached memory'}. Available RAM: ${res.newFreeGB || sysStats?.freeMemGB || ''} GB.`;
         showToast?.({ title: 'Kernel RAM Working Set Trim', message: msg, type: 'success', statusLabel: 'COMPLETED' });
@@ -120,6 +148,14 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
   const handleQuickCleanCache = async () => {
     if (isQuickCleaning) return;
     setIsQuickCleaning(true);
+    setQuickStage({
+      actionType: 'clean',
+      metricValue: 0,
+      metricUnit: 'MB',
+      metricLabel: 'Purging Caches',
+      metricDecimals: 1,
+      statusLabel: 'Magnetic flux sweeping %TEMP% & Recycle Bin...'
+    });
     onLog?.({
       title: 'Quick Clean Cache Sweep',
       type: 'info',
@@ -129,6 +165,15 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
     try {
       const res = await window.electronAPI?.quickCleanCache?.();
       if (res?.success) {
+        const freedMb = typeof res.freedBytes === 'number' ? res.freedBytes / (1024 * 1024) : 0;
+        setQuickStage({
+          actionType: 'clean',
+          metricValue: freedMb,
+          metricUnit: 'MB',
+          metricLabel: 'Reclaimed',
+          metricDecimals: 1,
+          statusLabel: `Swept ${res.totalFiles || 0} item(s)`
+        });
         setQuickCleanBadge(`Freed ${res.freedFormatted || '0 B'}`);
         const count = res.totalFiles || 0;
         const msg = `Swept ${res.freedFormatted || '0 B'} (${count.toLocaleString()} item(s) removed). Active app locks safely skipped.`;
@@ -154,6 +199,14 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
     if (isTogglingGaming) return;
     setIsTogglingGaming(true);
     const target = !gamingStatus.active;
+    setQuickStage({
+      actionType: 'gaming',
+      metricValue: target ? 100 : 0,
+      metricUnit: '%',
+      metricLabel: 'Core Unpark',
+      metricDecimals: 0,
+      statusLabel: target ? 'Unparking cores & disabling throttling...' : 'Restoring balanced power plan...'
+    });
     onLog?.({
       title: `${target ? 'Engaging' : 'Disengaging'} Gaming Ultra Mode`,
       type: 'info',
@@ -187,6 +240,14 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
     if (isRevertingDns) return;
     const activeAdp = adapters.length > 0 ? adapters[0].Name : 'Ethernet';
     setIsRevertingDns(true);
+    setQuickStage({
+      actionType: 'dns',
+      metricValue: 100,
+      metricUnit: '%',
+      metricLabel: 'DNS Revert',
+      metricDecimals: 0,
+      statusLabel: `Restoring DHCP DNS on ${activeAdp}...`
+    });
     onLog?.({
       title: 'Reverting DNS to DHCP',
       type: 'info',
@@ -333,6 +394,19 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
         />
       </div>
 
+      {/* Live 4K OLED 3D Action Stage (Only mounted during active quick actions + 1.2s settle) */}
+      <ActionStageHost
+        active={isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns}
+        actionType={quickStage.actionType}
+        progressPct={(isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns) ? 68 : 100}
+        metricValue={quickStage.metricValue}
+        metricUnit={quickStage.metricUnit}
+        metricLabel={quickStage.metricLabel}
+        metricDecimals={quickStage.metricDecimals}
+        statusLabel={quickStage.statusLabel}
+        compact
+      />
+
       {/* 2. Raised 3D Frosted Glass Quick Action Pads */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
         {/* Tile 1: QUICK CLEAN */}
@@ -345,7 +419,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
             {isQuickCleaning ? (
               <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
             ) : (
-              <ForgedIcon name="general" size={34} active className="group-hover:scale-110 transition-transform" />
+              <Icon3D name="general" size={34} active className="group-hover:scale-110 transition-transform" />
             )}
           </div>
           <div>
@@ -371,7 +445,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
             {isTogglingGaming ? (
               <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
             ) : (
-              <ForgedIcon name="debloaters" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
+              <Icon3D name="gaming" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
             )}
           </div>
           <div>
@@ -398,7 +472,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
             {isRevertingDns ? (
               <Loader2 className="w-7 h-7 animate-spin text-cyan-300" />
             ) : (
-              <ForgedIcon name="browser" size={34} className="group-hover:scale-110 transition-transform" />
+              <Icon3D name="dns" size={34} className="group-hover:scale-110 transition-transform" />
             )}
           </div>
           <div>
@@ -418,7 +492,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           className="glass-action-tile glass-action-mint rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
         >
           <div className="w-11 h-11 flex items-center justify-center">
-            <ForgedIcon name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
+            <Icon3D name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
           </div>
           <div>
             <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
@@ -686,10 +760,10 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           {[
             { route: 'cleaner', sub: 'general', icon: 'general', title: 'Quick & Temp Clean', desc: 'Temp, Recycle & Logs' },
             { route: 'cleaner', sub: 'system', icon: 'system', title: 'Windows OS Clean', desc: 'DISM, Updates & Prefetch' },
-            { route: 'storage', sub: 'largefiles', icon: 'largefiles', title: 'Storage Analyzer', desc: 'Large Files & Duplicates' },
+            { route: 'storage', sub: 'largefiles', icon: 'storage', title: 'Storage Analyzer', desc: 'Large Files & Duplicates' },
             { route: 'optimizer', sub: 'memory', icon: 'optimizer', title: 'PC Optimization', desc: 'RAM, Startup & Services' },
             { route: 'debloaters', sub: null, icon: 'debloaters', title: 'Game & Debloater', desc: '10 Kernel Speed Tweaks' },
-            { route: 'apps', sub: 'uninstaller', icon: 'tools', title: 'Apps & Scheduler', desc: 'Uninstaller & Scheduler' },
+            { route: 'apps', sub: 'uninstaller', icon: 'apps', title: 'Apps & Scheduler', desc: 'Uninstaller & Scheduler' },
             { route: 'network', sub: 'sockets', icon: 'network', title: 'Network & Wi-Fi', desc: 'Sockets, Resets & Wi-Fi' },
             { route: 'security', sub: 'dns', icon: 'dns', title: 'DNS & Recovery', desc: 'DoH Shield & Rollback' }
           ].map(mod => (
@@ -698,7 +772,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
                 onClick={() => onSelectTab(mod.route, mod.sub)}
                 className="chrono-plate chrono-plate-hover p-3.5 rounded-2xl text-left cursor-pointer flex items-center space-x-3 group"
               >
-                <ForgedIcon name={mod.icon} size={30} className="group-hover:scale-110 transition-transform shrink-0" />
+                <Icon3D name={mod.icon} size={30} className="group-hover:scale-110 transition-transform shrink-0" />
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="font-bold text-xs text-white group-hover:text-[#ff7029] transition truncate">
                     {mod.title}

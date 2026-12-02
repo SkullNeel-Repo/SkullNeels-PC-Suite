@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
@@ -286,7 +286,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
         ) : (
         <div>
           <div className="flex items-center space-x-3">
-            <ForgedIcon name="system" size={34} active />
+            <Icon3D name="system" size={34} active />
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">

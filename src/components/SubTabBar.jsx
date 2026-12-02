@@ -1,5 +1,5 @@
 import React from 'react';
-import ForgedIcon from './ForgedIcon';
+import Icon3D from './Icon3D';
 
 /**
  * Commercial segmented sub-tab navigation strip used across multi-tool modules.
@@ -26,7 +26,7 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
                 : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06] hover:border-white/[0.08]'
             }`}
           >
-            {tab.icon && <ForgedIcon name={tab.icon} size={18} active={isActive} />}
+            {tab.icon && <Icon3D name={tab.icon} size={18} active={isActive} />}
             <span>{tab.label}</span>
             {tab.badge !== undefined && tab.badge !== null && tab.badge !== '' && (
               <span

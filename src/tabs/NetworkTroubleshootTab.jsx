@@ -1,7 +1,7 @@
 import React from 'react';
 import { RefreshCw, Zap } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import AdvancedToolsTab from './AdvancedToolsTab';
 import { useNetworkTroubleshooter } from '../hooks/useNetworkTroubleshooter';
@@ -33,7 +33,7 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="min-w-0">
           <div className="flex items-center space-x-3">
-            <ForgedIcon name="network" size={34} active />
+            <Icon3D name="network" size={34} active />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">

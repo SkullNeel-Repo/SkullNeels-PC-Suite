@@ -10,6 +10,7 @@ import {
   Layers
 } from 'lucide-react';
 import { useRevoUninstaller } from '../hooks/useRevoUninstaller';
+import ActionStageHost from './ActionStageHost';
 import RevoPrepareStage from './uninstaller/RevoPrepareStage';
 import RevoReviewStage from './uninstaller/RevoReviewStage';
 import RevoCompleteStage from './uninstaller/RevoCompleteStage';
@@ -161,6 +162,16 @@ export default function RevoUninstallerModal({
 
         {/* MAIN STAGE BODY */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <ActionStageHost
+            active={stage === 'creating_checkpoint' || stage === 'running_native' || stage === 'scanning' || stage === 'deleting'}
+            actionType={stage === 'creating_checkpoint' ? 'checkpoint' : 'apps'}
+            progressPct={stage === 'deleting' ? 90 : stage === 'scanning' ? 65 : stage === 'running_native' ? 40 : 20}
+            metricValue={stage === 'running_native' ? elapsedSeconds : (totalSelectedCount || registryItems.length + fileItems.length || 1)}
+            metricUnit={stage === 'running_native' ? 's' : 'items'}
+            metricLabel={stage === 'running_native' ? 'Elapsed' : 'Scanned'}
+            statusLabel={`Pipeline stage: ${stage.replace('_', ' ')}`}
+            compact
+          />
           {stage === 'prepare' && (
             <RevoPrepareStage
               app={app}

@@ -183,6 +183,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('app:traySettingsChanged', listener);
     return () => ipcRenderer.removeListener('app:traySettingsChanged', listener);
   },
+  getVisualSleepState: () => ipcRenderer.invoke('app:getVisualSleepState'),
+  onVisualSleep: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('app:visualSleep', listener);
+    return () => ipcRenderer.removeListener('app:visualSleep', listener);
+  },
 
   // Diagnostics Export & Rig Reports
   buildDiagnosticReport: (options) => ipcRenderer.invoke('diagnostics:buildReport', options),

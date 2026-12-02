@@ -37,6 +37,16 @@ let cachedSettingsFile = '';
 let startupSyncPromise = null;
 let hasShownHideTip = false;
 
+const VALID_VISUAL_MODES = ['full_3d', 'lite', 'reduced_motion'];
+
+function normalizeVisualMode(mode, fallback = 'full_3d') {
+  if (typeof mode === 'string') {
+    const clean = mode.trim().toLowerCase();
+    if (VALID_VISUAL_MODES.includes(clean)) return clean;
+  }
+  return VALID_VISUAL_MODES.includes(fallback) ? fallback : 'full_3d';
+}
+
 const DEFAULT_SETTINGS = {
   closeToTray: true,
   runAtStartup: false,
@@ -52,6 +62,8 @@ const DEFAULT_SETTINGS = {
   netHudMetrics: { ...DEFAULT_NET_HUD_METRICS },
   enablePerAppBandwidth: false,
   theme: 'forged-carbon',
+  visualMode: 'full_3d',
+  hibernateWindowInTray: false,
   autoCheckUpdatesWeekly: true,
   lastUpdateCheckAt: '',
   lastNotifiedVersion: '',
@@ -162,6 +174,8 @@ function normalizeSettingsObject(raw = {}) {
     netHudMetrics: normalizeNetHudMetrics(merged.netHudMetrics),
     enablePerAppBandwidth: typeof merged.enablePerAppBandwidth === 'boolean' ? merged.enablePerAppBandwidth : DEFAULT_SETTINGS.enablePerAppBandwidth,
     theme: (typeof merged.theme === 'string' && merged.theme.trim()) ? merged.theme.trim() : DEFAULT_SETTINGS.theme,
+    visualMode: normalizeVisualMode(merged.visualMode, DEFAULT_SETTINGS.visualMode),
+    hibernateWindowInTray: typeof merged.hibernateWindowInTray === 'boolean' ? merged.hibernateWindowInTray : DEFAULT_SETTINGS.hibernateWindowInTray,
     autoCheckUpdatesWeekly: typeof merged.autoCheckUpdatesWeekly === 'boolean' ? merged.autoCheckUpdatesWeekly : DEFAULT_SETTINGS.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof merged.lastUpdateCheckAt === 'string' ? merged.lastUpdateCheckAt.trim().slice(0, 64) : '',
     lastNotifiedVersion: typeof merged.lastNotifiedVersion === 'string' ? merged.lastNotifiedVersion.trim().slice(0, 32) : '',
@@ -235,6 +249,8 @@ function saveSettings(partial = {}, options = {}) {
     netHudMetrics: mergedNetMetrics,
     enablePerAppBandwidth: typeof partial.enablePerAppBandwidth === 'boolean' ? partial.enablePerAppBandwidth : current.enablePerAppBandwidth,
     theme: (typeof partial.theme === 'string' && partial.theme.trim()) ? partial.theme.trim() : current.theme,
+    visualMode: partial.visualMode !== undefined ? normalizeVisualMode(partial.visualMode, current.visualMode) : current.visualMode,
+    hibernateWindowInTray: typeof partial.hibernateWindowInTray === 'boolean' ? partial.hibernateWindowInTray : current.hibernateWindowInTray,
     autoCheckUpdatesWeekly: typeof partial.autoCheckUpdatesWeekly === 'boolean' ? partial.autoCheckUpdatesWeekly : current.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof partial.lastUpdateCheckAt === 'string' ? partial.lastUpdateCheckAt.trim().slice(0, 64) : current.lastUpdateCheckAt,
     lastNotifiedVersion: typeof partial.lastNotifiedVersion === 'string' ? partial.lastNotifiedVersion.trim().slice(0, 32) : current.lastNotifiedVersion,
@@ -926,6 +942,17 @@ function createTrayManager({
               emitToRenderer('app:traySettingsChanged', updated);
               rebuildTrayMenu();
             }
+          },
+          {
+            label: 'Hibernate Window After 60s in Tray',
+            type: 'checkbox',
+            checked: Boolean(settings.hibernateWindowInTray),
+            click: (item) => {
+              const updated = saveSettings({ hibernateWindowInTray: item.checked });
+              emitToRenderer('app:traySettingsChanged', updated);
+              onSyncBackgroundMonitors?.();
+              rebuildTrayMenu();
+            }
           }
         ]
       }
@@ -1032,6 +1059,8 @@ function createTrayManager({
 
 module.exports = {
   DEFAULT_SETTINGS,
+  VALID_VISUAL_MODES,
+  normalizeVisualMode,
   createNetHudController,
   createTrayManager,
   hasSettingsFile,

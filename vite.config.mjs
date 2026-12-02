@@ -23,6 +23,10 @@ export default defineConfig({
             {
               name: 'vendor-icons',
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/
+            },
+            {
+              name: 'vendor-3d',
+              test: /[\\/]node_modules[\\/]three[\\/]/
             }
           ]
         }

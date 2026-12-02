@@ -1,6 +1,7 @@
 import React from 'react';
 import { Wifi } from 'lucide-react';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
+import ActionStageHost from '../components/ActionStageHost';
 import { useDnsChanger } from '../hooks/useDnsChanger';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import DnsStatusBanner from '../components/dns/DnsStatusBanner';
@@ -24,7 +25,7 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         ) : (
           <div>
             <div className="flex items-center space-x-3">
-              <ForgedIcon name="dns" size={34} active />
+              <Icon3D name="dns" size={34} active />
               <div>
                 <div className="flex items-center space-x-2">
                   <h2 className="text-base font-extrabold text-white tracking-wider uppercase">
@@ -58,6 +59,19 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
           </select>
         </div>
       </div>
+
+      {/* Live 3D Armor Vault Lock Stage while applying DNS or auditing DoH leaks + 1.2s settle */}
+      <ActionStageHost
+        active={dns.isApplying || dns.isAuditing}
+        actionType="dns"
+        outcomeCode={dns.auditResult?.leakVerdict || ''}
+        progressPct={(dns.isApplying || dns.isAuditing) ? 68 : 100}
+        metricValue={(dns.isApplying || dns.isAuditing) ? 68 : 100}
+        metricUnit="%"
+        metricLabel="DoH Armor Lock"
+        statusLabel={dns.isAuditing ? 'Probing OS-stub DNS egress...' : (dns.auditResult?.leakVerdict || 'Applying Windows 11 Native DoH profile...')}
+        compact
+      />
 
       {/* 1. Active Status Plate & Revert to DHCP */}
       <DnsStatusBanner

@@ -1,7 +1,20 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { APP_THEMES, getThemeById } from '../themes/themes';
+import {
+  DEFAULT_VISUAL_MODE,
+  normalizeVisualMode,
+  resolveEffectiveVisualMode
+} from '../utils/actionStageRegistry.mjs';
 
 const ThemeContext = createContext(null);
+
+function readInitialReducedMotion() {
+  try {
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  } catch {
+    return false;
+  }
+}
 
 export function ThemeProvider({ children }) {
   const [themeId, setThemeId] = useState(() => {
@@ -12,26 +25,100 @@ export function ThemeProvider({ children }) {
     }
   });
 
+  const [visualMode, setVisualMode] = useState(() => {
+    try {
+      return normalizeVisualMode(localStorage.getItem('skullneel_visual_mode'), DEFAULT_VISUAL_MODE);
+    } catch {
+      return DEFAULT_VISUAL_MODE;
+    }
+  });
+
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(readInitialReducedMotion);
+  const [visualSleep, setVisualSleep] = useState(() => {
+    try {
+      return Boolean(document.hidden);
+    } catch {
+      return false;
+    }
+  });
+
   const theme = getThemeById(themeId);
+  const effectiveVisualMode = resolveEffectiveVisualMode(visualMode, {
+    prefersReducedMotion,
+    visualSleep
+  });
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const stored = await window.electronAPI?.getAppTheme?.();
-        if (mounted && stored) {
-          setThemeId(stored);
+        const [storedTheme, storedTray, sleepState] = await Promise.all([
+          window.electronAPI?.getAppTheme?.().catch(() => null),
+          window.electronAPI?.getTraySettings?.().catch(() => null),
+          window.electronAPI?.getVisualSleepState?.().catch(() => null)
+        ]);
+        if (!mounted) return;
+        if (storedTheme) {
+          setThemeId(storedTheme);
+        }
+        if (storedTray?.visualMode) {
+          setVisualMode(normalizeVisualMode(storedTray.visualMode, DEFAULT_VISUAL_MODE));
+        }
+        if (sleepState && typeof sleepState.sleeping === 'boolean') {
+          setVisualSleep(sleepState.sleeping || Boolean(document.hidden));
         }
       } catch {}
     })();
-    const unsub = window.electronAPI?.onTraySettingsChanged?.((next) => {
-      if (mounted && next?.theme) {
+
+    const unsubTray = window.electronAPI?.onTraySettingsChanged?.((next) => {
+      if (!mounted || !next) return;
+      if (next.theme) {
         setThemeId(next.theme);
       }
+      if (next.visualMode) {
+        setVisualMode(normalizeVisualMode(next.visualMode, DEFAULT_VISUAL_MODE));
+      }
     });
+
+    const unsubSleep = window.electronAPI?.onVisualSleep?.((state) => {
+      if (!mounted) return;
+      setVisualSleep(Boolean(state?.sleeping) || Boolean(document.hidden));
+    });
+
+    const handleVisibility = () => {
+      if (!mounted) return;
+      if (document.hidden) {
+        setVisualSleep(true);
+      } else {
+        window.electronAPI?.getVisualSleepState?.()
+          .then((s) => {
+            if (mounted) setVisualSleep(Boolean(s?.sleeping));
+          })
+          .catch(() => {
+            if (mounted) setVisualSleep(false);
+          });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let mql = null;
+    const handleMotionChange = (e) => {
+      if (mounted) setPrefersReducedMotion(Boolean(e?.matches));
+    };
+    try {
+      mql = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if (mql) {
+        setPrefersReducedMotion(Boolean(mql.matches));
+        mql.addEventListener?.('change', handleMotionChange);
+      }
+    } catch {}
+
     return () => {
       mounted = false;
-      if (typeof unsub === 'function') unsub();
+      if (typeof unsubTray === 'function') unsubTray();
+      if (typeof unsubSleep === 'function') unsubSleep();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      mql?.removeEventListener?.('change', handleMotionChange);
     };
   }, []);
 
@@ -48,16 +135,45 @@ export function ThemeProvider({ children }) {
     } catch {}
   }, [theme]);
 
-  const selectTheme = async (nextId) => {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-visual-mode', effectiveVisualMode);
+    root.setAttribute('data-visual-sleep', visualSleep ? 'true' : 'false');
+    try {
+      localStorage.setItem('skullneel_visual_mode', visualMode);
+    } catch {}
+  }, [visualMode, effectiveVisualMode, visualSleep]);
+
+  const selectTheme = useCallback(async (nextId) => {
     const resolved = getThemeById(nextId).id;
     setThemeId(resolved);
     try {
       await window.electronAPI?.setAppTheme?.(resolved);
     } catch {}
-  };
+  }, []);
+
+  const selectVisualMode = useCallback(async (nextMode) => {
+    const resolved = normalizeVisualMode(nextMode, DEFAULT_VISUAL_MODE);
+    setVisualMode(resolved);
+    try {
+      await window.electronAPI?.updateTraySettings?.({ visualMode: resolved });
+    } catch {}
+  }, []);
 
   return (
-    <ThemeContext.Provider value={{ themeId: theme.id, theme, themes: APP_THEMES, selectTheme }}>
+    <ThemeContext.Provider
+      value={{
+        themeId: theme.id,
+        theme,
+        themes: APP_THEMES,
+        selectTheme,
+        visualMode,
+        effectiveVisualMode,
+        prefersReducedMotion,
+        visualSleep,
+        selectVisualMode
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );
@@ -68,6 +184,11 @@ export function useTheme() {
     themeId: 'forged-carbon',
     theme: APP_THEMES[0],
     themes: APP_THEMES,
-    selectTheme: () => {}
+    selectTheme: () => {},
+    visualMode: DEFAULT_VISUAL_MODE,
+    effectiveVisualMode: DEFAULT_VISUAL_MODE,
+    prefersReducedMotion: false,
+    visualSleep: false,
+    selectVisualMode: () => {}
   };
 }

@@ -187,6 +187,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       sessionTotal: true
     },
     enablePerAppBandwidth: false,
+    visualMode: 'full_3d',
+    hibernateWindowInTray: false,
     autoCheckUpdatesWeekly: true
   });
 

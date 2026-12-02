@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Zap, Check, Loader2, RefreshCw, Info } from 'lucide-react';
 import { useActionModal } from '../context/ActionModalContext';
 import SafetyTierBadge from './SafetyTierBadge';
+import Icon3D from './Icon3D';
+import ActionStageHost from './ActionStageHost';
 import { useSafetyAndRig, getRamTrimRigGuidance } from '../hooks/useSafetyAndRig';
 
 const STATIC_RAM_TICKS = Array.from({ length: 60 }, (_, idx) => {
@@ -34,6 +36,7 @@ export default React.memo(function CircularRamInstrument({
   const rigGuidance = getRamTrimRigGuidance(activeRig, sysStats);
   const [isFlushing, setIsFlushing] = useState(false);
   const [flushResult, setFlushResult] = useState(null);
+  const [lastFreedMB, setLastFreedMB] = useState(null);
 
   const ramPercent = sysStats?.memUsagePercent || 0;
   // Radius 36 -> Circumference = 2 * PI * 36 ≈ 226.19
@@ -44,9 +47,13 @@ export default React.memo(function CircularRamInstrument({
   const handleFlush = async () => {
     if (isFlushing) return;
     setIsFlushing(true);
+    setLastFreedMB(null);
     try {
       const res = await window.electronAPI?.flushRamWorkingSet?.();
       if (res && res.success) {
+        if (typeof res.freedBytes === 'number' && res.freedBytes > 0) {
+          setLastFreedMB(res.freedBytes / (1024 * 1024));
+        }
         setFlushResult(`-${res.freedFormatted || 'Trimmed'}`);
         const msg = `Reclaimed ${res.freedFormatted || 'idle cached memory'}. Available memory: ${res.newFreeGB || sysStats?.freeMemGB || ''} GB.`;
         showToast?.({ title: 'RAM Working Set Trimmed', message: msg, type: 'success', statusLabel: 'COMPLETED' });
@@ -142,6 +149,7 @@ export default React.memo(function CircularRamInstrument({
           {/* Telemetry Numbers & Label */}
           <div className="space-y-1.5">
             <div className="flex items-center space-x-2">
+              <Icon3D name="ram" size={18} active={isFlushing} />
               <span className="text-[10px] font-mono font-bold text-cyan-400 tracking-widest uppercase">
                 {title}
               </span>
@@ -229,6 +237,19 @@ export default React.memo(function CircularRamInstrument({
         </div>
 
       </div>
+
+      <ActionStageHost
+        active={isFlushing}
+        actionType="ram_trim"
+        progressPct={isFlushing ? 62 : 100}
+        metricValue={lastFreedMB !== null ? lastFreedMB : ramPercent}
+        metricUnit={lastFreedMB !== null ? 'MB' : '%'}
+        metricLabel={lastFreedMB !== null ? 'Reclaimed' : 'Memory Load'}
+        metricDecimals={lastFreedMB !== null ? 1 : 0}
+        statusLabel={isFlushing ? 'Compressing idle working-set pages...' : (flushResult || 'Working set compacted')}
+        compact
+        className="mt-4 relative z-10"
+      />
     </div>
   );
 });

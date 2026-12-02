@@ -7,7 +7,7 @@ import {
   Monitor,
   Activity
 } from 'lucide-react';
-import ForgedIcon from './ForgedIcon';
+import Icon3D from './Icon3D';
 import { useTheme } from '../context/ThemeContext';
 
 const NAV_SECTIONS = [
@@ -22,8 +22,8 @@ const NAV_SECTIONS = [
     code: 'CLEANUP & STORAGE',
     secIcon: 'sec_cleaner',
     items: [
-      { id: 'cleaner', icon: 'general', label: 'System & Clean', desc: 'Temp, OS & Browser Purge' },
-      { id: 'storage', icon: 'largefiles', label: 'Storage Analyzer', desc: 'Large Files, MD5 & Links' }
+      { id: 'cleaner', icon: 'cleaner', label: 'System & Clean', desc: 'Temp, OS & Browser Purge' },
+      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Large Files, MD5 & Links' }
     ]
   },
   {
@@ -32,7 +32,7 @@ const NAV_SECTIONS = [
     items: [
       { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Drives, Startup & Services' },
       { id: 'debloaters', icon: 'debloaters', label: 'Game & Debloater', desc: 'Gaming Ultra & 10 Tweaks' },
-      { id: 'apps', icon: 'tools', label: 'Apps & Scheduler', desc: 'Uninstaller & Auto Tasks' }
+      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Uninstaller & Auto Tasks' }
     ]
   },
   {
@@ -155,7 +155,7 @@ export default React.memo(function Navigation({
         {NAV_SECTIONS.map((sec) => (
           <div key={sec.code} className="space-y-0.5 [@media(min-height:980px)]:space-y-1">
             <div className="px-2 flex items-center gap-1.5">
-              <ForgedIcon name={sec.secIcon} size={12} />
+              <Icon3D name={sec.secIcon} size={13} />
               <span className="text-[9px] font-mono font-bold text-slate-400/90 tracking-[0.14em] uppercase">
                 {sec.code}
               </span>
@@ -178,7 +178,7 @@ export default React.memo(function Navigation({
                     }`}
                   >
                     <div className="flex items-center space-x-2 truncate">
-                      <ForgedIcon name={tab.icon || tab.id} size={19} active={isActive} />
+                      <Icon3D name={tab.icon || tab.id} size={20} active={isActive} />
 
                       <div className="flex flex-col truncate">
                         <span className="truncate tracking-wide text-[11px] leading-tight">

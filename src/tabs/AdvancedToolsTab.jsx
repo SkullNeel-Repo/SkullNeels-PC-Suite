@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import RevoUninstallerModal from '../components/RevoUninstallerModal';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, classifyWingetFallback } from '../hooks/useSafetyAndRig';
@@ -663,20 +663,20 @@ export default function AdvancedToolsTab({
   const sectionMeta =
     sectionMode === 'storage'
       ? {
-          icon: 'largefiles',
+          icon: 'storage',
           title: 'Storage Analyzer & File Tools',
           badge: 'DISK UTILITIES',
           desc: 'Hunt >500 MB oversized files, bit-identical MD5 duplicates, dead shortcuts, and orphan directories.'
         }
       : sectionMode === 'apps'
       ? {
-          icon: 'tools',
+          icon: 'apps',
           title: 'Applications & Automated Maintenance',
           badge: '3 UTILITIES',
           desc: 'Deep application uninstaller, Winget silent package updates, and Windows Task Scheduler silent maintenance.'
         }
       : {
-          icon: 'tools',
+          icon: 'apps',
           title: 'Advanced System & Hardware Tools',
           badge: '7 UTILITIES',
           desc: 'Saved Wi-Fi key viewer, deep application uninstaller, Winget app updater, orphan sweeper, large file eraser, duplicate hunter, and scheduled maintenance.'
@@ -688,7 +688,7 @@ export default function AdvancedToolsTab({
         <>
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
             <div className="flex items-center space-x-3">
-              <ForgedIcon name={sectionMeta.icon} size={36} active />
+              <Icon3D name={sectionMeta.icon} size={36} active />
               <div>
                 <div className="flex items-center space-x-2">
                   <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">

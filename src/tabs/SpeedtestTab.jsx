@@ -14,7 +14,8 @@ import {
   AlertCircle,
   CheckCircle2
 } from 'lucide-react';
-import ForgedIcon from '../components/ForgedIcon';
+import Icon3D from '../components/Icon3D';
+import ActionStageHost from '../components/ActionStageHost';
 import { useTheme } from '../context/ThemeContext';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
@@ -422,7 +423,7 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
       {/* Header Bar + Unit Switcher + Live Tray Rate Pill */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="flex items-center space-x-3 min-w-0">
-          <ForgedIcon name="speedtest" size={34} active />
+          <Icon3D name="speedtest" size={34} active />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
@@ -489,6 +490,19 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
 
       {/* Main Ookla-Grade Cockpit Plate */}
       <div className="chrono-plate rounded-2xl p-5 lg:p-6 shadow-2xl space-y-6">
+        <ActionStageHost
+          active={isRunning}
+          actionType="speedtest"
+          speedMbps={dialMbps}
+          stage={stage}
+          progressPct={progressPct}
+          metricValue={convertBytesPerSec(isRunning ? liveBps : (lastResult?.download?.bps || 0), unit)}
+          metricUnit={unit}
+          metricLabel={stage === 'upload' ? 'Upload' : stage === 'download' ? 'Download' : stage === 'ping' ? 'Latency Probe' : 'Speedtest'}
+          metricDecimals={unit === 'GBps' ? 4 : 2}
+          statusLabel={statusMessage}
+          compact
+        />
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-center">
 
           {/* Left: 270-deg Chronometer Speedometer Dial */}
