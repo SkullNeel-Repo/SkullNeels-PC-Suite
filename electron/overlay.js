@@ -1,29 +1,27 @@
-const { BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
-const fs = require('fs');
-const { computeHudPosition, fitHudWindowToSize, applyTopmostOverlayFlags, bumpOverlayTopmost, getNativeHwndString, getAppNativeIcon, getPreferredWindowIcon } = require('./hud-layout');
+const {
+  DEFAULT_HUD_OPACITY,
+  DEFAULT_STATS_HUD_METRICS,
+  normalizeHudCorner,
+  normalizeHudFontSize,
+  normalizeHudOpacity,
+  normalizeStatsHudMetrics,
+  hasAnyHudMetricEnabled,
+  createHudWindowController
+} = require('./hud-layout');
 const telemetryService = require('./engines/telemetry-service');
 
-let overlayWin = null;
-let resizeListener = null;
-let displayListener = null;
-let activeTheme = 'forged-carbon';
-let activeFontSize = 'medium';
-let latestStats = null;
-let lastSentTheme = null;
-let lastSentFont = null;
-let wasD3dFullscreen = false;
-let overlayWanted = false;
-let overlayDomReady = false;
-let lastPushedSig = '';
-let lastTopmostBumpAt = 0;
-
-function buildStatsSig(themeId, fontSize, stats) {
-  if (!stats || typeof stats !== 'object') return `${themeId}|${fontSize}|none`;
+function buildStatsSig(themeId, fontSize, corner, stats, metrics) {
+  const m = normalizeStatsHudMetrics(metrics);
+  const mKey = `${m.fps ? 1 : 0}${m.fps1Low ? 1 : 0}${m.fps01Low ? 1 : 0}${m.frameTimeMs ? 1 : 0}${m.cpuUsage ? 1 : 0}${m.cpuTemp ? 1 : 0}${m.gpuUsage ? 1 : 0}${m.gpuTemp ? 1 : 0}`;
+  const base = `${themeId}|${fontSize}|${corner}|${mKey}`;
+  if (!stats || typeof stats !== 'object') return `${base}|none`;
   return [
-    themeId,
-    fontSize,
+    base,
     stats.fps ?? '',
+    stats.avgFrameTimeMs ?? '',
+    stats.fps1Low ?? '',
+    stats.fps01Low ?? '',
     stats.fpsAdvisory || '',
     stats.cpuUsage ?? '',
     stats.cpuTemp ?? '',
@@ -32,17 +30,63 @@ function buildStatsSig(themeId, fontSize, stats) {
   ].join('|');
 }
 
-function pushOverlayData(forceMeta = false, { remeasure = false } = {}) {
-  if (!overlayWin || overlayWin.isDestroyed() || !overlayDomReady) return;
-  const resolvedTheme = activeTheme || 'forged-carbon';
-  const resolvedFont = activeFontSize || 'medium';
-  const nextSig = buildStatsSig(resolvedTheme, resolvedFont, latestStats);
-  if (!forceMeta && !remeasure && nextSig === lastPushedSig) {
-    return;
-  }
-  lastPushedSig = nextSig;
+function createOverlayController(deps = {}) {
+  const telSvc = deps.telemetryService || telemetryService;
+  let activeTheme = 'forged-carbon';
+  let activeFontSize = 'medium';
+  let activeCorner = 'top-right';
+  let activeOpacity = DEFAULT_HUD_OPACITY;
+  let activeMetrics = { ...DEFAULT_STATS_HUD_METRICS };
+  let latestStats = null;
+  let lastSentTheme = null;
+  let lastSentFont = null;
+  let lastSentCorner = null;
+  let lastSentMetricsSig = '';
+  let wasD3dFullscreen = false;
+  let overlayWanted = false;
+  let lastPushedSig = '';
+  let lastTopmostBumpAt = 0;
 
-  try {
+  const getMarginsForCorner = () => ({ marginX: 14, marginY: 12 });
+
+  const buildFullPayload = ({ remeasure = true } = {}) => ({
+    ...(remeasure ? { remeasure: true } : {}),
+    themeId: activeTheme || 'forged-carbon',
+    fontSize: activeFontSize || 'medium',
+    corner: activeCorner || 'top-right',
+    metrics: { ...activeMetrics },
+    ...(latestStats ? { stats: latestStats } : {})
+  });
+
+  const resetSentTracking = () => {
+    lastSentTheme = null;
+    lastSentFont = null;
+    lastSentCorner = null;
+    lastSentMetricsSig = '';
+    lastPushedSig = '';
+  };
+
+  let hudWinCtrl = null;
+
+  const pushOverlayData = (forceMeta = false, { remeasure = false } = {}) => {
+    if (!hasAnyHudMetricEnabled(activeMetrics)) {
+      hudWinCtrl.hide();
+      return;
+    }
+    if (!hudWinCtrl.isDomReady()) return;
+
+    const resolvedTheme = activeTheme || 'forged-carbon';
+    const resolvedFont = activeFontSize || 'medium';
+    const resolvedCorner = activeCorner || 'top-right';
+    const resolvedMetrics = normalizeStatsHudMetrics(activeMetrics);
+    const metricsSig = JSON.stringify(resolvedMetrics);
+    const nextSig = buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics);
+
+    if (!forceMeta && !remeasure && nextSig === lastPushedSig) {
+      return;
+    }
+    lastPushedSig = nextSig;
+
     const payload = {};
     if (remeasure) payload.remeasure = true;
     if (forceMeta || resolvedTheme !== lastSentTheme) {
@@ -53,227 +97,173 @@ function pushOverlayData(forceMeta = false, { remeasure = false } = {}) {
       payload.fontSize = resolvedFont;
       lastSentFont = resolvedFont;
     }
+    if (forceMeta || resolvedCorner !== lastSentCorner) {
+      payload.corner = resolvedCorner;
+      lastSentCorner = resolvedCorner;
+    }
+    if (forceMeta || metricsSig !== lastSentMetricsSig) {
+      payload.metrics = { ...resolvedMetrics };
+      lastSentMetricsSig = metricsSig;
+    }
     if (latestStats) {
       payload.stats = latestStats;
     }
     if (Object.keys(payload).length > 0) {
-      overlayWin.webContents.send('hud:payload', payload);
+      hudWinCtrl.sendPayload(payload);
     }
-  } catch {}
-}
+  };
 
-function createOrShowOverlay({ themeId = 'forged-carbon', fontSize = 'medium', stats = null } = {}) {
-  overlayWanted = true;
-  if (themeId) activeTheme = themeId;
-  if (fontSize) activeFontSize = ['medium', 'large', 'xlarge'].includes(fontSize) ? fontSize : 'medium';
-  if (stats) latestStats = stats;
+  hudWinCtrl = createHudWindowController({
+    hudKey: 'stats',
+    channel: 'hud:payload',
+    htmlPath: path.join(__dirname, 'overlay.html'),
+    defaultCorner: 'top-right',
+    defaultSize: { width: 260, height: 39 },
+    getCorner: () => activeCorner,
+    getOpacity: () => activeOpacity,
+    getMargins: getMarginsForCorner,
+    shouldBeVisible: () => overlayWanted && hasAnyHudMetricEnabled(activeMetrics),
+    onDomReady: () => pushOverlayData(true, { remeasure: true }),
+    onVisible: () => pushOverlayData(true, { remeasure: true }),
+    onResetState: resetSentTracking,
+    onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
+    getDisplayPayload: ({ remeasure }) => buildFullPayload({ remeasure }),
+    deps
+  });
 
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    if (overlayDomReady) {
-      applyTopmostOverlayFlags(overlayWin);
-      if (!overlayWin.isVisible()) overlayWin.showInactive();
-      telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
+  const createOrShowOverlay = ({
+    themeId,
+    fontSize,
+    corner,
+    opacity,
+    metrics,
+    stats
+  } = {}) => {
+    overlayWanted = true;
+    if (themeId) activeTheme = themeId;
+    if (fontSize) activeFontSize = normalizeHudFontSize(fontSize, 'medium');
+    if (corner) activeCorner = normalizeHudCorner(corner, 'top-right');
+    if (opacity !== undefined && opacity !== null) activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
+    if (metrics && typeof metrics === 'object') activeMetrics = normalizeStatsHudMetrics(metrics);
+    if (stats) latestStats = stats;
+
+    if (!hasAnyHudMetricEnabled(activeMetrics)) {
+      hudWinCtrl.hide();
+      return hudWinCtrl.getWindow();
+    }
+
+    const win = hudWinCtrl.createOrShow();
+    if (win && hudWinCtrl.isDomReady()) {
       pushOverlayData(true, { remeasure: true });
     }
-    return overlayWin;
-  }
+    return win;
+  };
 
-  overlayDomReady = false;
-  lastSentTheme = null;
-  lastSentFont = null;
-  lastPushedSig = '';
-  const initialBounds = computeHudPosition('top-right', 260, 39, { marginX: 14, marginY: 12 });
+  const destroyOverlay = () => {
+    overlayWanted = false;
+    hudWinCtrl.destroy();
+  };
 
-  const ovIcon = getPreferredWindowIcon() || getAppNativeIcon();
-  overlayWin = new BrowserWindow({
-    ...initialBounds,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    focusable: false,
-    hasShadow: false,
-    show: false,
-    ...(ovIcon ? { icon: ovIcon } : {}),
-    webPreferences: {
-      preload: path.join(__dirname, 'hud-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false
+  const bumpTopmostIfVisible = () => {
+    if (!overlayWanted || !hasAnyHudMetricEnabled(activeMetrics)) {
+      hudWinCtrl.hide();
+      return;
     }
-  });
+    hudWinCtrl.bumpTopmostIfVisible();
+  };
 
-  applyTopmostOverlayFlags(overlayWin);
+  const updateOverlayStats = (stats) => {
+    latestStats = stats;
+    if (!overlayWanted || !hasAnyHudMetricEnabled(activeMetrics)) return;
+    const win = hudWinCtrl.getWindow();
+    if (!win || win.isDestroyed() || !hudWinCtrl.isDomReady()) return;
 
-  if (!resizeListener) {
-    resizeListener = (event, size) => {
-      if (overlayWin && !overlayWin.isDestroyed() && event.sender === overlayWin.webContents) {
-        fitHudWindowToSize(overlayWin, size, 'top-right', { marginX: 14, marginY: 12, minWidth: 180, maxWidth: 780, maxHeight: 72 });
-      }
-    };
-    ipcMain.on('hud:resize', resizeListener);
-  }
+    const becameVisible = hudWinCtrl.showInactiveAndTrack();
+    pushOverlayData(becameVisible);
+    const isFs = Boolean(stats && stats.d3dFullscreen);
+    const now = Date.now();
+    if (wasD3dFullscreen && !isFs) {
+      hudWinCtrl.bumpTopmostIfVisible();
+      lastTopmostBumpAt = now;
+    } else if (becameVisible || (now - lastTopmostBumpAt) >= 5000) {
+      hudWinCtrl.bumpTopmostIfVisible();
+      lastTopmostBumpAt = now;
+    }
+    wasD3dFullscreen = isFs;
+  };
 
-  if (!displayListener) {
-    displayListener = () => {
-      if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
-        const b = overlayWin.getBounds();
-        const anchored = computeHudPosition('top-right', b.width, b.height, { marginX: 14, marginY: 12 });
-        overlayWin.setBounds(anchored);
-        applyTopmostOverlayFlags(overlayWin);
-        telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
-        try {
-          overlayWin.webContents.send('hud:payload', {
-            remeasure: true,
-            themeId: activeTheme || 'forged-carbon',
-            fontSize: activeFontSize || 'medium',
-            stats: latestStats || undefined
-          });
-        } catch {}
-      }
-    };
-    screen.on('display-metrics-changed', displayListener);
-    screen.on('display-added', displayListener);
-    screen.on('display-removed', displayListener);
-  }
+  const updateOverlayTheme = (themeId) => {
+    activeTheme = themeId || 'forged-carbon';
+    if (hudWinCtrl.getWindow()) {
+      pushOverlayData(false);
+    }
+  };
 
-  const htmlFile = path.join(__dirname, 'overlay.html');
-  if (fs.existsSync(htmlFile)) {
-    overlayWin.loadFile(htmlFile);
-  }
+  const updateOverlayFontSize = (fontSize) => {
+    activeFontSize = normalizeHudFontSize(fontSize, 'medium');
+    if (hudWinCtrl.getWindow()) {
+      pushOverlayData(false, { remeasure: true });
+    }
+  };
 
-  overlayWin.webContents.on('did-start-loading', () => {
-    overlayDomReady = false;
-  });
+  const updateOverlayCorner = (corner) => {
+    activeCorner = normalizeHudCorner(corner, 'top-right');
+    if (hudWinCtrl.getWindow()) {
+      hudWinCtrl.reanchor({ remeasure: true });
+      pushOverlayData(true, { remeasure: true });
+    }
+  };
 
-  overlayWin.webContents.on('did-finish-load', () => {
-    if (!overlayWin || overlayWin.isDestroyed()) return;
-    overlayDomReady = true;
-    applyTopmostOverlayFlags(overlayWin);
+  const updateOverlayOpacity = (opacity) => {
+    activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
+    hudWinCtrl.setOpacity(activeOpacity);
+  };
+
+  const updateOverlayMetrics = (metrics) => {
+    activeMetrics = normalizeStatsHudMetrics(metrics);
+    if (!hasAnyHudMetricEnabled(activeMetrics)) {
+      hudWinCtrl.hide();
+      return;
+    }
     if (overlayWanted) {
-      overlayWin.showInactive();
-      telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
+      if (!hudWinCtrl.getWindow()) {
+        createOrShowOverlay({});
+        return;
+      }
+      const becameVisible = hudWinCtrl.showInactiveAndTrack();
+      pushOverlayData(becameVisible || true, { remeasure: true });
     }
-    pushOverlayData(true, { remeasure: true });
-  });
+  };
 
-  overlayWin.webContents.on('render-process-gone', () => {
-    overlayDomReady = false;
-    lastPushedSig = '';
-    try { if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy(); } catch {}
-    overlayWin = null;
-    setTimeout(() => {
-      if (overlayWanted) createOrShowOverlay({});
-    }, 400);
-  });
+  const isOverlayVisible = () => hudWinCtrl.isVisible();
 
-  overlayWin.once('ready-to-show', () => {
-    if (!overlayWin || overlayWin.isDestroyed()) return;
-    applyTopmostOverlayFlags(overlayWin);
-    if (overlayWanted && !overlayWin.isVisible()) {
-      overlayWin.showInactive();
-    }
-    telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
-    if (overlayDomReady) {
-      pushOverlayData(true, { remeasure: true });
-    }
-  });
-
-  overlayWin.on('closed', () => {
-    overlayDomReady = false;
-    telemetryService.setHudHwnd('stats', '0');
-    overlayWin = null;
-    lastSentTheme = null;
-    lastSentFont = null;
-    lastPushedSig = '';
-  });
-
-  return overlayWin;
+  return {
+    createOrShowOverlay,
+    destroyOverlay,
+    updateOverlayStats,
+    updateOverlayTheme,
+    updateOverlayFontSize,
+    updateOverlayCorner,
+    updateOverlayOpacity,
+    updateOverlayMetrics,
+    bumpTopmostIfVisible,
+    isOverlayVisible,
+    getState: () => ({
+      overlayWanted,
+      activeTheme,
+      activeFontSize,
+      activeCorner,
+      activeOpacity,
+      activeMetrics: { ...activeMetrics },
+      lastPushedSig
+    })
+  };
 }
 
-function destroyOverlay() {
-  overlayWanted = false;
-  overlayDomReady = false;
-  telemetryService.setHudHwnd('stats', '0');
-  if (resizeListener) {
-    ipcMain.removeListener('hud:resize', resizeListener);
-    resizeListener = null;
-  }
-  if (displayListener) {
-    screen.removeListener('display-metrics-changed', displayListener);
-    screen.removeListener('display-added', displayListener);
-    screen.removeListener('display-removed', displayListener);
-    displayListener = null;
-  }
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    try { overlayWin.destroy(); } catch {}
-  }
-  overlayWin = null;
-  lastSentTheme = null;
-  lastSentFont = null;
-  lastPushedSig = '';
-}
-
-function bumpTopmostIfVisible() {
-  if (!overlayWanted || !overlayWin || overlayWin.isDestroyed() || !overlayDomReady) return;
-  if (!overlayWin.isVisible()) {
-    applyTopmostOverlayFlags(overlayWin);
-    overlayWin.showInactive();
-    telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
-  } else {
-    bumpOverlayTopmost(overlayWin);
-  }
-}
-
-function updateOverlayStats(stats) {
-  latestStats = stats;
-  if (!overlayWanted || !overlayWin || overlayWin.isDestroyed() || !overlayDomReady) return;
-  let becameVisible = false;
-  if (!overlayWin.isVisible()) {
-    applyTopmostOverlayFlags(overlayWin);
-    overlayWin.showInactive();
-    telemetryService.setHudHwnd('stats', getNativeHwndString(overlayWin));
-    becameVisible = true;
-  }
-  pushOverlayData(becameVisible);
-  const isFs = Boolean(stats && stats.d3dFullscreen);
-  const now = Date.now();
-  if (wasD3dFullscreen && !isFs) {
-    applyTopmostOverlayFlags(overlayWin);
-    lastTopmostBumpAt = now;
-  } else if (becameVisible || (now - lastTopmostBumpAt) >= 5000) {
-    bumpOverlayTopmost(overlayWin);
-    lastTopmostBumpAt = now;
-  }
-  wasD3dFullscreen = isFs;
-}
-
-function updateOverlayTheme(themeId) {
-  activeTheme = themeId || 'forged-carbon';
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    pushOverlayData(false);
-  }
-}
-
-function updateOverlayFontSize(fontSize) {
-  activeFontSize = ['medium', 'large', 'xlarge'].includes(fontSize) ? fontSize : 'medium';
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    pushOverlayData(false);
-  }
-}
-
-function isOverlayVisible() {
-  return Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
-}
+const defaultOverlay = createOverlayController();
 
 module.exports = {
-  createOrShowOverlay,
-  destroyOverlay,
-  updateOverlayStats,
-  updateOverlayTheme,
-  updateOverlayFontSize,
-  bumpTopmostIfVisible,
-  isOverlayVisible
+  ...defaultOverlay,
+  createOverlayController,
+  buildStatsSig
 };

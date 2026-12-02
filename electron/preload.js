@@ -56,6 +56,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('network:liveBandwidth', listener);
     return () => ipcRenderer.removeListener('network:liveBandwidth', listener);
   },
+  setAppBandwidthWatch: (active) => ipcRenderer.invoke('network:setAppBandwidthWatch', Boolean(active)),
+  getAppBandwidth: () => ipcRenderer.invoke('network:getAppBandwidth'),
+  onAppBandwidth: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('network:appBandwidth', listener);
+    return () => ipcRenderer.removeListener('network:appBandwidth', listener);
+  },
   onNetworkGuardBlocked: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('network:guardBlockedEvent', listener);

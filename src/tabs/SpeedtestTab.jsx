@@ -452,7 +452,7 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
               <button
                 type="button"
                 onClick={onToggleNetOverlay}
-                title="Toggle Bottom-Left Live Internet Traffic Overlay"
+                title="Toggle Live Internet Traffic HUD"
                 className={`ml-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isNetOverlayEnabled
                     ? 'bg-cyan-950/80 text-cyan-300 border-cyan-500/50'
@@ -1012,7 +1012,7 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
                 ↓ {liveNicBw.downFormattedText || '0 B/s'} <span className="text-slate-500 mx-1">•</span> ↑ {liveNicBw.upFormattedText || '0 B/s'} <span className="text-slate-400 text-[10px]">({liveNicBw.sessionTotalText || '0 B'})</span>
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                Adapter: {safeText(liveNicBw.adapterLabel, 'Active NIC')} (Live in Tray & Bottom-Left HUD)
+                Adapter: {safeText(liveNicBw.adapterLabel, 'Active NIC')} (Live in Tray &amp; Net HUD)
               </div>
             </div>
           </div>

@@ -27,6 +27,77 @@ const FONT_SIZE_OPTIONS = [
   { id: 'xlarge', label: 'X-Large' }
 ];
 
+const CORNER_OPTIONS = [
+  { id: 'top-left', short: 'TL', label: 'Top-Left' },
+  { id: 'top-right', short: 'TR', label: 'Top-Right' },
+  { id: 'bottom-left', short: 'BL', label: 'Bottom-Left' },
+  { id: 'bottom-right', short: 'BR', label: 'Bottom-Right' }
+];
+
+const STATS_METRIC_CONTROLS = [
+  { key: 'fps', label: 'FPS' },
+  { key: 'fps1Low', label: '1% Low FPS' },
+  { key: 'fps01Low', label: '0.1% Low FPS' },
+  { key: 'frameTimeMs', label: 'Frame Time (ms)' },
+  { key: 'cpuUsage', label: 'CPU Usage (%)' },
+  { key: 'cpuTemp', label: 'CPU Temp (°C)' },
+  { key: 'gpuUsage', label: 'GPU Usage (%)' },
+  { key: 'gpuTemp', label: 'GPU Temp (°C)' }
+];
+
+const NET_METRIC_CONTROLS = [
+  { key: 'download', label: 'Download (↓)' },
+  { key: 'upload', label: 'Upload (↑)' },
+  { key: 'sessionTotal', label: 'Session Total' }
+];
+
+const DEFAULT_STATS_METRICS = {
+  fps: true,
+  fps1Low: true,
+  fps01Low: false,
+  frameTimeMs: true,
+  cpuUsage: true,
+  cpuTemp: true,
+  gpuUsage: true,
+  gpuTemp: true
+};
+
+const DEFAULT_NET_METRICS = {
+  download: true,
+  upload: true,
+  sessionTotal: true
+};
+
+function mapKeyEventToAccelerator(e) {
+  const rawKey = e.key || '';
+  if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(rawKey)) {
+    return { pending: true };
+  }
+  if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    if (rawKey === 'Backspace' || rawKey === 'Delete') {
+      return { accelerator: '' };
+    }
+    return { error: 'Bare modifierless keys are not allowed. Hold Alt, Ctrl, or Shift.' };
+  }
+  const mods = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Super');
+
+  let keyToken = '';
+  if (rawKey === ' ') keyToken = 'Space';
+  else if (rawKey === '+') keyToken = 'Plus';
+  else if (/^Arrow(Up|Down|Left|Right)$/i.test(rawKey)) keyToken = rawKey.replace(/^Arrow/i, '');
+  else if (/^[a-z]$/i.test(rawKey) || /^F(?:[1-9]|1[0-9]|2[0-4])$/i.test(rawKey)) keyToken = rawKey.toUpperCase();
+  else if (/^[0-9]$/.test(rawKey)) keyToken = rawKey;
+  else if (['Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete', 'Tab', 'Escape'].includes(rawKey)) keyToken = rawKey;
+  else if (/^[,.\-\/\\[\];'`=]$/.test(rawKey)) keyToken = rawKey;
+  else return { error: `Key "${rawKey}" is not supported as a global hotkey.` };
+
+  return { accelerator: [...mods, keyToken].join('+') };
+}
+
 export default React.memo(function Header({
   isAdmin,
   onRestartAdmin,
@@ -40,7 +111,14 @@ export default React.memo(function Header({
     runAtStartup: false,
     startMinimized: false,
     showTraySpeedWidget: true,
-    hudFontSize: 'medium'
+    hudFontSize: 'medium',
+    statsHudCorner: 'top-right',
+    netHudCorner: 'bottom-left',
+    hudOpacity: 1.0,
+    hudToggleHotkey: 'Alt+Shift+O',
+    statsHudMetrics: DEFAULT_STATS_METRICS,
+    netHudMetrics: DEFAULT_NET_METRICS,
+    enablePerAppBandwidth: false
   },
   onUpdateTraySetting,
   onHideToTray,
@@ -57,6 +135,7 @@ export default React.memo(function Header({
   const [flushSuccess, setFlushSuccess] = useState(false);
   const [freedNotice, setFreedNotice] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [hotkeyError, setHotkeyError] = useState('');
   const settingsRef = useRef(null);
 
   const [hwStats, setHwStats] = useState(null);
@@ -135,6 +214,48 @@ export default React.memo(function Header({
   const activeFontSize = ['medium', 'large', 'xlarge'].includes(traySettings.hudFontSize)
     ? traySettings.hudFontSize
     : 'medium';
+  const activeStatsCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.statsHudCorner)
+    ? traySettings.statsHudCorner
+    : 'top-right';
+  const activeNetCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.netHudCorner)
+    ? traySettings.netHudCorner
+    : 'bottom-left';
+  const activeOpacity = (typeof traySettings.hudOpacity === 'number' && Number.isFinite(traySettings.hudOpacity))
+    ? Math.min(1, Math.max(0.4, traySettings.hudOpacity))
+    : 1.0;
+  const activeStatsMetrics = { ...DEFAULT_STATS_METRICS, ...(traySettings.statsHudMetrics || {}) };
+  const activeNetMetrics = { ...DEFAULT_NET_METRICS, ...(traySettings.netHudMetrics || {}) };
+  const anyStatsMetricTicked = Object.values(activeStatsMetrics).some(Boolean);
+  const anyNetMetricTicked = Object.values(activeNetMetrics).some(Boolean);
+  const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : 'Alt+Shift+O';
+
+  const handleToggleStatsMetric = (key, checked) => {
+    onUpdateTraySetting?.({ statsHudMetrics: { ...activeStatsMetrics, [key]: checked } });
+  };
+
+  const handleToggleNetMetric = (key, checked) => {
+    onUpdateTraySetting?.({ netHudMetrics: { ...activeNetMetrics, [key]: checked } });
+  };
+
+  const handleApplyHotkey = async (nextKey) => {
+    setHotkeyError('');
+    const res = await onUpdateTraySetting?.({ hudToggleHotkey: nextKey });
+    if (res?.hotkeyError) {
+      setHotkeyError(res.hotkeyError);
+    }
+  };
+
+  const handleHotkeyKeyDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const mapped = mapKeyEventToAccelerator(e);
+    if (mapped.pending) return;
+    if (mapped.error) {
+      setHotkeyError(mapped.error);
+      return;
+    }
+    handleApplyHotkey(mapped.accelerator);
+  };
 
   return (
     <header
@@ -231,6 +352,8 @@ export default React.memo(function Header({
           <button
             type="button"
             onClick={() => setIsSettingsOpen(v => !v)}
+            aria-expanded={isSettingsOpen}
+            aria-controls="app-settings-popover"
             aria-label="Open App Settings"
             title="App Settings (Themes, Overlay Font Size, HUDs, System Tray, Startup & Diagnostics)"
             className={`relative w-8 h-8 flex items-center justify-center rounded-full border transition cursor-pointer ${
@@ -246,7 +369,10 @@ export default React.memo(function Header({
           </button>
 
           {isSettingsOpen && (
-            <div className="absolute right-0 mt-2.5 w-[23rem] max-h-[calc(100vh-5rem)] overflow-y-auto chrono-popover rounded-2xl p-4 space-y-3.5 z-50 font-sans">
+            <div
+              id="app-settings-popover"
+              className="absolute right-0 mt-2.5 w-[25.5rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto chrono-popover rounded-2xl p-4 space-y-3.5 z-50 font-sans"
+            >
               {/* Popover Title + Privilege Pill */}
               <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
                 <div className="flex items-center space-x-2">
@@ -297,11 +423,11 @@ export default React.memo(function Header({
                 </button>
               </div>
 
-              {/* Overlay Font Size (FPS Top-Right & Net Speed Bottom-Left Only) */}
-              <div className="space-y-1.5">
+              {/* Overlay Font Size & Opacity */}
+              <div className="space-y-2">
                 <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
                   <span>Overlay Font Size</span>
-                  <span className="text-[9px] text-slate-500 font-normal">FPS & Net HUDs</span>
+                  <span className="text-[9px] text-slate-500 font-normal">FPS &amp; Net HUDs</span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 bg-black/45 p-1 rounded-xl border border-white/10" role="group" aria-label="Overlay font size">
                   {FONT_SIZE_OPTIONS.map((opt) => {
@@ -322,46 +448,213 @@ export default React.memo(function Header({
                     );
                   })}
                 </div>
+
+                <div className="bg-black/35 border border-white/10 rounded-xl px-2.5 py-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <label htmlFor="hud-opacity-slider" className="text-slate-300 font-bold uppercase tracking-wider">
+                      HUD Opacity
+                    </label>
+                    <span className="text-[#ff7029] font-bold">{Math.round(activeOpacity * 100)}%</span>
+                  </div>
+                  <input
+                    id="hud-opacity-slider"
+                    type="range"
+                    min="0.4"
+                    max="1"
+                    step="0.05"
+                    value={activeOpacity}
+                    onChange={(e) => onUpdateTraySetting?.({ hudOpacity: Number(e.target.value) })}
+                    className="w-full accent-[#ff5500] cursor-pointer"
+                  />
+                </div>
+
+                <div className="bg-black/35 border border-white/10 rounded-xl px-2.5 py-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <label htmlFor="hud-hotkey-input" className="text-slate-300 font-bold uppercase tracking-wider">
+                      Stats HUD Global Hotkey
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyHotkey('Alt+Shift+O')}
+                        className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyHotkey('')}
+                        className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-rose-950/60 text-slate-400 hover:text-rose-200 cursor-pointer"
+                      >
+                        Disable
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    id="hud-hotkey-input"
+                    type="text"
+                    readOnly
+                    value={activeHotkey || 'Disabled'}
+                    onKeyDown={handleHotkeyKeyDown}
+                    title="Focus and press a modifier + key combination (e.g. Alt+Shift+O), or Backspace to disable"
+                    className="w-full bg-[#07090e] border border-white/15 rounded-lg px-2.5 py-1 text-[11px] font-mono font-bold text-cyan-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-[#ff5500] cursor-pointer"
+                  />
+                  {hotkeyError && (
+                    <div className="text-[9.5px] font-mono text-amber-300 leading-snug">
+                      {hotkeyError}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Overlays & Tray Switches */}
-              <div className="space-y-1 text-xs border-t border-white/10 pt-2.5">
-                <button
-                  type="button"
-                  onClick={onToggleOverlay}
-                  title="Anti-cheat safe desktop & Borderless Fullscreen HUD (Exclusive D3D Fullscreen bypasses Windows DWM)"
-                  className="w-full flex items-center justify-between hover:bg-white/[0.04] p-1.5 rounded-lg transition cursor-pointer"
-                >
-                  <span className="flex items-center space-x-2 text-slate-200 text-[11px]">
-                    <Monitor className="w-3.5 h-3.5 text-[#22f3c4]" />
-                    <span>Top-Right FPS / CPU / GPU HUD</span>
-                  </span>
-                  <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    isOverlayEnabled
-                      ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
-                      : 'bg-black/40 text-slate-400 border-white/10'
-                  }`}>
-                    {isOverlayEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
+              {/* Overlays, Granular Metric Ticks & 4-Corner Anchors */}
+              <div className="space-y-2 text-xs border-t border-white/10 pt-2.5">
+                {/* Stats HUD Block */}
+                <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={onToggleOverlay}
+                      title="Anti-cheat safe desktop & Borderless Fullscreen HUD"
+                      className="flex-1 flex items-center justify-between hover:bg-white/[0.04] p-1 rounded-lg transition cursor-pointer"
+                    >
+                      <span className="flex items-center space-x-2 text-slate-200 text-[11px] font-semibold">
+                        <Monitor className="w-3.5 h-3.5 text-[#22f3c4]" />
+                        <span>In-Game Stats HUD</span>
+                      </span>
+                      <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        isOverlayEnabled
+                          ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
+                          : 'bg-black/40 text-slate-400 border-white/10'
+                      }`}>
+                        {isOverlayEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => onToggleNetOverlay ? onToggleNetOverlay() : onUpdateTraySetting?.({ showTraySpeedWidget: !isNetOverlayEnabled })}
-                  className="w-full flex items-center justify-between hover:bg-white/[0.04] p-1.5 rounded-lg transition cursor-pointer"
-                >
-                  <span className="flex items-center space-x-2 text-slate-200 text-[11px]">
-                    <Gauge className="w-3.5 h-3.5 text-[#ff7029]" />
-                    <span>Bottom-Left Live Internet Traffic</span>
-                  </span>
-                  <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    isNetOverlayEnabled
-                      ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
-                      : 'bg-black/40 text-slate-400 border-white/10'
-                  }`}>
-                    {isNetOverlayEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
+                    <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD corner">
+                      {CORNER_OPTIONS.map((c) => {
+                        const active = activeStatsCorner === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            aria-label={`Stats HUD ${c.label}`}
+                            aria-pressed={active}
+                            title={`Anchor Stats HUD: ${c.label}`}
+                            onClick={() => onUpdateTraySetting?.({ statsHudCorner: c.id })}
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition ${
+                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {c.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-1 border-t border-white/[0.06]">
+                    {STATS_METRIC_CONTROLS.map((m) => (
+                      <label
+                        key={m.key}
+                        className="flex items-center gap-2 min-h-[30px] px-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10.5px] font-mono text-slate-200 select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeStatsMetrics[m.key])}
+                          onChange={(e) => handleToggleStatsMetric(m.key, e.target.checked)}
+                          className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
+                        />
+                        <span className="truncate">{m.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {isOverlayEnabled && !anyStatsMetricTicked && (
+                    <div className="text-[9.5px] font-mono text-amber-300">
+                      All Stats HUD metrics unticked — window auto-hidden until a metric is checked.
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Net Traffic HUD Block */}
+                <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onToggleNetOverlay ? onToggleNetOverlay() : onUpdateTraySetting?.({ showTraySpeedWidget: !isNetOverlayEnabled })}
+                      className="flex-1 flex items-center justify-between hover:bg-white/[0.04] p-1 rounded-lg transition cursor-pointer"
+                    >
+                      <span className="flex items-center space-x-2 text-slate-200 text-[11px] font-semibold">
+                        <Gauge className="w-3.5 h-3.5 text-[#ff7029]" />
+                        <span>Live Net Traffic HUD</span>
+                      </span>
+                      <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
+                        isNetOverlayEnabled
+                          ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
+                          : 'bg-black/40 text-slate-400 border-white/10'
+                      }`}>
+                        {isNetOverlayEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Net HUD corner">
+                      {CORNER_OPTIONS.map((c) => {
+                        const active = activeNetCorner === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            aria-label={`Net HUD ${c.label}`}
+                            aria-pressed={active}
+                            title={`Anchor Net HUD: ${c.label}`}
+                            onClick={() => onUpdateTraySetting?.({ netHudCorner: c.id })}
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition ${
+                              active ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {c.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 pt-1 border-t border-white/[0.06]">
+                    {NET_METRIC_CONTROLS.map((m) => (
+                      <label
+                        key={m.key}
+                        className="flex items-center gap-1.5 min-h-[30px] px-1 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10px] font-mono text-slate-200 select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeNetMetrics[m.key])}
+                          onChange={(e) => handleToggleNetMetric(m.key, e.target.checked)}
+                          className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2"
+                        />
+                        <span className="truncate">{m.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {isNetOverlayEnabled && !anyNetMetricTicked && (
+                    <div className="text-[9.5px] font-mono text-amber-300">
+                      All Net HUD metrics unticked — window auto-hidden until a metric is checked.
+                    </div>
+                  )}
+                </div>
+
+                {/* Opt-In ETW Per-App Bandwidth Watcher */}
+                <label className="flex items-center justify-between gap-2 min-h-[36px] bg-black/30 border border-white/10 rounded-xl px-2.5 py-1.5 cursor-pointer hover:bg-white/[0.04] transition select-none">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-200 font-semibold">Live Per-App Bandwidth (User-Mode ETW)</div>
+                    <div className="text-[9px] font-mono text-slate-400">0% CPU when unticked or window hidden</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(traySettings.enablePerAppBandwidth)}
+                    onChange={(e) => onUpdateTraySetting?.({ enablePerAppBandwidth: e.target.checked })}
+                    className="w-4 h-4 accent-[#ff5500] rounded shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
+                  />
+                </label>
 
                 {hwStats?.fpsAdvisory === 'needs-admin' && (
                   <button

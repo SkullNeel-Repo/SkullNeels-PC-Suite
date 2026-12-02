@@ -2,6 +2,95 @@ const { EventEmitter } = require('events');
 const os = require('os');
 const telemetryService = require('./telemetry-service');
 
+const FRAMETIME_BUFFER_CAP = 1500;
+const FRAMETIME_MIN_LOW_SAMPLES = 100;
+const FRAMETIME_MAX_GAP_MS = 2000;
+
+function computeFrameTimeMetrics(samplesMs) {
+  if (!Array.isArray(samplesMs) || samplesMs.length === 0) {
+    return { count: 0, avgFrameTimeMs: null, fps1Low: null, fps01Low: null };
+  }
+  const valid = [];
+  let sum = 0;
+  for (let i = 0; i < samplesMs.length; i++) {
+    const v = Number(samplesMs[i]);
+    if (Number.isFinite(v) && v >= 0.4 && v <= FRAMETIME_MAX_GAP_MS) {
+      valid.push(v);
+      sum += v;
+    }
+  }
+  const n = valid.length;
+  if (n === 0) {
+    return { count: 0, avgFrameTimeMs: null, fps1Low: null, fps01Low: null };
+  }
+  const avgFrameTimeMs = Number((sum / n).toFixed(2));
+  if (n < FRAMETIME_MIN_LOW_SAMPLES) {
+    return { count: n, avgFrameTimeMs, fps1Low: null, fps01Low: null };
+  }
+
+  valid.sort((a, b) => a - b);
+  const k1 = Math.max(1, Math.floor(n * 0.01));
+  let sum1 = 0;
+  for (let i = n - k1; i < n; i++) sum1 += valid[i];
+  const mean1Ms = sum1 / k1;
+  const fps1Low = mean1Ms > 0 ? Math.round(1000 / mean1Ms) : null;
+
+  const k01 = Math.max(1, Math.floor(n * 0.001));
+  let sum01 = 0;
+  for (let i = n - k01; i < n; i++) sum01 += valid[i];
+  const mean01Ms = sum01 / k01;
+  const fps01Low = mean01Ms > 0 ? Math.round(1000 / mean01Ms) : null;
+
+  return { count: n, avgFrameTimeMs, fps1Low, fps01Low };
+}
+
+class FrameTimeRingBuffer {
+  constructor(capacity = FRAMETIME_BUFFER_CAP) {
+    this.capacity = capacity;
+    this.samples = new Float64Array(capacity);
+    this.head = 0;
+    this.count = 0;
+    this.fgPid = 0;
+  }
+
+  reset(nextFgPid = 0) {
+    this.head = 0;
+    this.count = 0;
+    this.fgPid = Number(nextFgPid) || 0;
+  }
+
+  push(dtMs, fgPid = this.fgPid) {
+    const pid = Number(fgPid) || 0;
+    if (pid !== 0 && this.fgPid !== 0 && pid !== this.fgPid) {
+      this.reset(pid);
+    } else if (pid !== 0 && this.fgPid === 0) {
+      this.fgPid = pid;
+    }
+    const v = Number(dtMs);
+    if (!Number.isFinite(v) || v < 0.4) return false;
+    if (v > FRAMETIME_MAX_GAP_MS) {
+      this.reset(pid || this.fgPid);
+      return false;
+    }
+    this.samples[this.head] = v;
+    this.head = (this.head + 1) % this.capacity;
+    if (this.count < this.capacity) this.count++;
+    return true;
+  }
+
+  getMetrics() {
+    if (this.count === 0) {
+      return { count: 0, avgFrameTimeMs: null, fps1Low: null, fps01Low: null };
+    }
+    const arr = new Array(this.count);
+    const start = (this.head - this.count + this.capacity) % this.capacity;
+    for (let i = 0; i < this.count; i++) {
+      arr[i] = this.samples[(start + i) % this.capacity];
+    }
+    return computeFrameTimeMetrics(arr);
+  }
+}
+
 function getNodeCpuTimes() {
   const cpus = os.cpus();
   let idle = 0;
@@ -29,6 +118,9 @@ class LiveHardwareMonitor extends EventEmitter {
       gpuTemp: null,
       gpuName: '',
       fps: null,
+      avgFrameTimeMs: null,
+      fps1Low: null,
+      fps01Low: null,
       fpsSource: '',
       fpsApp: '',
       etwStatus: -1,
@@ -58,7 +150,7 @@ class LiveHardwareMonitor extends EventEmitter {
     if (!line || !line.startsWith('HW|')) return;
 
     const parts = line.split('|');
-    // Format: HW|hasMahm|cpuUsage|cpuTemp|gpuUsage|gpuTemp|fps|fpsSrc|fpsApp|gpuName|etwStatus|driverFlag|d3dFs
+    // Format: HW|hasMahm|cpuUsage|cpuTemp|gpuUsage|gpuTemp|fps|fpsSrc|fpsApp|gpuName|etwStatus|driverFlag|d3dFs|avgFrameTimeMs|fps1Low|fps01Low
     if (parts.length < 8) return;
 
     const hasMahm = parts[1] === '1';
@@ -72,6 +164,9 @@ class LiveHardwareMonitor extends EventEmitter {
     const parsedGpuName = (parts[9] || '').trim();
     const etwStatus = parts.length >= 11 ? parseInt(parts[10], 10) : -1;
     const d3dFullscreen = parts.length >= 13 ? parts[12] === '1' : false;
+    const rawAvgFrameTimeMs = parts.length >= 14 ? parseFloat(parts[13]) : NaN;
+    const rawFps1Low = parts.length >= 15 ? parseFloat(parts[14]) : NaN;
+    const rawFps01Low = parts.length >= 16 ? parseFloat(parts[15]) : NaN;
 
     const cpuUsage = (Number.isFinite(rawCpuUsage) && rawCpuUsage >= 0)
       ? Math.round(rawCpuUsage)
@@ -86,6 +181,16 @@ class LiveHardwareMonitor extends EventEmitter {
     } else {
       fps = null;
     }
+
+    const avgFrameTimeMs = (fps !== null && Number.isFinite(rawAvgFrameTimeMs) && rawAvgFrameTimeMs > 0)
+      ? Number(rawAvgFrameTimeMs.toFixed(2))
+      : null;
+    const fps1Low = (fps !== null && Number.isFinite(rawFps1Low) && rawFps1Low > 0)
+      ? Math.round(rawFps1Low)
+      : null;
+    const fps01Low = (fps !== null && Number.isFinite(rawFps01Low) && rawFps01Low > 0)
+      ? Math.round(rawFps01Low)
+      : null;
 
     const fpsAdvisory = (this.overlayActive && fps === null && etwStatus === 5) ? 'needs-admin' : '';
     const cpuTempAdvisory = (cpuTemp === null) ? 'acpi-unavailable' : '';
@@ -103,6 +208,9 @@ class LiveHardwareMonitor extends EventEmitter {
       gpuTemp: validGpuTemp !== null ? validGpuTemp : this.current.gpuTemp,
       gpuName: parsedGpuName || this.current.gpuName || 'System GPU',
       fps,
+      avgFrameTimeMs,
+      fps1Low,
+      fps01Low,
       fpsSource,
       fpsApp,
       etwStatus: Number.isFinite(etwStatus) ? etwStatus : -1,
@@ -158,3 +266,9 @@ class LiveHardwareMonitor extends EventEmitter {
 }
 
 module.exports = new LiveHardwareMonitor();
+module.exports.LiveHardwareMonitor = LiveHardwareMonitor;
+module.exports.FrameTimeRingBuffer = FrameTimeRingBuffer;
+module.exports.computeFrameTimeMetrics = computeFrameTimeMetrics;
+module.exports.FRAMETIME_BUFFER_CAP = FRAMETIME_BUFFER_CAP;
+module.exports.FRAMETIME_MIN_LOW_SAMPLES = FRAMETIME_MIN_LOW_SAMPLES;
+module.exports.FRAMETIME_MAX_GAP_MS = FRAMETIME_MAX_GAP_MS;

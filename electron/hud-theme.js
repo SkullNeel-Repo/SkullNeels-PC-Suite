@@ -59,6 +59,24 @@
     root.setProperty('--hud-div-h', f.divH);
   };
 
+  global.setOverlayCorner = function (corner) {
+    var c = String(corner || 'top-right');
+    var isBottom = c === 'bottom-left' || c === 'bottom-right';
+    var isRight = c === 'top-right' || c === 'bottom-right';
+    var align = isBottom ? 'flex-end' : 'flex-start';
+    var justify = isRight ? 'flex-end' : 'flex-start';
+    document.documentElement.style.alignItems = align;
+    document.documentElement.style.justifyContent = justify;
+    if (document.body) {
+      document.body.style.alignItems = align;
+      document.body.style.justifyContent = justify;
+    }
+    var hud = document.getElementById('hudRoot');
+    if (hud) {
+      hud.style.padding = isRight ? '2px 6px 2px 10px' : '2px 10px 2px 6px';
+    }
+  };
+
   global.getMetricLevelTone = function (value, kind) {
     var n = Number(value);
     if (!Number.isFinite(n)) return LEVEL_TONES.normal;

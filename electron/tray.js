@@ -1,4 +1,6 @@
-const { app, Tray, Menu, nativeImage, Notification, BrowserWindow, ipcMain, screen } = require('electron');
+const electronMod = require('electron');
+const electronApi = (electronMod && typeof electronMod === 'object') ? electronMod : {};
+const { app, Tray, Menu, nativeImage, Notification } = electronApi;
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -10,42 +12,30 @@ const network = require('./engines/network');
 const dns = require('./engines/dns');
 const bandwidth = require('./engines/bandwidth');
 const scheduler = require('./engines/scheduler');
-const { computeHudPosition, fitHudWindowToSize, applyTopmostOverlayFlags, bumpOverlayTopmost, getNativeHwndString, resolveAppIconPaths, getAppNativeIcon, getPreferredWindowIcon } = require('./hud-layout');
+const {
+  VALID_HUD_CORNERS,
+  DEFAULT_HUD_OPACITY,
+  DEFAULT_HUD_TOGGLE_HOTKEY,
+  DEFAULT_STATS_HUD_METRICS,
+  DEFAULT_NET_HUD_METRICS,
+  normalizeHudCorner,
+  normalizeHudFontSize,
+  normalizeHudOpacity,
+  normalizeStatsHudMetrics,
+  normalizeNetHudMetrics,
+  hasAnyHudMetricEnabled,
+  validateHudHotkey,
+  normalizeHudHotkey,
+  createHudWindowController,
+  resolveAppIconPaths,
+  getAppNativeIcon
+} = require('./hud-layout');
 const telemetryService = require('./engines/telemetry-service');
 
-let trayInstance = null;
-let trayRefreshTimer = null;
-let trayWidgetWin = null;
-let widgetResizeListener = null;
-let widgetDisplayListener = null;
-let trafficListener = null;
-let cachedGamingActive = false;
-let cachedIsAdmin = false;
-let cachedTraffic = {
-  downValue: '0',
-  downUnit: 'B/s',
-  downFormattedText: '0 B/s',
-  upValue: '0',
-  upUnit: 'B/s',
-  upFormattedText: '0 B/s',
-  sessionTotalText: '0 B',
-  downMBps: 0,
-  upMBps: 0,
-  adapterLabel: 'Active NIC'
-};
-let activeWidgetTheme = 'forged-carbon';
-let activeWidgetFontSize = 'medium';
-let lastWidgetSentTheme = null;
-let lastWidgetSentFont = null;
-let widgetDomReady = false;
 let cachedSettings = null;
-let checkedAdminOnce = false;
-let hasShownHideTip = false;
+let cachedSettingsFile = '';
 let startupSyncPromise = null;
-let lastTrayTooltip = '';
-let lastNetHudSig = '';
-let lastNetBumpAt = 0;
-let lastStateRefreshAt = 0;
+let hasShownHideTip = false;
 
 const DEFAULT_SETTINGS = {
   closeToTray: true,
@@ -54,16 +44,53 @@ const DEFAULT_SETTINGS = {
   showTraySpeedWidget: true,
   showStatsOverlay: false,
   hudFontSize: 'medium',
+  statsHudCorner: 'top-right',
+  netHudCorner: 'bottom-left',
+  hudOpacity: DEFAULT_HUD_OPACITY,
+  hudToggleHotkey: DEFAULT_HUD_TOGGLE_HOTKEY,
+  statsHudMetrics: { ...DEFAULT_STATS_HUD_METRICS },
+  netHudMetrics: { ...DEFAULT_NET_HUD_METRICS },
+  enablePerAppBandwidth: false,
   theme: 'forged-carbon'
 };
 
-function getSettingsPath() {
-  return path.join(app.getPath('userData'), 'tray_settings.json');
+const CORNER_LABELS = {
+  'top-left': 'Top-Left',
+  'top-right': 'Top-Right',
+  'bottom-left': 'Bottom-Left',
+  'bottom-right': 'Bottom-Right'
+};
+
+const STATS_METRIC_LABELS = [
+  ['fps', 'FPS'],
+  ['fps1Low', '1% Low FPS'],
+  ['fps01Low', '0.1% Low FPS'],
+  ['frameTimeMs', 'Frame Time (ms)'],
+  ['cpuUsage', 'CPU Usage (%)'],
+  ['cpuTemp', 'CPU Temp (°C)'],
+  ['gpuUsage', 'GPU Usage (%)'],
+  ['gpuTemp', 'GPU Temp (°C)']
+];
+
+const NET_METRIC_LABELS = [
+  ['download', 'Download Speed (↓)'],
+  ['upload', 'Upload Speed (↑)'],
+  ['sessionTotal', 'Session Total']
+];
+
+function getSettingsPath(options = {}) {
+  if (options && typeof options.settingsPath === 'string' && options.settingsPath) {
+    return options.settingsPath;
+  }
+  if (app && typeof app.getPath === 'function') {
+    return path.join(app.getPath('userData'), 'tray_settings.json');
+  }
+  return path.join(process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(), 'PCCleanerSuite', 'tray_settings.json');
 }
 
 function buildStartupTarget(startMinimized) {
   const appRoot = path.resolve(__dirname, '..');
-  if (app.isPackaged) {
+  if (app && app.isPackaged) {
     return {
       executablePath: process.execPath,
       argumentsStr: startMinimized ? '--tray' : '',
@@ -84,7 +111,9 @@ async function syncWindowsLogonStartup(settings) {
   const target = buildStartupTarget(Boolean(s.startMinimized));
   const task = (async () => {
     try {
-      app.setLoginItemSettings({ openAtLogin: false, path: process.execPath });
+      if (app && typeof app.setLoginItemSettings === 'function') {
+        app.setLoginItemSettings({ openAtLogin: false, path: process.execPath });
+      }
     } catch {}
     try {
       return await scheduler.syncAppAutostartTask({
@@ -103,127 +132,379 @@ async function syncWindowsLogonStartup(settings) {
   }
 }
 
-function normalizeHudFontSize(val, fallback = 'medium') {
-  if (val === 'small') return 'medium';
-  return ['medium', 'large', 'xlarge'].includes(val) ? val : fallback;
+function normalizeSettingsObject(raw = {}) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const merged = { ...DEFAULT_SETTINGS, ...src };
+  return {
+    closeToTray: typeof merged.closeToTray === 'boolean' ? merged.closeToTray : DEFAULT_SETTINGS.closeToTray,
+    runAtStartup: typeof merged.runAtStartup === 'boolean' ? merged.runAtStartup : DEFAULT_SETTINGS.runAtStartup,
+    startMinimized: typeof merged.startMinimized === 'boolean' ? merged.startMinimized : DEFAULT_SETTINGS.startMinimized,
+    showTraySpeedWidget: typeof merged.showTraySpeedWidget === 'boolean' ? merged.showTraySpeedWidget : DEFAULT_SETTINGS.showTraySpeedWidget,
+    showStatsOverlay: typeof merged.showStatsOverlay === 'boolean' ? merged.showStatsOverlay : DEFAULT_SETTINGS.showStatsOverlay,
+    hudFontSize: normalizeHudFontSize(merged.hudFontSize, DEFAULT_SETTINGS.hudFontSize),
+    statsHudCorner: normalizeHudCorner(merged.statsHudCorner, DEFAULT_SETTINGS.statsHudCorner),
+    netHudCorner: normalizeHudCorner(merged.netHudCorner, DEFAULT_SETTINGS.netHudCorner),
+    hudOpacity: normalizeHudOpacity(merged.hudOpacity, DEFAULT_SETTINGS.hudOpacity),
+    hudToggleHotkey: normalizeHudHotkey(merged.hudToggleHotkey, DEFAULT_SETTINGS.hudToggleHotkey),
+    statsHudMetrics: normalizeStatsHudMetrics(merged.statsHudMetrics),
+    netHudMetrics: normalizeNetHudMetrics(merged.netHudMetrics),
+    enablePerAppBandwidth: typeof merged.enablePerAppBandwidth === 'boolean' ? merged.enablePerAppBandwidth : DEFAULT_SETTINGS.enablePerAppBandwidth,
+    theme: (typeof merged.theme === 'string' && merged.theme.trim()) ? merged.theme.trim() : DEFAULT_SETTINGS.theme
+  };
 }
 
-function loadSettings(forceReload = false) {
-  if (cachedSettings && !forceReload) {
-    return { ...cachedSettings };
+function cloneSettings(s) {
+  return {
+    ...s,
+    statsHudMetrics: { ...s.statsHudMetrics },
+    netHudMetrics: { ...s.netHudMetrics }
+  };
+}
+
+function loadSettings(forceReload = false, options = {}) {
+  const file = getSettingsPath(options);
+  if (cachedSettings && !forceReload && cachedSettingsFile === file) {
+    return cloneSettings(cachedSettings);
   }
 
-  let stored = { ...DEFAULT_SETTINGS };
+  let parsed = {};
   try {
-    const file = getSettingsPath();
     if (fs.existsSync(file)) {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        stored = { ...DEFAULT_SETTINGS, ...parsed };
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        parsed = raw;
       }
     }
   } catch {}
 
-  stored.hudFontSize = normalizeHudFontSize(stored.hudFontSize, 'medium');
-  cachedSettings = stored;
-  return { ...stored };
+  const normalized = normalizeSettingsObject(parsed);
+  cachedSettings = normalized;
+  cachedSettingsFile = file;
+  return cloneSettings(normalized);
 }
 
-function saveSettings(partial = {}) {
+function saveSettings(partial = {}, options = {}) {
   if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
     partial = {};
   }
-  const current = loadSettings();
+  const file = getSettingsPath(options);
+  const current = loadSettings(cachedSettingsFile !== file, options);
+
+  const mergedStatsMetrics = (partial.statsHudMetrics && typeof partial.statsHudMetrics === 'object' && !Array.isArray(partial.statsHudMetrics))
+    ? normalizeStatsHudMetrics({ ...current.statsHudMetrics, ...partial.statsHudMetrics })
+    : current.statsHudMetrics;
+
+  const mergedNetMetrics = (partial.netHudMetrics && typeof partial.netHudMetrics === 'object' && !Array.isArray(partial.netHudMetrics))
+    ? normalizeNetHudMetrics({ ...current.netHudMetrics, ...partial.netHudMetrics })
+    : current.netHudMetrics;
+
+  let nextHotkey = current.hudToggleHotkey;
+  if (partial.hudToggleHotkey !== undefined) {
+    const hv = validateHudHotkey(partial.hudToggleHotkey);
+    if (hv.valid) nextHotkey = hv.hotkey;
+  }
+
   const next = {
     closeToTray: typeof partial.closeToTray === 'boolean' ? partial.closeToTray : current.closeToTray,
     runAtStartup: typeof partial.runAtStartup === 'boolean' ? partial.runAtStartup : current.runAtStartup,
     startMinimized: typeof partial.startMinimized === 'boolean' ? partial.startMinimized : current.startMinimized,
     showTraySpeedWidget: typeof partial.showTraySpeedWidget === 'boolean' ? partial.showTraySpeedWidget : current.showTraySpeedWidget,
     showStatsOverlay: typeof partial.showStatsOverlay === 'boolean' ? partial.showStatsOverlay : current.showStatsOverlay,
-    hudFontSize: normalizeHudFontSize(partial.hudFontSize, normalizeHudFontSize(current.hudFontSize, 'medium')),
+    hudFontSize: normalizeHudFontSize(partial.hudFontSize, current.hudFontSize),
+    statsHudCorner: normalizeHudCorner(partial.statsHudCorner, current.statsHudCorner),
+    netHudCorner: normalizeHudCorner(partial.netHudCorner, current.netHudCorner),
+    hudOpacity: partial.hudOpacity !== undefined ? normalizeHudOpacity(partial.hudOpacity, current.hudOpacity) : current.hudOpacity,
+    hudToggleHotkey: nextHotkey,
+    statsHudMetrics: mergedStatsMetrics,
+    netHudMetrics: mergedNetMetrics,
+    enablePerAppBandwidth: typeof partial.enablePerAppBandwidth === 'boolean' ? partial.enablePerAppBandwidth : current.enablePerAppBandwidth,
     theme: (typeof partial.theme === 'string' && partial.theme.trim()) ? partial.theme.trim() : current.theme
   };
 
   cachedSettings = next;
+  cachedSettingsFile = file;
 
   try {
-    fs.writeFileSync(getSettingsPath(), JSON.stringify(next, null, 2), 'utf8');
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf8');
   } catch {}
 
   if (!partial._skipStartupSync && (typeof partial.runAtStartup === 'boolean' || typeof partial.startMinimized === 'boolean')) {
     syncWindowsLogonStartup(next).catch(() => {});
   }
 
-  return next;
+  return cloneSettings(next);
 }
 
 function resolveTrayIconPath() {
   return resolveAppIconPaths().best || '';
 }
 
-function notifyUser(title, body) {
+function createNetHudController(deps = {}) {
+  const telSvc = deps.telemetryService || telemetryService;
+  let activeTheme = 'forged-carbon';
+  let activeFontSize = 'medium';
+  let activeCorner = 'bottom-left';
+  let activeOpacity = DEFAULT_HUD_OPACITY;
+  let activeMetrics = { ...DEFAULT_NET_HUD_METRICS };
+  let widgetEnabled = true;
+  let latestTraffic = {
+    downValue: '0',
+    downUnit: 'B/s',
+    upValue: '0',
+    upUnit: 'B/s',
+    sessionTotalText: '0 B'
+  };
+  let lastSentTheme = null;
+  let lastSentFont = null;
+  let lastSentCorner = null;
+  let lastSentMetricsSig = '';
+  let lastNetHudSig = '';
+  let lastNetBumpAt = 0;
+
+  const resetSentTracking = () => {
+    lastSentTheme = null;
+    lastSentFont = null;
+    lastSentCorner = null;
+    lastSentMetricsSig = '';
+    lastNetHudSig = '';
+  };
+
+  const shouldBeVisible = () => Boolean(widgetEnabled && hasAnyHudMetricEnabled(activeMetrics));
+
+  const buildPayload = ({ remeasure = true } = {}) => ({
+    ...(remeasure ? { remeasure: true } : {}),
+    themeId: activeTheme || 'forged-carbon',
+    fontSize: activeFontSize || 'medium',
+    corner: activeCorner || 'bottom-left',
+    metrics: { ...activeMetrics },
+    dl: String(latestTraffic.downValue ?? '0'),
+    dlUnit: String(latestTraffic.downUnit || 'B/s'),
+    ul: String(latestTraffic.upValue ?? '0'),
+    ulUnit: String(latestTraffic.upUnit || 'B/s'),
+    total: String(latestTraffic.sessionTotalText || '0 B')
+  });
+
+  let hudWinCtrl = null;
+
+  const pushTraffic = (forceMeta = false, { remeasure = false } = {}) => {
+    if (!shouldBeVisible()) {
+      hudWinCtrl.hide();
+      return;
+    }
+    if (!hudWinCtrl.isDomReady()) return;
+
+    const becameVisible = hudWinCtrl.showInactiveAndTrack();
+    const dl = String(latestTraffic.downValue ?? '0');
+    const dlUnit = String(latestTraffic.downUnit || 'B/s');
+    const ul = String(latestTraffic.upValue ?? '0');
+    const ulUnit = String(latestTraffic.upUnit || 'B/s');
+    const total = String(latestTraffic.sessionTotalText || '0 B');
+    const resolvedTheme = activeTheme || 'forged-carbon';
+    const resolvedFont = activeFontSize || 'medium';
+    const resolvedCorner = activeCorner || 'bottom-left';
+    const resolvedMetrics = normalizeNetHudMetrics(activeMetrics);
+    const metricsSig = JSON.stringify(resolvedMetrics);
+    const mKey = `${resolvedMetrics.download ? 1 : 0}${resolvedMetrics.upload ? 1 : 0}${resolvedMetrics.sessionTotal ? 1 : 0}`;
+    const sig = `${resolvedTheme}|${resolvedFont}|${resolvedCorner}|${mKey}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}`;
+
+    if (!forceMeta && !remeasure && !becameVisible && sig === lastNetHudSig) {
+      return;
+    }
+    lastNetHudSig = sig;
+
+    const payload = { dl, dlUnit, ul, ulUnit, total, ...(remeasure ? { remeasure: true } : {}) };
+    if (forceMeta || becameVisible || resolvedTheme !== lastSentTheme) {
+      payload.themeId = resolvedTheme;
+      lastSentTheme = resolvedTheme;
+    }
+    if (forceMeta || becameVisible || resolvedFont !== lastSentFont) {
+      payload.fontSize = resolvedFont;
+      lastSentFont = resolvedFont;
+    }
+    if (forceMeta || becameVisible || resolvedCorner !== lastSentCorner) {
+      payload.corner = resolvedCorner;
+      lastSentCorner = resolvedCorner;
+    }
+    if (forceMeta || becameVisible || metricsSig !== lastSentMetricsSig) {
+      payload.metrics = { ...resolvedMetrics };
+      lastSentMetricsSig = metricsSig;
+    }
+
+    if (hudWinCtrl.sendPayload(payload)) {
+      const now = Date.now();
+      if (hudWinCtrl.isVisible() && (becameVisible || forceMeta || (now - lastNetBumpAt) >= 5000)) {
+        hudWinCtrl.bumpTopmostIfVisible();
+        lastNetBumpAt = now;
+      }
+    }
+  };
+
+  hudWinCtrl = createHudWindowController({
+    hudKey: 'net',
+    channel: 'hud:netPayload',
+    htmlPath: path.join(__dirname, 'tray-widget.html'),
+    defaultCorner: 'bottom-left',
+    defaultSize: { width: 240, height: 39 },
+    getCorner: () => activeCorner,
+    getOpacity: () => activeOpacity,
+    getMargins: () => ({ marginX: 10, marginY: 4 }),
+    shouldBeVisible,
+    onDomReady: () => pushTraffic(true, { remeasure: true }),
+    onVisible: () => pushTraffic(true, { remeasure: true }),
+    onResetState: resetSentTracking,
+    onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
+    getDisplayPayload: ({ remeasure }) => buildPayload({ remeasure }),
+    deps
+  });
+
+  return {
+    applySettings: (s) => {
+      if (!s) return;
+      if (s.theme) activeTheme = s.theme;
+      if (s.hudFontSize) activeFontSize = normalizeHudFontSize(s.hudFontSize, 'medium');
+      if (s.netHudCorner) activeCorner = normalizeHudCorner(s.netHudCorner, 'bottom-left');
+      if (s.hudOpacity !== undefined) activeOpacity = normalizeHudOpacity(s.hudOpacity, DEFAULT_HUD_OPACITY);
+      if (s.netHudMetrics) activeMetrics = normalizeNetHudMetrics(s.netHudMetrics);
+      widgetEnabled = Boolean(s.showTraySpeedWidget);
+
+      if (!shouldBeVisible()) {
+        hudWinCtrl.hide();
+        return;
+      }
+      if (!hudWinCtrl.getWindow()) {
+        hudWinCtrl.createOrShow();
+        return;
+      }
+      hudWinCtrl.setOpacity(activeOpacity);
+      hudWinCtrl.reanchor({ remeasure: true });
+      pushTraffic(true, { remeasure: true });
+    },
+    setTraffic: (bw) => {
+      if (bw) latestTraffic = bw;
+      pushTraffic();
+    },
+    updateTheme: (themeId) => {
+      activeTheme = themeId || 'forged-carbon';
+      pushTraffic();
+    },
+    updateFontSize: (fontSize) => {
+      activeFontSize = normalizeHudFontSize(fontSize, 'medium');
+      pushTraffic(false, { remeasure: true });
+    },
+    updateCorner: (corner) => {
+      activeCorner = normalizeHudCorner(corner, 'bottom-left');
+      if (hudWinCtrl.getWindow()) {
+        hudWinCtrl.reanchor({ remeasure: true });
+        pushTraffic(true, { remeasure: true });
+      }
+    },
+    updateOpacity: (opacity) => {
+      activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
+      hudWinCtrl.setOpacity(activeOpacity);
+    },
+    updateMetrics: (metrics) => {
+      activeMetrics = normalizeNetHudMetrics(metrics);
+      if (!shouldBeVisible()) {
+        hudWinCtrl.hide();
+        return;
+      }
+      if (!hudWinCtrl.getWindow()) {
+        hudWinCtrl.createOrShow();
+        return;
+      }
+      pushTraffic(true, { remeasure: true });
+    },
+    bumpTopmost: () => hudWinCtrl.bumpTopmostIfVisible(),
+    isVisible: () => hudWinCtrl.isVisible(),
+    destroy: () => hudWinCtrl.destroy(),
+    getWindow: () => hudWinCtrl.getWindow()
+  };
+}
+
+function createTrayManager({
+  getMainWindow,
+  showMainWindow,
+  onRequestQuit,
+  onSyncBackgroundMonitors,
+  onToggleStatsOverlay,
+  onUpdateStatsOverlay,
+  onUpdateHudHotkey
+} = {}) {
+  let trayInstance = null;
+  let trafficListener = null;
+  let cachedGamingActive = false;
+  let cachedIsAdmin = false;
+  let cachedTraffic = bandwidth.getLatest();
+  let checkedAdminOnce = false;
+  let lastTrayTooltip = '';
+  let lastStateRefreshAt = 0;
+
   const iconPath = resolveTrayIconPath();
-  // When running unpackaged (`electron .`), Windows Chromium NotificationPlatformBridge creates a fake `Electron.lnk`
-  // in Start Menu; prefer the native tray balloon in dev so Start Menu stays clean while showing our exact title/icon.
-  if (app.isPackaged) {
+  const iconImg = getAppNativeIcon() || (iconPath && nativeImage ? nativeImage.createFromPath(iconPath) : undefined);
+  const netHud = createNetHudController({ getIcon: () => iconImg });
+
+  if (Tray) {
+    trayInstance = new Tray(iconImg || nativeImage.createEmpty());
+    trayInstance.setToolTip("SkullNeel's PC Suite • Initializing Telemetry...");
+  }
+
+  const notifyUser = (title, body) => {
+    // When running unpackaged (`electron .`), Windows Chromium NotificationPlatformBridge creates a fake `Electron.lnk`
+    // in Start Menu; prefer the native tray balloon in dev so Start Menu stays clean while showing our exact title/icon.
+    if (app && app.isPackaged) {
+      try {
+        if (Notification && Notification.isSupported()) {
+          const n = new Notification({
+            title,
+            body,
+            ...(iconPath ? { icon: iconPath } : {})
+          });
+          n.show();
+          return;
+        }
+      } catch {}
+    }
+
     try {
-      if (Notification.isSupported()) {
+      if (trayInstance && !trayInstance.isDestroyed()) {
+        trayInstance.displayBalloon({
+          iconType: 'info',
+          title,
+          content: body
+        });
+        return;
+      }
+    } catch {}
+
+    try {
+      if (Notification && Notification.isSupported()) {
         const n = new Notification({
           title,
           body,
           ...(iconPath ? { icon: iconPath } : {})
         });
         n.show();
-        return;
       }
     } catch {}
-  }
+  };
 
-  try {
-    if (trayInstance && !trayInstance.isDestroyed()) {
-      trayInstance.displayBalloon({
+  const notifyHideToTrayFirstTime = () => {
+    if (hasShownHideTip) return;
+    hasShownHideTip = true;
+    try {
+      trayInstance?.displayBalloon({
         iconType: 'info',
-        title,
-        content: body
+        title: "SkullNeel's PC Suite is running in System Tray",
+        content: 'Click the tray icon anytime to reopen, or right-click for quick RAM Trim, Clean, Gaming Mode, and DNS controls.'
       });
-      return;
-    }
-  } catch {}
-
-  try {
-    if (Notification.isSupported()) {
-      const n = new Notification({
-        title,
-        body,
-        ...(iconPath ? { icon: iconPath } : {})
-      });
-      n.show();
-    }
-  } catch {}
-}
-
-function notifyHideToTrayFirstTime() {
-  if (hasShownHideTip) return;
-  hasShownHideTip = true;
-  try {
-    trayInstance?.displayBalloon({
-      iconType: 'info',
-      title: "SkullNeel's PC Suite is running in System Tray",
-      content: 'Click the tray icon anytime to reopen, or right-click for quick RAM Trim, Clean, Gaming Mode, and DNS controls.'
-    });
-  } catch {}
-}
-
-function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
-  const iconPath = resolveTrayIconPath();
-  const iconImg = getAppNativeIcon() || (iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty());
-
-  trayInstance = new Tray(iconImg);
-  trayInstance.setToolTip("SkullNeel's PC Suite • Initializing Telemetry...");
+    } catch {}
+  };
 
   const emitToRenderer = (channel, payload) => {
     try {
-      const win = getMainWindow();
+      const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
       if (win && !win.isDestroyed()) {
         win.webContents.send(channel, payload);
       }
@@ -231,198 +512,14 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
   };
 
   const navigateAndShow = (tabId) => {
-    showMainWindow();
+    showMainWindow?.();
     emitToRenderer('app:navigate', tabId);
-  };
-
-  const settingsInit = loadSettings();
-  activeWidgetTheme = settingsInit.theme || 'forged-carbon';
-  activeWidgetFontSize = settingsInit.hudFontSize || 'medium';
-
-  const pushWidgetTraffic = (forceMeta = false, { remeasure = false } = {}) => {
-    if (!trayWidgetWin || trayWidgetWin.isDestroyed() || !widgetDomReady) return;
-    const wantWidget = Boolean(loadSettings().showTraySpeedWidget);
-    let becameVisible = false;
-    if (wantWidget && !trayWidgetWin.isVisible()) {
-      applyTopmostOverlayFlags(trayWidgetWin);
-      trayWidgetWin.showInactive();
-      telemetryService.setHudHwnd('net', getNativeHwndString(trayWidgetWin));
-      becameVisible = true;
-    }
-    const dl = String(cachedTraffic.downValue ?? '0');
-    const dlUnit = String(cachedTraffic.downUnit || 'B/s');
-    const ul = String(cachedTraffic.upValue ?? '0');
-    const ulUnit = String(cachedTraffic.upUnit || 'B/s');
-    const total = String(cachedTraffic.sessionTotalText || '0 B');
-    const resolvedTheme = activeWidgetTheme || 'forged-carbon';
-    const resolvedFont = activeWidgetFontSize || 'medium';
-    const sig = `${resolvedTheme}|${resolvedFont}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}`;
-    if (!forceMeta && !remeasure && !becameVisible && sig === lastNetHudSig) {
-      return;
-    }
-    lastNetHudSig = sig;
-
-    const payload = { dl, dlUnit, ul, ulUnit, total, ...(remeasure ? { remeasure: true } : {}) };
-    if (forceMeta || becameVisible || resolvedTheme !== lastWidgetSentTheme) {
-      payload.themeId = resolvedTheme;
-      lastWidgetSentTheme = resolvedTheme;
-    }
-    if (forceMeta || becameVisible || resolvedFont !== lastWidgetSentFont) {
-      payload.fontSize = resolvedFont;
-      lastWidgetSentFont = resolvedFont;
-    }
-    try {
-      trayWidgetWin.webContents.send('hud:netPayload', payload);
-      const now = Date.now();
-      if (trayWidgetWin.isVisible() && (becameVisible || forceMeta || (now - lastNetBumpAt) >= 5000)) {
-        bumpOverlayTopmost(trayWidgetWin);
-        lastNetBumpAt = now;
-      }
-    } catch {}
-  };
-
-  const ensureWidgetWindow = () => {
-    if (trayWidgetWin && !trayWidgetWin.isDestroyed()) return trayWidgetWin;
-    try {
-      widgetDomReady = false;
-      lastWidgetSentTheme = null;
-      lastWidgetSentFont = null;
-      lastNetHudSig = '';
-      const initialBounds = computeHudPosition('bottom-left', 240, 39, { marginX: 10, marginY: 4 });
-
-      const winIcon = getPreferredWindowIcon() || iconImg;
-      trayWidgetWin = new BrowserWindow({
-        ...initialBounds,
-        frame: false,
-        transparent: true,
-        alwaysOnTop: true,
-        skipTaskbar: true,
-        resizable: false,
-        focusable: false,
-        hasShadow: false,
-        show: false,
-        ...(winIcon ? { icon: winIcon } : {}),
-        webPreferences: {
-          preload: path.join(__dirname, 'hud-preload.js'),
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          backgroundThrottling: false
-        }
-      });
-
-      applyTopmostOverlayFlags(trayWidgetWin);
-
-      if (!widgetResizeListener) {
-        widgetResizeListener = (event, size) => {
-          if (trayWidgetWin && !trayWidgetWin.isDestroyed() && event.sender === trayWidgetWin.webContents) {
-            fitHudWindowToSize(trayWidgetWin, size, 'bottom-left', { marginX: 10, marginY: 4, minWidth: 180, maxWidth: 780, maxHeight: 72 });
-          }
-        };
-        ipcMain.on('hud:resize', widgetResizeListener);
-      }
-
-      if (!widgetDisplayListener) {
-        widgetDisplayListener = () => {
-          if (trayWidgetWin && !trayWidgetWin.isDestroyed() && trayWidgetWin.isVisible()) {
-            const b = trayWidgetWin.getBounds();
-            const anchored = computeHudPosition('bottom-left', b.width, b.height, { marginX: 10, marginY: 4 });
-            trayWidgetWin.setBounds(anchored);
-            applyTopmostOverlayFlags(trayWidgetWin);
-            telemetryService.setHudHwnd('net', getNativeHwndString(trayWidgetWin));
-            try {
-              trayWidgetWin.webContents.send('hud:netPayload', {
-                remeasure: true,
-                themeId: activeWidgetTheme || 'forged-carbon',
-                fontSize: activeWidgetFontSize || 'medium',
-                dl: String(cachedTraffic.downValue ?? '0'),
-                dlUnit: String(cachedTraffic.downUnit || 'B/s'),
-                ul: String(cachedTraffic.upValue ?? '0'),
-                ulUnit: String(cachedTraffic.upUnit || 'B/s'),
-                total: String(cachedTraffic.sessionTotalText || '0 B')
-              });
-            } catch {}
-          }
-        };
-        screen.on('display-metrics-changed', widgetDisplayListener);
-        screen.on('display-added', widgetDisplayListener);
-        screen.on('display-removed', widgetDisplayListener);
-      }
-
-      const widgetHtml = path.join(__dirname, 'tray-widget.html');
-      if (fs.existsSync(widgetHtml)) {
-        trayWidgetWin.loadFile(widgetHtml);
-      }
-
-      trayWidgetWin.webContents.on('did-start-loading', () => {
-        widgetDomReady = false;
-      });
-
-      trayWidgetWin.webContents.on('did-finish-load', () => {
-        if (!trayWidgetWin || trayWidgetWin.isDestroyed()) return;
-        widgetDomReady = true;
-        applyTopmostOverlayFlags(trayWidgetWin);
-        if (loadSettings().showTraySpeedWidget) {
-          trayWidgetWin.showInactive();
-          telemetryService.setHudHwnd('net', getNativeHwndString(trayWidgetWin));
-        }
-        pushWidgetTraffic(true, { remeasure: true });
-      });
-
-      trayWidgetWin.webContents.on('render-process-gone', () => {
-        widgetDomReady = false;
-        lastNetHudSig = '';
-        try { if (trayWidgetWin && !trayWidgetWin.isDestroyed()) trayWidgetWin.destroy(); } catch {}
-        trayWidgetWin = null;
-        setTimeout(() => syncWidgetVisibility(), 400);
-      });
-
-      trayWidgetWin.once('ready-to-show', () => {
-        if (!trayWidgetWin || trayWidgetWin.isDestroyed()) return;
-        applyTopmostOverlayFlags(trayWidgetWin);
-        if (loadSettings().showTraySpeedWidget && !trayWidgetWin.isVisible()) {
-          trayWidgetWin.showInactive();
-        }
-        if (loadSettings().showTraySpeedWidget) {
-          telemetryService.setHudHwnd('net', getNativeHwndString(trayWidgetWin));
-        }
-        if (widgetDomReady) {
-          pushWidgetTraffic(true, { remeasure: true });
-        }
-      });
-
-      trayWidgetWin.on('closed', () => {
-        widgetDomReady = false;
-        telemetryService.setHudHwnd('net', '0');
-        trayWidgetWin = null;
-        lastWidgetSentTheme = null;
-        lastWidgetSentFont = null;
-        lastNetHudSig = '';
-      });
-    } catch {
-      widgetDomReady = false;
-      trayWidgetWin = null;
-    }
-    return trayWidgetWin;
   };
 
   const syncWidgetVisibility = () => {
     const settings = loadSettings();
-    if (settings.theme) activeWidgetTheme = settings.theme;
-    if (settings.hudFontSize) activeWidgetFontSize = settings.hudFontSize;
-    if (settings.showTraySpeedWidget) {
-      const w = ensureWidgetWindow();
-      if (w && !w.isDestroyed() && widgetDomReady) {
-        applyTopmostOverlayFlags(w);
-        if (!w.isVisible()) w.showInactive();
-        telemetryService.setHudHwnd('net', getNativeHwndString(w));
-        pushWidgetTraffic(true, { remeasure: true });
-      }
-    } else if (trayWidgetWin && !trayWidgetWin.isDestroyed() && trayWidgetWin.isVisible()) {
-      telemetryService.setHudHwnd('net', '0');
-      trayWidgetWin.hide();
-    }
-    try { global.skullNeelSyncBackgroundMonitors?.(); } catch {}
+    netHud.applySettings(settings);
+    try { onSyncBackgroundMonitors?.(); } catch {}
   };
 
   const updateTrayTooltipOnly = () => {
@@ -454,8 +551,21 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
     } catch {}
   };
 
+  const applySettingUpdate = (partial) => {
+    const updated = saveSettings(partial);
+    netHud.applySettings(updated);
+    onUpdateStatsOverlay?.(updated);
+    if (partial.hudToggleHotkey !== undefined) {
+      onUpdateHudHotkey?.(updated.hudToggleHotkey);
+    }
+    try { onSyncBackgroundMonitors?.(); } catch {}
+    emitToRenderer('app:traySettingsChanged', updated);
+    rebuildTrayMenu();
+    return updated;
+  };
+
   const rebuildTrayMenu = () => {
-    if (!trayInstance || trayInstance.isDestroyed()) return;
+    if (!trayInstance || trayInstance.isDestroyed() || !Menu) return;
 
     const settings = loadSettings();
     const totalMem = os.totalmem();
@@ -486,7 +596,7 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
       { type: 'separator' },
       {
         label: 'Open / Restore Cockpit',
-        click: () => showMainWindow()
+        click: () => showMainWindow?.()
       },
       {
         label: 'Open Section',
@@ -627,6 +737,107 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
       },
       { type: 'separator' },
       {
+        label: 'HUD & Overlay Controls',
+        submenu: [
+          {
+            label: `In-Game Stats HUD (${CORNER_LABELS[settings.statsHudCorner] || 'Top-Right'})`,
+            type: 'checkbox',
+            checked: settings.showStatsOverlay,
+            click: (item) => {
+              onToggleStatsOverlay?.(item.checked);
+            }
+          },
+          {
+            label: 'Stats HUD Metrics',
+            submenu: STATS_METRIC_LABELS.map(([key, label]) => ({
+              label,
+              type: 'checkbox',
+              checked: Boolean(settings.statsHudMetrics?.[key]),
+              click: (item) => {
+                applySettingUpdate({ statsHudMetrics: { [key]: item.checked } });
+              }
+            }))
+          },
+          {
+            label: 'Stats HUD Corner',
+            submenu: VALID_HUD_CORNERS.map((corner) => ({
+              label: CORNER_LABELS[corner],
+              type: 'radio',
+              checked: settings.statsHudCorner === corner,
+              click: () => {
+                applySettingUpdate({ statsHudCorner: corner });
+              }
+            }))
+          },
+          { type: 'separator' },
+          {
+            label: `Live Internet Traffic HUD (${CORNER_LABELS[settings.netHudCorner] || 'Bottom-Left'})`,
+            type: 'checkbox',
+            checked: settings.showTraySpeedWidget,
+            click: (item) => {
+              applySettingUpdate({ showTraySpeedWidget: item.checked });
+            }
+          },
+          {
+            label: 'Net HUD Metrics',
+            submenu: NET_METRIC_LABELS.map(([key, label]) => ({
+              label,
+              type: 'checkbox',
+              checked: Boolean(settings.netHudMetrics?.[key]),
+              click: (item) => {
+                applySettingUpdate({ netHudMetrics: { [key]: item.checked } });
+              }
+            }))
+          },
+          {
+            label: 'Net HUD Corner',
+            submenu: VALID_HUD_CORNERS.map((corner) => ({
+              label: CORNER_LABELS[corner],
+              type: 'radio',
+              checked: settings.netHudCorner === corner,
+              click: () => {
+                applySettingUpdate({ netHudCorner: corner });
+              }
+            }))
+          },
+          { type: 'separator' },
+          {
+            label: 'Overlay Font Size',
+            submenu: [
+              { id: 'medium', label: 'Medium' },
+              { id: 'large', label: 'Large' },
+              { id: 'xlarge', label: 'X-Large' }
+            ].map((opt) => ({
+              label: opt.label,
+              type: 'radio',
+              checked: normalizeHudFontSize(settings.hudFontSize, 'medium') === opt.id,
+              click: () => {
+                applySettingUpdate({ hudFontSize: opt.id });
+              }
+            }))
+          },
+          {
+            label: 'HUD Opacity',
+            submenu: [1.0, 0.85, 0.7, 0.55, 0.4].map((op) => ({
+              label: `${Math.round(op * 100)}%`,
+              type: 'radio',
+              checked: Math.abs(normalizeHudOpacity(settings.hudOpacity, 1.0) - op) < 0.03,
+              click: () => {
+                applySettingUpdate({ hudOpacity: op });
+              }
+            }))
+          },
+          {
+            label: 'Live Per-App Bandwidth (User-Mode ETW)',
+            type: 'checkbox',
+            checked: Boolean(settings.enablePerAppBandwidth),
+            click: (item) => {
+              applySettingUpdate({ enablePerAppBandwidth: item.checked });
+            }
+          }
+        ]
+      },
+      {
         label: 'Tray & Startup Settings',
         submenu: [
           {
@@ -675,47 +886,6 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
               emitToRenderer('app:traySettingsChanged', updated);
               rebuildTrayMenu();
             }
-          },
-          {
-            label: 'Live Internet Traffic Overlay (Bottom-Left)',
-            type: 'checkbox',
-            checked: settings.showTraySpeedWidget,
-            click: (item) => {
-              const updated = saveSettings({ showTraySpeedWidget: item.checked });
-              emitToRenderer('app:traySettingsChanged', updated);
-              syncWidgetVisibility();
-              rebuildTrayMenu();
-            }
-          },
-          {
-            label: 'In-Game Stats Overlay (Top-Right FPS / Temps)',
-            type: 'checkbox',
-            checked: settings.showStatsOverlay,
-            click: (item) => {
-              if (typeof global.skullNeelToggleStatsOverlay === 'function') {
-                global.skullNeelToggleStatsOverlay(item.checked);
-              }
-            }
-          },
-          {
-            label: 'Overlay Font Size (FPS & Net Speed)',
-            submenu: [
-              { id: 'medium', label: 'Medium' },
-              { id: 'large', label: 'Large' },
-              { id: 'xlarge', label: 'X-Large' }
-            ].map((opt) => ({
-              label: opt.label,
-              type: 'radio',
-              checked: normalizeHudFontSize(settings.hudFontSize, 'medium') === opt.id,
-              click: () => {
-                const updated = saveSettings({ hudFontSize: opt.id });
-                activeWidgetFontSize = opt.id;
-                pushWidgetTraffic();
-                global.skullNeelUpdateOverlayFontSize?.(opt.id);
-                emitToRenderer('app:traySettingsChanged', updated);
-                rebuildTrayMenu();
-              }
-            }))
           }
         ]
       }
@@ -732,7 +902,7 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
       { type: 'separator' },
       {
         label: "Quit SkullNeel's PC Suite",
-        click: () => onRequestQuit()
+        click: () => onRequestQuit?.()
       }
     );
 
@@ -740,33 +910,34 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
     trayInstance.setContextMenu(contextMenu);
   };
 
-  // Left-click toggles/restores cockpit window immediately
-  trayInstance.on('click', () => {
-    const win = getMainWindow();
-    if (!win || win.isDestroyed()) {
-      showMainWindow();
-      return;
-    }
-    if (win.isVisible() && !win.isMinimized()) {
-      win.focus();
-    } else {
-      showMainWindow();
-    }
-  });
+  if (trayInstance) {
+    // Left-click toggles/restores cockpit window immediately
+    trayInstance.on('click', () => {
+      const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
+      if (!win || win.isDestroyed()) {
+        showMainWindow?.();
+        return;
+      }
+      if (win.isVisible() && !win.isMinimized()) {
+        win.focus();
+      } else {
+        showMainWindow?.();
+      }
+    });
 
-  trayInstance.on('right-click', async () => {
-    await refreshCachedStates();
-    rebuildTrayMenu();
-  });
+    trayInstance.on('right-click', async () => {
+      await refreshCachedStates();
+      rebuildTrayMenu();
+    });
 
-  trayInstance.on('double-click', () => showMainWindow());
+    trayInstance.on('double-click', () => showMainWindow?.());
+  }
 
   // Subscribe to real-time NIC bandwidth feed (paused automatically when tray HUD & main window are inactive)
-  cachedTraffic = bandwidth.getLatest();
   trafficListener = (bw) => {
     cachedTraffic = bw;
     updateTrayTooltipOnly();
-    pushWidgetTraffic();
+    netHud.setTraffic(bw);
   };
   bandwidth.on('traffic', trafficListener);
 
@@ -797,54 +968,19 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
       rebuildTrayMenu();
     },
     syncWidgetVisibility,
-    bumpHudTopmost: () => {
-      if (!loadSettings().showTraySpeedWidget) return;
-      const w = ensureWidgetWindow();
-      if (!w || w.isDestroyed() || !widgetDomReady) return;
-      if (!w.isVisible()) {
-        applyTopmostOverlayFlags(w);
-        w.showInactive();
-        telemetryService.setHudHwnd('net', getNativeHwndString(w));
-      } else {
-        bumpOverlayTopmost(w);
-      }
-    },
-    updateTheme: (themeId) => {
-      activeWidgetTheme = themeId || 'forged-carbon';
-      pushWidgetTraffic();
-    },
-    updateFontSize: (fontSize) => {
-      activeWidgetFontSize = normalizeHudFontSize(fontSize, 'medium');
-      pushWidgetTraffic();
-    },
+    bumpHudTopmost: () => netHud.bumpTopmost(),
+    updateTheme: (themeId) => netHud.updateTheme(themeId),
+    updateFontSize: (fontSize) => netHud.updateFontSize(fontSize),
+    updateCorner: (corner) => netHud.updateCorner(corner),
+    updateOpacity: (opacity) => netHud.updateOpacity(opacity),
+    updateMetrics: (metrics) => netHud.updateMetrics(metrics),
     notifyHideToTrayFirstTime,
     destroy: () => {
       if (trafficListener) {
         bandwidth.removeListener('traffic', trafficListener);
         trafficListener = null;
       }
-      if (trayRefreshTimer) {
-        clearInterval(trayRefreshTimer);
-        trayRefreshTimer = null;
-      }
-      if (widgetResizeListener) {
-        ipcMain.removeListener('hud:resize', widgetResizeListener);
-        widgetResizeListener = null;
-      }
-      if (widgetDisplayListener) {
-        screen.removeListener('display-metrics-changed', widgetDisplayListener);
-        screen.removeListener('display-added', widgetDisplayListener);
-        screen.removeListener('display-removed', widgetDisplayListener);
-        widgetDisplayListener = null;
-      }
-      if (trayWidgetWin && !trayWidgetWin.isDestroyed()) {
-        trayWidgetWin.destroy();
-      }
-      widgetDomReady = false;
-      trayWidgetWin = null;
-      lastWidgetSentTheme = null;
-      lastWidgetSentFont = null;
-      lastNetHudSig = '';
+      netHud.destroy();
       if (trayInstance && !trayInstance.isDestroyed()) {
         trayInstance.destroy();
       }
@@ -854,8 +990,11 @@ function createTrayManager({ getMainWindow, showMainWindow, onRequestQuit }) {
 }
 
 module.exports = {
+  DEFAULT_SETTINGS,
+  createNetHudController,
   createTrayManager,
   loadSettings,
   saveSettings,
-  syncWindowsLogonStartup
+  syncWindowsLogonStartup,
+  normalizeSettingsObject
 };

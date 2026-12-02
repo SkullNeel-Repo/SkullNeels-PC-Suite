@@ -5,13 +5,13 @@
 
 ## Key Directories & Modules
 - **`electron/`** — Main process, preload bridges, tray, HUD overlay, Windows branding:
-  - `main.js` (23.4 KB, 541 L): Window lifecycle, single-instance lock, IPC setup, monitor demand.
-  - `preload.js` (10.0 KB, 161 L): `contextBridge` exposing `window.electronAPI`.
-  - `tray.js` (30.9 KB, 806 L): System tray menu, widget lifecycle, persisted settings.
-  - `overlay.js` (8.6 KB, 254 L) + `overlay.html` (7.1 KB) + `tray-widget.html` (5.4 KB): HUD windows.
-  - `hud-layout.js` (5.6 KB), `hud-theme.js` (4.8 KB), `hud-preload.js` (0.7 KB), `win-branding.js` (10.7 KB: AUMID sync via `sn_telemetry.exe`).
+  - `main.js` (28.9 KB): Window lifecycle, single-instance lock, IPC setup, `globalShortcut`, monitor/ETW demand.
+  - `preload.js` (10.3 KB): `contextBridge` exposing `window.electronAPI`.
+  - `tray.js` **[>35 KB | 35.8 KB]**: System tray menu, net HUD widget, granular HUD/ETW settings persistence.
+  - `overlay.js` (8.1 KB) + `overlay.html` (14.7 KB) + `tray-widget.html` (7.9 KB): HUD windows (metrics/corners/shrink fix).
+  - `hud-layout.js` (19.5 KB: `createHudWindowController`, 4-corner `computeHudPosition`, opacity/hotkey validation), `hud-theme.js` (5.6 KB), `hud-preload.js` (0.8 KB), `win-branding.js` (10.7 KB: AUMID sync via `sn_telemetry.exe`).
 - **`electron/engines/`** — System, cleaning, network, telemetry & optimizer backends:
-  - `telemetry_native.cs` **[>35 KB | 73.8 KB]**: User-mode C# helper (PE metadata, ETW, NVML, WMI/ACPI, MAHM, `--trim-ram`, `--notify-shell-change`).
+  - `telemetry_native.cs` **[>35 KB | 93.2 KB]**: User-mode C# helper (PE metadata, Present ETW + 1500-frame ring lows, `Kernel-Network` ETW `EtwAppBwTracker`, NVML, WMI/ACPI, MAHM, `--trim-ram`, `--notify-shell-change`).
   - `network.js` **[>35 KB | 63.8 KB, 1545 L]**: Adapter info, socket/firewall repair, ping, process kill/block.
   - `uninstaller.js` **[>35 KB | 62.5 KB, 1504 L]**: Revo-style installed app enumeration & leftover scan/clean.
   - `cleaner.js` **[>35 KB | 55.9 KB, 1460 L]**: General, system & browser cleanup targets + conflict detection.
@@ -23,7 +23,7 @@
   - `scheduler.js` (32.9 KB, 799 L), `tools.js` (24.1 KB: recursive dedupe, bottom-up empty dirs, `revealWifiKey`), `system-info.js` (24.4 KB, 747 L: `PersistentPsWorker`, `isPrivateOrRestrictedHost`).
   - `telemetry-service.js` (23.3 KB): Compiles (`/win32icon`), SHA-256-verifies & runs `sn_telemetry.exe` (`runOneShot`, daemon, `ensureStandalonePrerequisites` `requiresRelogon`).
   - `anticheat-guard.js` (5.0 KB): Centralized anti-cheat, launcher, service, path & registry protection guard (`PROTECTED_*_REGEX`, `isProtected*`, `PS_PROTECTED_*_PATTERN`).
-  - `restore-point.js` (7.7 KB), `bandwidth.js` (7.3 KB, 241 L: `LiveBandwidthMonitor`), `hardware.js` (4.8 KB, 140 L).
+  - `restore-point.js` (7.7 KB), `bandwidth.js` (10.7 KB: `LiveBandwidthMonitor`, `parseAppBwLine`), `hardware.js` (8.6 KB: `LiveHardwareMonitor`, `FrameTimeRingBuffer`, `computeFrameTimeMetrics`).
 - **`electron/native/`** — Prebuilt helper binary & integrity hashes:
   - `sn_telemetry.exe` (225.5 KB, icon + PE metadata), `sn_telemetry.sha256` (64-char binary SHA-256), `sn_telemetry.src.sha256` (64-char source cache SHA-256).
 - **`src/`** — React 19 + Tailwind v4 renderer:
@@ -33,7 +33,7 @@
   - `context/`: `ActionModalContext.jsx` (9.3 KB), `ThemeContext.jsx` (2.0 KB).
   - `utils/`: `actionDiagnostics.js` (7.5 KB), `actionHelpers.js` (5.7 KB), `tabDataCache.js` (0.7 KB).
 - **`src/tabs/`** — Feature views & hubs:
-  - `NetworkTroubleshootTab.jsx` **[>35 KB | 72.8 KB, 1486 L]**
+  - `NetworkTroubleshootTab.jsx` **[>35 KB | 87.3 KB]** (includes opt-in ETW Per-App Bandwidth sortable table & Socket Guard)
   - `DNSChangerTab.jsx` **[>35 KB | 71.5 KB, 1517 L]**
   - `AdvancedToolsTab.jsx` **[>35 KB | 87.1 KB]** (includes **App Updates (Winget)** subtab beside Uninstaller & opt-in Wi-Fi key UI)
   - `CheckpointsTab.jsx` **[>35 KB | 41.4 KB]** (includes **Suite Config Ledger & Instant Rollback** + guarded **Revert All Suite Changes**)
@@ -43,7 +43,7 @@
   - `GeneralCleanTab.jsx` (11.7 KB), `CleanerHub.jsx` (2.4 KB), `SecurityHub.jsx` (2.1 KB).
 - **`src/components/`** — Shared UI & modals:
   - `RevoUninstallerModal.jsx` **[>35 KB | 52.2 KB, 1045 L]**
-  - `Header.jsx` (25.0 KB), `ActionExecutionModal.jsx` (23.2 KB), `ForgedIcon.jsx` (15.0 KB).
+  - `Header.jsx` **[>35 KB | 39.7 KB]**, `ActionExecutionModal.jsx` (23.2 KB), `ForgedIcon.jsx` (15.0 KB).
   - `Navigation.jsx` (13.2 KB), `ConflictModal.jsx` (8.8 KB), `CircularRamInstrument.jsx` (8.7 KB).
   - `ChronoGaugeCard.jsx` (7.8 KB), `ThemePickerModal.jsx` (7.0 KB), `LogDrawer.jsx` (4.7 KB).
   - `SafetyCheckpointModal.jsx` (4.2 KB), `SubTabBar.jsx` (1.8 KB).
@@ -52,7 +52,7 @@
   - `ANTI_CHEAT_POLICY.md` & `SIGNING.md`: Non-negotiable user-mode standard + Certum/SignPath signing & Microsoft WDSI guide.
   - `scripts/verify-anticheat-policy.js` (`npm run verify:ac`): Static policy gate across `electron/`, `src/`, `build/`.
   - `scripts/sign-windows.js` & `scripts/verify-signatures.ps1`: `afterPack` + `signtoolOptions.sign` multi-binary SHA-256/RFC 3161 signing, post-sign `sn_telemetry.sha256` sync, and Authenticode verification.
-  - `tests/stage0-anticheat.test.js`, `tests/stage1-security.test.js`, `tests/stage2-av-signing.test.js`, `tests/stage3-network-engines.test.js`, `tests/stage4-maintenance-ledger.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3 network, and Stage 4 ledger/Winget tests.
+  - `tests/stage0-anticheat.test.js`, `tests/stage1-security.test.js`, `tests/stage2-av-signing.test.js`, `tests/stage3-network-engines.test.js`, `tests/stage4-maintenance-ledger.test.js`, `tests/stage5-telemetry-hud.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3 network, Stage 4 ledger/Winget, and Stage 5 telemetry/HUD tests.
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
@@ -69,3 +69,4 @@
 - **Stage 2 (AV Heuristic Elimination & Windows Signing Pipeline)**: Added PE assembly metadata and `/win32icon` (`public/favicon.ico`) to `sn_telemetry.exe` plus `--trim-ram` and `--notify-shell-change` one-shot CLI modes in `telemetry_native.cs` / `telemetry-service.js` (`runOneShot`); eliminated runtime `Add-Type` P/Invoke from `optimizer.js` (`flushRamWorkingSet`) and `win-branding.js` (`registerWindowsAumidAndRefreshAsync`); replaced bulk `key=clear` Wi-Fi dumping in `tools.js` with opt-in `tools:revealWifiKey(ssid)` XML export + per-row Reveal/Copy UI; wired `scripts/sign-windows.js` (`afterPack` + `win.signtoolOptions.sign` with post-sign `sn_telemetry.sha256` sync), `scripts/verify-signatures.ps1`, `SIGNING.md`, `windows_setup_builder.bat`, and `tests/stage2-av-signing.test.js`.
 - **Stage 3 (PS Deadlock, OS-Resolver DNS Leak Test, NIC Fix & Multi-Endpoint Speedtest)**: Fixed `PersistentPsWorker.handleCrash()` queue drop deadlock in `system-info.js` and added shared `isPrivateOrRestrictedHost`/`classifyIpScope`; replaced Node HTTPS DoH check in `dns-verifier.js` with genuine OS-stub DNS-echo probes (`bash.ws`, `test.nextdns.io`, `whoami.ds.akahelp.net`), ASN mapping, `AllowFallbackToUdp` reporting, 5 strict leak verdicts, and egress table in `DNSChangerTab.jsx`; hardened `dns.js` (`isValidDohUrl` SSRF rejection, `syncNextDnsLinkedIp` timeout abort, secondary IPv6 `index=2`); fixed `bandwidth.js` NIC-switch spike via `adapterLabel` tracking; added `ulDurationMs + 2500` upload hard-stop, LibreSpeed fallback pool (`<= 3s` probe), custom HTTPS endpoint + LAN opt-in, IPC `speedtest:getProviders`, selector UI in `SpeedtestTab.jsx`, and `tests/stage3-network-engines.test.js`.
 - **Stage 4 (Config Ledger, Winget Updater & Maintenance Fixes)**: Added atomic `config-ledger.js` (`suite_config_ledger.json`, `.bak` recovery, immutable first-touch `originalState`, `getSuiteConfigLedger`, `revertLedgerEntry`, `revertAllSuiteChanges`), wired hooks into `optimizer.js`/`dns.js`, and added **Suite Config Ledger & Instant Rollback** + guarded **Revert All Suite Changes** (`ActionExecutionModal`) in `CheckpointsTab.jsx`. Fixed NTFS prior-value saving + `0x80000002` default revert and `WOW6432Node`/`ProgramData` startup enumeration/validation in `optimizer.js`, recursive `findDuplicateFiles()` + bottom-up `collectEmptyDirsAsync()` + truncation metadata in `tools.js`, `{ enabled: null, error }` propagation in `restore-point.js`, and `{ driverFree: true, addedToPerfLogUsers, requiresRelogon }` in `telemetry-service.js`. Added `winget-updater.js` (`execFile`, locale-independent column parser, ID validation, `anticheat-guard` refusal, `tools:wingetProgress`, abort), **App Updates (Winget)** subtab in `AdvancedToolsTab.jsx`, and `tests/stage4-maintenance-ledger.test.js`.
+- **Stage 5 (ETW 1%/0.1% Lows, Opt-In Per-App Bandwidth, Granular HUD Ticks & 4-Corner Controls)**: Added 1,500-sample Present frame-time ring buffer (`avgFrameTimeMs`, `fps1Low`, `fps01Low`) with foreground-PID & >2s pause reset in `telemetry_native.cs` / `hardware.js` (`FrameTimeRingBuffer`, `computeFrameTimeMetrics`); added opt-in `Microsoft-Windows-Kernel-Network` ETW (`wantAppBw`, `APPBW|`, `parseAppBwLine`, `network:setAppBandwidthWatch`) + sortable table & `etwStatus === 5` advisory in `NetworkTroubleshootTab.jsx`; extracted shared `createHudWindowController` in `hud-layout.js` with 4-corner `computeHudPosition`, opacity (`0.4`–`1.0`), `globalShortcut` (`Alt+Shift+O`), `{ remeasure: true }` shrink fix, granular `statsHudMetrics`/`netHudMetrics` ticks + all-unticked auto-hide in `tray.js`/`overlay.js`/`Header.jsx`, removed `trayRefreshTimer` and `global.skullNeel*`, and added `tests/stage5-telemetry-hud.test.js`.

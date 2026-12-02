@@ -13,7 +13,11 @@ contextBridge.exposeInMainWorld('hudBridge', {
   },
   notifySize: (size) => {
     if (size && size.width > 0 && size.height > 0) {
-      ipcRenderer.send('hud:resize', size);
+      ipcRenderer.send('hud:resize', {
+        width: size.width,
+        height: size.height,
+        force: Boolean(size.force)
+      });
     }
   }
 });

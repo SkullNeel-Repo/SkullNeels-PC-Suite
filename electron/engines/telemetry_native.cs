@@ -260,6 +260,43 @@ public static class SkullNeelTelemetry {
     public IntPtr Context;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_DESCRIPTOR {
+    public ushort Id;
+    public byte Version;
+    public byte Channel;
+    public byte Level;
+    public byte Opcode;
+    public ushort Task;
+    public ulong Keyword;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_HEADER {
+    public ushort Size;
+    public ushort HeaderType;
+    public ushort Flags;
+    public ushort EventProperty;
+    public uint ThreadId;
+    public uint ProcessId;
+    public long TimeStamp;
+    public Guid ProviderId;
+    public EVENT_DESCRIPTOR EventDescriptor;
+    public ulong ProcessorTime;
+    public Guid ActivityId;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_RECORD {
+    public EVENT_HEADER EventHeader;
+    public ETW_BUFFER_CONTEXT BufferContext;
+    public ushort ExtendedDataCount;
+    public ushort UserDataLength;
+    public IntPtr ExtendedData;
+    public IntPtr UserData;
+    public IntPtr UserContext;
+  }
+
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
   static extern uint StartTraceW(out ulong sessionHandle, string sessionName, ref TRACE_PROPS_RT props);
 
@@ -294,6 +331,7 @@ public static class SkullNeelTelemetry {
   static volatile bool _wantHw = true;
   static volatile bool _wantBw = true;
   static volatile bool _wantFps = false;
+  static volatile bool _wantAppBw = false;
   static volatile int _intervalMs = 1000;
   static readonly AutoResetEvent _wakeEvent = new AutoResetEvent(false);
   static readonly AutoResetEvent _bwWakeEvent = new AutoResetEvent(false);
@@ -515,6 +553,88 @@ public static class SkullNeelTelemetry {
     static string _lastApp = "";
     static long _lastValidQpc = 0;
 
+    // Fixed rolling Present frame-time ring buffer (1,500 samples in ms) for 1% / 0.1% Low FPS
+    const int FRAMETIME_CAP = 1500;
+    static readonly double[] _ftSamples = new double[FRAMETIME_CAP];
+    static readonly double[] _ftSortBuf = new double[FRAMETIME_CAP];
+    static int _ftHead = 0;
+    static int _ftCount = 0;
+    static long _ftLastTs = 0;
+    static long _ftLastRecvQpc = 0;
+    static uint _ftTargetPid = 0;
+    static int _ftTargetStreamIdx = -1;
+    static uint _ftFgPid = 0;
+    static float _lastAvgFrameTimeMs = -1f;
+    static float _lastFps1Low = -1f;
+    static float _lastFps01Low = -1f;
+
+    static void ResetFrameTimeRingLocked(uint targetPid, int streamIdx, uint fgPid) {
+      _ftHead = 0;
+      _ftCount = 0;
+      _ftLastTs = 0;
+      _ftLastRecvQpc = 0;
+      _ftTargetPid = targetPid;
+      _ftTargetStreamIdx = streamIdx;
+      _ftFgPid = fgPid;
+    }
+
+    static void PushFrameTimeEventLocked(long tsEvent, long recvQpc) {
+      if (tsEvent <= 0) return;
+      if (_ftLastTs <= 0) {
+        _ftLastTs = tsEvent;
+        _ftLastRecvQpc = recvQpc;
+        return;
+      }
+      if (tsEvent <= _ftLastTs) return;
+      long tickFreq = tsEvent > 10000000000000000L ? 10000000L : _qpcFreq;
+      if (tickFreq <= 0) return;
+      double dtMs = ((double)(tsEvent - _ftLastTs) * 1000.0) / (double)tickFreq;
+      if (dtMs < 0.4) return;
+      if (dtMs > 2000.0) {
+        // >2,000 ms pause (Alt-Tab / loading stall): reset cleanly so lows are never skewed
+        _ftHead = 0;
+        _ftCount = 0;
+        _ftLastTs = tsEvent;
+        _ftLastRecvQpc = recvQpc;
+        return;
+      }
+      _ftSamples[_ftHead] = dtMs;
+      _ftHead = (_ftHead + 1) % FRAMETIME_CAP;
+      if (_ftCount < FRAMETIME_CAP) _ftCount++;
+      _ftLastTs = tsEvent;
+      _ftLastRecvQpc = recvQpc;
+    }
+
+    static void ComputeFrameTimeMetricsLocked(out float avgFrameTimeMs, out float fps1Low, out float fps01Low) {
+      avgFrameTimeMs = -1f;
+      fps1Low = -1f;
+      fps01Low = -1f;
+      if (_ftCount < 1) return;
+
+      double sum = 0.0;
+      for (int i = 0; i < _ftCount; i++) {
+        double v = _ftSamples[i];
+        sum += v;
+        _ftSortBuf[i] = v;
+      }
+      avgFrameTimeMs = (float)(sum / _ftCount);
+
+      if (_ftCount < 100) return;
+
+      Array.Sort(_ftSortBuf, 0, _ftCount);
+      int k1 = Math.Max(1, (int)Math.Floor(_ftCount * 0.01));
+      double sum1 = 0.0;
+      for (int i = _ftCount - k1; i < _ftCount; i++) sum1 += _ftSortBuf[i];
+      double mean1Ms = sum1 / k1;
+      if (mean1Ms > 0.0) fps1Low = (float)(1000.0 / mean1Ms);
+
+      int k01 = Math.Max(1, (int)Math.Floor(_ftCount * 0.001));
+      double sum01 = 0.0;
+      for (int i = _ftCount - k01; i < _ftCount; i++) sum01 += _ftSortBuf[i];
+      double mean01Ms = sum01 / k01;
+      if (mean01Ms > 0.0) fps01Low = (float)(1000.0 / mean01Ms);
+    }
+
     static readonly Dictionary<uint, string> _pidNames = new Dictionary<uint, string>();
     static long _lastPidPruneTicks = 0;
 
@@ -567,6 +687,9 @@ public static class SkullNeelTelemetry {
         }
         tr.Streams[streamIdx].Push(tsEvent, recvQpc, _minGapQpc);
         if (recvQpc > tr.LastRecvQpc) tr.LastRecvQpc = recvQpc;
+        if (_ftTargetPid != 0 && pid == _ftTargetPid && streamIdx == _ftTargetStreamIdx) {
+          PushFrameTimeEventLocked(tsEvent, recvQpc);
+        }
       }
     }
 
@@ -941,7 +1064,11 @@ public static class SkullNeelTelemetry {
           return;
         }
         _openHandle = th;
-        ProcessTrace(new ulong[] { th }, 1, IntPtr.Zero, IntPtr.Zero);
+        uint ptRc = ProcessTrace(new ulong[] { th }, 1, IntPtr.Zero, IntPtr.Zero);
+        if (ptRc != 0 && _active) {
+          _status = (int)ptRc;
+          _active = false;
+        }
       } catch {
       } finally {
         if (_openHandle != 0 && _openHandle != ulong.MaxValue) {
@@ -964,7 +1091,10 @@ public static class SkullNeelTelemetry {
         try { CloseTrace(_openHandle); } catch {}
         _openHandle = 0;
       }
-      lock (_lock) { _trackers.Clear(); }
+      lock (_lock) {
+        _trackers.Clear();
+        ResetFrameTimeRingLocked(0, -1, 0);
+      }
       _stickyPid = 0;
       _stickyName = "";
       _stickyLastLiveQpc = 0;
@@ -972,14 +1102,24 @@ public static class SkullNeelTelemetry {
       _lastSrc = "";
       _lastApp = "";
       _lastValidQpc = 0;
+      _lastAvgFrameTimeMs = -1f;
+      _lastFps1Low = -1f;
+      _lastFps01Low = -1f;
     }
 
     public static void Sample(uint fgPid, out float fps, out string src, out string app) {
-      Sample(GetForegroundWindow(), fgPid, out fps, out src, out app);
+      float avgFt, f1, f01;
+      Sample(GetForegroundWindow(), fgPid, out fps, out src, out app, out avgFt, out f1, out f01);
     }
 
     public static void Sample(IntPtr fgWnd, uint fgPid, out float fps, out string src, out string app) {
+      float avgFt, f1, f01;
+      Sample(fgWnd, fgPid, out fps, out src, out app, out avgFt, out f1, out f01);
+    }
+
+    public static void Sample(IntPtr fgWnd, uint fgPid, out float fps, out string src, out string app, out float avgFrameTimeMs, out float fps1Low, out float fps01Low) {
       fps = -1f; src = ""; app = "";
+      avgFrameTimeMs = -1f; fps1Low = -1f; fps01Low = -1f;
       if (!_active || _status != 0 || _qpcFreq <= 0) return;
 
       long tickNow = Environment.TickCount;
@@ -991,11 +1131,12 @@ public static class SkullNeelTelemetry {
       string fgName = ResolvePidName(fgPid);
       WindowContext winCtx = CollectWindowContext(fgWnd, fgPid, fgName);
       _lastWinCtx = winCtx;
-      SampleWithContext(winCtx, out fps, out src, out app);
+      SampleWithContext(winCtx, out fps, out src, out app, out avgFrameTimeMs, out fps1Low, out fps01Low);
     }
 
-    static void SampleWithContext(WindowContext winCtx, out float fps, out string src, out string app) {
+    static void SampleWithContext(WindowContext winCtx, out float fps, out string src, out string app, out float avgFrameTimeMs, out float fps1Low, out float fps01Low) {
       fps = -1f; src = ""; app = "";
+      avgFrameTimeMs = -1f; fps1Low = -1f; fps01Low = -1f;
       if (!_active || _status != 0 || _qpcFreq <= 0 || winCtx == null) return;
 
       long nowQpc;
@@ -1122,10 +1263,37 @@ public static class SkullNeelTelemetry {
             outFps = (_lastFps * 0.4f) + (outFps * 0.6f);
           }
         }
+
+        lock (_lock) {
+          bool fgChanged = fgPid != 0 && _ftFgPid != 0 && fgPid != _ftFgPid;
+          bool targetChanged = chosen.Pid != _ftTargetPid || chosen.StreamIdx != _ftTargetStreamIdx;
+          bool pausedOver2s = _ftLastRecvQpc > 0 && (nowQpc - _ftLastRecvQpc) > (_qpcFreq * 2L);
+          if (fgChanged || targetChanged || pausedOver2s) {
+            uint nextFg = fgPid != 0 ? fgPid : _ftFgPid;
+            ResetFrameTimeRingLocked(chosen.Pid, chosen.StreamIdx, nextFg);
+            PidTracker chosenTr;
+            if (_trackers.TryGetValue(chosen.Pid, out chosenTr) && chosen.StreamIdx >= 0 && chosen.StreamIdx < STREAM_COUNT) {
+              TimestampRing r = chosenTr.Streams[chosen.StreamIdx];
+              if (r.Count > 0) {
+                int start = (r.Head - r.Count + RING_CAP) % RING_CAP;
+                for (int i = 0; i < r.Count; i++) {
+                  PushFrameTimeEventLocked(r.Ts[(start + i) % RING_CAP], r.LastRecvQpc);
+                }
+              }
+            }
+          } else if (fgPid != 0 && _ftFgPid == 0) {
+            _ftFgPid = fgPid;
+          }
+          ComputeFrameTimeMetricsLocked(out avgFrameTimeMs, out fps1Low, out fps01Low);
+        }
+
         _lastFps = outFps;
         _lastSrc = chosen.Source;
         _lastApp = chosen.Name;
         _lastValidQpc = nowQpc;
+        _lastAvgFrameTimeMs = avgFrameTimeMs;
+        _lastFps1Low = fps1Low;
+        _lastFps01Low = fps01Low;
         fps = outFps;
         src = chosen.Source;
         app = chosen.Name;
@@ -1135,14 +1303,380 @@ public static class SkullNeelTelemetry {
       // Only hold across short loading frames if that sticky main window is STILL visible & unminimized;
       // If user minimized to Desktop or closed the app/game, clear to idle (--) immediately!
       if (_lastFps > 0f && stickyWindowStillVisible && (nowQpc - _lastValidQpc) < (_qpcFreq * 2L)) {
+        lock (_lock) {
+          if (fgPid != 0 && _ftFgPid != 0 && fgPid != _ftFgPid) {
+            ResetFrameTimeRingLocked(0, -1, fgPid);
+            _lastAvgFrameTimeMs = -1f;
+            _lastFps1Low = -1f;
+            _lastFps01Low = -1f;
+          }
+        }
         fps = _lastFps;
         src = _lastSrc;
         app = _lastApp;
+        avgFrameTimeMs = _lastAvgFrameTimeMs;
+        fps1Low = _lastFps1Low;
+        fps01Low = _lastFps01Low;
       } else {
+        lock (_lock) {
+          ResetFrameTimeRingLocked(0, -1, fgPid);
+        }
         _lastFps = -1f;
         _lastSrc = "";
         _lastApp = "";
+        _lastAvgFrameTimeMs = -1f;
+        _lastFps1Low = -1f;
+        _lastFps01Low = -1f;
       }
+    }
+  }
+
+  // ── Opt-In User-Mode Windows ETW Per-App Bandwidth Tracker ────────────────
+  static class EtwAppBwTracker {
+    static readonly Guid KERNEL_NET_GUID = new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
+    const int KERNEL_NET_ID_1 = 0x7dd42a49;
+    const string SESSION_NAME = "SkullNeelAppBwTrace";
+    static string _activeSessionName = SESSION_NAME;
+
+    static readonly int _offUserDataLen = (int)Marshal.OffsetOf(typeof(EVENT_RECORD), "UserDataLength");
+    static readonly int _offUserData = (int)Marshal.OffsetOf(typeof(EVENT_RECORD), "UserData");
+
+    sealed class AppTrafficEntry {
+      public uint Pid;
+      public ulong IntervalRx;
+      public ulong IntervalTx;
+      public ulong SessionRx;
+      public ulong SessionTx;
+      public int LastSeenTick;
+    }
+
+    sealed class CachedProcName {
+      public string Name;
+      public int CachedTick;
+    }
+
+    struct AppSampleRow {
+      public uint Pid;
+      public long RxBps;
+      public long TxBps;
+      public ulong SessionRx;
+      public ulong SessionTx;
+    }
+
+    static readonly object _lock = new object();
+    static readonly Dictionary<uint, AppTrafficEntry> _counters = new Dictionary<uint, AppTrafficEntry>();
+    static readonly Dictionary<uint, CachedProcName> _nameCache = new Dictionary<uint, CachedProcName>();
+    static Thread _traceThread = null;
+    static volatile bool _active = false;
+    static ulong _sessionHandle = 0;
+    static ulong _openHandle = 0;
+    static int _status = -1; // -1=off, 0=ok, 5=access_denied, >0=win32_err
+    static EventRecordCallbackDel _callbackKeepAlive = null;
+    static long _lastSampleQpc = 0;
+    static long _qpcFreq = 0;
+
+    [DllImport("kernel32.dll")] static extern bool QueryPerformanceFrequency(out long freq);
+
+    static TRACE_PROPS_RT BuildSessionProps() {
+      var p = new TRACE_PROPS_RT();
+      p.Props.Wnode.BufferSize = (uint)Marshal.SizeOf(typeof(TRACE_PROPS_RT));
+      p.Props.Wnode.Flags = 0x00020000; // WNODE_FLAG_TRACED_GUID
+      p.Props.Wnode.ClientContext = 1;  // QPC clock
+      p.Props.LogFileMode = 0x00000100; // EVENT_TRACE_REAL_TIME_MODE
+      p.Props.BufferSize = 32;          // 32 KB buffers
+      p.Props.MinimumBuffers = 8;
+      p.Props.MaximumBuffers = 32;
+      p.Props.FlushTimer = 1;           // Guarantee <= 1s flush
+      p.Props.LoggerNameOffset = (uint)Marshal.OffsetOf(typeof(TRACE_PROPS_RT), "LoggerName");
+      return p;
+    }
+
+    static void OnNetEtwRecord(IntPtr pRec) {
+      if (!_active || pRec == IntPtr.Zero) return;
+      int prov1 = Marshal.ReadInt32(pRec, 24);
+      if (prov1 != KERNEL_NET_ID_1) return;
+
+      ushort eid = (ushort)Marshal.ReadInt16(pRec, 40);
+      bool isTx = (eid == 10 || eid == 26 || eid == 42 || eid == 58);
+      bool isRx = (eid == 11 || eid == 27 || eid == 43 || eid == 59);
+      if (!isTx && !isRx) return;
+
+      ushort userDataLen = (ushort)Marshal.ReadInt16(pRec, _offUserDataLen);
+      IntPtr userData = Marshal.ReadIntPtr(pRec, _offUserData);
+      if (userData == IntPtr.Zero || userDataLen < 8) return;
+
+      uint pid = unchecked((uint)Marshal.ReadInt32(userData, 0));
+      uint byteCount = unchecked((uint)Marshal.ReadInt32(userData, 4));
+      if (pid == 0 || pid == uint.MaxValue) {
+        int hdrPid = Marshal.ReadInt32(pRec, 12);
+        pid = hdrPid >= 0 ? (uint)hdrPid : 0U;
+      }
+      if (pid == 0 || byteCount == 0 || byteCount > 67108864U) return;
+
+      int tickNow = Environment.TickCount;
+      lock (_lock) {
+        AppTrafficEntry entry;
+        if (!_counters.TryGetValue(pid, out entry)) {
+          if (_counters.Count >= 512) {
+            uint evictPid = 0;
+            ulong minTotal = ulong.MaxValue;
+            foreach (KeyValuePair<uint, AppTrafficEntry> kv in _counters) {
+              if (kv.Value.IntervalRx == 0 && kv.Value.IntervalTx == 0) {
+                ulong tot = kv.Value.SessionRx + kv.Value.SessionTx;
+                if (tot < minTotal) {
+                  minTotal = tot;
+                  evictPid = kv.Key;
+                }
+              }
+            }
+            if (evictPid != 0) _counters.Remove(evictPid);
+          }
+          entry = new AppTrafficEntry { Pid = pid };
+          _counters[pid] = entry;
+        }
+        if (isRx) {
+          entry.IntervalRx += byteCount;
+          entry.SessionRx += byteCount;
+        } else {
+          entry.IntervalTx += byteCount;
+          entry.SessionTx += byteCount;
+        }
+        entry.LastSeenTick = tickNow;
+      }
+    }
+
+    static string SanitizeName(string raw) {
+      if (string.IsNullOrWhiteSpace(raw)) return "Unknown";
+      return raw.Trim().Replace("|", "_").Replace(":", "_").Replace(";", "_").Replace("\r", "").Replace("\n", "");
+    }
+
+    static string ResolveProcessNameCached(uint pid) {
+      if (pid == 4) return "System";
+      int now = Environment.TickCount;
+      CachedProcName cached;
+      if (_nameCache.TryGetValue(pid, out cached) && unchecked(now - cached.CachedTick) < 15000) {
+        return cached.Name;
+      }
+
+      string resolved = "";
+      // Strictly least-privilege query handle: PROCESS_QUERY_LIMITED_INFORMATION (0x1000)
+      IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+      if (hProc != IntPtr.Zero) {
+        try {
+          var sb = new StringBuilder(512);
+          uint cap = (uint)sb.Capacity;
+          if (QueryFullProcessImageNameW(hProc, 0, sb, ref cap) && cap > 0) {
+            resolved = Path.GetFileName(sb.ToString());
+          }
+        } catch {
+        } finally {
+          CloseHandle(hProc);
+        }
+      }
+
+      if (string.IsNullOrWhiteSpace(resolved)) {
+        resolved = cached != null ? cached.Name : ("PID " + pid.ToString(CultureInfo.InvariantCulture));
+      } else {
+        resolved = SanitizeName(resolved);
+      }
+
+      if (_nameCache.Count > 1024) _nameCache.Clear();
+      _nameCache[pid] = new CachedProcName { Name = resolved, CachedTick = now };
+      return resolved;
+    }
+
+    public static void ResetAndRetry(bool enable) {
+      if (_status == 5 || _status > 0) _status = -1;
+      if (enable && !_active) StartSession();
+    }
+
+    public static void SetActive(bool enable) {
+      if (enable == _active) {
+        if (enable && _status == 0 && (_traceThread == null || !_traceThread.IsAlive)) {
+          // Recover thread if needed
+        } else {
+          return;
+        }
+      }
+      if (!enable) {
+        StopSession();
+        return;
+      }
+      if (_status == 5) return;
+      StartSession();
+    }
+
+    static void StartSession() {
+      if (_active) return;
+      try {
+        QueryPerformanceFrequency(out _qpcFreq);
+        _lastSampleQpc = Stopwatch.GetTimestamp();
+        _activeSessionName = SESSION_NAME;
+        var p = BuildSessionProps();
+        ControlTraceW(0, _activeSessionName, ref p, 1);
+
+        p = BuildSessionProps();
+        ulong h = 0;
+        uint rc = StartTraceW(out h, _activeSessionName, ref p);
+        if (rc == 183) {
+          ControlTraceW(0, _activeSessionName, ref p, 1);
+          p = BuildSessionProps();
+          rc = StartTraceW(out h, _activeSessionName, ref p);
+        }
+        if (rc == 183) {
+          _activeSessionName = SESSION_NAME + "_" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+          p = BuildSessionProps();
+          ControlTraceW(0, _activeSessionName, ref p, 1);
+          p = BuildSessionProps();
+          rc = StartTraceW(out h, _activeSessionName, ref p);
+        }
+        if (rc != 0) {
+          _status = (int)rc;
+          return;
+        }
+
+        _sessionHandle = h;
+        Guid gNet = KERNEL_NET_GUID;
+        uint rcEnable = EnableTraceEx2(h, ref gNet, 1, 4 /* Informational */, 0x30UL /* IPv4 | IPv6 */, 0UL, 0, IntPtr.Zero);
+        if (rcEnable != 0) {
+          _status = (int)rcEnable;
+          _active = false;
+          try {
+            var stopProps = BuildSessionProps();
+            ControlTraceW(h, _activeSessionName, ref stopProps, 1);
+          } catch {}
+          _sessionHandle = 0;
+          return;
+        }
+
+        _active = true;
+        _status = 0;
+        lock (_lock) { _counters.Clear(); }
+        _nameCache.Clear();
+
+        _traceThread = new Thread(TraceThreadLoop) {
+          IsBackground = true,
+          Priority = ThreadPriority.BelowNormal,
+          Name = "SkullNeelEtwAppBw"
+        };
+        _traceThread.Start();
+      } catch {
+        _status = 1;
+        StopSession();
+      }
+    }
+
+    static void TraceThreadLoop() {
+      try {
+        var lf = new EVENT_TRACE_LOGFILE();
+        lf.LoggerName = _activeSessionName;
+        lf.ProcessTraceMode = 0x00000100 | 0x10000000 | 0x00001000;
+        _callbackKeepAlive = OnNetEtwRecord;
+        lf.EventRecordCallback = _callbackKeepAlive;
+
+        ulong th = OpenTraceW(ref lf);
+        if (th == 0 || th == ulong.MaxValue) {
+          _status = Marshal.GetLastWin32Error();
+          _active = false;
+          return;
+        }
+        _openHandle = th;
+        uint ptRc = ProcessTrace(new ulong[] { th }, 1, IntPtr.Zero, IntPtr.Zero);
+        if (ptRc != 0 && _active) {
+          _status = (int)ptRc;
+          _active = false;
+        }
+      } catch {
+      } finally {
+        if (_openHandle != 0 && _openHandle != ulong.MaxValue) {
+          try { CloseTrace(_openHandle); } catch {}
+          _openHandle = 0;
+        }
+        _callbackKeepAlive = null;
+      }
+    }
+
+    public static void StopSession() {
+      _active = false;
+      if (_status == 0) _status = -1;
+      try {
+        var p = BuildSessionProps();
+        ControlTraceW(_sessionHandle, _activeSessionName, ref p, 1);
+      } catch {}
+      _sessionHandle = 0;
+      if (_openHandle != 0 && _openHandle != ulong.MaxValue) {
+        try { CloseTrace(_openHandle); } catch {}
+        _openHandle = 0;
+      }
+      lock (_lock) { _counters.Clear(); }
+      _nameCache.Clear();
+      _lastSampleQpc = 0;
+    }
+
+    public static string SampleAndBuildLine() {
+      if (_status == 5 || _status > 0) {
+        return "APPBW|" + _status.ToString(CultureInfo.InvariantCulture) + "|";
+      }
+      if (!_active) {
+        return "APPBW|-1|";
+      }
+
+      long nowQpc = Stopwatch.GetTimestamp();
+      double freq = Stopwatch.Frequency > 0 ? (double)Stopwatch.Frequency : 10000000.0;
+      double dtSec = _lastSampleQpc > 0 ? ((double)(nowQpc - _lastSampleQpc) / freq) : 1.0;
+      if (dtSec < 0.25) dtSec = 0.25;
+      _lastSampleQpc = nowQpc;
+
+      var rows = new List<AppSampleRow>();
+      lock (_lock) {
+        foreach (KeyValuePair<uint, AppTrafficEntry> kv in _counters) {
+          AppTrafficEntry e = kv.Value;
+          if (e.IntervalRx == 0 && e.IntervalTx == 0 && e.SessionRx == 0 && e.SessionTx == 0) continue;
+          long rxBps = (long)Math.Round((double)e.IntervalRx / dtSec);
+          long txBps = (long)Math.Round((double)e.IntervalTx / dtSec);
+          e.IntervalRx = 0;
+          e.IntervalTx = 0;
+          rows.Add(new AppSampleRow {
+            Pid = e.Pid,
+            RxBps = rxBps,
+            TxBps = txBps,
+            SessionRx = e.SessionRx,
+            SessionTx = e.SessionTx
+          });
+        }
+      }
+
+      rows.Sort(delegate(AppSampleRow a, AppSampleRow b) {
+        long rateA = a.RxBps + a.TxBps;
+        long rateB = b.RxBps + b.TxBps;
+        int cmp = rateB.CompareTo(rateA);
+        if (cmp != 0) return cmp;
+        ulong totA = a.SessionRx + a.SessionTx;
+        ulong totB = b.SessionRx + b.SessionTx;
+        return totB.CompareTo(totA);
+      });
+
+      int limit = Math.Min(20, rows.Count);
+      if (limit == 0) return "APPBW|0|";
+
+      var sb = new StringBuilder("APPBW|0|", 512);
+      for (int i = 0; i < limit; i++) {
+        if (i > 0) sb.Append(';');
+        AppSampleRow r = rows[i];
+        string name = ResolveProcessNameCached(r.Pid);
+        sb.Append(r.Pid.ToString(CultureInfo.InvariantCulture));
+        sb.Append(':');
+        sb.Append(name);
+        sb.Append(':');
+        sb.Append(r.RxBps.ToString(CultureInfo.InvariantCulture));
+        sb.Append(':');
+        sb.Append(r.TxBps.ToString(CultureInfo.InvariantCulture));
+        sb.Append(':');
+        sb.Append(r.SessionRx.ToString(CultureInfo.InvariantCulture));
+        sb.Append(':');
+        sb.Append(r.SessionTx.ToString(CultureInfo.InvariantCulture));
+      }
+      return sb.ToString();
     }
   }
 
@@ -1453,8 +1987,11 @@ public static class SkullNeelTelemetry {
     float finalFps = -1f;
     string fpsSrc = "";
     string fpsApp = "";
+    float avgFrameTimeMs = -1f;
+    float fps1Low = -1f;
+    float fps01Low = -1f;
     if (_wantFps) {
-      EtwFpsTracker.Sample(fgWnd, fgPid, out finalFps, out fpsSrc, out fpsApp);
+      EtwFpsTracker.Sample(fgWnd, fgPid, out finalFps, out fpsSrc, out fpsApp, out avgFrameTimeMs, out fps1Low, out fps01Low);
     }
 
     // Optional RTSS/MAHM FPS fallback ONLY if ETW had no active sample & RTSS happens to be running (strictly read-only)
@@ -1502,6 +2039,9 @@ public static class SkullNeelTelemetry {
       } catch {}
     }
     if (finalFps <= 0f && mahmFps > 0f) { finalFps = mahmFps; fpsSrc = "Afterburner"; }
+    if (finalFps > 0f && avgFrameTimeMs <= 0f) {
+      avgFrameTimeMs = 1000.0f / finalFps;
+    }
 
     // 5. Exclusive Fullscreen D3D Detection (SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN = 3)
     int d3dFs = 0;
@@ -1517,10 +2057,11 @@ public static class SkullNeelTelemetry {
 
     return string.Format(
       CultureInfo.InvariantCulture,
-      "HW|{0}|{1:F1}|{2:F1}|{3:F1}|{4:F1}|{5:F1}|{6}|{7}|{8}|{9}|0|{10}",
+      "HW|{0}|{1:F1}|{2:F1}|{3:F1}|{4:F1}|{5:F1}|{6}|{7}|{8}|{9}|0|{10}|{11:F2}|{12:F1}|{13:F1}",
       hasMahm ? 1 : 0, cpuUsage, cpuTemp, bestGpuUsage, bestGpuTemp,
       finalFps, fpsSrc, safeApp, safeGpuName,
-      EtwFpsTracker.Status, d3dFs
+      EtwFpsTracker.Status, d3dFs,
+      avgFrameTimeMs, fps1Low, fps01Low
     );
   }
 
@@ -1599,8 +2140,11 @@ public static class SkullNeelTelemetry {
         if (_wantBw) {
           EmitStdoutLine(ReadBandwidthLine());
         }
+        if (_wantAppBw) {
+          EmitStdoutLine(EtwAppBwTracker.SampleAndBuildLine());
+        }
       } catch {}
-      _bwWakeEvent.WaitOne(_wantBw ? 1000 : _intervalMs);
+      _bwWakeEvent.WaitOne((_wantBw || _wantAppBw) ? 1000 : _intervalMs);
     }
   }
 
@@ -1609,10 +2153,17 @@ public static class SkullNeelTelemetry {
       string line;
       while ((line = Console.ReadLine()) != null) {
         string t = line.Trim();
-        if (t.Equals("QUIT", StringComparison.OrdinalIgnoreCase)) break;
+        if (t.Equals("QUIT", StringComparison.OrdinalIgnoreCase)) {
+          _wantAppBw = false;
+          EtwAppBwTracker.StopSession();
+          EtwFpsTracker.StopSession();
+          break;
+        }
         if (t.Equals("REINIT", StringComparison.OrdinalIgnoreCase)) {
           EtwFpsTracker.ResetAndRetry(_wantHw && _wantFps);
+          EtwAppBwTracker.ResetAndRetry(_wantAppBw);
           _wakeEvent.Set();
+          _bwWakeEvent.Set();
           continue;
         }
         if (t.StartsWith("HUD ", StringComparison.OrdinalIgnoreCase)) {
@@ -1639,7 +2190,9 @@ public static class SkullNeelTelemetry {
               int ms;
               if (int.TryParse(p[4], out ms) && ms >= 500 && ms <= 10000) _intervalMs = ms;
             }
+            _wantAppBw = (p.Length >= 6 && p[5] == "1");
             EtwFpsTracker.SetActive(_wantHw && _wantFps);
+            EtwAppBwTracker.SetActive(_wantAppBw);
             _wakeEvent.Set();
             _bwWakeEvent.Set();
           }
@@ -1809,6 +2362,7 @@ public static class SkullNeelTelemetry {
     } finally {
       _bwWakeEvent.Set();
       StopWinEventLoop();
+      EtwAppBwTracker.StopSession();
       EtwFpsTracker.StopSession();
       ShutdownNvml();
       foreach (var c in _pdhGpuCounters) {

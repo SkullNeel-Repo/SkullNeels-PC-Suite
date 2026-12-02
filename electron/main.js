@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -42,7 +42,12 @@ const bandwidth = require('./engines/bandwidth');
 const hardware = require('./engines/hardware');
 const overlay = require('./overlay');
 const trayModule = require('./tray');
-const { getPreferredWindowIcon, getAppNativeIcon } = require('./hud-layout');
+const {
+  getPreferredWindowIcon,
+  getAppNativeIcon,
+  hasAnyHudMetricEnabled,
+  validateHudHotkey
+} = require('./hud-layout');
 const { applyMainWindowBranding, ensureWindowsAppBrandingAndShortcuts, cleanupDevElectronShortcut } = require('./win-branding');
 
 let mainWindow;
@@ -50,6 +55,8 @@ let trayManager = null;
 let guardTimer = null;
 let guardBusy = false;
 let isQuitting = false;
+let appBandwidthWatch = false;
+let registeredHudHotkey = '';
 
 const gotInstanceLock = app.requestSingleInstanceLock();
 if (!gotInstanceLock) {
@@ -189,10 +196,15 @@ function shutdownApp({ releaseLock = false } = {}) {
   if (shutdownRan) return;
   shutdownRan = true;
   isQuitting = true;
+  appBandwidthWatch = false;
   if (guardTimer) {
     clearInterval(guardTimer);
     guardTimer = null;
   }
+  try {
+    globalShortcut.unregisterAll();
+  } catch {}
+  registeredHudHotkey = '';
   bandwidth.stop();
   hardware.stop();
   overlay.destroyOverlay();
@@ -206,31 +218,44 @@ function shutdownApp({ releaseLock = false } = {}) {
   }
 }
 
-global.skullNeelPrepareElevation = () => {
+systemInfo.setPrepareElevationHandler(() => {
   shutdownApp({ releaseLock: true });
-};
+});
 
 function syncBackgroundMonitors() {
   if (isQuitting) return;
   try {
     const winVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
     const s = trayModule.loadSettings();
-    hardware.setDemand(winVisible || Boolean(s.showStatsOverlay));
-    bandwidth.setDemand(winVisible || Boolean(s.showTraySpeedWidget));
+    const statsHudActive = Boolean(s.showStatsOverlay) && hasAnyHudMetricEnabled(s.statsHudMetrics);
+    const netHudActive = Boolean(s.showTraySpeedWidget) && hasAnyHudMetricEnabled(s.netHudMetrics);
+    hardware.setOverlayActive(statsHudActive);
+    hardware.setDemand(winVisible || statsHudActive);
+    bandwidth.setDemand(winVisible || netHudActive);
+    bandwidth.setAppBwDemand(Boolean(winVisible && s.enablePerAppBandwidth && appBandwidthWatch));
   } catch {}
 }
 
-global.skullNeelSyncBackgroundMonitors = syncBackgroundMonitors;
-global.skullNeelUpdateOverlayFontSize = (sz) => overlay.updateOverlayFontSize(sz);
+function applyStatsOverlaySettings(settings) {
+  if (!settings) return;
+  overlay.updateOverlayTheme(settings.theme);
+  overlay.updateOverlayFontSize(settings.hudFontSize);
+  overlay.updateOverlayCorner(settings.statsHudCorner);
+  overlay.updateOverlayOpacity(settings.hudOpacity);
+  overlay.updateOverlayMetrics(settings.statsHudMetrics);
+}
 
 function setStatsOverlayEnabled(enabled) {
   const nextFlag = Boolean(enabled);
   const nextSettings = trayModule.saveSettings({ showStatsOverlay: nextFlag });
   if (nextFlag) {
-    hardware.setOverlayActive(true);
+    hardware.setOverlayActive(hasAnyHudMetricEnabled(nextSettings.statsHudMetrics));
     overlay.createOrShowOverlay({
       themeId: nextSettings.theme || 'forged-carbon',
       fontSize: nextSettings.hudFontSize || 'medium',
+      corner: nextSettings.statsHudCorner || 'top-right',
+      opacity: nextSettings.hudOpacity ?? 1.0,
+      metrics: nextSettings.statsHudMetrics,
       stats: hardware.getLatest()
     });
   } else {
@@ -246,7 +271,36 @@ function setStatsOverlayEnabled(enabled) {
   return nextFlag;
 }
 
-global.skullNeelToggleStatsOverlay = setStatsOverlayEnabled;
+function registerHudToggleHotkey(hotkey) {
+  if (registeredHudHotkey) {
+    try { globalShortcut.unregister(registeredHudHotkey); } catch {}
+    registeredHudHotkey = '';
+  }
+  const validation = validateHudHotkey(hotkey);
+  if (!validation.valid) {
+    return { registered: false, error: validation.error, hotkey: '' };
+  }
+  if (!validation.hotkey) {
+    return { registered: false, disabled: true, hotkey: '' };
+  }
+  try {
+    const ok = globalShortcut.register(validation.hotkey, () => {
+      const current = trayModule.loadSettings();
+      setStatsOverlayEnabled(!current.showStatsOverlay);
+    });
+    if (!ok) {
+      return {
+        registered: false,
+        error: `Global hotkey "${validation.hotkey}" could not be registered (already in use).`,
+        hotkey: validation.hotkey
+      };
+    }
+    registeredHudHotkey = validation.hotkey;
+    return { registered: true, hotkey: validation.hotkey };
+  } catch (err) {
+    return { registered: false, error: err?.message || 'Failed to register global hotkey.', hotkey: validation.hotkey };
+  }
+}
 
 async function runNetworkGuardSweep() {
   if (guardBusy || isQuitting) return;
@@ -293,6 +347,11 @@ app.whenReady().then(() => {
       mainWindow?.webContents?.send('network:liveBandwidth', bw);
     } catch {}
   });
+  bandwidth.on('appBandwidth', (appBw) => {
+    try {
+      mainWindow?.webContents?.send('network:appBandwidth', appBw);
+    } catch {}
+  });
 
   hardware.on('stats', (hw) => {
     overlay.updateOverlayStats(hw);
@@ -305,10 +364,15 @@ app.whenReady().then(() => {
   if (initTraySettings.showStatsOverlay) {
     setStatsOverlayEnabled(true);
   }
+  registerHudToggleHotkey(initTraySettings.hudToggleHotkey);
 
   trayManager = trayModule.createTrayManager({
     getMainWindow: () => mainWindow,
     showMainWindow,
+    onSyncBackgroundMonitors: syncBackgroundMonitors,
+    onToggleStatsOverlay: setStatsOverlayEnabled,
+    onUpdateStatsOverlay: applyStatsOverlaySettings,
+    onUpdateHudHotkey: registerHudToggleHotkey,
     onRequestQuit: () => {
       shutdownApp();
       app.quit();
@@ -354,20 +418,55 @@ function setupIpc() {
   ipcMain.on('window:close', () => mainWindow?.close());
   ipcMain.handle('tray:getSettings', () => trayModule.loadSettings());
   ipcMain.handle('tray:updateSettings', async (e, partial) => {
-    const next = trayModule.saveSettings({ ...partial, _skipStartupSync: true });
+    const safePartial = (partial && typeof partial === 'object' && !Array.isArray(partial)) ? { ...partial } : {};
+    let hotkeyError = '';
+    if (safePartial.hudToggleHotkey !== undefined) {
+      const hv = validateHudHotkey(safePartial.hudToggleHotkey);
+      if (!hv.valid) {
+        hotkeyError = hv.error;
+        delete safePartial.hudToggleHotkey;
+      } else {
+        safePartial.hudToggleHotkey = hv.hotkey;
+      }
+    }
+
+    const next = trayModule.saveSettings({ ...safePartial, _skipStartupSync: true });
     let startupSync = null;
-    if (typeof partial?.runAtStartup === 'boolean' || typeof partial?.startMinimized === 'boolean') {
+    if (typeof safePartial?.runAtStartup === 'boolean' || typeof safePartial?.startMinimized === 'boolean') {
       startupSync = await trayModule.syncWindowsLogonStartup(next);
     }
-    if (partial?.hudFontSize) {
+    if (safePartial?.hudFontSize) {
       overlay.updateOverlayFontSize(next.hudFontSize);
       trayManager?.updateFontSize?.(next.hudFontSize);
+    }
+    if (safePartial?.statsHudCorner) {
+      overlay.updateOverlayCorner(next.statsHudCorner);
+    }
+    if (safePartial?.netHudCorner) {
+      trayManager?.updateCorner?.(next.netHudCorner);
+    }
+    if (safePartial?.hudOpacity !== undefined) {
+      overlay.updateOverlayOpacity(next.hudOpacity);
+      trayManager?.updateOpacity?.(next.hudOpacity);
+    }
+    if (safePartial?.statsHudMetrics) {
+      overlay.updateOverlayMetrics(next.statsHudMetrics);
+    }
+    if (safePartial?.netHudMetrics) {
+      trayManager?.updateMetrics?.(next.netHudMetrics);
+    }
+    if (safePartial?.hudToggleHotkey !== undefined) {
+      const regRes = registerHudToggleHotkey(next.hudToggleHotkey);
+      if (!regRes.registered && regRes.error) {
+        hotkeyError = regRes.error;
+      }
     }
     trayManager?.syncWidgetVisibility?.();
     syncBackgroundMonitors();
     trayManager?.rebuildMenu();
     const payload = {
       ...next,
+      ...(hotkeyError ? { hotkeyError } : {}),
       ...(startupSync && !startupSync.success
         ? { startupError: startupSync.error, startupRequiresAdmin: Boolean(startupSync.requiresAdmin) }
         : {})
@@ -454,6 +553,12 @@ function setupIpc() {
   ipcMain.handle('network:markFalsePositive', async (e, target) => await network.markFalsePositive(target, app.getPath('userData')));
   ipcMain.handle('network:revokeFalsePositive', (e, idOrTarget) => network.revokeTrustedFalsePositive(idOrTarget, app.getPath('userData')));
   ipcMain.handle('network:getLiveBandwidth', () => bandwidth.getLatest());
+  ipcMain.handle('network:setAppBandwidthWatch', (_e, active) => {
+    appBandwidthWatch = Boolean(active);
+    syncBackgroundMonitors();
+    return bandwidth.getLatestAppBandwidth();
+  });
+  ipcMain.handle('network:getAppBandwidth', () => bandwidth.getLatestAppBandwidth());
 
   // Speedtest Engine
   ipcMain.handle('speedtest:run', async (_e, options) => {

@@ -250,7 +250,7 @@ export default React.memo(function Navigation({
                   <button
                     type="button"
                     onClick={onToggleOverlay}
-                    title="Toggle Top-Right FPS / CPU / GPU Overlay"
+                    title="Toggle In-Game Stats HUD (FPS / Frame-Time / CPU / GPU)"
                     className={`flex items-center space-x-0.5 px-1.5 py-0.5 rounded border transition cursor-pointer ${
                       isOverlayEnabled
                         ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/50'
@@ -265,7 +265,7 @@ export default React.memo(function Navigation({
                   <button
                     type="button"
                     onClick={onToggleNetOverlay}
-                    title="Toggle Bottom-Left Live Internet Traffic Overlay"
+                    title="Toggle Live Internet Traffic HUD"
                     className={`flex items-center space-x-0.5 px-1.5 py-0.5 rounded border transition cursor-pointer ${
                       isNetOverlayEnabled
                         ? 'bg-cyan-950/75 text-cyan-300 border-cyan-500/50'

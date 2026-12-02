@@ -1,5 +1,6 @@
 const { EventEmitter } = require('events');
 const telemetryService = require('./telemetry-service');
+const { isProtectedProcessName } = require('./anticheat-guard');
 
 const VIRTUAL_DESC_REGEX = /Virtual|Hyper-V|WSL|Loopback|TAP|TUN|Wintun|KM-TEST|Bluetooth/i;
 
@@ -38,6 +39,60 @@ function formatDataVolume(bytes) {
   return `${(b / 1e9).toFixed(2)} GB`;
 }
 
+function parseAppBwLine(line) {
+  if (typeof line !== 'string' || !line.startsWith('APPBW|')) return null;
+  const parts = line.split('|');
+  if (parts.length < 2) return null;
+  const parsedStatus = parseInt(parts[1], 10);
+  const etwStatus = Number.isFinite(parsedStatus) ? parsedStatus : -1;
+  const rawEntries = parts.slice(2).join('|').trim();
+  const processes = [];
+  if (rawEntries) {
+    const items = rawEntries.split(';');
+    for (const item of items) {
+      if (!item) continue;
+      const fields = item.split(':');
+      if (fields.length < 6) continue;
+      const pid = parseInt(fields[0], 10);
+      const sessionTx = Number(fields[fields.length - 1]);
+      const sessionRx = Number(fields[fields.length - 2]);
+      const txBps = Number(fields[fields.length - 3]);
+      const rxBps = Number(fields[fields.length - 4]);
+      const name = fields.slice(1, fields.length - 4).join(':').trim() || `PID ${pid}`;
+      if (!Number.isInteger(pid) || pid < 0) continue;
+      if (!Number.isFinite(rxBps) || !Number.isFinite(txBps) || !Number.isFinite(sessionRx) || !Number.isFinite(sessionTx)) continue;
+      const safeRxBps = Math.max(0, rxBps);
+      const safeTxBps = Math.max(0, txBps);
+      const safeSessRx = Math.max(0, sessionRx);
+      const safeSessTx = Math.max(0, sessionTx);
+      const sessionTotal = safeSessRx + safeSessTx;
+      const downFmt = formatTrafficRate(safeRxBps);
+      const upFmt = formatTrafficRate(safeTxBps);
+      const isProtected = pid <= 4 || pid === process.pid || isProtectedProcessName(name);
+      processes.push({
+        pid,
+        name,
+        rxBps: safeRxBps,
+        txBps: safeTxBps,
+        downValue: downFmt.value,
+        downUnit: downFmt.unit,
+        downFormattedText: downFmt.text,
+        upValue: upFmt.value,
+        upUnit: upFmt.unit,
+        upFormattedText: upFmt.text,
+        sessionRx: safeSessRx,
+        sessionTx: safeSessTx,
+        sessionTotal,
+        sessionRxText: formatDataVolume(safeSessRx),
+        sessionTxText: formatDataVolume(safeSessTx),
+        sessionTotalText: formatDataVolume(sessionTotal),
+        protected: isProtected
+      });
+    }
+  }
+  return { etwStatus, processes };
+}
+
 class LiveBandwidthMonitor extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -70,12 +125,20 @@ class LiveBandwidthMonitor extends EventEmitter {
     };
     this.isStopping = false;
     this.demandActive = false;
+    this.appBwActive = false;
+    this.appBwCurrent = {
+      etwStatus: -1,
+      processes: [],
+      updatedAt: 0
+    };
     this.lastEmitAt = 0;
     this.watchdogTimer = null;
 
     this._onBwLine = (line) => this.handleBwLine(line);
+    this._onAppBwLine = (line) => this.handleAppBwLine(line);
     if (options.subscribeTelemetry !== false) {
       telemetryService.on('bw', this._onBwLine);
+      telemetryService.on('appbw', this._onAppBwLine);
     }
   }
 
@@ -225,12 +288,45 @@ class LiveBandwidthMonitor extends EventEmitter {
     return this.current;
   }
 
+  handleAppBwLine(line) {
+    if (!this.appBwActive || this.isStopping) return;
+    const parsed = parseAppBwLine(line);
+    if (!parsed) return;
+    this.appBwCurrent = {
+      etwStatus: parsed.etwStatus,
+      processes: parsed.processes,
+      updatedAt: Date.now()
+    };
+    this.emit('appBandwidth', this.appBwCurrent);
+  }
+
+  setAppBwDemand(active) {
+    const needed = Boolean(active);
+    const changed = this.appBwActive !== needed;
+    this.appBwActive = needed;
+    if (this.isStopping) return;
+    if (!needed) {
+      this.appBwCurrent = { etwStatus: -1, processes: [], updatedAt: 0 };
+      if (changed) {
+        this.emit('appBandwidth', this.appBwCurrent);
+      }
+    }
+    telemetryService.setAppBwDemand(needed);
+  }
+
+  getLatestAppBandwidth() {
+    return this.appBwCurrent;
+  }
+
   stop() {
     this.isStopping = true;
     this.demandActive = false;
+    this.appBwActive = false;
+    this.appBwCurrent = { etwStatus: -1, processes: [], updatedAt: 0 };
     this.lastSample = null;
     this.stopStaleWatchdog();
     telemetryService.setBwDemand(false);
+    telemetryService.setAppBwDemand(false);
   }
 }
 
@@ -239,3 +335,4 @@ module.exports.LiveBandwidthMonitor = LiveBandwidthMonitor;
 module.exports.VIRTUAL_DESC_REGEX = VIRTUAL_DESC_REGEX;
 module.exports.formatTrafficRate = formatTrafficRate;
 module.exports.formatDataVolume = formatDataVolume;
+module.exports.parseAppBwLine = parseAppBwLine;

@@ -110,7 +110,28 @@ export default function App() {
     runAtStartup: false,
     startMinimized: false,
     showTraySpeedWidget: true,
-    hudFontSize: 'medium'
+    showStatsOverlay: false,
+    hudFontSize: 'medium',
+    statsHudCorner: 'top-right',
+    netHudCorner: 'bottom-left',
+    hudOpacity: 1.0,
+    hudToggleHotkey: 'Alt+Shift+O',
+    statsHudMetrics: {
+      fps: true,
+      fps1Low: true,
+      fps01Low: false,
+      frameTimeMs: true,
+      cpuUsage: true,
+      cpuTemp: true,
+      gpuUsage: true,
+      gpuTemp: true
+    },
+    netHudMetrics: {
+      download: true,
+      upload: true,
+      sessionTotal: true
+    },
+    enablePerAppBandwidth: false
   });
 
   useEffect(() => {
@@ -183,7 +204,7 @@ export default function App() {
         title: `Real-Time Game HUD ${active ? 'Enabled' : 'Disabled'}`,
         type: 'info',
         message: active
-          ? 'Top-right click-through always-on-top HUD active (FPS, CPU %/Temp, GPU %/Temp).'
+          ? 'Click-through always-on-top In-Game Stats HUD active (FPS, Frame-Time, 1%/0.1% Lows, CPU, GPU).'
           : 'Closed real-time in-game/app stats overlay.',
         time: new Date().toLocaleTimeString('en-US', { hour12: false })
       }]);
@@ -212,8 +233,10 @@ export default function App() {
             time: new Date().toLocaleTimeString('en-US', { hour12: false })
           }]);
         }
+        return updated;
       }
     } catch {}
+    return null;
   }, []);
 
   const isNetOverlayEnabled = traySettings.showTraySpeedWidget !== false;

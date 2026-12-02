@@ -646,6 +646,11 @@ function shutdownPowerShellWorker() {
   cleanupPrivatePsTempDir();
 }
 
+let prepareElevationHandler = null;
+function setPrepareElevationHandler(fn) {
+  prepareElevationHandler = typeof fn === 'function' ? fn : null;
+}
+
 function restartAsAdmin() {
   const { app } = require('electron');
   const isPackaged = Boolean(app && app.isPackaged);
@@ -661,8 +666,8 @@ function restartAsAdmin() {
   }
 
   try {
-    if (typeof global.skullNeelPrepareElevation === 'function') {
-      global.skullNeelPrepareElevation();
+    if (typeof prepareElevationHandler === 'function') {
+      prepareElevationHandler();
     }
   } catch {}
 
@@ -736,6 +741,7 @@ module.exports = {
   shutdownPowerShellWorker,
   createTtlCache,
   checkIsAdmin,
+  setPrepareElevationHandler,
   restartAsAdmin,
   getSystemStats,
   safeStr,

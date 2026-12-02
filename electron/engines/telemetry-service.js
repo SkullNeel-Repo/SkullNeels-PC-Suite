@@ -106,6 +106,7 @@ class NativeTelemetryService extends EventEmitter {
     this.wantHw = false;
     this.wantBw = false;
     this.wantFps = false;
+    this.wantAppBw = false;
     this.intervalMs = 1000;
     this.isStopping = false;
     this.compilingPromise = null;
@@ -445,7 +446,7 @@ class NativeTelemetryService extends EventEmitter {
     if (this.isStopping || !this.proc || !this.proc.stdin || this.proc.stdin.destroyed || this.proc.stdin.writableEnded || !this.proc.stdin.writable) return;
     try {
       this.proc.stdin.write(
-        `MODE ${this.wantHw ? 1 : 0} ${this.wantBw ? 1 : 0} ${this.wantFps ? 1 : 0} ${this.intervalMs}\n`
+        `MODE ${this.wantHw ? 1 : 0} ${this.wantBw ? 1 : 0} ${this.wantFps ? 1 : 0} ${this.intervalMs} ${this.wantAppBw ? 1 : 0}\n`
       );
       this.sendHudHwnds();
     } catch {}
@@ -547,7 +548,7 @@ class NativeTelemetryService extends EventEmitter {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
-    const needed = !this.isStopping && (this.wantHw || this.wantBw);
+    const needed = !this.isStopping && (this.wantHw || this.wantBw || this.wantAppBw);
     if (!needed) {
       this.killProc();
       return;
@@ -560,7 +561,7 @@ class NativeTelemetryService extends EventEmitter {
 
     const ctx = await this.getExecutionContext(options);
     const exePath = await this.ensureCompiledBinary(options);
-    if (this.isStopping || (!this.wantHw && !this.wantBw) || this.proc) return;
+    if (this.isStopping || (!this.wantHw && !this.wantBw && !this.wantAppBw) || this.proc) return;
     const verifiedExe = this.verifyResolvedExecutable(exePath, ctx);
     if (!verifiedExe) return;
 
@@ -593,6 +594,8 @@ class NativeTelemetryService extends EventEmitter {
             this.emit('hw', line);
           } else if (line.startsWith('BW|') && this.wantBw) {
             this.emit('bw', line);
+          } else if (line.startsWith('APPBW|') && this.wantAppBw) {
+            this.emit('appbw', line);
           }
         }
       });
@@ -601,7 +604,7 @@ class NativeTelemetryService extends EventEmitter {
         if (this.proc !== child) return;
         this.proc = null;
         this.buffer = '';
-        if (!this.isStopping && (this.wantHw || this.wantBw)) {
+        if (!this.isStopping && (this.wantHw || this.wantBw || this.wantAppBw)) {
           this.restartTimer = setTimeout(() => this.syncProcess(), 2500);
         }
       });
@@ -634,11 +637,19 @@ class NativeTelemetryService extends EventEmitter {
     this.syncProcess();
   }
 
+  setAppBwDemand(active) {
+    this.isStopping = false;
+    const next = Boolean(active);
+    if (this.wantAppBw === next && (!next || this.proc)) return;
+    this.wantAppBw = next;
+    this.syncProcess();
+  }
+
   setIntervalMs(ms) {
     const nextMs = Math.min(5000, Math.max(500, Math.round(Number(ms) || 1000)));
     if (this.intervalMs === nextMs) return;
     this.intervalMs = nextMs;
-    if (!this.isStopping && this.proc && (this.wantHw || this.wantBw)) {
+    if (!this.isStopping && this.proc && (this.wantHw || this.wantBw || this.wantAppBw)) {
       this.sendMode();
     }
   }
@@ -646,7 +657,7 @@ class NativeTelemetryService extends EventEmitter {
   startWatchdog() {
     if (this.watchTimer) clearInterval(this.watchTimer);
     this.watchTimer = setInterval(() => {
-      if (this.isStopping || !this.proc || (!this.wantHw && !this.wantBw)) return;
+      if (this.isStopping || !this.proc || (!this.wantHw && !this.wantBw && !this.wantAppBw)) return;
       const now = Date.now();
       const refTs = this.lastOutputAt || this.procStartedAt;
       const stallMs = this.lastOutputAt ? 6500 : 12000;
@@ -695,6 +706,7 @@ class NativeTelemetryService extends EventEmitter {
     this.wantHw = false;
     this.wantBw = false;
     this.wantFps = false;
+    this.wantAppBw = false;
     this.killProc(true);
   }
 }
