@@ -122,7 +122,7 @@ function createWindow({ forceShow = false } = {}) {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false
+      sandbox: true
     },
     ...(winIcon ? { icon: winIcon } : {})
   });

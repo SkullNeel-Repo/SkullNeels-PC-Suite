@@ -12,9 +12,9 @@
     "test": "node --test tests/*.test.js",
     "start": "vite build && npm run build:native && electron .",
     "launch": "electron .",
-    "dist:portable": "vite build && electron-builder --win portable --x64",
-    "dist:installer": "vite build && electron-builder --win nsis --x64",
-    "dist": "vite build && electron-builder --win --x64"
+    "dist:portable": "vite build && npm run build:native && electron-builder --win portable --x64",
+    "dist:installer": "vite build && npm run build:native && electron-builder --win nsis --x64",
+    "dist": "vite build && npm run build:native && electron-builder --win --x64"
   },
   "build": {
     "appId": "com.skullneel.pcsuite",

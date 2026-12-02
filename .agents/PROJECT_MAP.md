@@ -18,12 +18,12 @@
   - `optimizer.js` **[>35 KB | 41.9 KB, 939 L]**: Startup items, services, RAM trim, debloater, Gaming Ultra.
   - `dns.js` (23.2 KB, 511 L) & `dns-verifier.js` (8.3 KB, 205 L): Presets, NextDNS sync, leak tests.
   - `speedtest.js` (23.0 KB, 616 L): Benchmark engine & history.
-  - `scheduler.js` (16.8 KB, 432 L), `tools.js` (16.0 KB, 444 L), `system-info.js` (15.9 KB, 459 L).
-  - `telemetry-service.js` (12.0 KB, 342 L): Compiles/spawns `sn_telemetry.exe` & parses JSON stream.
+  - `scheduler.js` (32.9 KB, 799 L), `tools.js` (16.0 KB, 444 L), `system-info.js` (18.9 KB, 557 L).
+  - `telemetry-service.js` (18.9 KB, 523 L): Compiles/verifies/spawns `sn_telemetry.exe` (`verifyBinaryIntegrity`) & parses JSON stream.
   - `anticheat-guard.js` (5.0 KB): Centralized anti-cheat, launcher, service, path & registry protection guard (`PROTECTED_*_REGEX`, `isProtected*`, `PS_PROTECTED_*_PATTERN`).
   - `restore-point.js` (6.6 KB, 183 L), `bandwidth.js` (6.3 KB, 193 L), `hardware.js` (4.8 KB, 140 L).
-- **`electron/native/`** — Prebuilt helper binary & integrity hash:
-  - `sn_telemetry.exe` (40.5 KB), `sn_telemetry.sha256` (checksum stamp).
+- **`electron/native/`** — Prebuilt helper binary & integrity hashes:
+  - `sn_telemetry.exe` (40.5 KB), `sn_telemetry.sha256` (64-char binary SHA-256), `sn_telemetry.src.sha256` (64-char source cache SHA-256).
 - **`src/`** — React 19 + Tailwind v4 renderer:
   - `index.css` **[>35 KB | 44.8 KB, 905 L]**: Global styles & 18-theme CSS token overrides.
   - `App.jsx` (16.6 KB, 406 L): Shell, ErrorBoundary, lazy tab router (`navigateTo`).
@@ -48,7 +48,7 @@
 - **`scripts/` & `tests/` & Docs**:
   - `ANTI_CHEAT_POLICY.md`: Non-negotiable user-mode, handle, and system-integrity standard.
   - `scripts/verify-anticheat-policy.js` (`npm run verify:ac`): Static policy gate across `electron/`, `src/`, `build/`.
-  - `tests/stage0-anticheat.test.js` (`npm test`): Unit & integration tests for anti-cheat guard and static verifier.
+  - `tests/stage0-anticheat.test.js` & `tests/stage1-security.test.js` (`npm test`): Anti-cheat guard, LPE/SHA-256, sandbox/CSP & PS hardening tests.
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
@@ -61,3 +61,4 @@
 ## Stage Log
 - **Stage 0 (Bootstrap)**: Added `/AGENTS.md`, `.agents/PROJECT_MAP.md`, 3 glob rules (`.agents/rules/`), 3 skills (`.agents/skills/`), and temp-test `.gitignore` rules.
 - **Stage 0 (Anti-Cheat Policy & Guard)**: Audited `cleaner.js`, `network.js`, `uninstaller.js`, `telemetry_native.cs`, `installer.nsh`; added `ANTI_CHEAT_POLICY.md`, centralized `electron/engines/anticheat-guard.js` across 5 engines (`optimizer`, `scheduler`, `cleaner`, `network`, `uninstaller`), added `scripts/verify-anticheat-policy.js` (`verify:ac`) and `tests/stage0-anticheat.test.js`.
+- **Stage 1 (LPE, SHA-256, Sandbox & CSP Hardening)**: Defaulted `scheduler.js` maintenance task to `RunLevel Limited` with fullscreen/protected-game trim skip and ProgramData ACL enforcement (`verifyProtectedAcl`); enforced 64-char SHA-256 + `verifyBinaryIntegrity` in `telemetry-service.js` banning `%LOCALAPPDATA%` when packaged/elevated; wired `build:native` into `package.json` `dist*` scripts; enabled `sandbox: true` in `main.js`, removed `'unsafe-inline'` from `script-src` in `index.html`, hardened `runPowerShellFile` in `system-info.js`, and added `tests/stage1-security.test.js`.

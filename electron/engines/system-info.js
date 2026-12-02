@@ -1,10 +1,15 @@
 const { execFile, spawn } = require('child_process');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
 
 let cachedIsAdmin = null;
+let cachedUserSid = null;
+let privatePsTempDir = null;
+let privatePsTempDirPromise = null;
+const PS_ENCODED_COMMAND_MAX_CHARS = 6000;
 
 /**
  * Safely wraps/escapes a string for inclusion inside a PowerShell single-quoted literal ('...').
@@ -346,52 +351,149 @@ class PersistentPsWorker {
 }
 
 const psWorker = new PersistentPsWorker();
+
+function cleanupPrivatePsTempDir() {
+  const dir = privatePsTempDir;
+  privatePsTempDir = null;
+  if (!dir) return;
+  try {
+    if (fs.existsSync(dir) && !fs.lstatSync(dir).isSymbolicLink()) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {}
+}
+
 try {
   process.once('beforeExit', () => psWorker.destroy());
+  process.once('exit', () => cleanupPrivatePsTempDir());
 } catch {}
 
-function runPowerShellFile(command, timeoutMs) {
-  return new Promise((resolve) => {
-    const tmpDir = path.join(os.tmpdir(), 'pccleaner_scripts');
-    if (!fs.existsSync(tmpDir)) {
-      try { fs.mkdirSync(tmpDir, { recursive: true }); } catch {}
-    }
-    const scriptPath = path.join(tmpDir, `ps_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.ps1`);
-    const utf8Bom = Buffer.from([0xEF, 0xBB, 0xBF]);
-    const content = Buffer.concat([utf8Bom, Buffer.from(command, 'utf8')]);
+async function getCurrentUserSid() {
+  if (cachedUserSid) return cachedUserSid;
+  if (process.platform !== 'win32') return null;
+  cachedUserSid = await new Promise((resolve) => {
+    execFile('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err || !stdout) return resolve(null);
+      const match = /"(S-1-[0-9-]+)"/.exec(stdout);
+      resolve(match ? match[1] : null);
+    });
+  });
+  return cachedUserSid;
+}
 
-    fs.writeFile(scriptPath, content, (writeErr) => {
-      if (writeErr) {
-        return resolve({ stdout: '', stderr: writeErr.message, code: 1, error: writeErr });
+async function ensurePrivatePsTempDir() {
+  if (privatePsTempDir) {
+    try {
+      const st = fs.lstatSync(privatePsTempDir);
+      if (st.isDirectory() && !st.isSymbolicLink()) {
+        return privatePsTempDir;
       }
-      execFile('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy', 'Bypass',
-        '-File', scriptPath
-      ], {
-        maxBuffer: 20 * 1024 * 1024,
-        timeout: timeoutMs,
-        windowsHide: true
-      }, (err, stdout, stderr) => {
-        try { fs.unlinkSync(scriptPath); } catch {}
-        const timedOut = Boolean(err && err.killed);
-        const rawErr = stderr ? stderr.trim() : '';
-        resolve({
-          stdout: stdout ? stdout.trim() : '',
-          stderr: timedOut ? (rawErr || `Timed out after ${Math.round(timeoutMs / 1000)}s`) : rawErr,
-          code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-          timedOut,
-          error: err
-        });
+    } catch {}
+    privatePsTempDir = null;
+  }
+  if (privatePsTempDirPromise) return await privatePsTempDirPromise;
+
+  privatePsTempDirPromise = (async () => {
+    try {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ps-'));
+      try { fs.chmodSync(dir, 0o700); } catch {}
+      if (process.platform === 'win32') {
+        const sid = await getCurrentUserSid();
+        if (sid) {
+          await new Promise((resolve) => {
+            execFile(
+              'icacls.exe',
+              [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`],
+              { windowsHide: true, timeout: 5000 },
+              () => resolve()
+            );
+          });
+        }
+      }
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || st.isSymbolicLink()) {
+        throw new Error('Unsafe private PowerShell temp directory');
+      }
+      privatePsTempDir = dir;
+      return dir;
+    } finally {
+      privatePsTempDirPromise = null;
+    }
+  })();
+
+  return await privatePsTempDirPromise;
+}
+
+function execPsArgs(args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile('powershell.exe', args, {
+      maxBuffer: 20 * 1024 * 1024,
+      timeout: timeoutMs,
+      windowsHide: true
+    }, (err, stdout, stderr) => {
+      const timedOut = Boolean(err && err.killed);
+      const rawErr = stderr ? stderr.trim() : '';
+      resolve({
+        stdout: stdout ? stdout.trim() : '',
+        stderr: timedOut ? (rawErr || `Timed out after ${Math.round(timeoutMs / 1000)}s`) : rawErr,
+        code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+        timedOut,
+        error: err || null
       });
     });
   });
 }
 
+async function runPowerShellFile(command, timeoutMs) {
+  const cmdStr = String(command ?? '');
+  if (!cmdStr.trim()) {
+    return { stdout: '', stderr: '', code: 0, timedOut: false, error: null };
+  }
+
+  // Pass scripts <= 6000 UTF-16 chars directly in memory via -EncodedCommand (no .ps1 on disk)
+  if (cmdStr.length <= PS_ENCODED_COMMAND_MAX_CHARS) {
+    const encoded = Buffer.from(cmdStr, 'utf16le').toString('base64');
+    return await execPsArgs([
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy', 'Bypass',
+      '-EncodedCommand', encoded
+    ], timeoutMs);
+  }
+
+  // Larger scripts: write exclusively to a private owner-scoped temp dir and unlink unconditionally
+  let scriptPath = null;
+  try {
+    const tmpDir = await ensurePrivatePsTempDir();
+    scriptPath = path.join(tmpDir, `ps_${process.pid}_${crypto.randomBytes(12).toString('hex')}.ps1`);
+    const utf8Bom = Buffer.from([0xEF, 0xBB, 0xBF]);
+    const content = Buffer.concat([utf8Bom, Buffer.from(cmdStr, 'utf8')]);
+    fs.writeFileSync(scriptPath, content, { flag: 'wx', mode: 0o600 });
+    return await execPsArgs([
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath
+    ], timeoutMs);
+  } catch (writeErr) {
+    return {
+      stdout: '',
+      stderr: writeErr ? writeErr.message : 'PowerShell execution failed',
+      code: 1,
+      timedOut: false,
+      error: writeErr
+    };
+  } finally {
+    if (scriptPath) {
+      try { fs.unlinkSync(scriptPath); } catch {}
+    }
+  }
+}
+
 /**
  * Executes a PowerShell command safely via warm pooled worker (zero CLR startup delay)
- * with automatic isolated `.ps1` execution for C# `Add-Type` scripts or fallback cases.
+ * with automatic isolated `-EncodedCommand` / private `.ps1` execution for `Add-Type` scripts or fallback cases.
  */
 async function runPowerShell(command, options = {}) {
   const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 120000;
@@ -406,6 +508,7 @@ async function runPowerShell(command, options = {}) {
 
 function shutdownPowerShellWorker() {
   psWorker.destroy();
+  cleanupPrivatePsTempDir();
 }
 
 function restartAsAdmin() {
@@ -490,7 +593,10 @@ function safeStrArray(val) {
 }
 
 module.exports = {
+  PS_ENCODED_COMMAND_MAX_CHARS,
   runPowerShell,
+  runPowerShellFile,
+  ensurePrivatePsTempDir,
   shutdownPowerShellWorker,
   createTtlCache,
   checkIsAdmin,

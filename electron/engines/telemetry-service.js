@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { runPowerShell } = require('./system-info');
+const { runPowerShell, checkIsAdmin } = require('./system-info');
 
 const CS_SOURCE_PATH = path.join(__dirname, 'telemetry_native.cs');
 const WIN_DIR = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
@@ -12,9 +12,62 @@ const CSC_CANDIDATES = [
   path.join(WIN_DIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
   path.join(WIN_DIR, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
 ];
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
 function unpackAsarPath(targetPath) {
   return targetPath ? targetPath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1') : targetPath;
+}
+
+function normalizePath(p) {
+  return path.resolve(String(p || '')).replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function isInLocalAppData(targetPath) {
+  if (!targetPath || typeof targetPath !== 'string') return false;
+  if (/%(?:localappdata)%/i.test(targetPath)) return true;
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  if (!localAppData) return false;
+  const resolvedTarget = normalizePath(targetPath);
+  const resolvedLocal = normalizePath(localAppData);
+  return resolvedTarget === resolvedLocal || resolvedTarget.startsWith(resolvedLocal + path.sep);
+}
+
+function readStampFile(stampPath) {
+  try {
+    if (!stampPath || !fs.existsSync(stampPath)) return '';
+    return fs.readFileSync(stampPath, 'utf8').replace(/^\uFEFF/, '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function computeFileSha256(filePath) {
+  const buf = fs.readFileSync(path.resolve(filePath));
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/**
+ * Verifies a binary file against an expected 64-character lowercase hex SHA-256 digest
+ * using constant-time comparison (`crypto.timingSafeEqual`).
+ */
+function verifyBinaryIntegrity(exePath, expectedSha256) {
+  try {
+    if (!exePath || typeof exePath !== 'string') return false;
+    const expectedHex = typeof expectedSha256 === 'string' ? expectedSha256.trim() : '';
+    if (!SHA256_HEX_RE.test(expectedHex)) return false;
+
+    const resolved = path.resolve(exePath);
+    if (!fs.existsSync(resolved)) return false;
+    const stat = fs.lstatSync(resolved);
+    if (stat.isSymbolicLink() || !stat.isFile()) return false;
+
+    const actualBuf = crypto.createHash('sha256').update(fs.readFileSync(resolved)).digest();
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    if (actualBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  } catch {
+    return false;
+  }
 }
 
 class NativeTelemetryService extends EventEmitter {
@@ -29,6 +82,7 @@ class NativeTelemetryService extends EventEmitter {
     this.isStopping = false;
     this.compilingPromise = null;
     this.cachedExePath = null;
+    this.cachedExeSha256 = null;
     this.restartTimer = null;
     this.watchTimer = null;
     this.procStartedAt = 0;
@@ -43,6 +97,58 @@ class NativeTelemetryService extends EventEmitter {
 
   resolvePrebuiltStamp() {
     return unpackAsarPath(path.join(__dirname, '..', 'native', 'sn_telemetry.sha256'));
+  }
+
+  resolvePrebuiltSourceStamp() {
+    return unpackAsarPath(path.join(__dirname, '..', 'native', 'sn_telemetry.src.sha256'));
+  }
+
+  async getExecutionContext(options = {}) {
+    let isPackaged = false;
+    if (typeof options.isPackaged === 'boolean') {
+      isPackaged = options.isPackaged;
+    } else {
+      try {
+        const electronMod = require('electron');
+        if (electronMod && typeof electronMod === 'object' && electronMod.app) {
+          isPackaged = Boolean(electronMod.app.isPackaged);
+        }
+      } catch {}
+      if (!isPackaged && /app\.asar/i.test(__dirname)) {
+        isPackaged = true;
+      }
+    }
+
+    let isElevated = false;
+    if (typeof options.isElevated === 'boolean') {
+      isElevated = options.isElevated;
+    } else {
+      isElevated = process.argv.includes('--as-admin');
+      if (!isElevated) {
+        try {
+          isElevated = Boolean(await checkIsAdmin());
+        } catch {}
+      }
+    }
+
+    return {
+      isPackaged,
+      isElevated,
+      restricted: isPackaged || isElevated
+    };
+  }
+
+  verifyPrebuiltBinary() {
+    const prebuiltExe = this.resolvePrebuiltBinary();
+    const prebuiltStamp = this.resolvePrebuiltStamp();
+    if (isInLocalAppData(prebuiltExe)) {
+      return { valid: false, exePath: null, sha256: '' };
+    }
+    const expectedSha = readStampFile(prebuiltStamp);
+    if (!verifyBinaryIntegrity(prebuiltExe, expectedSha)) {
+      return { valid: false, exePath: null, sha256: '' };
+    }
+    return { valid: true, exePath: path.resolve(prebuiltExe), sha256: expectedSha };
   }
 
   resolveBinDir() {
@@ -89,71 +195,123 @@ class NativeTelemetryService extends EventEmitter {
     } catch {}
   }
 
-  async ensureCompiledBinary({ writePrebuilt = false } = {}) {
-    if (!writePrebuilt && this.cachedExePath && fs.existsSync(this.cachedExePath)) {
-      return this.cachedExePath;
-    }
-    if (!writePrebuilt && this.compilingPromise) return await this.compilingPromise;
+  async ensureCompiledBinary(options = {}) {
+    const { writePrebuilt = false } = options;
 
-    this.compilingPromise = (async () => {
+    if (!writePrebuilt) {
+      const ctx = await this.getExecutionContext(options);
+      if (ctx.restricted) {
+        // Packaged or elevated: strictly allow ONLY app.asar.unpacked\electron\native\sn_telemetry.exe
+        // after runtime 64-char SHA-256 verification. Never compile or spawn from %LOCALAPPDATA%.
+        const prebuilt = this.verifyPrebuiltBinary();
+        if (!prebuilt.valid) {
+          this.cachedExePath = null;
+          this.cachedExeSha256 = null;
+          return null;
+        }
+        this.cachedExePath = prebuilt.exePath;
+        this.cachedExeSha256 = prebuilt.sha256;
+        return prebuilt.exePath;
+      }
+
+      if (
+        this.cachedExePath &&
+        this.cachedExeSha256 &&
+        verifyBinaryIntegrity(this.cachedExePath, this.cachedExeSha256)
+      ) {
+        return this.cachedExePath;
+      }
+      if (this.compilingPromise) return await this.compilingPromise;
+    }
+
+    const compileTask = (async () => {
       try {
         const src = fs.readFileSync(CS_SOURCE_PATH, 'utf8');
-
-        const hash = crypto
+        const srcHash = crypto
           .createHash('sha256')
           .update(`${src}|driverfree|${process.arch}`)
-          .digest('hex')
-          .slice(0, 12);
+          .digest('hex');
+        const shortSrcHash = srcHash.slice(0, 12);
 
         const prebuiltExe = this.resolvePrebuiltBinary();
         const prebuiltStamp = this.resolvePrebuiltStamp();
-        if (!writePrebuilt && fs.existsSync(prebuiltExe) && fs.existsSync(prebuiltStamp)) {
-          try {
-            const stampVal = fs.readFileSync(prebuiltStamp, 'utf8').trim();
-            if (stampVal === hash) {
-              this.cachedExePath = prebuiltExe;
-              return prebuiltExe;
-            }
-          } catch {}
+        const prebuiltSrcStamp = this.resolvePrebuiltSourceStamp();
+        const recordedExeSha = readStampFile(prebuiltStamp);
+        const recordedSrcSha = readStampFile(prebuiltSrcStamp);
+        const prebuiltValid = verifyBinaryIntegrity(prebuiltExe, recordedExeSha);
+
+        if (writePrebuilt) {
+          if (prebuiltValid && recordedSrcSha === srcHash) {
+            return prebuiltExe;
+          }
+          const cscPath = CSC_CANDIDATES.find(p => fs.existsSync(p));
+          if (!cscPath) return null;
+
+          const nativeDir = path.dirname(prebuiltExe);
+          if (!fs.existsSync(nativeDir)) fs.mkdirSync(nativeDir, { recursive: true });
+          const platformFlag = process.arch === 'x64' ? '/platform:x64' : '/platform:anycpu';
+          const args = [
+            '/nologo',
+            '/optimize+',
+            '/target:exe',
+            platformFlag,
+            `/out:${prebuiltExe}`,
+            '/r:System.Management.dll',
+            CS_SOURCE_PATH
+          ];
+          const compiled = await new Promise((resolve) => {
+            execFile(
+              cscPath,
+              args,
+              { windowsHide: true, timeout: 30000 },
+              (err) => resolve(!err && fs.existsSync(prebuiltExe))
+            );
+          });
+          if (!compiled) return null;
+
+          const binarySha = computeFileSha256(prebuiltExe);
+          fs.writeFileSync(prebuiltStamp, binarySha, 'utf8');
+          fs.writeFileSync(prebuiltSrcStamp, srcHash, 'utf8');
+          this.cachedExePath = prebuiltExe;
+          this.cachedExeSha256 = binarySha;
+          return prebuiltExe;
         }
 
-        if (writePrebuilt && fs.existsSync(prebuiltExe) && fs.existsSync(prebuiltStamp)) {
-          try {
-            if (fs.readFileSync(prebuiltStamp, 'utf8').trim() === hash) {
-              return prebuiltExe;
-            }
-          } catch {}
+        // Non-elevated, non-packaged dev mode: prefer verified prebuilt if source matches (or no src stamp mismatch)
+        if (prebuiltValid && (!recordedSrcSha || recordedSrcSha === srcHash)) {
+          this.cachedExePath = prebuiltExe;
+          this.cachedExeSha256 = recordedExeSha;
+          return prebuiltExe;
         }
 
         const binDir = this.resolveBinDir();
-        const exePath = writePrebuilt ? prebuiltExe : path.join(binDir, `sn_telemetry_${hash}.exe`);
-
-        if (!writePrebuilt && fs.existsSync(exePath)) {
+        const exePath = path.join(binDir, `sn_telemetry_${shortSrcHash}.exe`);
+        if (fs.existsSync(exePath)) {
+          const sha = computeFileSha256(exePath);
           this.cachedExePath = exePath;
+          this.cachedExeSha256 = sha;
           return exePath;
         }
 
         const cscPath = CSC_CANDIDATES.find(p => fs.existsSync(p));
         if (!cscPath) {
-          // If csc.exe is unavailable on customer system, still prefer any bundled prebuilt binary over failing
-          if (fs.existsSync(prebuiltExe)) {
+          if (prebuiltValid) {
             this.cachedExePath = prebuiltExe;
+            this.cachedExeSha256 = recordedExeSha;
             return prebuiltExe;
           }
           return null;
         }
 
-        if (!writePrebuilt) {
-          try {
-            for (const f of fs.readdirSync(binDir)) {
-              if (f.startsWith('sn_telemetry_') && f.endsWith('.exe') && f !== `sn_telemetry_${hash}.exe`) {
-                try { fs.unlinkSync(path.join(binDir, f)); } catch {}
-              }
+        try {
+          for (const f of fs.readdirSync(binDir)) {
+            if (f.startsWith('sn_telemetry_') && f.endsWith('.exe') && f !== `sn_telemetry_${shortSrcHash}.exe`) {
+              try { fs.unlinkSync(path.join(binDir, f)); } catch {}
             }
-          } catch {}
-        }
+          }
+        } catch {}
 
-        const tmpCs = path.join(binDir, `sn_telemetry_${hash}.cs`);
+        const tmpCs = path.join(binDir, `sn_telemetry_${shortSrcHash}.cs`);
         fs.writeFileSync(tmpCs, src, 'utf8');
 
         const platformFlag = process.arch === 'x64' ? '/platform:x64' : '/platform:anycpu';
@@ -170,21 +328,30 @@ class NativeTelemetryService extends EventEmitter {
 
         try { fs.unlinkSync(tmpCs); } catch {}
         if (compiled) {
-          if (writePrebuilt) {
-            try { fs.writeFileSync(prebuiltStamp, hash, 'utf8'); } catch {}
-          }
+          const devSha = computeFileSha256(exePath);
           this.cachedExePath = exePath;
+          this.cachedExeSha256 = devSha;
           return exePath;
         }
-        return fs.existsSync(prebuiltExe) ? prebuiltExe : null;
+        if (prebuiltValid) {
+          this.cachedExePath = prebuiltExe;
+          this.cachedExeSha256 = recordedExeSha;
+          return prebuiltExe;
+        }
+        return null;
       } catch {
         return null;
       } finally {
-        this.compilingPromise = null;
+        if (!writePrebuilt) {
+          this.compilingPromise = null;
+        }
       }
     })();
 
-    return await this.compilingPromise;
+    if (!writePrebuilt) {
+      this.compilingPromise = compileTask;
+    }
+    return await compileTask;
   }
 
   sendMode() {
@@ -217,7 +384,7 @@ class NativeTelemetryService extends EventEmitter {
     }
   }
 
-  async syncProcess() {
+  async syncProcess(options = {}) {
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -233,13 +400,39 @@ class NativeTelemetryService extends EventEmitter {
       return;
     }
 
-    const exePath = await this.ensureCompiledBinary();
+    const ctx = await this.getExecutionContext(options);
+    const exePath = await this.ensureCompiledBinary(options);
     if (this.isStopping || (!this.wantHw && !this.wantBw) || this.proc) return;
     if (!exePath) return;
 
+    const resolvedExe = path.resolve(exePath);
+    const resolvedPrebuilt = path.resolve(this.resolvePrebuiltBinary());
+    if (ctx.restricted) {
+      if (isInLocalAppData(resolvedExe) || resolvedExe !== resolvedPrebuilt) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return;
+      }
+      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return;
+      }
+    } else if (resolvedExe === resolvedPrebuilt) {
+      if (!verifyBinaryIntegrity(resolvedExe, readStampFile(this.resolvePrebuiltStamp()))) {
+        this.cachedExePath = null;
+        this.cachedExeSha256 = null;
+        return;
+      }
+    } else if (!this.cachedExeSha256 || !verifyBinaryIntegrity(resolvedExe, this.cachedExeSha256)) {
+      this.cachedExePath = null;
+      this.cachedExeSha256 = null;
+      return;
+    }
+
     try {
       this.buffer = '';
-      const child = spawn(exePath, [], {
+      const child = spawn(resolvedExe, [], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore']
       });
@@ -379,4 +572,8 @@ if (require.main === module && process.argv.includes('--precompile')) {
     process.exit(exe ? 0 : 1);
   });
 }
+serviceInstance.verifyBinaryIntegrity = verifyBinaryIntegrity;
+serviceInstance.computeFileSha256 = computeFileSha256;
+serviceInstance.isInLocalAppData = isInLocalAppData;
+serviceInstance.NativeTelemetryService = NativeTelemetryService;
 module.exports = serviceInstance;
