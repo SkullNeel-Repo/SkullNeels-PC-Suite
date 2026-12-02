@@ -5,6 +5,7 @@ const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache } = require('./system-info');
 const { buildSafeMemoryTrimPs } = require('./optimizer');
 const { PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
+const appPaths = require('./app-paths');
 
 const taskStatusCache = createTtlCache(15000);
 
@@ -24,10 +25,7 @@ function escapePsSingle(value) {
 }
 
 function getMaintenanceDir() {
-  return path.join(
-    process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-    'SkullNeelsPCSuite'
-  );
+  return appPaths.getMaintenanceDir();
 }
 
 function getElevatedMaintenanceScriptsDir() {

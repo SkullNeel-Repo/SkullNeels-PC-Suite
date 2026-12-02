@@ -4,6 +4,7 @@ const https = require('https');
 const net = require('net');
 const { runPowerShell, safeStr, safeStrArray, escapePsSingle, isPrivateOrRestrictedHost } = require('./system-info');
 const configLedger = require('./config-ledger');
+const appPaths = require('./app-paths');
 
 // Top-ranking public and privacy DNS presets
 const PRESETS = {
@@ -102,11 +103,7 @@ function isValidDohUrl(url, options = {}) {
  * Gets path to the user's custom DNS profiles JSON file inside userDataPath.
  */
 function getProfilesFilePath(userDataPath) {
-  const dir = userDataPath || path.join(process.env.LOCALAPPDATA || process.env.APPDATA || process.env.USERPROFILE, 'PCCleanerSuite');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  return path.join(dir, 'dns_profiles.json');
+  return appPaths.getCanonicalFilePath('dns_profiles.json', userDataPath);
 }
 
 /**

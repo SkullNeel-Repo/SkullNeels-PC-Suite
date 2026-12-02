@@ -3,19 +3,18 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
+const appPaths = require('./engines/app-paths');
+const ipcValidator = require('./ipc-validator');
+
 try { process.stdout?.on?.('error', () => {}); } catch {}
 try { process.stderr?.on?.('error', () => {}); } catch {}
 
 app.setName("SkullNeel's PC Suite");
 app.setAppUserModelId(app.isPackaged ? 'com.skullneel.pcsuite' : 'com.skullneel.pcsuite.dev');
 
-// Ensure UserData is always in a user-writable directory even when launched elevated
-const userDataDir = path.join(process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(), 'PCCleanerSuite');
-if (!fs.existsSync(userDataDir)) {
-  try {
-    fs.mkdirSync(userDataDir, { recursive: true });
-  } catch {}
-}
+// Ensure UserData is always in a single canonical user-writable directory even when launched elevated
+const userDataDir = appPaths.getCanonicalUserDataDir();
+appPaths.migrateLegacyUserData({ canonicalDir: userDataDir });
 app.setPath('userData', userDataDir);
 
 // Isolate HTTP cache by elevation token and disable on-disk GPU shader cache locks
@@ -519,7 +518,7 @@ function setupIpc() {
     return [];
   });
   ipcMain.handle('cleaner:analyzeTarget', async (e, target) => await cleaner.analyzeTarget(target));
-  ipcMain.handle('cleaner:cleanTarget', async (e, target) => await cleaner.cleanTarget(target));
+  ipcMain.handle('cleaner:cleanTarget', ipcValidator.guard('cleaner:cleanTarget', async (e, target) => await cleaner.cleanTarget(target)));
   ipcMain.handle('cleaner:abortActiveClean', () => cleaner.abortActiveClean());
   ipcMain.handle('cleaner:isProcessRunning', async (e, procName) => await cleaner.isProcessRunning(procName));
   ipcMain.handle('cleaner:getConflictingApps', async () => await cleaner.getRunningConflictingApps());
@@ -538,18 +537,18 @@ function setupIpc() {
   ipcMain.handle('network:getPublicIp', async () => await network.getPublicIp());
   ipcMain.handle('network:runPing', async (e, host) => await network.runPing(host));
   ipcMain.handle('network:getActiveConnections', async (e, options) => await network.getActiveConnections({ ...(options || {}), userDataPath: app.getPath('userData') }));
-  ipcMain.handle('network:killProcess', async (e, pid) => await network.killProcess(pid));
+  ipcMain.handle('network:killProcess', ipcValidator.guard('network:killProcess', async (e, pid) => await network.killProcess(pid)));
   ipcMain.handle('network:getSecurityPolicy', () => network.getSecurityPolicy(app.getPath('userData')));
-  ipcMain.handle('network:blockProcess', async (e, target) => {
+  ipcMain.handle('network:blockProcess', ipcValidator.guard('network:blockProcess', async (e, target) => {
     const res = await network.blockProcess(target, app.getPath('userData'));
     syncGuardTimer();
     return res;
-  });
-  ipcMain.handle('network:unblockProcess', async (e, target) => {
+  }));
+  ipcMain.handle('network:unblockProcess', ipcValidator.guard('network:unblockProcess', async (e, target) => {
     const res = await network.unblockProcess(target, app.getPath('userData'));
     syncGuardTimer();
     return res;
-  });
+  }));
   ipcMain.handle('network:markFalsePositive', async (e, target) => await network.markFalsePositive(target, app.getPath('userData')));
   ipcMain.handle('network:revokeFalsePositive', (e, idOrTarget) => network.revokeTrustedFalsePositive(idOrTarget, app.getPath('userData')));
   ipcMain.handle('network:getLiveBandwidth', () => bandwidth.getLatest());
@@ -585,7 +584,7 @@ function setupIpc() {
   ipcMain.handle('dns:loadCustomProfiles', () => dns.loadCustomProfiles(app.getPath('userData')));
   ipcMain.handle('dns:saveCustomProfiles', (e, profiles) => dns.saveCustomProfiles(profiles, app.getPath('userData')));
   ipcMain.handle('dns:syncNextDnsLinkedIp', async (e, url) => await dns.syncNextDnsLinkedIp(url));
-  ipcMain.handle('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, { ...(options && typeof options === 'object' ? options : {}), userDataPath: app.getPath('userData') }));
+  ipcMain.handle('dns:setDns', ipcValidator.guard('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, { ...(options && typeof options === 'object' ? options : {}), userDataPath: app.getPath('userData') })));
   ipcMain.handle('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName, { userDataPath: app.getPath('userData') }));
   ipcMain.handle('dns:getCurrentDns', async (e, adapterName) => await dns.getCurrentDns(adapterName, app.getPath('userData')));
   ipcMain.handle('dns:runLeakTest', async (e, adapterName) => await dnsVerifier.runDnsLeakTest(adapterName, app.getPath('userData')));
@@ -597,7 +596,7 @@ function setupIpc() {
   ipcMain.handle('system:getActionHistory', () => restorePoint.getActionHistory(app.getPath('userData')));
   ipcMain.handle('system:recordActionCheckpoint', (e, entry) => restorePoint.recordActionCheckpoint(entry, app.getPath('userData')));
   ipcMain.handle('ledger:getSuiteConfigLedger', () => configLedger.getSuiteConfigLedger(app.getPath('userData')));
-  ipcMain.handle('ledger:revertLedgerEntry', async (_e, id) => await configLedger.revertLedgerEntry(id, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('ledger:revertLedgerEntry', ipcValidator.guard('ledger:revertLedgerEntry', async (_e, id) => await configLedger.revertLedgerEntry(id, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('ledger:revertAllSuiteChanges', async (_e, options) => await configLedger.revertAllSuiteChanges({
     dryRun: Boolean(options && typeof options === 'object' && options.dryRun),
     userDataPath: app.getPath('userData')
@@ -605,19 +604,19 @@ function setupIpc() {
 
   // Optimizer & Gaming Mode
   ipcMain.handle('optimizer:getStartupPrograms', async () => await optimizer.getStartupPrograms());
-  ipcMain.handle('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('optimizer:removeStartupProgram', ipcValidator.guard('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
-  ipcMain.handle('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('optimizer:setServiceMode', ipcValidator.guard('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:flushRamWorkingSet', async () => await optimizer.flushRamWorkingSet());
   ipcMain.handle('optimizer:getDriveSpace', async () => await optimizer.getDriveSpace());
   ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
-  ipcMain.handle('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('optimizer:setDebloaterTweak', ipcValidator.guard('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:getGamingUltraModeStatus', async () => await optimizer.getGamingUltraModeStatus());
   ipcMain.handle('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') }));
 
   // Scheduler (Automated Silent Maintenance Task)
   ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus());
-  ipcMain.handle('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time));
+  ipcMain.handle('scheduler:create', ipcValidator.guard('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time)));
   ipcMain.handle('scheduler:runNow', async () => await scheduler.runScheduledTaskNow());
   ipcMain.handle('scheduler:remove', async () => await scheduler.removeScheduledTask());
 
@@ -629,18 +628,18 @@ function setupIpc() {
   };
   ipcMain.handle('tools:getInstalledApplications', async (_e, forceRefresh) => await tools.getInstalledApplications(Boolean(forceRefresh)));
   ipcMain.handle('tools:getApplicationIcons', async (e, apps) => await tools.getApplicationIcons(apps));
-  ipcMain.handle('tools:uninstallApplication', async (e, name, str) => await tools.uninstallApplication(name, str));
+  ipcMain.handle('tools:uninstallApplication', ipcValidator.guard('tools:uninstallApplication', async (e, name, str) => await tools.uninstallApplication(name, str)));
   ipcMain.handle('tools:inspectApplicationPreUninstall', async (e, appObj) => await tools.inspectApplicationPreUninstall(appObj));
   ipcMain.handle('tools:closeApplicationProcesses', async (e, pids) => await tools.closeApplicationProcesses(pids));
   ipcMain.handle('tools:runNativeUninstaller', async (e, appObj, opts) => await tools.runNativeUninstaller(appObj, opts, sendUninstallProgress));
   ipcMain.handle('tools:skipWaitingNativeUninstaller', () => tools.skipWaitingNativeUninstaller());
   ipcMain.handle('tools:scanApplicationLeftovers', async (e, appObj, mode) => await tools.scanApplicationLeftovers(appObj, mode, sendUninstallProgress));
-  ipcMain.handle('tools:deleteApplicationLeftovers', async (e, payload) => await tools.deleteApplicationLeftovers(payload, sendUninstallProgress));
+  ipcMain.handle('tools:deleteApplicationLeftovers', ipcValidator.guard('tools:deleteApplicationLeftovers', async (e, payload) => await tools.deleteApplicationLeftovers(payload, sendUninstallProgress)));
   ipcMain.handle('tools:verifyApplicationRemoved', async (e, appObj) => await tools.verifyApplicationRemoved(appObj));
   ipcMain.handle('tools:scanEmptyDirsAndBrokenShortcuts', async () => await tools.scanEmptyDirsAndBrokenShortcuts());
   ipcMain.handle('tools:cleanEmptyDirsAndBrokenShortcuts', async (e, paths) => await tools.cleanEmptyDirsAndBrokenShortcuts(paths));
   ipcMain.handle('tools:getLargeFiles', async (e, minSize) => await tools.getLargeFiles(minSize));
-  ipcMain.handle('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath));
+  ipcMain.handle('tools:deleteFilePermanently', ipcValidator.guard('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath)));
   ipcMain.handle('tools:showItemInFolder', (e, filePath) => {
     if (filePath && fs.existsSync(filePath)) {
       shell.showItemInFolder(path.resolve(filePath));
@@ -650,7 +649,7 @@ function setupIpc() {
   });
   ipcMain.handle('tools:findDuplicateFiles', async (e, folder) => await tools.findDuplicateFiles(folder));
   ipcMain.handle('tools:getWifiProfilesAndKey', async (_e, forceRefresh) => await tools.getWifiProfilesAndKey(Boolean(forceRefresh)));
-  ipcMain.handle('tools:revealWifiKey', async (_e, ssid) => await tools.revealWifiKey(ssid));
+  ipcMain.handle('tools:revealWifiKey', ipcValidator.guard('tools:revealWifiKey', async (_e, ssid) => await tools.revealWifiKey(ssid)));
 
   // Winget Outdated-App Scanner & Silent Updater
   const sendWingetProgress = (payload) => {
@@ -660,11 +659,11 @@ function setupIpc() {
   };
   ipcMain.handle('tools:checkWingetAvailable', async () => await wingetUpdater.checkWingetAvailable());
   ipcMain.handle('tools:scanOutdatedApps', async () => await wingetUpdater.scanOutdatedApps());
-  ipcMain.handle('tools:updateWingetPackage', async (_e, id, options) => {
+  ipcMain.handle('tools:updateWingetPackage', ipcValidator.guard('tools:updateWingetPackage', async (_e, id, options) => {
     const safeOpts = options && typeof options === 'object'
       ? { interactive: Boolean(options.interactive), name: typeof options.name === 'string' ? options.name : '' }
       : {};
     return await wingetUpdater.updateWingetPackage(id, safeOpts, sendWingetProgress);
-  });
+  }));
   ipcMain.handle('tools:abortWingetUpdate', () => wingetUpdater.abortWingetUpdate());
 }

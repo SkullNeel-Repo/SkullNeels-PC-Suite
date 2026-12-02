@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import Navigation from './components/Navigation';
 import LogDrawer from './components/LogDrawer';
@@ -134,8 +134,13 @@ export default function App() {
     enablePerAppBandwidth: false
   });
 
+  const hasInitializedRef = useRef(false);
+
   useEffect(() => {
-    initApp();
+    if (!hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      initApp();
+    }
     // Lightweight stats refresh only while window is visible (zero idle background spikes)
     const interval = setInterval(() => {
       if (!document.hidden) fetchStats();
@@ -194,7 +199,6 @@ export default function App() {
 
   const handleToggleOverlay = useCallback(async () => {
     try {
-      setIsOverlayEnabled((prev) => prev);
       const curState = await window.electronAPI?.getOverlayState?.();
       const target = typeof curState === 'boolean' ? !curState : !isOverlayEnabled;
       const next = await window.electronAPI?.toggleStatsOverlay?.(target);

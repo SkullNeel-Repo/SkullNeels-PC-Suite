@@ -1,0 +1,106 @@
+name: Windows CI & Release
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - '**'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    name: Build, Verify & Package (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify anti-cheat & user-mode policy
+        run: npm run verify:ac
+
+      - name: Run unit & security tests
+        run: npm test
+
+      - name: Build renderer & native telemetry helper
+        run: npm run build
+
+      - name: Build NSIS Windows installer
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_TIMESTAMP_URL: ${{ secrets.WIN_TIMESTAMP_URL }}
+          WIN_CERT_MACHINE_STORE: ${{ secrets.WIN_CERT_MACHINE_STORE }}
+        run: npm run dist:installer
+
+      - name: Verify Authenticode signatures (when signing secret configured)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CERT_SHA1) -or -not [string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-signatures.ps1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Host "No WIN_CERT_SHA1 or CSC_LINK secret configured; skipping Authenticode signature verification."
+          }
+
+      - name: Generate SHA256SUMS.txt
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseDir = Join-Path $PWD 'release'
+          $setupExe = Get-ChildItem -Path $releaseDir -Filter '*Setup*.exe' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $telemetryExe = Join-Path $releaseDir 'win-unpacked\resources\app.asar.unpacked\electron\native\sn_telemetry.exe'
+
+          if (-not $setupExe) {
+            throw "NSIS Setup .exe not found in $releaseDir"
+          }
+          if (-not (Test-Path -LiteralPath $telemetryExe)) {
+            throw "sn_telemetry.exe not found at $telemetryExe"
+          }
+
+          $lines = @()
+          foreach ($target in @($setupExe.FullName, $telemetryExe)) {
+            $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -notmatch '^[0-9a-f]{64}$') {
+              throw "Invalid SHA-256 digest generated for ${target}: $hash"
+            }
+            $name = Split-Path -Leaf $target
+            $lines += "$hash  $name"
+          }
+
+          $sumsPath = Join-Path $releaseDir 'SHA256SUMS.txt'
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($sumsPath, (($lines -join "`n") + "`n"), $utf8NoBom)
+          Get-Content -LiteralPath $sumsPath
+
+      - name: Publish GitHub Release artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release/*Setup*.exe
+            release/SHA256SUMS.txt

@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
+const appPaths = require('./app-paths');
 
 const LEDGER_VERSION = 1;
 const LEDGER_FILENAME = 'suite_config_ledger.json';
@@ -25,7 +25,7 @@ function resolveUserDataDir(userDataPath) {
       if (electronUserData) return path.resolve(electronUserData);
     }
   } catch {}
-  return path.join(process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(), 'PCCleanerSuite');
+  return appPaths.getCanonicalUserDataDir();
 }
 
 function getLedgerFilePath(userDataPath) {

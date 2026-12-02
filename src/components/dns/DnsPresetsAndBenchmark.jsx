@@ -1,0 +1,190 @@
+import React from 'react';
+import { Activity, Loader2, Play, RefreshCw } from 'lucide-react';
+
+export default function DnsPresetsAndBenchmark({
+  presets,
+  benchmarkServers,
+  pingResults,
+  activeIpv4,
+  fastestId,
+  isApplying,
+  isBenchmarking,
+  onApplyDns,
+  onPingHost,
+  onBenchmarkAll
+}) {
+  return (
+    <>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">
+            GLOBAL REPUTABLE PRESETS
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {Object.values(presets).map((preset) => {
+            const isPresetActive = preset.ipv4?.some(ip => activeIpv4.includes(ip));
+            return (
+              <div
+                key={preset.id}
+                className={`chrono-plate rounded-xl p-3.5 flex flex-col justify-between space-y-3 transition ${
+                  isPresetActive ? 'border-t-[#ff5500] shadow-[0_0_15px_rgba(255,85,0,0.2)]' : ''
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white text-xs">{preset.name}</span>
+                    {isPresetActive && (
+                      <span className="text-[9px] bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 px-1.5 py-0.2 rounded font-mono font-bold">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-tight mt-1">{preset.description}</p>
+                  <div className="font-mono text-[10px] text-slate-300 mt-2 bg-black/50 p-1.5 rounded border border-white/5">
+                    {(preset.ipv4 || []).join(', ') || 'DoH Only'}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => onApplyDns(
+                    preset.name,
+                    preset.ipv4,
+                    preset.ipv6 || [],
+                    { dohTemplate: preset.doh }
+                  )}
+                  disabled={isApplying || isPresetActive}
+                  className={`w-full py-1.5 rounded-lg text-xs font-mono font-bold transition cursor-pointer ${
+                    isPresetActive
+                      ? 'bg-[#0f141f] text-slate-500 border border-[#1b2230] cursor-default'
+                      : 'chrono-btn-subtle text-slate-200 hover:text-white'
+                  }`}
+                >
+                  {isPresetActive ? 'APPLIED' : 'APPLY PRESET'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div>
+            <div className="flex items-center space-x-2">
+              <Activity className="w-4 h-4 text-[#ff5500]" />
+              <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                Live DNS Latency &amp; Speed Benchmark
+              </h3>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Probe roundtrip response times across top-ranking DNS providers to pick the fastest resolver.
+            </p>
+          </div>
+
+          <button
+            onClick={onBenchmarkAll}
+            disabled={isBenchmarking}
+            className="flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer chrono-btn"
+          >
+            {isBenchmarking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+            <span>{isBenchmarking ? 'PROBING ALL RESOLVERS...' : 'BENCHMARK ALL DNS'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          {benchmarkServers.map((server) => {
+            const result = pingResults[server.id];
+            const isFastest = fastestId === server.id;
+            const isServerActive = server.ipv4?.some(ip => activeIpv4.includes(ip));
+
+            return (
+              <div
+                key={server.id}
+                className={`p-3 rounded-xl border transition-all ${
+                  isFastest
+                    ? 'chrono-plate border-emerald-500/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                    : isServerActive
+                    ? 'chrono-plate border-[#ff5500]/60'
+                    : 'chrono-well border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-start justify-between">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-white block">{server.name}</span>
+                    <span className="text-[10px] text-slate-400 font-mono block">{server.host}</span>
+                  </div>
+
+                  {isFastest && (
+                    <span className="text-[9px] bg-emerald-500/20 text-emerald-400 font-bold px-1.5 py-0.5 rounded font-mono border border-emerald-500/30">
+                      FASTEST
+                    </span>
+                  )}
+                  {isServerActive && !isFastest && (
+                    <span className="text-[9px] bg-[#ff5500]/20 text-[#ff5500] font-bold px-1.5 py-0.5 rounded font-mono border border-[#ff5500]/30">
+                      ACTIVE
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-[#1b2230] pt-2">
+                  <div className="font-mono">
+                    {result ? (
+                      result.status === 'testing' ? (
+                        <div className="flex items-center space-x-1 text-slate-400 text-xs">
+                          <Loader2 className="w-3 h-3 animate-spin text-[#ff5500]" />
+                          <span>Pinging...</span>
+                        </div>
+                      ) : result.status === 'success' ? (
+                        <span className={`text-xs font-bold ${
+                          result.latency < 20 ? 'text-emerald-400' :
+                          result.latency < 50 ? 'text-cyan-400' :
+                          result.latency < 100 ? 'text-amber-400' : 'text-rose-400'
+                        }`}>
+                          {result.latency} ms
+                        </span>
+                      ) : (
+                        <span className="text-xs text-rose-400 font-semibold">Timed out</span>
+                      )
+                    ) : (
+                      <span className="text-xs text-slate-500 italic">Not tested</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      onClick={() => onPingHost(server.host, server.id)}
+                      disabled={result?.status === 'testing'}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                      title="Test latency now"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${result?.status === 'testing' ? 'animate-spin text-[#ff5500]' : ''}`} />
+                    </button>
+
+                    <button
+                      onClick={() => onApplyDns(
+                        server.name,
+                        server.ipv4 || [server.host],
+                        server.ipv6 || [],
+                        { dohTemplate: server.doh }
+                      )}
+                      disabled={isApplying || isServerActive}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
+                        isServerActive
+                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-800 cursor-default'
+                          : 'chrono-btn-subtle text-slate-300'
+                      }`}
+                    >
+                      {isServerActive ? 'ACTIVE' : 'APPLY'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}

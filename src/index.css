@@ -6,6 +6,51 @@
   --th-accent-rgb: 255, 85, 0;
   --th-secondary: #22f3c4;
   --th-btn-text: #07090d;
+
+  /* Semantic Design Tokens (Forged Carbon Default) */
+  --surface-card: linear-gradient(155deg, rgba(46, 54, 69, 0.94) 0%, rgba(21, 26, 36, 0.96) 65%, rgba(14, 18, 26, 0.98) 100%);
+  --surface-dock: linear-gradient(165deg, rgba(40, 47, 60, 0.94) 0%, rgba(18, 22, 31, 0.96) 100%);
+  --surface-action-tile: linear-gradient(155deg, rgba(48, 56, 72, 0.94) 0%, rgba(22, 27, 37, 0.96) 100%);
+  --surface-well: rgba(6, 9, 14, 0.82);
+  --surface-popover: linear-gradient(160deg, rgba(25, 31, 44, 0.98) 0%, rgba(12, 16, 24, 0.99) 100%);
+  --surface-backdrop: none;
+  --surface-header: rgba(9, 12, 18, 0.88);
+  --border-header: rgba(255, 255, 255, 0.1);
+  --shadow-header: 0 8px 32px rgba(0, 0, 0, 0.8);
+  --backdrop-header: blur(12px);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #a3b3c7;
+  --text-placeholder: #94a3b8;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-card-top: rgba(255, 255, 255, 0.28);
+  --shadow-card: 0 24px 48px -12px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.6);
+
+  --border-well-top: rgba(0, 0, 0, 0.95);
+  --border-well-left: rgba(0, 0, 0, 0.85);
+  --border-well-right: rgba(255, 255, 255, 0.06);
+  --border-well-bottom: rgba(255, 255, 255, 0.1);
+  --shadow-well: inset 0 2px 8px rgba(0, 0, 0, 0.92), 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  --surface-nav-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.18) 100%);
+  --border-nav-pill: rgba(255, 255, 255, 0.07);
+  --surface-nav-pill-active: linear-gradient(90deg, rgba(var(--th-accent-rgb), 0.32) 0%, rgba(var(--th-accent-rgb), 0.14) 65%, rgba(16, 18, 24, 0.55) 100%);
+  --border-nav-pill-active: rgba(var(--th-accent-rgb), 0.78);
+  --shadow-nav-pill-active: 0 0 20px rgba(var(--th-accent-rgb), 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+
+  --surface-btn-primary: linear-gradient(180deg, var(--th-accent-soft) 0%, var(--th-accent) 60%, rgba(var(--th-accent-rgb), 0.78) 100%);
+  --surface-btn-subtle: linear-gradient(180deg, rgba(44, 53, 70, 0.88) 0%, rgba(20, 25, 34, 0.95) 100%);
+  --surface-btn-subtle-hover: linear-gradient(180deg, rgba(56, 66, 86, 0.92) 0%, rgba(26, 32, 43, 0.96) 100%);
+
+  --accent-text: var(--th-accent);
+  --accent-soft-bg: rgba(var(--th-accent-rgb), 0.16);
+  --accent-soft-border: rgba(var(--th-accent-rgb), 0.58);
+
+  --surface-option: #0c0f16;
+  --text-option: #e2e8f0;
+  --scrollbar-track: #07090d;
+  --scrollbar-thumb: #1b2230;
 }
 
 html, body, #root {
@@ -36,8 +81,8 @@ html, body, #root {
     outline-offset: 2px;
   }
   select option {
-    background-color: #0c0f16;
-    color: #e2e8f0;
+    background-color: var(--surface-option);
+    color: var(--text-option);
   }
 }
 
@@ -68,20 +113,19 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     url('./assets/forged-carbon.png');
   background-size: 100% 100%, 100% 100%, 100% 100%, 480px 480px;
   background-repeat: no-repeat, no-repeat, no-repeat, repeat;
+  color: var(--text-primary);
   transition: background-color 0.28s ease;
 }
 
 .chrono-plate {
-  background: linear-gradient(155deg, rgba(46, 54, 69, 0.94) 0%, rgba(21, 26, 36, 0.96) 65%, rgba(14, 18, 26, 0.98) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  background: var(--surface-card);
+  backdrop-filter: var(--surface-backdrop);
+  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-card-top);
   border-left: 1px solid rgba(255, 255, 255, 0.14);
   border-right: 1px solid rgba(0, 0, 0, 0.45);
   border-bottom: 1px solid rgba(0, 0, 0, 0.8);
-  box-shadow:
-    0 24px 48px -12px rgba(0, 0, 0, 0.88),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-card);
 }
 
 .chrono-plate-hover {
@@ -97,19 +141,18 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 
 .glass-dock {
-  background: linear-gradient(165deg, rgba(40, 47, 60, 0.94) 0%, rgba(18, 22, 31, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top: 1px solid rgba(255, 255, 255, 0.26);
+  background: var(--surface-dock);
+  backdrop-filter: var(--surface-backdrop);
+  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-card-top);
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   border-bottom: 1px solid rgba(0, 0, 0, 0.8);
-  box-shadow:
-    0 28px 56px -12px rgba(0, 0, 0, 0.92),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: var(--shadow-card);
 }
 
 .glass-nav-pill {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.18) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface-nav-pill);
+  border: 1px solid var(--border-nav-pill);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 10px rgba(0, 0, 0, 0.35);
   transition: all 0.18s ease;
 }
@@ -120,23 +163,19 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 
 .glass-nav-pill-active {
-  background: linear-gradient(90deg, rgba(var(--th-accent-rgb), 0.32) 0%, rgba(var(--th-accent-rgb), 0.14) 65%, rgba(16, 18, 24, 0.55) 100%);
-  border: 1px solid rgba(var(--th-accent-rgb), 0.78);
-  box-shadow:
-    0 0 20px rgba(var(--th-accent-rgb), 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+  background: var(--surface-nav-pill-active);
+  border: 1px solid var(--border-nav-pill-active);
+  box-shadow: var(--shadow-nav-pill-active);
 }
 
 .glass-action-tile {
   position: relative;
-  background: linear-gradient(155deg, rgba(48, 56, 72, 0.94) 0%, rgba(22, 27, 37, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  background: var(--surface-action-tile);
+  backdrop-filter: var(--surface-backdrop);
+  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-card-top);
   border-bottom: 1px solid rgba(0, 0, 0, 0.85);
-  box-shadow:
-    0 20px 38px -10px rgba(0, 0, 0, 0.9),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  box-shadow: var(--shadow-card);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .glass-action-tile:hover {
@@ -181,17 +220,21 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 
 .chrono-well {
-  background: rgba(6, 9, 14, 0.82);
-  border-top: 1px solid rgba(0, 0, 0, 0.95);
-  border-left: 1px solid rgba(0, 0, 0, 0.85);
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.92), 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: var(--surface-well);
+  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-well-top);
+  border-left: 1px solid var(--border-well-left);
+  border-right: 1px solid var(--border-well-right);
+  border-bottom: 1px solid var(--border-well-bottom);
+  box-shadow: var(--shadow-well);
 }
 
+.chrono-btn,
+.chrono-btn * {
+  color: var(--th-btn-text);
+}
 .chrono-btn {
-  background: linear-gradient(180deg, var(--th-accent-soft) 0%, var(--th-accent) 60%, rgba(var(--th-accent-rgb), 0.78) 100%);
-  color: var(--th-btn-text) !important;
+  background: var(--surface-btn-primary);
   font-weight: 800;
   border-top: 1px solid rgba(255, 255, 255, 0.55);
   border-bottom: 3px solid rgba(0, 0, 0, 0.55);
@@ -212,7 +255,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 
 .chrono-btn-subtle {
-  background: linear-gradient(180deg, rgba(44, 53, 70, 0.88) 0%, rgba(20, 25, 34, 0.95) 100%);
+  background: var(--surface-btn-subtle);
   border-top: 1px solid rgba(255, 255, 255, 0.24);
   border-bottom: 2px solid #06080c;
   border-left: 1px solid rgba(255, 255, 255, 0.1);
@@ -222,7 +265,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 .chrono-btn-subtle:hover {
   border-top-color: rgba(var(--th-accent-rgb), 0.55);
-  background: linear-gradient(180deg, rgba(56, 66, 86, 0.92) 0%, rgba(26, 32, 43, 0.96) 100%);
+  background: var(--surface-btn-subtle-hover);
 }
 .chrono-btn-subtle:active {
   transform: translateY(1.5px);
@@ -242,7 +285,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 }
 
 .chrono-popover {
-  background: linear-gradient(160deg, rgba(25, 31, 44, 0.98) 0%, rgba(12, 16, 24, 0.99) 100%);
+  background: var(--surface-popover);
   backdrop-filter: blur(22px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-top: 1px solid rgba(255, 255, 255, 0.28);
@@ -251,51 +294,59 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
+:root[data-theme] header {
+  background-color: var(--surface-header);
+  backdrop-filter: var(--backdrop-header);
+  border-bottom-color: var(--border-header);
+  box-shadow: var(--shadow-header);
+}
+
 /* Global accent propagation for non-default themes */
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff5500\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff661a\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff7029\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff6e26\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff7733\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff7a2f\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .text-\[\#ff8844\] {
-  color: var(--th-accent) !important;
+:root[data-theme]:not([data-theme="forged-carbon"]) :is(.text-\[\#ff5500\], .text-\[\#ff661a\], .text-\[\#ff7029\], .text-\[\#ff6e26\], .text-\[\#ff7733\], .text-\[\#ff7a2f\], .text-\[\#ff8844\]):not(:where(.chrono-btn, .chrono-btn *)) {
+  color: var(--accent-text);
 }
 :root[data-theme]:not([data-theme="forged-carbon"]) .chrono-bg .bg-\[\#ff5500\],
 :root[data-theme]:not([data-theme="forged-carbon"]) .bg-\[\#ff5500\] {
-  background-color: var(--th-accent) !important;
-  color: var(--th-btn-text) !important;
+  background-color: var(--th-accent);
+  color: var(--th-btn-text);
 }
-:root[data-theme]:not([data-theme="forged-carbon"]) .bg-\[\#ff5500\]\/10,
-:root[data-theme]:not([data-theme="forged-carbon"]) .bg-\[\#ff5500\]\/15,
-:root[data-theme]:not([data-theme="forged-carbon"]) .bg-\[\#ff5500\]\/20 {
-  background-color: rgba(var(--th-accent-rgb), 0.16) !important;
+:root[data-theme]:not([data-theme="forged-carbon"]) :is(.bg-\[\#ff5500\]\/10, .bg-\[\#ff5500\]\/15, .bg-\[\#ff5500\]\/20) {
+  background-color: var(--accent-soft-bg);
 }
-:root[data-theme]:not([data-theme="forged-carbon"]) .border-\[\#ff5500\]\/40,
-:root[data-theme]:not([data-theme="forged-carbon"]) .border-\[\#ff5500\]\/45,
-:root[data-theme]:not([data-theme="forged-carbon"]) .border-\[\#ff5500\]\/60,
-:root[data-theme]:not([data-theme="forged-carbon"]) .border-\[\#ff5500\],
-:root[data-theme]:not([data-theme="forged-carbon"]) .border-t-\[\#ff5500\] {
-  border-color: rgba(var(--th-accent-rgb), 0.58) !important;
+:root[data-theme]:not([data-theme="forged-carbon"]) :is(.border-\[\#ff5500\]\/40, .border-\[\#ff5500\]\/45, .border-\[\#ff5500\]\/60, .border-\[\#ff5500\], .border-t-\[\#ff5500\]) {
+  border-color: var(--accent-soft-border);
 }
 :root[data-theme]:not([data-theme="forged-carbon"]) .accent-\[\#ff5500\] {
-  accent-color: var(--th-accent) !important;
+  accent-color: var(--th-accent);
 }
 
-/* Improved muted-text contrast on all 15 dark / colored / glass themes */
+/* Semantic muted-text contrast across all 18 themes */
 :root:not([data-theme="white-ruby"]):not([data-theme="glass-clear-milk"]):not([data-theme="glass-mica-milk"]) .text-slate-500 {
-  color: #a3b3c7 !important;
+  color: var(--text-muted);
 }
 :root:not([data-theme="white-ruby"]):not([data-theme="glass-clear-milk"]):not([data-theme="glass-mica-milk"]) .text-slate-600 {
-  color: #94a3b8 !important;
+  color: var(--text-secondary);
 }
 :root:not([data-theme="white-ruby"]):not([data-theme="glass-clear-milk"]):not([data-theme="glass-mica-milk"]) :is(input, textarea)::placeholder {
-  color: #94a3b8 !important;
+  color: var(--text-placeholder);
 }
 
 /* =========================================================================
    BLACK & GOLD (B & C KEPT — TRUE METALLIC GOLD)
    ========================================================================= */
+:root[data-theme="gold-bronze"] {
+  --surface-card: linear-gradient(155deg, rgba(26, 20, 16, 0.94) 0%, rgba(8, 7, 6, 0.98) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(6, 5, 4, 0.92);
+  --border-subtle: rgba(201, 138, 75, 0.24);
+  --border-card-top: rgba(250, 224, 195, 0.45);
+  --shadow-card: 0 24px 50px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --border-well-top: rgba(201, 138, 75, 0.2);
+  --border-well-left: rgba(201, 138, 75, 0.2);
+  --border-well-right: rgba(201, 138, 75, 0.2);
+  --border-well-bottom: rgba(201, 138, 75, 0.2);
+}
 :root[data-theme="gold-bronze"] .chrono-bg {
   background-color: #030304;
   background-image:
@@ -304,19 +355,22 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #0c0907 0%, #030304 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="gold-bronze"] .chrono-plate,
-:root[data-theme="gold-bronze"] .glass-action-tile,
-:root[data-theme="gold-bronze"] .glass-dock {
-  background: linear-gradient(155deg, rgba(26, 20, 16, 0.94) 0%, rgba(8, 7, 6, 0.98) 100%);
-  border: 1px solid rgba(201, 138, 75, 0.24);
-  border-top: 1px solid rgba(250, 224, 195, 0.45);
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-:root[data-theme="gold-bronze"] .chrono-well {
-  background: rgba(6, 5, 4, 0.92);
-  border: 1px solid rgba(201, 138, 75, 0.2);
-}
 
+:root[data-theme="gold-sovereign"] {
+  --surface-header: rgba(2, 2, 3, 0.96);
+  --border-header: rgba(200, 162, 60, 0.32);
+  --surface-card: linear-gradient(165deg, #121216 0%, #030304 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(2, 2, 3, 0.94);
+  --border-subtle: rgba(200, 162, 60, 0.34);
+  --border-card-top: rgba(255, 241, 190, 0.52);
+  --shadow-card: 0 24px 54px rgba(0, 0, 0, 0.98), inset 0 1px 0 rgba(255, 244, 204, 0.16);
+  --border-well-top: rgba(200, 162, 60, 0.26);
+  --border-well-left: rgba(200, 162, 60, 0.26);
+  --border-well-right: rgba(200, 162, 60, 0.26);
+  --border-well-bottom: rgba(200, 162, 60, 0.26);
+}
 :root[data-theme="gold-sovereign"] .chrono-bg {
   background-color: #010102;
   background-image:
@@ -324,141 +378,135 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(180deg, #050507 0%, #000001 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="gold-sovereign"] header {
-  background-color: rgba(2, 2, 3, 0.96) !important;
-  border-bottom-color: rgba(200, 162, 60, 0.32) !important;
-}
-:root[data-theme="gold-sovereign"] .chrono-plate,
-:root[data-theme="gold-sovereign"] .glass-action-tile,
-:root[data-theme="gold-sovereign"] .glass-dock {
-  background: linear-gradient(165deg, #121216 0%, #030304 100%);
-  border: 1px solid rgba(200, 162, 60, 0.34);
-  border-top: 1px solid rgba(255, 241, 190, 0.52);
-  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.98), inset 0 1px 0 rgba(255, 244, 204, 0.16);
-}
-:root[data-theme="gold-sovereign"] .chrono-well {
-  background: rgba(2, 2, 3, 0.94);
-  border: 1px solid rgba(200, 162, 60, 0.26);
-}
 
 /* =========================================================================
    TRUE TRANSPARENT CLEAR GLASS MAIN VIEW & MILKY GLASS TABS (ALL 3)
    ========================================================================= */
+:root[data-theme="glass-clear-milk"] {
+  --surface-header: rgba(255, 255, 255, 0.68);
+  --backdrop-header: blur(6px) saturate(130%);
+  --border-header: rgba(255, 255, 255, 0.85);
+  --shadow-header: 0 2px 12px rgba(15, 23, 42, 0.08);
+  --surface-card: linear-gradient(160deg, rgba(255, 255, 255, 0.78) 0%, rgba(235, 246, 255, 0.68) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-backdrop: blur(6px) saturate(140%);
+  --surface-well: rgba(230, 244, 255, 0.62);
+  --border-subtle: rgba(255, 255, 255, 0.88);
+  --border-card-top: #ffffff;
+  --shadow-card: 0 14px 32px -8px rgba(8, 28, 56, 0.28), inset 0 1px 0 #ffffff;
+  --border-well-top: rgba(255, 255, 255, 0.85);
+  --border-well-left: rgba(255, 255, 255, 0.85);
+  --border-well-right: rgba(255, 255, 255, 0.85);
+  --border-well-bottom: rgba(255, 255, 255, 0.85);
+  --surface-nav-pill: rgba(255, 255, 255, 0.45);
+  --border-nav-pill: rgba(255, 255, 255, 0.72);
+  --surface-nav-pill-active: linear-gradient(90deg, #ffffff 0%, rgba(224, 242, 254, 0.92) 100%);
+  --border-nav-pill-active: #0284c7;
+  --shadow-nav-pill-active: 0 6px 18px rgba(2, 132, 199, 0.25);
+}
 :root[data-theme="glass-clear-milk"] .chrono-bg {
   background-color: rgba(196, 228, 255, 0.20);
   background-image: none;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
-:root[data-theme="glass-clear-milk"] header {
-  background-color: rgba(255, 255, 255, 0.68) !important;
-  backdrop-filter: blur(6px) saturate(130%) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.85) !important;
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08) !important;
-}
-:root[data-theme="glass-clear-milk"] .chrono-plate,
-:root[data-theme="glass-clear-milk"] .glass-action-tile,
-:root[data-theme="glass-clear-milk"] .glass-dock {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.78) 0%, rgba(235, 246, 255, 0.68) 100%);
-  backdrop-filter: blur(6px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.88);
-  border-top: 1px solid #ffffff;
-  box-shadow: 0 14px 32px -8px rgba(8, 28, 56, 0.28), inset 0 1px 0 #ffffff;
-}
-:root[data-theme="glass-clear-milk"] .chrono-well {
-  background: rgba(230, 244, 255, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-}
-:root[data-theme="glass-clear-milk"] .glass-nav-pill {
-  background: rgba(255, 255, 255, 0.45);
-  border-color: rgba(255, 255, 255, 0.72);
-}
-:root[data-theme="glass-clear-milk"] .glass-nav-pill-active {
-  background: linear-gradient(90deg, #ffffff 0%, rgba(224, 242, 254, 0.92) 100%);
-  border-color: #0284c7;
-  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.25);
-}
 
+:root[data-theme="glass-smoked-satin"] {
+  --surface-header: rgba(12, 20, 34, 0.46);
+  --backdrop-header: blur(6px);
+  --border-header: rgba(255, 255, 255, 0.35);
+  --shadow-header: 0 2px 14px rgba(0, 0, 0, 0.25);
+  --surface-card: linear-gradient(155deg, rgba(44, 64, 92, 0.56) 0%, rgba(16, 26, 42, 0.64) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-backdrop: blur(6px) saturate(140%);
+  --surface-well: rgba(8, 20, 38, 0.62);
+  --surface-popover: linear-gradient(160deg, rgba(20, 32, 50, 0.95) 0%, rgba(10, 17, 30, 0.97) 100%);
+  --border-subtle: rgba(255, 255, 255, 0.45);
+  --border-card-top: rgba(255, 255, 255, 0.68);
+  --shadow-card: 0 20px 44px -10px rgba(4, 16, 36, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  --border-well-top: rgba(255, 255, 255, 0.24);
+  --border-well-left: rgba(255, 255, 255, 0.24);
+  --border-well-right: rgba(255, 255, 255, 0.24);
+  --border-well-bottom: rgba(255, 255, 255, 0.24);
+  --surface-nav-pill: rgba(255, 255, 255, 0.14);
+  --border-nav-pill: rgba(255, 255, 255, 0.28);
+  --surface-nav-pill-active: linear-gradient(90deg, rgba(255, 255, 255, 0.38) 0%, rgba(125, 211, 252, 0.28) 100%);
+  --border-nav-pill-active: rgba(255, 255, 255, 0.8);
+  --text-secondary: #e2e8f0;
+  --text-muted: #e2e8f0;
+}
 :root[data-theme="glass-smoked-satin"] .chrono-bg {
   background-color: rgba(8, 15, 28, 0.25);
   background-image: none;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
-:root[data-theme="glass-smoked-satin"] header {
-  background-color: rgba(12, 20, 34, 0.46) !important;
-  backdrop-filter: blur(6px) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.25) !important;
-}
-:root[data-theme="glass-smoked-satin"] .chrono-plate,
-:root[data-theme="glass-smoked-satin"] .glass-action-tile,
-:root[data-theme="glass-smoked-satin"] .glass-dock {
-  background: linear-gradient(155deg, rgba(44, 64, 92, 0.56) 0%, rgba(16, 26, 42, 0.64) 100%);
-  backdrop-filter: blur(6px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-top: 1px solid rgba(255, 255, 255, 0.68);
-  box-shadow: 0 20px 44px -10px rgba(4, 16, 36, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.42);
-}
-:root[data-theme="glass-smoked-satin"] .chrono-well {
-  background: rgba(10, 24, 44, 0.48);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-}
-:root[data-theme="glass-smoked-satin"] .glass-nav-pill {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-:root[data-theme="glass-smoked-satin"] .glass-nav-pill-active {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.38) 0%, rgba(125, 211, 252, 0.28) 100%);
-  border-color: rgba(255, 255, 255, 0.8);
-}
-:root[data-theme="glass-smoked-satin"] .text-slate-400,
-:root[data-theme="glass-smoked-satin"] .text-slate-500,
-:root[data-theme="glass-smoked-satin"] .text-slate-600 {
-  color: #e2e8f0 !important;
+:root[data-theme="glass-smoked-satin"] :is(.text-slate-400, .text-slate-500, .text-slate-600) {
+  color: var(--text-muted);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.82);
 }
 :root[data-theme="glass-smoked-satin"] .chrono-bg :is(.text-white, .text-slate-100, .text-slate-200, .text-slate-300):not(:where(.chrono-btn, .chrono-btn *)) {
-  color: #f8fafc !important;
+  color: var(--text-primary);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.82);
 }
-:root[data-theme="glass-smoked-satin"] .chrono-well {
-  background: rgba(8, 20, 38, 0.62);
+:root[data-theme="glass-smoked-satin"] .chrono-popover {
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 28px 68px rgba(4, 14, 30, 0.85);
 }
 
+:root[data-theme="glass-mica-milk"] {
+  --surface-header: rgba(255, 255, 255, 0.74);
+  --backdrop-header: blur(6px);
+  --border-header: rgba(255, 255, 255, 0.92);
+  --shadow-header: 0 2px 12px rgba(15, 23, 42, 0.08);
+  --surface-card: linear-gradient(160deg, rgba(255, 255, 255, 0.80) 0%, rgba(242, 247, 255, 0.72) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-backdrop: blur(6px) saturate(135%);
+  --surface-well: rgba(241, 245, 250, 0.76);
+  --border-subtle: #ffffff;
+  --border-card-top: #ffffff;
+  --shadow-card: 0 12px 28px -8px rgba(15, 36, 68, 0.2), inset 0 1px 0 #ffffff;
+  --border-well-top: rgba(255, 255, 255, 0.95);
+  --border-well-left: rgba(255, 255, 255, 0.95);
+  --border-well-right: rgba(255, 255, 255, 0.95);
+  --border-well-bottom: rgba(255, 255, 255, 0.95);
+  --surface-nav-pill: rgba(255, 255, 255, 0.56);
+  --border-nav-pill: rgba(255, 255, 255, 0.85);
+  --surface-nav-pill-active: linear-gradient(90deg, rgba(37, 99, 235, 0.16) 0%, rgba(255, 255, 255, 0.98) 100%);
+  --border-nav-pill-active: #2563eb;
+}
 :root[data-theme="glass-mica-milk"] .chrono-bg {
   background-color: rgba(210, 228, 248, 0.22);
   background-image: none;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38);
 }
-:root[data-theme="glass-mica-milk"] header {
-  background-color: rgba(255, 255, 255, 0.74) !important;
-  backdrop-filter: blur(6px) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.92) !important;
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08) !important;
-}
-:root[data-theme="glass-mica-milk"] .chrono-plate,
-:root[data-theme="glass-mica-milk"] .glass-action-tile,
-:root[data-theme="glass-mica-milk"] .glass-dock {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.80) 0%, rgba(242, 247, 255, 0.72) 100%);
-  backdrop-filter: blur(6px) saturate(135%);
-  border: 1px solid #ffffff;
-  box-shadow: 0 12px 28px -8px rgba(15, 36, 68, 0.2), inset 0 1px 0 #ffffff;
-}
-:root[data-theme="glass-mica-milk"] .chrono-well {
-  background: rgba(241, 245, 250, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.95);
-}
-:root[data-theme="glass-mica-milk"] .glass-nav-pill {
-  background: rgba(255, 255, 255, 0.56);
-  border-color: rgba(255, 255, 255, 0.85);
-}
-:root[data-theme="glass-mica-milk"] .glass-nav-pill-active {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.16) 0%, rgba(255, 255, 255, 0.98) 100%);
-  border-color: #2563eb;
-}
 
 /* =========================================================================
    LIGHT / BRIGHT-MILK CONTRAST SYSTEM (White & Ruby + Clear Frost + Mica)
    ========================================================================= */
+:root[data-theme="white-ruby"] {
+  --surface-header: rgba(255, 255, 255, 0.92);
+  --border-header: rgba(15, 23, 42, 0.1);
+  --shadow-header: 0 4px 20px rgba(15, 23, 42, 0.08);
+  --surface-card: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 250, 252, 0.95) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: #eef2f7;
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-card-top: rgba(225, 29, 72, 0.38);
+  --shadow-card: 0 12px 30px -8px rgba(15, 23, 42, 0.12), inset 0 1px 0 #ffffff;
+  --border-well-top: rgba(15, 23, 42, 0.1);
+  --border-well-left: rgba(15, 23, 42, 0.1);
+  --border-well-right: rgba(15, 23, 42, 0.1);
+  --border-well-bottom: rgba(15, 23, 42, 0.1);
+  --shadow-well: inset 0 1px 4px rgba(15, 23, 42, 0.06);
+  --surface-nav-pill: #f8fafc;
+  --border-nav-pill: rgba(15, 23, 42, 0.1);
+  --surface-nav-pill-active: linear-gradient(90deg, rgba(225, 29, 72, 0.15) 0%, rgba(255, 255, 255, 0.95) 100%);
+  --border-nav-pill-active: #e11d48;
+  --shadow-nav-pill-active: 0 6px 16px rgba(225, 29, 72, 0.18);
+}
 :root[data-theme="white-ruby"] .chrono-bg {
   background-color: #f1f4f8;
   background-image:
@@ -466,59 +514,36 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     radial-gradient(circle at 82% 85%, rgba(190, 18, 60, 0.05) 0%, transparent 45%),
     linear-gradient(180deg, #f8fafc 0%, #edf1f6 100%);
   background-size: 100% 100%;
-  color: #0f172a;
-}
-:root[data-theme="white-ruby"] header {
-  background-color: rgba(255, 255, 255, 0.92) !important;
-  border-bottom-color: rgba(15, 23, 42, 0.1) !important;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08) !important;
-}
-:root[data-theme="white-ruby"] .chrono-plate,
-:root[data-theme="white-ruby"] .glass-action-tile,
-:root[data-theme="white-ruby"] .glass-dock {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 250, 252, 0.95) 100%);
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  border-top: 1px solid rgba(225, 29, 72, 0.38);
-  box-shadow: 0 12px 30px -8px rgba(15, 23, 42, 0.12), inset 0 1px 0 #ffffff;
-}
-:root[data-theme="white-ruby"] .chrono-well {
-  background: #eef2f7;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.06);
 }
 :root[data-theme="white-ruby"] .glass-nav-pill {
-  background: #f8fafc;
-  border: 1px solid rgba(15, 23, 42, 0.1);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
-}
-:root[data-theme="white-ruby"] .glass-nav-pill-active {
-  background: linear-gradient(90deg, rgba(225, 29, 72, 0.15) 0%, rgba(255, 255, 255, 0.95) 100%);
-  border-color: #e11d48;
-  box-shadow: 0 6px 16px rgba(225, 29, 72, 0.18);
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) {
   color-scheme: light;
-}
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-bg {
-  color: #0f172a;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --text-placeholder: #64748b;
+  --border-subtle: rgba(15, 23, 42, 0.16);
+  --surface-popover: linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 248, 255, 0.97) 100%);
+  --surface-btn-subtle: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  --surface-btn-subtle-hover: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+  --surface-option: #ffffff;
+  --text-option: #0f172a;
+  --scrollbar-track: #e2e8f0;
+  --scrollbar-thumb: #94a3b8;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-btn-subtle {
-  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%) !important;
-  color: #0f172a !important;
-  border: 1px solid rgba(15, 23, 42, 0.2) !important;
+  color: var(--text-primary);
+  border: 1px solid rgba(15, 23, 42, 0.2);
   box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-btn-subtle:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%) !important;
-  color: #0f172a !important;
-}
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-btn,
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-btn * {
-  color: #ffffff !important;
+  color: var(--text-primary);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-white, .text-slate-100, .text-slate-200, .text-slate-300):not(:where(.chrono-btn, .chrono-btn *, .bg-rose-600, .bg-rose-600 *, .bg-blue-600, .bg-blue-600 *, .bg-emerald-600, .bg-emerald-600 *, .chrono-dial-pill, .chrono-dial-pill *, .chrono-dial-face, .chrono-dial-face *)) {
-  color: #0f172a !important;
+  color: var(--text-primary);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.chrono-dial-face, .chrono-dial-face *),
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.chrono-dial-pill, .chrono-dial-pill *) {
@@ -527,149 +552,143 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-face .text-white,
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-pill,
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-pill * {
-  color: #ffffff !important;
+  color: #ffffff;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-face .text-slate-300 {
-  color: #e2e8f0 !important;
+  color: #e2e8f0;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-face .text-slate-400 {
-  color: #cbd5e1 !important;
+  color: #cbd5e1;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-dial-face .text-\[\#22f3c4\] {
-  color: #5eead4 !important;
+  color: #5eead4;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .text-slate-400:not(:where(.chrono-dial-face, .chrono-dial-face *)) {
-  color: #334155 !important;
+  color: var(--text-secondary);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-slate-500, .text-slate-600, .text-slate-700):not(:where(.chrono-dial-face, .chrono-dial-face *)) {
-  color: #475569 !important;
+  color: var(--text-muted);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .glass-nav-pill-active :is(.text-orange-200\/80, .text-slate-400, .text-slate-500) {
-  color: var(--th-accent) !important;
+  color: var(--th-accent);
 }
 
 /* Native form controls & dark utility surfaces on Light Themes */
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) {
-  background-color: rgba(255, 255, 255, 0.94) !important;
-  color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.22) !important;
+  background-color: rgba(255, 255, 255, 0.94);
+  color: var(--text-primary);
+  border-color: rgba(15, 23, 42, 0.22);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(input, textarea)::placeholder {
-  color: #64748b !important;
-}
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) select option {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
+  color: var(--text-placeholder);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-\[\#05070a\], .bg-\[\#05070b\], .bg-\[\#06080c\], .bg-\[\#07090e\], .bg-\[\#07090e\]\/88, .bg-\[\#07090e\]\/90, .bg-\[\#090c12\], .bg-\[\#090d16\], .bg-\[\#0a0e16\], .bg-\[\#0b0f17\]\/90, .bg-\[\#0c0f16\], .bg-\[\#0f141f\], .bg-\[\#0f172a\], .bg-\[\#141b27\], .bg-\[\#151b27\], .bg-slate-900):not(:where(.chrono-dial-face, .chrono-dial-face *, .chrono-go-dial)) {
-  background-color: rgba(241, 245, 249, 0.94) !important;
+  background-color: rgba(241, 245, 249, 0.94);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-black\/25, .bg-black\/30, .bg-black\/35, .bg-black\/40, .bg-black\/45, .bg-black\/50, .bg-black\/55, .bg-black\/60, .bg-black\/70, .bg-black\/75, .bg-black\/80):not(.fixed) {
-  background-color: rgba(15, 23, 42, 0.08) !important;
+  background-color: rgba(15, 23, 42, 0.08);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-well:is(.bg-black\/60, .bg-black\/45) {
-  background-color: rgba(241, 245, 249, 0.92) !important;
+  background-color: rgba(241, 245, 249, 0.92);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-black\/82, .bg-black\/85).fixed {
-  background-color: rgba(15, 23, 42, 0.56) !important;
+  background-color: rgba(15, 23, 42, 0.56);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .chrono-popover {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 248, 255, 0.97) 100%);
-  border: 1px solid rgba(15, 23, 42, 0.16);
+  border: 1px solid var(--border-subtle);
   border-top: 1px solid #ffffff;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
 }
-:root[data-theme="glass-smoked-satin"] .chrono-popover {
-  background: linear-gradient(160deg, rgba(20, 32, 50, 0.95) 0%, rgba(10, 17, 30, 0.97) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: 0 28px 68px rgba(4, 14, 30, 0.85);
-}
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.border-white\/5, .border-white\/\[0\.05\], .border-white\/\[0\.06\], .border-white\/\[0\.08\], .border-white\/\[0\.09\], .border-white\/10, .border-white\/\[0\.1\], .border-white\/\[0\.12\], .border-white\/15, .border-white\/20, .border-white\/25, .border-white\/30, .border-\[\#1b2230\], .border-\[\#1f2735\], .border-slate-700, .border-slate-800):not(:where(.chrono-dial-face, .chrono-dial-pill, .chrono-btn)) {
-  border-color: rgba(15, 23, 42, 0.16) !important;
+  border-color: var(--border-subtle);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.hover\:bg-white\/5:hover, .hover\:bg-white\/10:hover, .hover\:bg-white\/\[0\.03\]:hover, .hover\:bg-white\/\[0\.04\]:hover) {
-  background-color: rgba(15, 23, 42, 0.06) !important;
+  background-color: rgba(15, 23, 42, 0.06);
 }
 
 /* Semantic Status Fills & High-Contrast Texts on Light Themes */
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-\[\#091a13\], .bg-\[\#091311\], .bg-\[\#0a1915\]\/95, .bg-\[\#0a2118\]\/80, .bg-emerald-500\/20, .bg-emerald-900\/70, .bg-emerald-950\/25, .bg-emerald-950\/35, .bg-emerald-950\/40, .bg-emerald-950\/50, .bg-emerald-950\/60, .bg-emerald-950\/70, .bg-emerald-950\/75, .bg-emerald-950\/80, .bg-emerald-950\/90) {
-  background-color: #d1fae5 !important;
-  border-color: rgba(5, 150, 105, 0.45) !important;
-  color: #065f46 !important;
+  background-color: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #065f46;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-emerald-200, .text-emerald-300, .text-emerald-300\/80, .text-emerald-400, .text-emerald-400\/90, .text-\[\#22f3c4\], .text-\[\#22f3c4\]\/90):not(:where(.chrono-dial-face, .chrono-dial-face *)) {
-  color: #047857 !important;
+  color: #047857;
 }
 
 /* High-contrast shadow-backed ink for labels floating over see-through transparent main glass */
 :root:is([data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) main :is(.text-white, .text-slate-100, .text-slate-200, .text-slate-300):not(:where(.chrono-plate, .chrono-plate *, .glass-action-tile, .glass-action-tile *, .glass-dock, .glass-dock *, .chrono-well, .chrono-well *, .chrono-btn, .chrono-btn *, .chrono-btn-subtle, .chrono-btn-subtle *, .chrono-dial-face, .chrono-dial-face *, .chrono-dial-pill, .chrono-dial-pill *, .bg-\[\#07090e\], .bg-\[\#07090e\] *, .bg-\[\#090d16\], .bg-\[\#090d16\] *, .chrono-badge, .fixed, .fixed *, button, input, select)) {
-  color: #ffffff !important;
+  color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.75);
 }
 :root:is([data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) main :is(.text-slate-400, .text-slate-500, .text-slate-600):not(:where(.chrono-plate, .chrono-plate *, .glass-action-tile, .glass-action-tile *, .glass-dock, .glass-dock *, .chrono-well, .chrono-well *, .chrono-btn, .chrono-btn *, .chrono-btn-subtle, .chrono-btn-subtle *, .chrono-dial-face, .chrono-dial-face *, .chrono-dial-pill, .chrono-dial-pill *, .bg-\[\#07090e\], .bg-\[\#07090e\] *, .bg-\[\#090d16\], .bg-\[\#090d16\] *, .chrono-badge, .fixed, .fixed *, button, input, select)) {
-  color: rgba(248, 250, 252, 0.96) !important;
+  color: rgba(248, 250, 252, 0.96);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.75);
 }
 :root[data-theme]:is([data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) main .chrono-badge:is(.bg-\[\#ff5500\]\/10, .bg-\[\#ff5500\]\/15, .bg-\[\#ff5500\]\/20, [class*="bg-"]) {
-  background-color: rgba(255, 255, 255, 0.94) !important;
-  border-color: rgba(15, 23, 42, 0.22) !important;
+  background-color: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.22);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
 }
 :root[data-theme="glass-clear-milk"] main .chrono-badge:is(.text-\[\#ff5500\], .text-\[\#ff661a\], .text-\[\#ff6e26\], .text-\[\#ff7029\]) {
-  color: #0369a1 !important;
+  color: #0369a1;
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-\[\#141d2c\], .bg-\[\#15202d\], .bg-\[\#09111b\], .bg-\[\#0f1926\], .bg-\[\#0c1420\]\/95, .bg-cyan-500\/15, .bg-cyan-950\/20, .bg-cyan-950\/25, .bg-cyan-950\/35, .bg-cyan-950\/40, .bg-cyan-950\/60, .bg-cyan-950\/70, .bg-cyan-950\/75, .bg-cyan-950\/80, .bg-sky-950\/60) {
-  background-color: #e0f2fe !important;
-  border-color: rgba(2, 132, 199, 0.45) !important;
-  color: #075985 !important;
+  background-color: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.45);
+  color: #075985;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-cyan-100, .text-cyan-200, .text-cyan-300, .text-cyan-300\/80, .text-cyan-400, .text-cyan-400\/70, .text-cyan-400\/80, .text-sky-300):not(:where(.chrono-dial-face, .chrono-dial-face *)) {
-  color: #0369a1 !important;
+  color: #0369a1;
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .bg-blue-950\/80 {
-  background-color: #dbeafe !important;
-  border-color: rgba(37, 99, 235, 0.45) !important;
-  color: #1e40af !important;
+  background-color: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.45);
+  color: #1e40af;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-blue-300, .text-blue-400) {
-  color: #1d4ed8 !important;
+  color: #1d4ed8;
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .bg-purple-950\/80 {
-  background-color: #f3e8ff !important;
-  border-color: rgba(147, 51, 234, 0.45) !important;
-  color: #6b21a8 !important;
+  background-color: #f3e8ff;
+  border-color: rgba(147, 51, 234, 0.45);
+  color: #6b21a8;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-purple-300, .text-purple-400) {
-  color: #6b21a8 !important;
+  color: #6b21a8;
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-\[\#14100a\], .bg-amber-900\/55, .bg-amber-900\/80, .bg-amber-950\/25, .bg-amber-950\/35, .bg-amber-950\/40, .bg-amber-950\/45, .bg-amber-950\/60, .bg-amber-950\/70, .bg-amber-950\/75, .bg-amber-950\/80, .bg-amber-950\/90, .bg-orange-950\/80) {
-  background-color: #fef3c7 !important;
-  border-color: rgba(217, 119, 6, 0.45) !important;
-  color: #92400e !important;
+  background-color: #fef3c7;
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #92400e;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-amber-200, .text-amber-200\/80, .text-amber-300, .text-amber-300\/80, .text-amber-300\/90, .text-amber-400, .text-orange-200, .text-orange-300, .text-orange-400) {
-  color: #b45309 !important;
+  color: #b45309;
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-\[\#181113\], .bg-\[\#190a10\], .bg-rose-900\/70, .bg-rose-950\/20, .bg-rose-950\/30, .bg-rose-950\/40, .bg-rose-950\/45, .bg-rose-950\/50, .bg-rose-950\/60, .bg-rose-950\/70, .bg-rose-950\/80, .bg-rose-950\/90) {
-  background-color: #ffe4e6 !important;
-  border-color: rgba(225, 29, 72, 0.45) !important;
-  color: #9f1239 !important;
+  background-color: #ffe4e6;
+  border-color: rgba(225, 29, 72, 0.45);
+  color: #9f1239;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-rose-100, .text-rose-200, .text-rose-200\/80, .text-rose-300, .text-rose-300\/80, .text-rose-400):not(:where(.bg-rose-600, .bg-rose-600 *)) {
-  color: #be123c !important;
+  color: #be123c;
 }
-
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) ::-webkit-scrollbar-track { background: #e2e8f0; }
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) ::-webkit-scrollbar-thumb { background: #94a3b8; }
 
 /* =========================================================================
    DOOMSDAY (A: LATVERIAN STEEL, B: VOLCANIC BASALT, C: TUNGSTEN CITADEL)
    ========================================================================= */
+:root[data-theme="doomsday-latveria"] {
+  --surface-card: linear-gradient(155deg, rgba(55, 65, 62, 0.78) 0%, rgba(20, 25, 23, 0.92) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --border-subtle: rgba(203, 213, 225, 0.3);
+  --border-card-top: rgba(110, 231, 183, 0.55);
+}
 :root[data-theme="doomsday-latveria"] .chrono-bg {
   background-color: #101412;
   background-image:
@@ -678,14 +697,15 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(155deg, #272d2a 0%, #101412 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="doomsday-latveria"] .chrono-plate,
-:root[data-theme="doomsday-latveria"] .glass-action-tile,
-:root[data-theme="doomsday-latveria"] .glass-dock {
-  background: linear-gradient(155deg, rgba(55, 65, 62, 0.78) 0%, rgba(20, 25, 23, 0.92) 100%);
-  border: 1px solid rgba(203, 213, 225, 0.3);
-  border-top: 1px solid rgba(110, 231, 183, 0.55);
-}
 
+:root[data-theme="doomsday-volcanic"] {
+  --surface-card: linear-gradient(155deg, rgba(44, 35, 33, 0.88) 0%, rgba(16, 11, 11, 0.96) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --border-subtle: rgba(214, 211, 209, 0.22);
+  --border-card-top: rgba(239, 68, 68, 0.58);
+  --surface-btn-primary: linear-gradient(180deg, #dc2626 0%, #b91c1c 62%, #991b1b 100%);
+}
 :root[data-theme="doomsday-volcanic"] .chrono-bg {
   background-color: #0c0808;
   background-image:
@@ -694,17 +714,15 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #1b1514 0%, #0c0808 100%);
   background-size: 100% 100%, 100% 100%, 100% 100%;
 }
-:root[data-theme="doomsday-volcanic"] .chrono-plate,
-:root[data-theme="doomsday-volcanic"] .glass-action-tile,
-:root[data-theme="doomsday-volcanic"] .glass-dock {
-  background: linear-gradient(155deg, rgba(44, 35, 33, 0.88) 0%, rgba(16, 11, 11, 0.96) 100%);
-  border: 1px solid rgba(214, 211, 209, 0.22);
-  border-top: 1px solid rgba(239, 68, 68, 0.58);
-}
-:root[data-theme="doomsday-volcanic"] .chrono-btn {
-  background: linear-gradient(180deg, #dc2626 0%, #b91c1c 62%, #991b1b 100%);
-}
 
+:root[data-theme="doomsday-bunker"] {
+  --surface-card: linear-gradient(155deg, rgba(34, 38, 54, 0.86) 0%, rgba(14, 16, 24, 0.95) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --border-subtle: rgba(168, 85, 247, 0.3);
+  --border-card-top: rgba(192, 132, 252, 0.58);
+  --surface-btn-primary: linear-gradient(180deg, #9333ea 0%, #7e22ce 62%, #6b21a8 100%);
+}
 :root[data-theme="doomsday-bunker"] .chrono-bg {
   background-color: #090a0f;
   background-image:
@@ -713,20 +731,25 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #151722 0%, #090a0f 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="doomsday-bunker"] .chrono-plate,
-:root[data-theme="doomsday-bunker"] .glass-action-tile,
-:root[data-theme="doomsday-bunker"] .glass-dock {
-  background: linear-gradient(155deg, rgba(34, 38, 54, 0.86) 0%, rgba(14, 16, 24, 0.95) 100%);
-  border: 1px solid rgba(168, 85, 247, 0.3);
-  border-top: 1px solid rgba(192, 132, 252, 0.58);
-}
-:root[data-theme="doomsday-bunker"] .chrono-btn {
-  background: linear-gradient(180deg, #9333ea 0%, #7e22ce 62%, #6b21a8 100%);
-}
 
 /* =========================================================================
    MATRIX GHOST KERNEL ROOT (C KEPT) & CYBERPUNK NIGHT-CITY NEON (A KEPT)
    ========================================================================= */
+:root[data-theme="matrix"] {
+  --surface-header: #030804;
+  --border-header: rgba(34, 255, 102, 0.35);
+  --surface-card: rgba(3, 14, 7, 0.92);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(0, 4, 1, 0.95);
+  --border-subtle: rgba(34, 255, 102, 0.38);
+  --border-card-top: #22ff66;
+  --shadow-card: 0 20px 44px rgba(0, 0, 0, 0.95), 0 0 18px rgba(34, 255, 102, 0.12);
+  --border-well-top: rgba(34, 255, 102, 0.28);
+  --border-well-left: rgba(34, 255, 102, 0.28);
+  --border-well-right: rgba(34, 255, 102, 0.28);
+  --border-well-bottom: rgba(34, 255, 102, 0.28);
+}
 :root[data-theme="matrix"] .chrono-bg {
   background-color: #010302;
   background-image:
@@ -736,23 +759,20 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(180deg, #010502 0%, #000100 100%);
   background-size: 22px 22px, 16px 16px, 100% 100%, 100% 100%;
 }
-:root[data-theme="matrix"] header {
-  background-color: #030804 !important;
-  border-bottom-color: rgba(34, 255, 102, 0.35) !important;
-}
-:root[data-theme="matrix"] .chrono-plate,
-:root[data-theme="matrix"] .glass-action-tile,
-:root[data-theme="matrix"] .glass-dock {
-  background: rgba(3, 14, 7, 0.92);
-  border: 1px solid rgba(34, 255, 102, 0.38);
-  border-top: 1px solid #22ff66;
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.95), 0 0 18px rgba(34, 255, 102, 0.12);
-}
-:root[data-theme="matrix"] .chrono-well {
-  background: rgba(0, 4, 1, 0.95);
-  border: 1px solid rgba(34, 255, 102, 0.28);
-}
 
+:root[data-theme="cyberpunk"] {
+  --surface-card: linear-gradient(155deg, rgba(28, 12, 56, 0.82) 0%, rgba(11, 5, 26, 0.92) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(7, 3, 18, 0.85);
+  --border-subtle: rgba(0, 240, 255, 0.3);
+  --border-card-top: rgba(255, 42, 133, 0.68);
+  --shadow-card: 0 20px 44px rgba(0, 0, 0, 0.9), 0 0 22px rgba(255, 42, 133, 0.12);
+  --border-well-top: rgba(0, 240, 255, 0.24);
+  --border-well-left: rgba(0, 240, 255, 0.24);
+  --border-well-right: rgba(0, 240, 255, 0.24);
+  --border-well-bottom: rgba(0, 240, 255, 0.24);
+}
 :root[data-theme="cyberpunk"] .chrono-bg {
   background-color: #070312;
   background-image:
@@ -762,22 +782,24 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(90deg, rgba(255, 42, 133, 0.03) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 38px 38px, 38px 38px;
 }
-:root[data-theme="cyberpunk"] .chrono-plate,
-:root[data-theme="cyberpunk"] .glass-action-tile,
-:root[data-theme="cyberpunk"] .glass-dock {
-  background: linear-gradient(155deg, rgba(28, 12, 56, 0.82) 0%, rgba(11, 5, 26, 0.92) 100%);
-  border: 1px solid rgba(0, 240, 255, 0.3);
-  border-top: 1px solid rgba(255, 42, 133, 0.68);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.9), 0 0 22px rgba(255, 42, 133, 0.12);
-}
-:root[data-theme="cyberpunk"] .chrono-well {
-  background: rgba(7, 3, 18, 0.85);
-  border: 1px solid rgba(0, 240, 255, 0.24);
-}
 
 /* =========================================================================
    SPIDER-MAN (ALL 3 KEPT)
    ========================================================================= */
+:root[data-theme="spiderman-classic"] {
+  --surface-header: rgba(130, 16, 24, 0.88);
+  --border-header: rgba(248, 113, 113, 0.45);
+  --surface-dock: linear-gradient(175deg, rgba(168, 20, 30, 0.82) 0%, rgba(16, 44, 104, 0.92) 100%);
+  --surface-card: linear-gradient(155deg, rgba(24, 56, 128, 0.84) 0%, rgba(12, 24, 58, 0.94) 100%);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(8, 18, 43, 0.8);
+  --border-subtle: rgba(96, 165, 250, 0.35);
+  --border-card-top: rgba(248, 113, 113, 0.65);
+  --border-well-top: rgba(96, 165, 250, 0.25);
+  --border-well-left: rgba(96, 165, 250, 0.25);
+  --border-well-right: rgba(96, 165, 250, 0.25);
+  --border-well-bottom: rgba(96, 165, 250, 0.25);
+}
 :root[data-theme="spiderman-classic"] .chrono-bg {
   background-color: #0a1938;
   background-image:
@@ -788,25 +810,24 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #10244d 0%, #08122b 100%);
   background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
 }
-:root[data-theme="spiderman-classic"] header {
-  background-color: rgba(130, 16, 24, 0.88) !important;
-  border-bottom-color: rgba(248, 113, 113, 0.45) !important;
-}
 :root[data-theme="spiderman-classic"] .glass-dock {
-  background: linear-gradient(175deg, rgba(168, 20, 30, 0.82) 0%, rgba(16, 44, 104, 0.92) 100%);
   border: 1px solid rgba(248, 113, 113, 0.45);
 }
-:root[data-theme="spiderman-classic"] .chrono-plate,
-:root[data-theme="spiderman-classic"] .glass-action-tile {
-  background: linear-gradient(155deg, rgba(24, 56, 128, 0.84) 0%, rgba(12, 24, 58, 0.94) 100%);
-  border: 1px solid rgba(96, 165, 250, 0.35);
-  border-top: 1px solid rgba(248, 113, 113, 0.65);
-}
-:root[data-theme="spiderman-classic"] .chrono-well {
-  background: rgba(8, 18, 43, 0.8);
-  border: 1px solid rgba(96, 165, 250, 0.25);
-}
 
+:root[data-theme="spiderman-symbiote"] {
+  --surface-header: rgba(8, 8, 11, 0.95);
+  --border-header: rgba(255, 255, 255, 0.24);
+  --surface-card: linear-gradient(155deg, #16161d 0%, #07070a 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(4, 4, 6, 0.92);
+  --border-subtle: rgba(255, 255, 255, 0.24);
+  --border-card-top: rgba(255, 255, 255, 0.55);
+  --border-well-top: rgba(255, 255, 255, 0.18);
+  --border-well-left: rgba(255, 255, 255, 0.18);
+  --border-well-right: rgba(255, 255, 255, 0.18);
+  --border-well-bottom: rgba(255, 255, 255, 0.18);
+}
 :root[data-theme="spiderman-symbiote"] .chrono-bg {
   background-color: #050507;
   background-image:
@@ -815,22 +836,19 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(180deg, #09090d 0%, #040406 100%);
   background-size: 100% 100%, 56px 56px, 100% 100%;
 }
-:root[data-theme="spiderman-symbiote"] header {
-  background-color: rgba(8, 8, 11, 0.95) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.24) !important;
-}
-:root[data-theme="spiderman-symbiote"] .chrono-plate,
-:root[data-theme="spiderman-symbiote"] .glass-action-tile,
-:root[data-theme="spiderman-symbiote"] .glass-dock {
-  background: linear-gradient(155deg, #16161d 0%, #07070a 100%);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-top: 1px solid rgba(255, 255, 255, 0.55);
-}
-:root[data-theme="spiderman-symbiote"] .chrono-well {
-  background: rgba(4, 4, 6, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-}
 
+:root[data-theme="spiderman-spiderverse"] {
+  --surface-card: linear-gradient(155deg, rgba(30, 14, 26, 0.86) 0%, rgba(10, 12, 20, 0.95) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(7, 8, 14, 0.9);
+  --border-subtle: rgba(0, 229, 255, 0.3);
+  --border-card-top: rgba(255, 23, 68, 0.7);
+  --border-well-top: rgba(255, 23, 68, 0.25);
+  --border-well-left: rgba(255, 23, 68, 0.25);
+  --border-well-right: rgba(255, 23, 68, 0.25);
+  --border-well-bottom: rgba(255, 23, 68, 0.25);
+}
 :root[data-theme="spiderman-spiderverse"] .chrono-bg {
   background-color: #08080e;
   background-image:
@@ -840,21 +858,24 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #0b0a14 0%, #07070c 100%);
   background-size: 100% 100%, 100% 100%, 14px 14px, 100% 100%;
 }
-:root[data-theme="spiderman-spiderverse"] .chrono-plate,
-:root[data-theme="spiderman-spiderverse"] .glass-action-tile,
-:root[data-theme="spiderman-spiderverse"] .glass-dock {
-  background: linear-gradient(155deg, rgba(30, 14, 26, 0.86) 0%, rgba(10, 12, 20, 0.95) 100%);
-  border: 1px solid rgba(0, 229, 255, 0.3);
-  border-top: 1px solid rgba(255, 23, 68, 0.7);
-}
-:root[data-theme="spiderman-spiderverse"] .chrono-well {
-  background: rgba(7, 8, 14, 0.9);
-  border: 1px solid rgba(255, 23, 68, 0.25);
-}
 
 /* =========================================================================
    IRON MAN & J.A.R.V.I.S. (ALL 3 KEPT)
    ========================================================================= */
+:root[data-theme="ironman-mark85"] {
+  --surface-header: rgba(72, 12, 16, 0.9);
+  --border-header: rgba(212, 175, 55, 0.45);
+  --surface-card: linear-gradient(155deg, rgba(118, 20, 24, 0.8) 0%, rgba(38, 7, 9, 0.94) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(26, 5, 7, 0.85);
+  --border-subtle: rgba(212, 175, 55, 0.42);
+  --border-card-top: rgba(243, 229, 171, 0.6);
+  --border-well-top: rgba(212, 175, 55, 0.28);
+  --border-well-left: rgba(212, 175, 55, 0.28);
+  --border-well-right: rgba(212, 175, 55, 0.28);
+  --border-well-bottom: rgba(212, 175, 55, 0.28);
+}
 :root[data-theme="ironman-mark85"] .chrono-bg {
   background-color: #160406;
   background-image:
@@ -863,22 +884,22 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(155deg, #3b0b0e 0%, #160406 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="ironman-mark85"] header {
-  background-color: rgba(72, 12, 16, 0.9) !important;
-  border-bottom-color: rgba(212, 175, 55, 0.45) !important;
-}
-:root[data-theme="ironman-mark85"] .chrono-plate,
-:root[data-theme="ironman-mark85"] .glass-action-tile,
-:root[data-theme="ironman-mark85"] .glass-dock {
-  background: linear-gradient(155deg, rgba(118, 20, 24, 0.8) 0%, rgba(38, 7, 9, 0.94) 100%);
-  border: 1px solid rgba(212, 175, 55, 0.42);
-  border-top: 1px solid rgba(243, 229, 171, 0.6);
-}
-:root[data-theme="ironman-mark85"] .chrono-well {
-  background: rgba(26, 5, 7, 0.85);
-  border: 1px solid rgba(212, 175, 55, 0.28);
-}
 
+:root[data-theme="ironman-jarvis"] {
+  --surface-header: rgba(4, 18, 32, 0.92);
+  --border-header: rgba(0, 229, 255, 0.35);
+  --surface-card: linear-gradient(155deg, rgba(8, 36, 60, 0.76) 0%, rgba(3, 14, 26, 0.92) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(2, 12, 22, 0.88);
+  --border-subtle: rgba(0, 229, 255, 0.38);
+  --border-card-top: rgba(103, 232, 249, 0.65);
+  --shadow-card: 0 22px 48px rgba(0, 0, 0, 0.92), 0 0 20px rgba(0, 229, 255, 0.12);
+  --border-well-top: rgba(0, 229, 255, 0.26);
+  --border-well-left: rgba(0, 229, 255, 0.26);
+  --border-well-right: rgba(0, 229, 255, 0.26);
+  --border-well-bottom: rgba(0, 229, 255, 0.26);
+}
 :root[data-theme="ironman-jarvis"] .chrono-bg {
   background-color: #020c15;
   background-image:
@@ -887,23 +908,22 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     linear-gradient(160deg, #041524 0%, #020b14 100%);
   background-size: 100% 100%;
 }
-:root[data-theme="ironman-jarvis"] header {
-  background-color: rgba(4, 18, 32, 0.92) !important;
-  border-bottom-color: rgba(0, 229, 255, 0.35) !important;
-}
-:root[data-theme="ironman-jarvis"] .chrono-plate,
-:root[data-theme="ironman-jarvis"] .glass-action-tile,
-:root[data-theme="ironman-jarvis"] .glass-dock {
-  background: linear-gradient(155deg, rgba(8, 36, 60, 0.76) 0%, rgba(3, 14, 26, 0.92) 100%);
-  border: 1px solid rgba(0, 229, 255, 0.38);
-  border-top: 1px solid rgba(103, 232, 249, 0.65);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.92), 0 0 20px rgba(0, 229, 255, 0.12);
-}
-:root[data-theme="ironman-jarvis"] .chrono-well {
-  background: rgba(2, 12, 22, 0.88);
-  border: 1px solid rgba(0, 229, 255, 0.26);
-}
 
+:root[data-theme="ironman-stark"] {
+  --surface-card: linear-gradient(155deg, rgba(48, 26, 26, 0.82) 0%, rgba(18, 16, 20, 0.94) 100%);
+  --surface-dock: var(--surface-card);
+  --surface-action-tile: var(--surface-card);
+  --surface-well: rgba(13, 14, 18, 0.88);
+  --border-subtle: rgba(212, 175, 55, 0.36);
+  --border-card-top: rgba(220, 38, 38, 0.65);
+  --border-well-top: rgba(56, 189, 248, 0.25);
+  --border-well-left: rgba(56, 189, 248, 0.25);
+  --border-well-right: rgba(56, 189, 248, 0.25);
+  --border-well-bottom: rgba(56, 189, 248, 0.25);
+  --accent-text: #ff8585;
+  --accent-soft-bg: rgba(220, 38, 38, 0.28);
+  --accent-soft-border: rgba(252, 165, 165, 0.45);
+}
 :root[data-theme="ironman-stark"] .chrono-bg {
   background-color: #0c0d10;
   background-image:
@@ -911,24 +931,6 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     radial-gradient(circle at 82% 80%, rgba(56, 189, 248, 0.18) 0%, transparent 50%),
     linear-gradient(160deg, #1b1718 0%, #0c0d10 100%);
   background-size: 100% 100%;
-}
-:root[data-theme="ironman-stark"] .chrono-plate,
-:root[data-theme="ironman-stark"] .glass-action-tile,
-:root[data-theme="ironman-stark"] .glass-dock {
-  background: linear-gradient(155deg, rgba(48, 26, 26, 0.82) 0%, rgba(18, 16, 20, 0.94) 100%);
-  border: 1px solid rgba(212, 175, 55, 0.36);
-  border-top: 1px solid rgba(220, 38, 38, 0.65);
-}
-:root[data-theme="ironman-stark"] .chrono-well {
-  background: rgba(13, 14, 18, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-}
-:root[data-theme="ironman-stark"][data-theme="ironman-stark"] :is(.text-\[\#ff5500\], .text-\[\#ff661a\], .text-\[\#ff7029\], .text-\[\#ff6e26\], .text-\[\#ff7733\], .text-\[\#ff7a2f\], .text-\[\#ff8844\]):not(:where(.chrono-btn, .chrono-btn *)) {
-  color: #ff8585 !important;
-}
-:root[data-theme="ironman-stark"][data-theme="ironman-stark"] :is(.bg-\[\#ff5500\]\/10, .bg-\[\#ff5500\]\/15, .bg-\[\#ff5500\]\/20) {
-  background-color: rgba(220, 38, 38, 0.28) !important;
-  border-color: rgba(252, 165, 165, 0.45) !important;
 }
 
 /* Isolated row layout/style containment for fast hover & list re-renders without display-locking */
@@ -942,10 +944,10 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #07090d;
+  background: var(--scrollbar-track);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1b2230;
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
   border: 1px solid rgba(255,255,255,0.05);
 }

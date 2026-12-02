@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { runPowerShell, checkIsAdmin } = require('./system-info');
+const appPaths = require('./app-paths');
 
 const CS_SOURCE_PATH = path.join(__dirname, 'telemetry_native.cs');
 const APP_ICON_PATH = unpackAsarPath(path.join(__dirname, '..', '..', 'public', 'favicon.ico'));
@@ -181,15 +182,7 @@ class NativeTelemetryService extends EventEmitter {
   }
 
   resolveBinDir() {
-    const base = path.join(
-      process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(),
-      'PCCleanerSuite',
-      'bin'
-    );
-    try {
-      if (!fs.existsSync(base)) fs.mkdirSync(base, { recursive: true });
-    } catch {}
-    return base;
+    return appPaths.getTelemetryBinDir();
   }
 
   /**

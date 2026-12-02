@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const appPaths = require('./app-paths');
 
 const restorePointsCache = createTtlCache(20000);
 
@@ -14,11 +15,7 @@ const RESTORE_TYPE_MAP = {
 };
 
 function getHistoryFilePath(userDataPath) {
-  const dir = userDataPath || path.join(process.env.APPDATA || process.env.USERPROFILE, '.pccleaner');
-  if (!fs.existsSync(dir)) {
-    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-  }
-  return path.join(dir, 'action_checkpoints.json');
+  return appPaths.getCanonicalFilePath('action_checkpoints.json', userDataPath);
 }
 
 /**

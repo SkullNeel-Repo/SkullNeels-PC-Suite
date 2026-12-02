@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const { performance } = require('perf_hooks');
 const { safeStr, isPrivateOrRestrictedHost } = require('./system-info');
+const appPaths = require('./app-paths');
 
 let activeRunState = null;
 
@@ -179,11 +180,7 @@ function isFailoverEligible(errOrStatus) {
 }
 
 function resolveHistoryPath(userDataPath) {
-  const dir = userDataPath || path.join(process.env.LOCALAPPDATA || process.env.APPDATA || os.tmpdir(), 'PCCleanerSuite');
-  try {
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  } catch {}
-  return path.join(dir, 'speedtest_history.json');
+  return appPaths.getCanonicalFilePath('speedtest_history.json', userDataPath);
 }
 
 function getSpeedtestHistory(userDataPath) {
