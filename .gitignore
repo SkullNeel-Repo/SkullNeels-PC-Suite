@@ -10,6 +10,13 @@ release/
 .cache/
 pccleaner_scripts/
 
+# Temporary test outputs
+tmp/
+.tmp/
+.tmp-test*/
+test-results/
+tests/tmp/
+
 # Environment & secrets
 .env
 .env.*
