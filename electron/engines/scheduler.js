@@ -4,6 +4,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache } = require('./system-info');
 const { buildSafeMemoryTrimPs } = require('./optimizer');
+const { PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
 
 const taskStatusCache = createTtlCache(15000);
 
@@ -110,14 +111,28 @@ $ErrorActionPreference = 'SilentlyContinue'
 [System.GC]::Collect()
 $trimCnt = 0
 $tempCnt = 0
+$skipTrim = $false
 try {
-${trimBlock}
+  $scheme = (powercfg /getactivescheme | Out-String)
+  $isUltPower = $scheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance'
+  $guMarker = Get-ItemProperty -Path 'HKCU:\\Software\\SkullNeelsPCSuite' -Name 'GamingUltraFallback' -ErrorAction SilentlyContinue
+  $hasPowerFallback = $guMarker -and $guMarker.GamingUltraFallback -eq 1
+  $netProp = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue
+  $isNetThrottled = $netProp -and ($netProp.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $netProp.NetworkThrottlingIndex -eq 4294967295 -or $netProp.NetworkThrottlingIndex -eq -1)
+  if (($isUltPower -or $hasPowerFallback) -and $isNetThrottled) { $skipTrim = $true }
 } catch {}
+if (-not $skipTrim) {
+  try {
+${trimBlock}
+  } catch {}
+}
+$acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
 if ($env:TEMP -and (Test-Path -LiteralPath $env:TEMP)) {
   Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -ne 'pccleaner_scripts' -and
     -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
-    $_.Name -notmatch 'vanguard|vgk|riot[\\s_-]?games|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode'
+    $_.Name -notmatch $acProtectedPathPattern -and
+    $_.FullName -notmatch $acProtectedPathPattern
   } | ForEach-Object {
     try {
       Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop

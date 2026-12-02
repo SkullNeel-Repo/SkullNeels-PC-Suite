@@ -1,4 +1,11 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const {
+  PS_PROTECTED_PROCESS_PATTERN,
+  PS_PROTECTED_PATH_PATTERN,
+  isProtectedProcessName,
+  isProtectedPath,
+  isProtectedService
+} = require('./anticheat-guard');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -100,6 +107,9 @@ function isAllowedStartupTarget(locationPath) {
 async function removeStartupProgram(name, locationPath) {
   if (!name || typeof name !== 'string' || !locationPath || typeof locationPath !== 'string') {
     return { success: false, error: 'Missing startup entry name or path.' };
+  }
+  if (isProtectedProcessName(name) || isProtectedPath(name) || (!/^(HKCU|HKLM):/i.test(locationPath.trim()) && isProtectedPath(locationPath))) {
+    return { success: false, error: 'Refused: Protected OS core, security, anti-cheat, or game launcher startup item cannot be removed.' };
   }
   if (!isAllowedStartupTarget(locationPath)) {
     return { success: false, error: 'Protected path: only Registry Run keys or Startup folder items can be removed.' };
@@ -219,6 +229,9 @@ async function setServiceMode(serviceName, startupType = 'Disabled') {
   if (!safeMode || !serviceName || !/^[a-zA-Z0-9_.\- ]{1,128}$/.test(serviceName)) {
     return { success: false, error: 'Invalid service name or startup mode.' };
   }
+  if (isProtectedService(serviceName)) {
+    return { success: false, error: 'Refused: Protected OS core, security, anti-cheat, or game launcher service cannot be modified.' };
+  }
   const safeSvc = escapePsSingle(serviceName);
   const script = `
     $svcName = '${safeSvc}'
@@ -291,8 +304,9 @@ function buildSafeMemoryTrimPs({ countVar = '$trimCnt' } = {}) {
 
     $selfPid = $PID
     $fgPid = [MemoryOptimizer]::GetForegroundPid()
-    $acProtectedNames = '^(system|idle|registry|memory compression|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|explorer|fontdrvhost|winlogon|msmpeng|nissrv|securityhealth.*|smartscreen|sihost|ctfmon|runtimebroker|searchhost|startmenuexperiencehost|shellexperiencehost|powershell|pwsh|conhost|windowsterminal|skullneel.*|sn_telemetry.*|vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|xigncode.*|mhyprot.*|hoyokprotect.*|sguard.*|tenprotect.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|wellbia.*|xhunter.*|fairfight.*|anticheat.*|steam.*|epicgames.*|riot.*|league.*|valorant.*|cs2|csgo|battle\\.net|agent|eadesktop|origin|upc|ubisoft.*|gog.*|galaxyclient.*|playnite.*|xbox.*|gamingservices.*|overwolf.*|obs64|obs32|streamlabs.*|discord.*|rtss.*|msiafterburner|nvcontainer|nvdisplay.*|amdrsserv|radeonsoftware|steelseries.*|razer.*|lghub.*|icue.*)$'
-    $acProtectedPaths = '\\\\(Riot Vanguard|Riot Games|FACEIT|EasyAntiCheat|BattlEye|PunkBuster|nProtect|GameGuard|XIGNCODE|Steam|steamapps|Epic Games|Battle\\.net|EA Games|Origin Games|Ubisoft|GOG Galaxy|XboxGames|WindowsApps)\\\\'
+    $acProtectedNames = '${PS_PROTECTED_PROCESS_PATTERN}'
+    $trimExtraNames = '^(explorer|sihost|ctfmon|runtimebroker|searchhost|startmenuexperiencehost|shellexperiencehost|powershell|pwsh|conhost|windowsterminal|overwolf.*|obs64|obs32|streamlabs.*|discord.*|rtss.*|msiafterburner|nvcontainer|nvdisplay.*|amdrsserv|radeonsoftware|steelseries.*|razer.*|lghub.*|icue.*)$'
+    $acProtectedPaths = '${PS_PROTECTED_PATH_PATTERN}'
     ${countVar} = 0
     Get-CimInstance Win32_Process -Property ProcessId,Name,ExecutablePath -ErrorAction SilentlyContinue | ForEach-Object {
         $pId = [int]$_.ProcessId
@@ -300,7 +314,7 @@ function buildSafeMemoryTrimPs({ countVar = '$trimCnt' } = {}) {
         $pPath = [string]$_.ExecutablePath
         if ($pId -le 4 -or $pId -eq $selfPid -or ($fgPid -ne 0 -and $pId -eq [int]$fgPid)) { return }
         if ([string]::IsNullOrWhiteSpace($pName) -or [string]::IsNullOrWhiteSpace($pPath)) { return }
-        if ($pName -match $acProtectedNames) { return }
+        if ($pName -match $acProtectedNames -or $pName -match $trimExtraNames) { return }
         if ($pPath -match $acProtectedPaths) { return }
         if ([MemoryOptimizer]::TrimPid($pId, $selfPid, $fgPid)) { ${countVar}++ }
     }

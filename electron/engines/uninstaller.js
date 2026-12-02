@@ -1,4 +1,5 @@
 const { runPowerShell, createTtlCache, safeStr } = require('./system-info');
+const anticheatGuard = require('./anticheat-guard');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -129,11 +130,14 @@ function isProtectedPath(candidatePath) {
     if (GENERIC_TOKENS.has(baseName)) return true;
   }
 
+  if (anticheatGuard.isProtectedPath(normalized)) return true;
+
   return false;
 }
 
 function isProtectedRegistryPath(regPath) {
   if (!regPath || typeof regPath !== 'string') return true;
+  if (anticheatGuard.isProtectedRegistryPath(regPath)) return true;
   const norm = regPath
     .replace(/^HKEY_LOCAL_MACHINE/i, 'HKLM:')
     .replace(/^HKEY_CURRENT_USER/i, 'HKCU:')
@@ -656,8 +660,15 @@ async function closeApplicationProcesses(pids = []) {
 
   const script = `
     $closed = 0
+    $acProtectedNames = '${anticheatGuard.PS_PROTECTED_PROCESS_PATTERN}'
+    $acProtectedPaths = '${anticheatGuard.PS_PROTECTED_PATH_PATTERN}'
     foreach ($p in @(${cleanPids.join(',')})) {
       try {
+        $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
+        if (-not $proc) { continue }
+        $pNameClean = ([string]$proc.ProcessName) -replace '\\.exe$',''
+        $pPath = ""; try { $pPath = [string]$proc.Path } catch {}
+        if ($pNameClean -match $acProtectedNames -or ($pPath -and $pPath -match $acProtectedPaths)) { continue }
         Stop-Process -Id $p -Force -ErrorAction Stop
         $closed++
       } catch {}
@@ -937,6 +948,26 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
 
   const inferredDir = inferInstallDirectory(app);
   const psRegPath = toPowerShellRegistryPath(app?.registryPath || '');
+  const rawAppName = String(app?.name || '').trim();
+  const rawInstallLoc = normalizePathSafe(app?.installLocation || '');
+
+  if (
+    anticheatGuard.isProtectedProcessName(rawAppName) ||
+    anticheatGuard.isProtectedPath(rawAppName) ||
+    (rawInstallLoc && anticheatGuard.isProtectedPath(rawInstallLoc)) ||
+    (psRegPath && anticheatGuard.isProtectedRegistryPath(psRegPath))
+  ) {
+    emit('scan', 'warn', `Refused leftover scan for protected anti-cheat, game launcher, or OS core entry: "${rawAppName || rawInstallLoc}".`);
+    return {
+      verification: { registryExists: true, installDirExists: Boolean(rawInstallLoc), installDir: rawInstallLoc || null, runningProcesses: [], cleanlyRemoved: false },
+      registryItems: [],
+      fileItems: [],
+      scanMode: mode,
+      totalLeftoverMB: 0,
+      protectedRefused: true
+    };
+  }
+
   const { exactNames, cleanName, publisher } = getSafeMatchNames(app);
   const exeHint = (() => {
     const iconExe = app?.displayIcon ? path.basename(normalizePathSafe(app.displayIcon.replace(/,-?\d+\s*$/, ''))) : '';
@@ -970,10 +1001,14 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
 
     $regItems = New-Object 'System.Collections.Generic.List[object]'
     $regSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $acProtectedRegPattern = '${anticheatGuard.PS_PROTECTED_REGISTRY_PATTERN}'
+    $acProtectedSvcPattern = '${anticheatGuard.PS_PROTECTED_SERVICE_PATTERN}'
 
     function Add-RegItem($psPath, $valueName, $kind, $reason, $preview) {
       if (-not $psPath) { return }
       $psPath = ($psPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '' -replace '^HKEY_LOCAL_MACHINE\\\\', 'HKLM:\\' -replace '^HKEY_CURRENT_USER\\\\', 'HKCU:\\' -replace '^HKEY_CLASSES_ROOT\\\\', 'HKCR:\\')
+      if ($psPath -match $acProtectedRegPattern) { return }
+      if ($psPath -match '\\\\CurrentControlSet\\\\Services\\\\([^\\\\]+)$' -and ($Matches[1] -match $acProtectedSvcPattern)) { return }
       $id = "$kind|$psPath|$valueName"
       if ($regSeen.Contains($id)) { return }
       [void]$regSeen.Add($id)
@@ -1080,6 +1115,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
 
         # Services pointing inside InstallDir
         Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services" | ForEach-Object {
+          if ($_.PSChildName -match $acProtectedSvcPattern) { return }
           $img = [string](Get-ItemProperty -LiteralPath $_.PSPath).ImagePath
           if ($img -and $img -like "*$installDir*") {
             $svcPath = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
@@ -1343,14 +1379,22 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
 
     const regScript = `
       $ErrorActionPreference = 'Stop'
+      $acProtectedRegPattern = '${anticheatGuard.PS_PROTECTED_REGISTRY_PATTERN}'
+      $acProtectedSvcPattern = '${anticheatGuard.PS_PROTECTED_SERVICE_PATTERN}'
       $targets = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("${regBase64}")) | ConvertFrom-Json
       $results = @()
       foreach ($t in $targets) {
         $ok = $false
         $errMsg = ""
         try {
+          if ($t.PSPath -match $acProtectedRegPattern) {
+            throw "Refused: protected registry path cannot be deleted."
+          }
           if ($t.PSPath -match '\\\\CurrentControlSet\\\\Services\\\\([^\\\\]+)$') {
             $svcName = $Matches[1]
+            if ($svcName -match $acProtectedSvcPattern) {
+              throw "Refused: protected Windows or anti-cheat service '$svcName' cannot be deleted."
+            }
             Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
             & sc.exe delete $svcName | Out-Null
           }
@@ -1660,5 +1704,7 @@ module.exports = {
   scanApplicationLeftovers,
   deleteApplicationLeftovers,
   verifyApplicationRemoved,
-  uninstallApplication
+  uninstallApplication,
+  isProtectedPath,
+  isProtectedRegistryPath
 };

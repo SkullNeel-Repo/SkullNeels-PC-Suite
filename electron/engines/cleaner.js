@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info');
+const { isProtectedProcessName, isProtectedPath, PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
 
 function discoverChromiumProfiles(userDataDir, fallbackList = []) {
   const found = [];
@@ -51,7 +52,6 @@ const KNOWN_CONFLICTING_APPS = [
   { id: 'firefox', name: 'Mozilla Firefox', processName: 'firefox.exe', category: 'browser' },
   { id: 'opera', name: 'Opera', processName: 'opera.exe', category: 'browser' },
   { id: 'discord', name: 'Discord', processName: 'Discord.exe', category: 'app' },
-  { id: 'steam', name: 'Steam', processName: 'steam.exe', category: 'app' },
   { id: 'spotify', name: 'Spotify', processName: 'Spotify.exe', category: 'app' },
   { id: 'slack', name: 'Slack', processName: 'slack.exe', category: 'app' },
   { id: 'teams', name: 'Microsoft Teams', processName: 'ms-teams.exe', category: 'app' },
@@ -64,7 +64,7 @@ const KNOWN_CONFLICTING_APPS = [
 async function getRunningConflictingApps() {
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    $names = @('msedge', 'brave', 'chrome', 'firefox', 'opera', 'discord', 'steam', 'spotify', 'slack', 'ms-teams', 'teams', 'code')
+    $names = @('msedge', 'brave', 'chrome', 'firefox', 'opera', 'discord', 'spotify', 'slack', 'ms-teams', 'teams', 'code')
     $found = Get-Process -Name $names -ErrorAction SilentlyContinue | Group-Object -Property ProcessName
     $results = @()
     foreach ($g in $found) {
@@ -82,7 +82,9 @@ async function getRunningConflictingApps() {
   try {
     const raw = JSON.parse(res.stdout);
     if (!raw) return [];
-    const items = (Array.isArray(raw) ? raw : [raw]).filter(item => item && typeof item.Name === 'string' && item.Name.trim());
+    const items = (Array.isArray(raw) ? raw : [raw]).filter(
+      item => item && typeof item.Name === 'string' && item.Name.trim() && !isProtectedProcessName(item.Name)
+    );
     return items.map(item => {
       const match = KNOWN_CONFLICTING_APPS.find(k => 
         k.processName.toLowerCase().startsWith(item.Name.toLowerCase()) ||
@@ -114,13 +116,28 @@ async function closeConflictingApps(processNames = []) {
     .filter(x => /^[a-zA-Z0-9._\-\s]{1,100}$/.test(x.base) && /[a-zA-Z]/.test(x.base));
   if (valid.length === 0) return { success: true, closed: [] };
 
-  const psList = valid.map(x => `'${escapePsSingle(x.base)}'`).join(', ');
+  const blocked = valid.filter(x => isProtectedProcessName(x.base));
+  const allowed = valid.filter(x => !isProtectedProcessName(x.base));
+  if (allowed.length === 0) {
+    return {
+      success: false,
+      closed: [],
+      blocked: blocked.map(x => x.orig),
+      error: 'Refused: Protected OS core, security, anti-cheat, or game launcher process cannot be terminated.'
+    };
+  }
+
+  const psList = allowed.map(x => `'${escapePsSingle(x.base)}'`).join(', ');
   try {
     await runPowerShell(`Stop-Process -Name @(${psList}) -Force -ErrorAction SilentlyContinue`);
   } catch {}
 
   await new Promise(r => setTimeout(r, 700));
-  return { success: true, closed: valid.map(x => x.orig) };
+  return {
+    success: true,
+    closed: allowed.map(x => x.orig),
+    ...(blocked.length > 0 ? { blocked: blocked.map(x => x.orig) } : {})
+  };
 }
 
 async function runPool(items, concurrency, worker) {
@@ -185,17 +202,15 @@ async function getDirSizeAsync(dirPath, depth = 0) {
 
 /**
  * Safely removes contents of a directory asynchronously without deleting the root directory itself.
- * Skips NTFS junctions/symlinks, strips read-only attributes, and keeps UI/HUD event loop responsive.
+ * Skips NTFS junctions/symlinks, protected anti-cheat/game paths, strips read-only attributes, and keeps UI/HUD event loop responsive.
  */
-const ANTICHEAT_TEMP_EXCLUDE_REGEX = /(vanguard|vgk|riot[\s_-]?games|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode)/i;
-
 async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
   let freedSize = 0;
   let deletedCount = 0;
   let lockedCount = 0;
   let lockedSize = 0;
   const sampleLocked = [];
-  if (depth > 25 || !dirPath) {
+  if (depth > 25 || !dirPath || isProtectedPath(dirPath)) {
     return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked };
   }
 
@@ -210,7 +225,7 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
       const file = ent.name;
       if (depth === 0 && options.skipSelfTemp && file === 'pccleaner_scripts') return;
       const fullPath = path.join(dirPath, file);
-      if (ANTICHEAT_TEMP_EXCLUDE_REGEX.test(file) || ANTICHEAT_TEMP_EXCLUDE_REGEX.test(fullPath)) return;
+      if (isProtectedPath(file) || isProtectedPath(fullPath)) return;
       try {
         if (ent.isSymbolicLink()) return;
         const stat = await fs.promises.lstat(fullPath);
@@ -821,6 +836,7 @@ function isProtectedCleanPath(rawPath) {
   ].filter(Boolean));
   if (exactBlocked.has(norm)) return true;
   if (norm.startsWith(`${winDir}\\system32\\`) || norm.startsWith(`${winDir}\\syswow64\\`) || norm.startsWith(`${winDir}\\winsxs\\`)) return true;
+  if (isProtectedPath(rawPath)) return true;
   return false;
 }
 
@@ -1004,10 +1020,11 @@ async function cleanTarget(target) {
           const script = `
             $ErrorActionPreference = 'SilentlyContinue'
             $root = "${psRoot}"
+            $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
             $count = 0; $freed = 0; $rem = 0; $remSize = 0; $samples = @()
             if (Test-Path -LiteralPath $root) {
               Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-                -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch 'vanguard|vgk|riot[\\s_-]?games|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode' ${skipClause}
+                -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern -and $_.Name -notmatch $acProtectedPathPattern ${skipClause}
               } | ForEach-Object {
                 try {
                   $len = $_.Length
@@ -1148,10 +1165,11 @@ async function cleanTarget(target) {
         const script = `
           $ErrorActionPreference = 'SilentlyContinue'
           $logsDir = "$env:SystemRoot\\Logs"
+          $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
           $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
           if (Test-Path -LiteralPath $logsDir) {
             Get-ChildItem -LiteralPath $logsDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-              -not $_.Attributes.ToString().Contains('ReparsePoint')
+              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern -and $_.Name -notmatch $acProtectedPathPattern
             } | ForEach-Object {
               try {
                 $len = $_.Length

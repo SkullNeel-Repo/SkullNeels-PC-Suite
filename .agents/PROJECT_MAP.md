@@ -20,6 +20,7 @@
   - `speedtest.js` (23.0 KB, 616 L): Benchmark engine & history.
   - `scheduler.js` (16.8 KB, 432 L), `tools.js` (16.0 KB, 444 L), `system-info.js` (15.9 KB, 459 L).
   - `telemetry-service.js` (12.0 KB, 342 L): Compiles/spawns `sn_telemetry.exe` & parses JSON stream.
+  - `anticheat-guard.js` (5.0 KB): Centralized anti-cheat, launcher, service, path & registry protection guard (`PROTECTED_*_REGEX`, `isProtected*`, `PS_PROTECTED_*_PATTERN`).
   - `restore-point.js` (6.6 KB, 183 L), `bandwidth.js` (6.3 KB, 193 L), `hardware.js` (4.8 KB, 140 L).
 - **`electron/native/`** — Prebuilt helper binary & integrity hash:
   - `sn_telemetry.exe` (40.5 KB), `sn_telemetry.sha256` (checksum stamp).
@@ -44,13 +45,19 @@
   - `ChronoGaugeCard.jsx` (7.8 KB), `ThemePickerModal.jsx` (7.0 KB), `LogDrawer.jsx` (4.7 KB).
   - `SafetyCheckpointModal.jsx` (4.2 KB), `SubTabBar.jsx` (1.8 KB).
 - **`build/` & `public/` & Root** — `build/installer.nsh` (10.2 KB), `public/` (`favicon.ico`, `logo.png`, `forged-carbon.png`), `package.json`, `vite.config.mjs`, `index.html`, `Launch-*.bat`, `windows_setup_builder.bat`.
-- **`scripts/` & `tests/`** — Planned verification, anti-cheat (`verify:ac`), and test suites (not present in v1.2.0 baseline; added in upcoming stages).
+- **`scripts/` & `tests/` & Docs**:
+  - `ANTI_CHEAT_POLICY.md`: Non-negotiable user-mode, handle, and system-integrity standard.
+  - `scripts/verify-anticheat-policy.js` (`npm run verify:ac`): Static policy gate across `electron/`, `src/`, `build/`.
+  - `tests/stage0-anticheat.test.js` (`npm test`): Unit & integration tests for anti-cheat guard and static verifier.
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
+- `verify:ac` — `node scripts/verify-anticheat-policy.js`
+- `test` — `node --test tests/*.test.js`
 - `build` — `vite build && npm run build:native`
 - `build:native` — `node electron/engines/telemetry-service.js --precompile`
 - `dist:installer` / `dist:portable` / `dist` — Windows x64 NSIS/portable packaging
 
 ## Stage Log
 - **Stage 0 (Bootstrap)**: Added `/AGENTS.md`, `.agents/PROJECT_MAP.md`, 3 glob rules (`.agents/rules/`), 3 skills (`.agents/skills/`), and temp-test `.gitignore` rules.
+- **Stage 0 (Anti-Cheat Policy & Guard)**: Audited `cleaner.js`, `network.js`, `uninstaller.js`, `telemetry_native.cs`, `installer.nsh`; added `ANTI_CHEAT_POLICY.md`, centralized `electron/engines/anticheat-guard.js` across 5 engines (`optimizer`, `scheduler`, `cleaner`, `network`, `uninstaller`), added `scripts/verify-anticheat-policy.js` (`verify:ac`) and `tests/stage0-anticheat.test.js`.

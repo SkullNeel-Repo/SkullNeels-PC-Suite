@@ -5,6 +5,12 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { runPowerShell, createTtlCache, checkIsAdmin, safeStr, safeStrArray, escapePsSingle, isValidHostOrIp } = require('./system-info');
+const {
+  isProtectedProcessName,
+  isProtectedPath,
+  PS_PROTECTED_PROCESS_PATTERN,
+  PS_PROTECTED_PATH_PATTERN
+} = require('./anticheat-guard');
 
 // In-memory cache of Authenticode signature & SHA-256 metadata keyed by lowercase path + size
 const fileTrustCache = new Map();
@@ -130,19 +136,17 @@ const MANDATORY_PROCESSES = new Set([
   'skullneels pc suite'
 ]);
 
-const ANTICHEAT_NAME_REGEX = /^(vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|pnkbstr.*|punkbuster.*|mhyprot.*|hoyokprotect.*|sguard.*|tenprotect.*|equ8.*|neac.*|nprotect.*|gameguard.*|xigncode.*|akros.*|anticheat.*)$/i;
-const ANTICHEAT_PATH_REGEX = /\\(riot vanguard|faceit|easyanticheat|battleye|punkbuster|nprotect|gameguard|xigncode|ricochet|anticheat)(\\|$)/i;
-
 function isAntiCheatProtected(procKey, pathKey, signerStatus = '') {
   if (signerStatus === 'HashMismatch' || signerStatus === 'NotTrusted') return false;
-  const cleanName = String(procKey || '').replace(/\.exe$/i, '').trim();
-  const cleanPath = String(pathKey || '').toLowerCase();
+  const cleanName = normalizeProcKey(procKey);
+  const cleanPath = normalizePathKey(pathKey);
   if (!cleanName && !cleanPath) return false;
-  if (ANTICHEAT_PATH_REGEX.test(cleanPath)) return true;
-  if (cleanName && ANTICHEAT_NAME_REGEX.test(cleanName)) {
-    return !cleanPath || signerStatus === 'Valid' || signerStatus === 'WindowsCore' ||
-      cleanPath.startsWith(`${PROG_FILES_LOWER}\\`) || cleanPath.startsWith(`${PROG_FILES_X86_LOWER}\\`) ||
-      cleanPath.startsWith(`${PROG_DATA_LOWER}\\`) || cleanPath.startsWith(`${WIN_ROOT_LOWER}\\`);
+  if (cleanPath && isProtectedPath(cleanPath)) return true;
+  if (cleanName && isProtectedProcessName(cleanName)) {
+    const isUntrustedStaging = Boolean(cleanPath) && /\\(temp|users\\public|\$recycle\.bin|downloads)\\|\\appdata\\local\\temp\\/.test(cleanPath);
+    if (!isUntrustedStaging || !signerStatus || signerStatus === 'Valid' || signerStatus === 'WindowsCore') {
+      return true;
+    }
   }
   return false;
 }
@@ -167,7 +171,7 @@ const NEEDED_PROCESSES = new Set([
 const USELESS_PROCESSES = new Set([
   'diagtrack', 'compattelrunner', 'devicecensus', 'waasmedicagent', 'usoclient',
   'musnotification', 'musnotifyicon', 'gamebar', 'gamebarpresencewriter',
-  'gamebarftserver', 'xboxpcapp', 'xboxgamebarwidgets', 'phoneexperiencehost',
+  'gamebarftserver', 'phoneexperiencehost',
   'yourphone', 'widgets', 'widgetservice', 'cortana', 'feedbackhub', 'pilothub',
   'bingwallpaper', 'wermgr', 'werfault', 'mapsbroker', 'wmiapsrv', 'hxtsr',
   'googleupdate', 'googlecrashhandler', 'googlecrashhandler64', 'microsoftedgeupdate',
@@ -1170,9 +1174,12 @@ async function killProcess(pid) {
     $p = Get-Process -Id ${numericPid} -ErrorAction SilentlyContinue
     if (-not $p) { "NOTFOUND"; exit 0 }
     $pName = [string]$p.ProcessName
+    $pNameClean = $pName -replace '\\.exe$',''
     $pPath = ""
     try { $pPath = [string]$p.Path } catch {}
-    if ($pName -match '^(system|idle|csrss|lsass|services|smss|wininit|winlogon|svchost|dwm|vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|beservice.*|bedaisy.*|battleye.*|ricochet.*|pnkbstr.*|punkbuster.*|mhyprot.*|hoyokprotect.*|sguard.*|tenprotect.*|equ8.*|neac.*|nprotect.*|gameguard.*|xigncode.*)$' -or $pPath -match '\\\\(Riot Vanguard|FACEIT|EasyAntiCheat|BattlEye|PunkBuster|nProtect|GameGuard|XIGNCODE|Ricochet)\\\\') {
+    $acProtectedNames = '${PS_PROTECTED_PROCESS_PATTERN}'
+    $acProtectedPaths = '${PS_PROTECTED_PATH_PATTERN}'
+    if ($pNameClean -match $acProtectedNames -or ($pPath -and $pPath -match $acProtectedPaths)) {
       "PROTECTED"; exit 0
     }
     Stop-Process -Id ${numericPid} -Force -ErrorAction Stop
@@ -1207,11 +1214,17 @@ async function blockProcess(target, userDataPath) {
   if ((pid > 0 && pid <= 4) || pid === process.pid) {
     return { success: false, error: 'Refused: Cannot block Windows kernel PID <= 4 or current app process.' };
   }
-  if ((MANDATORY_PROCESSES.has(procKey) && (!processPath || isWindowsCoreDirectory(processPath))) || isWindowsCoreDirectory(processPath) || isAntiCheatProtected(procKey, pathKey)) {
+  if (
+    isProtectedProcessName(procKey) ||
+    isProtectedPath(pathKey) ||
+    (MANDATORY_PROCESSES.has(procKey) && (!processPath || isWindowsCoreDirectory(processPath))) ||
+    isWindowsCoreDirectory(processPath) ||
+    isAntiCheatProtected(procKey, pathKey)
+  ) {
     return {
       success: false,
       isCoreProtected: true,
-      error: `Refused: "${processName || processPath}" is a Protected Windows system or anti-cheat binary and cannot be blocked.`
+      error: `Refused: "${processName || processPath}" is a Protected Windows system, anti-cheat, or game launcher binary and cannot be blocked.`
     };
   }
   if (!processPath && !procKey) {
@@ -1231,9 +1244,14 @@ async function blockProcess(target, userDataPath) {
     const escapedPath = escapePsSingle(processPath);
     const killScript = `
       $ErrorActionPreference = 'SilentlyContinue'
+      $acProtectedNames = '${PS_PROTECTED_PROCESS_PATTERN}'
+      $acProtectedPaths = '${PS_PROTECTED_PATH_PATTERN}'
       $targets = Get-Process | Where-Object { $_.Path -and ($_.Path.ToLower() -eq '${escapedPath.toLowerCase()}') }
       $killed = 0
       foreach ($p in $targets) {
+        $pNameClean = ([string]$p.ProcessName) -replace '\\.exe$',''
+        $pTargetPath = [string]$p.Path
+        if ($pNameClean -match $acProtectedNames -or ($pTargetPath -and $pTargetPath -match $acProtectedPaths)) { continue }
         if ([int]$p.Id -gt 4) {
           Stop-Process -Id $p.Id -Force -ErrorAction Stop
           $killed++
@@ -1242,8 +1260,12 @@ async function blockProcess(target, userDataPath) {
       if ($killed -eq 0 -and ${pid} -gt 4) {
         $pSingle = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
         if ($pSingle) {
-          Stop-Process -Id ${pid} -Force -ErrorAction Stop
-          $killed++
+          $sNameClean = ([string]$pSingle.ProcessName) -replace '\\.exe$',''
+          $sPath = ""; try { $sPath = [string]$pSingle.Path } catch {}
+          if (-not ($sNameClean -match $acProtectedNames -or ($sPath -and $sPath -match $acProtectedPaths))) {
+            Stop-Process -Id ${pid} -Force -ErrorAction Stop
+            $killed++
+          }
         }
       }
       "KILLED:$killed"
@@ -1576,10 +1598,11 @@ async function enforceBlockedProcessGuard(userDataPath) {
   const policy = loadNetworkPolicy(userDataPath);
   if (!policy.blocked || policy.blocked.length === 0) return [];
 
-  const pathRules = policy.blocked.filter(b => b.processPath).map(b => normalizePathKey(b.processPath));
-  const nameRules = policy.blocked.filter(b => !b.processPath && b.processName).map(b => normalizeProcKey(b.processName));
+  const safeBlocked = policy.blocked.filter(b => b && !isProtectedProcessName(b.processName) && !isProtectedPath(b.processPath));
+  const pathRules = safeBlocked.filter(b => b.processPath).map(b => normalizePathKey(b.processPath));
+  const nameRules = safeBlocked.filter(b => !b.processPath && b.processName).map(b => normalizeProcKey(b.processName));
   const targetExeNames = new Set([
-    ...policy.blocked.filter(b => b.processPath).map(b => path.basename(b.processPath).toLowerCase()),
+    ...safeBlocked.filter(b => b.processPath).map(b => path.basename(b.processPath).toLowerCase()),
     ...nameRules.map(n => `${n}.exe`)
   ]);
 
@@ -1610,6 +1633,8 @@ async function enforceBlockedProcessGuard(userDataPath) {
     $ErrorActionPreference = 'SilentlyContinue'
     $blockedPaths = @(${pathArrPs})
     $blockedNames = @(${nameArrPs})
+    $acProtectedNames = '${PS_PROTECTED_PROCESS_PATTERN}'
+    $acProtectedPaths = '${PS_PROTECTED_PATH_PATTERN}'
     $caught = @()
     Get-Process | ForEach-Object {
       $pId = [int]$_.Id
@@ -1617,6 +1642,7 @@ async function enforceBlockedProcessGuard(userDataPath) {
       $pPath = ""
       try { $pPath = "$($_.Path)".ToLower() } catch {}
       $pName = "$($_.ProcessName)".ToLower() -replace '\\.exe$',''
+      if ($pName -match $acProtectedNames -or ($pPath -and $pPath -match $acProtectedPaths)) { return }
 
       $hit = ($pPath -and ($blockedPaths -contains $pPath)) -or (-not $pPath -and ($blockedNames -contains $pName))
       if ($hit) {
