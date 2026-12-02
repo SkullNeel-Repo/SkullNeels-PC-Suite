@@ -51,7 +51,11 @@ const DEFAULT_SETTINGS = {
   statsHudMetrics: { ...DEFAULT_STATS_HUD_METRICS },
   netHudMetrics: { ...DEFAULT_NET_HUD_METRICS },
   enablePerAppBandwidth: false,
-  theme: 'forged-carbon'
+  theme: 'forged-carbon',
+  autoCheckUpdatesWeekly: true,
+  lastUpdateCheckAt: '',
+  lastNotifiedVersion: '',
+  lastSeenAppVersion: ''
 };
 
 const CORNER_LABELS = {
@@ -132,6 +136,14 @@ async function syncWindowsLogonStartup(settings) {
   }
 }
 
+function hasSettingsFile(options = {}) {
+  try {
+    return fs.existsSync(getSettingsPath(options));
+  } catch {
+    return false;
+  }
+}
+
 function normalizeSettingsObject(raw = {}) {
   const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   const merged = { ...DEFAULT_SETTINGS, ...src };
@@ -149,7 +161,11 @@ function normalizeSettingsObject(raw = {}) {
     statsHudMetrics: normalizeStatsHudMetrics(merged.statsHudMetrics),
     netHudMetrics: normalizeNetHudMetrics(merged.netHudMetrics),
     enablePerAppBandwidth: typeof merged.enablePerAppBandwidth === 'boolean' ? merged.enablePerAppBandwidth : DEFAULT_SETTINGS.enablePerAppBandwidth,
-    theme: (typeof merged.theme === 'string' && merged.theme.trim()) ? merged.theme.trim() : DEFAULT_SETTINGS.theme
+    theme: (typeof merged.theme === 'string' && merged.theme.trim()) ? merged.theme.trim() : DEFAULT_SETTINGS.theme,
+    autoCheckUpdatesWeekly: typeof merged.autoCheckUpdatesWeekly === 'boolean' ? merged.autoCheckUpdatesWeekly : DEFAULT_SETTINGS.autoCheckUpdatesWeekly,
+    lastUpdateCheckAt: typeof merged.lastUpdateCheckAt === 'string' ? merged.lastUpdateCheckAt.trim().slice(0, 64) : '',
+    lastNotifiedVersion: typeof merged.lastNotifiedVersion === 'string' ? merged.lastNotifiedVersion.trim().slice(0, 32) : '',
+    lastSeenAppVersion: typeof merged.lastSeenAppVersion === 'string' ? merged.lastSeenAppVersion.trim().slice(0, 32) : ''
   };
 }
 
@@ -218,7 +234,11 @@ function saveSettings(partial = {}, options = {}) {
     statsHudMetrics: mergedStatsMetrics,
     netHudMetrics: mergedNetMetrics,
     enablePerAppBandwidth: typeof partial.enablePerAppBandwidth === 'boolean' ? partial.enablePerAppBandwidth : current.enablePerAppBandwidth,
-    theme: (typeof partial.theme === 'string' && partial.theme.trim()) ? partial.theme.trim() : current.theme
+    theme: (typeof partial.theme === 'string' && partial.theme.trim()) ? partial.theme.trim() : current.theme,
+    autoCheckUpdatesWeekly: typeof partial.autoCheckUpdatesWeekly === 'boolean' ? partial.autoCheckUpdatesWeekly : current.autoCheckUpdatesWeekly,
+    lastUpdateCheckAt: typeof partial.lastUpdateCheckAt === 'string' ? partial.lastUpdateCheckAt.trim().slice(0, 64) : current.lastUpdateCheckAt,
+    lastNotifiedVersion: typeof partial.lastNotifiedVersion === 'string' ? partial.lastNotifiedVersion.trim().slice(0, 32) : current.lastNotifiedVersion,
+    lastSeenAppVersion: typeof partial.lastSeenAppVersion === 'string' ? partial.lastSeenAppVersion.trim().slice(0, 32) : current.lastSeenAppVersion
   };
 
   cachedSettings = next;
@@ -450,7 +470,7 @@ function createTrayManager({
     trayInstance.setToolTip("SkullNeel's PC Suite • Initializing Telemetry...");
   }
 
-  const notifyUser = (title, body) => {
+  const notifyUser = (title, body, onClick) => {
     // When running unpackaged (`electron .`), Windows Chromium NotificationPlatformBridge creates a fake `Electron.lnk`
     // in Start Menu; prefer the native tray balloon in dev so Start Menu stays clean while showing our exact title/icon.
     if (app && app.isPackaged) {
@@ -461,6 +481,11 @@ function createTrayManager({
             body,
             ...(iconPath ? { icon: iconPath } : {})
           });
+          if (typeof onClick === 'function') {
+            n.once('click', () => {
+              try { onClick(); } catch {}
+            });
+          }
           n.show();
           return;
         }
@@ -469,6 +494,16 @@ function createTrayManager({
 
     try {
       if (trayInstance && !trayInstance.isDestroyed()) {
+        if (typeof onClick === 'function') {
+          const clickHandler = () => {
+            try { onClick(); } catch {}
+          };
+          const cleanupHandler = () => {
+            try { trayInstance?.removeListener?.('balloon-click', clickHandler); } catch {}
+          };
+          trayInstance.once('balloon-click', clickHandler);
+          trayInstance.once('balloon-closed', cleanupHandler);
+        }
         trayInstance.displayBalloon({
           iconType: 'info',
           title,
@@ -485,6 +520,11 @@ function createTrayManager({
           body,
           ...(iconPath ? { icon: iconPath } : {})
         });
+        if (typeof onClick === 'function') {
+          n.once('click', () => {
+            try { onClick(); } catch {}
+          });
+        }
         n.show();
       }
     } catch {}
@@ -974,6 +1014,7 @@ function createTrayManager({
     updateCorner: (corner) => netHud.updateCorner(corner),
     updateOpacity: (opacity) => netHud.updateOpacity(opacity),
     updateMetrics: (metrics) => netHud.updateMetrics(metrics),
+    notifyUser,
     notifyHideToTrayFirstTime,
     destroy: () => {
       if (trafficListener) {
@@ -993,6 +1034,7 @@ module.exports = {
   DEFAULT_SETTINGS,
   createNetHudController,
   createTrayManager,
+  hasSettingsFile,
   loadSettings,
   saveSettings,
   syncWindowsLogonStartup,

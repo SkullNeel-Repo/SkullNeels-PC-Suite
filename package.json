@@ -31,6 +31,7 @@
       "public/**/*",
       "electron/**/*",
       "advisories/**/*",
+      "CHANGELOG.json",
       "package.json",
       "!**/node_modules/**/*"
     ],

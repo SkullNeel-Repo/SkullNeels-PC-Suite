@@ -640,6 +640,64 @@ const CHANNEL_VALIDATORS = {
       return fail('ssid contains disallowed characters.');
     }
     return ok(strRes.value);
+  },
+
+  'diagnostics:buildReport': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.format !== undefined && opts.format !== 'markdown' && opts.format !== 'json') {
+        return fail('options.format must be "markdown" or "json".');
+      }
+      if (opts.includePublicIp !== undefined && typeof opts.includePublicIp !== 'boolean') {
+        return fail('options.includePublicIp must be a boolean.');
+      }
+      if (opts.copyToClipboard !== undefined && typeof opts.copyToClipboard !== 'boolean') {
+        return fail('options.copyToClipboard must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'diagnostics:exportReport': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.format !== undefined && opts.format !== 'markdown' && opts.format !== 'json') {
+        return fail('options.format must be "markdown" or "json".');
+      }
+      if (opts.includePublicIp !== undefined && typeof opts.includePublicIp !== 'boolean') {
+        return fail('options.includePublicIp must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'updater:check': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.manual !== undefined && typeof opts.manual !== 'boolean') {
+        return fail('options.manual must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'updater:download': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.version !== undefined && opts.version !== '') {
+        const verRes = validateString(opts.version, { maxLength: 64, label: 'options.version' });
+        if (!verRes.valid) return verRes;
+      }
+    }
+    return ok(args);
+  },
+
+  'updater:launchVerifiedInstaller': (args) => {
+    return validateWindowsPath(args[0], { label: 'filePath' });
   }
 };
 

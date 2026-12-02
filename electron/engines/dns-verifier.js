@@ -1,9 +1,12 @@
+const fs = require('fs');
+const path = require('path');
 const https = require('https');
 const dns = require('dns');
 const crypto = require('crypto');
 const net = require('net');
 const { runPowerShell, escapePsSingle, classifyIpScope, safeStr, safeStrArray } = require('./system-info');
 const { loadCustomProfiles } = require('./dns');
+const appPaths = require('./app-paths');
 
 const KNOWN_DNS_ASNS = {
   AS13335: { providerId: 'cloudflare', providerName: 'Cloudflare' },
@@ -812,7 +815,7 @@ async function runDnsLeakTest(adapterName, userDataPath, deps = {}) {
   const durationMs = Date.now() - startTime;
   const isNextDnsConfigured = classification.expectedProvider === 'nextdns';
 
-  return {
+  const result = {
     success: true,
     isEncrypted: classification.isEncrypted,
     isLeakDetected: classification.isLeakDetected,
@@ -857,6 +860,52 @@ async function runDnsLeakTest(adapterName, userDataPath, deps = {}) {
     timestamp: new Date().toISOString(),
     testedAt: new Date().toLocaleTimeString()
   };
+
+  persistLastLeakAuditSummary(adapterName, result, userDataPath);
+  return result;
+}
+
+const LAST_LEAK_AUDIT_FILENAME = 'last_dns_leak_audit.json';
+
+function persistLastLeakAuditSummary(adapterName, result, userDataPath) {
+  if (typeof userDataPath !== 'string' || !userDataPath.trim() || !result || typeof result !== 'object') {
+    return;
+  }
+  try {
+    const filePath = appPaths.getCanonicalFilePath(LAST_LEAK_AUDIT_FILENAME, userDataPath);
+    const summary = {
+      adapterName: safeStr(adapterName, ''),
+      leakVerdict: safeStr(result.leakVerdict, ''),
+      protocolName: safeStr(result.protocolName, ''),
+      isEncrypted: Boolean(result.isEncrypted),
+      isLeakDetected: Boolean(result.isLeakDetected),
+      isZeroLeak: Boolean(result.isZeroLeak),
+      expectedProvider: safeStr(result.expectedProvider, ''),
+      expectedProviderLabel: safeStr(result.expectedProviderLabel, ''),
+      win11DohActive: Boolean(result.win11DohActive),
+      allowFallbackToUdp: Boolean(result.allowFallbackToUdp),
+      autoUpgrade: Boolean(result.autoUpgrade),
+      observedResolversCount: Array.isArray(result.observedResolvers) ? result.observedResolvers.length : 0,
+      observedProviders: Array.isArray(result.observedResolvers)
+        ? [...new Set(result.observedResolvers.map(r => safeStr(r.providerName || r.asn, '')).filter(Boolean))]
+        : [],
+      latencyMs: Number(result.latencyMs) || 0,
+      timestamp: safeStr(result.timestamp, new Date().toISOString())
+    };
+    fs.writeFileSync(filePath, JSON.stringify(summary, null, 2), 'utf8');
+  } catch {}
+}
+
+function getLastDnsLeakAudit(userDataPath) {
+  if (typeof userDataPath !== 'string' || !userDataPath.trim()) return null;
+  try {
+    const filePath = appPaths.getCanonicalFilePath(LAST_LEAK_AUDIT_FILENAME, userDataPath);
+    if (!fs.existsSync(filePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 module.exports = {
@@ -866,5 +915,6 @@ module.exports = {
   detectExpectedProvider,
   parseAkahelpTxtRecords,
   classifyLeakVerdict,
-  runDnsLeakTest
+  runDnsLeakTest,
+  getLastDnsLeakAudit
 };

@@ -14,15 +14,24 @@ import {
   Wrench,
   History,
   Loader2,
-  CheckCircle2
+  CheckCircle2,
+  Monitor,
+  MemoryStick,
+  Laptop,
+  CircuitBoard,
+  FileDown,
+  Copy,
+  RefreshCw
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
 export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats }) {
   const { showToast } = useActionModal();
+  const { rigProfile, refreshRigProfile } = useSafetyAndRig();
   const [gamingStatus, setGamingStatus] = useState(() => getTabCache('overview')?.gamingStatus || { active: false, powerPlan: 'Balanced' });
   const [drives, setDrives] = useState(() => getTabCache('overview')?.drives || []);
   const [debloaterStats, setDebloaterStats] = useState(() => getTabCache('overview')?.debloaterStats || { applied: 0, total: 10, percent: 0 });
@@ -35,6 +44,9 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
   const [isTogglingGaming, setIsTogglingGaming] = useState(false);
   const [isRevertingDns, setIsRevertingDns] = useState(false);
   const [dnsBadge, setDnsBadge] = useState(null);
+  const [isRefreshingRig, setIsRefreshingRig] = useState(false);
+  const [includePublicIpInDiag, setIncludePublicIpInDiag] = useState(false);
+  const [isExportingDiag, setIsExportingDiag] = useState(false);
 
   useEffect(() => {
     loadOverviewTelemetry();
@@ -202,10 +214,81 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
     }
   };
 
+  const handleRefreshRig = async () => {
+    if (isRefreshingRig) return;
+    setIsRefreshingRig(true);
+    try {
+      await refreshRigProfile();
+    } finally {
+      setIsRefreshingRig(false);
+    }
+  };
+
+  const handleCopyDiagnosticReport = async () => {
+    if (isExportingDiag) return;
+    setIsExportingDiag(true);
+    try {
+      const res = await window.electronAPI?.buildDiagnosticReport?.({
+        format: 'markdown',
+        includePublicIp: includePublicIpInDiag,
+        copyToClipboard: true
+      });
+      if (res?.success) {
+        const msg = includePublicIpInDiag
+          ? 'Sanitized Markdown diagnostic report (with public IP) copied to clipboard.'
+          : 'Privacy-sanitized Markdown diagnostic report copied to clipboard (Wi-Fi keys, NextDNS secrets, usernames, MAC suffixes & public IP redacted).';
+        showToast?.({ title: 'Diagnostic Report Copied', message: msg, type: 'success', statusLabel: 'COPIED' });
+        onLog?.({ title: 'Sanitized Diagnostic Report Copied', type: 'success', message: msg });
+      } else {
+        showToast?.({ title: 'Diagnostic Copy Failed', message: res?.error || 'Could not generate report.', type: 'error', statusLabel: 'FAILED' });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Diagnostic Copy Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+    } finally {
+      setIsExportingDiag(false);
+    }
+  };
+
+  const handleSaveDiagnosticReport = async (format = 'markdown') => {
+    if (isExportingDiag) return;
+    setIsExportingDiag(true);
+    try {
+      const res = await window.electronAPI?.exportDiagnosticReport?.({
+        format,
+        includePublicIp: includePublicIpInDiag
+      });
+      if (res?.canceled) {
+        return;
+      }
+      if (res?.success) {
+        const msg = `Exported sanitized ${res.format?.toUpperCase() || format.toUpperCase()} diagnostic report safely.`;
+        showToast?.({ title: 'Diagnostic Report Saved', message: msg, type: 'success', statusLabel: 'EXPORTED' });
+        onLog?.({ title: 'Diagnostic Report Exported', type: 'success', message: `${msg} (${res.filePath || 'Saved'})` });
+      } else {
+        showToast?.({ title: 'Diagnostic Export Failed', message: res?.error || 'Save failed.', type: 'error', statusLabel: 'FAILED' });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Diagnostic Export Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+    } finally {
+      setIsExportingDiag(false);
+    }
+  };
+
   const ramPercent = sysStats?.memUsagePercent ?? 0;
   const primaryDrive = drives.find(d => (d.root || '').toUpperCase().startsWith('C')) || drives[0];
   const diskPercent = primaryDrive?.usedPercent ?? 0;
   const diskRoot = primaryDrive?.root ? primaryDrive.root.replace('\\', '') : 'C:';
+
+  const realGpus = Array.isArray(rigProfile?.gpus)
+    ? rigProfile.gpus.filter(g => g?.vendor && g.vendor !== 'Microsoft')
+    : [];
+  const gpuDisplayList = realGpus.length > 0 ? realGpus : (rigProfile?.gpus || []);
+  const primaryGpu = gpuDisplayList.find(g => g.isDiscrete) || gpuDisplayList[0] || null;
+  const secondaryGpu = gpuDisplayList.find(g => g !== primaryGpu) || null;
+  const storageList = Array.isArray(rigProfile?.storage) ? rigProfile.storage : [];
+  const nvmeCount = storageList.filter(d => d.mediaType === 'NVMe').length;
+  const ssdCount = storageList.filter(d => d.mediaType === 'SSD').length;
+  const hddCount = storageList.filter(d => d.mediaType === 'HDD').length;
 
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
@@ -402,6 +485,191 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           </div>
           <div className="text-[10px] text-cyan-400">
             Configure DoH & DNS →
+          </div>
+        </div>
+      </div>
+
+      {/* 3b. Verified Hardware Rig Profile & Sanitized Diagnostic Export */}
+      <div className="chrono-plate rounded-2xl p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div className="flex items-center space-x-2.5">
+            <Server className="w-4 h-4 text-[#ff661a]" />
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-extrabold text-white uppercase tracking-[0.14em] font-mono">
+                  Verified Rig Specs
+                </h3>
+                {rigProfile?.chassis?.formFactor && (
+                  <span className="chrono-badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+                    {rigProfile.chassis.formFactor.toUpperCase()}
+                    {rigProfile.power?.hasBattery
+                      ? ` • ${rigProfile.power.onBattery ? 'BATTERY' : 'AC'}${rigProfile.power.estimatedChargeRemaining !== null ? ` ${rigProfile.power.estimatedChargeRemaining}%` : ''}`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
+                100% user-mode WMI/CIM hardware inventory &amp; privacy-redacted diagnostics export.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300 px-2 py-1 rounded-lg chrono-well cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includePublicIpInDiag}
+                onChange={(e) => setIncludePublicIpInDiag(e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
+              />
+              <span>Include Public IP</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={handleRefreshRig}
+              disabled={isRefreshingRig}
+              title="Re-scan WMI/CIM rig specs"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${isRefreshingRig ? 'animate-spin text-[#ff661a]' : ''}`} />
+              <span>RESCAN</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyDiagnosticReport}
+              disabled={isExportingDiag}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+            >
+              <Copy className="w-3 h-3" />
+              <span>COPY DIAGNOSTIC MD</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSaveDiagnosticReport('markdown')}
+              disabled={isExportingDiag}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn text-[10.5px] font-mono font-extrabold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>EXPORT REPORT</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 font-mono text-xs">
+          {/* CPU */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">CPU</span>
+              <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+            </div>
+            <div className="font-bold text-white text-[11px] truncate" title={rigProfile?.cpu?.name || sysStats?.cpuModel}>
+              {rigProfile?.cpu?.name || sysStats?.cpuModel || 'Detecting CPU...'}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {rigProfile?.cpu
+                ? `${rigProfile.cpu.cores} Cores / ${rigProfile.cpu.logicalProcessors} Threads • ${rigProfile.cpu.architecture}`
+                : (sysStats ? `${sysStats.cpuCores} Logical Threads` : 'Loading...')}
+            </div>
+          </div>
+
+          {/* GPU */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">GPU</span>
+              <Monitor className="w-3.5 h-3.5 text-[#ff661a]" />
+            </div>
+            <div className="font-bold text-white text-[11px] truncate" title={primaryGpu?.name}>
+              {primaryGpu?.name || 'Detecting Display Adapter...'}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate">
+              {primaryGpu
+                ? `${primaryGpu.vendor}${primaryGpu.isDiscrete ? ' (Discrete)' : primaryGpu.isIntegrated ? ' (Integrated)' : ''}${primaryGpu.driverVersion ? ` • Drv ${primaryGpu.driverVersion}` : ''}${secondaryGpu ? ` + ${secondaryGpu.name}` : ''}`
+                : 'Querying WMI VideoController...'}
+            </div>
+          </div>
+
+          {/* RAM */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">MEMORY (RAM)</span>
+              <MemoryStick className="w-3.5 h-3.5 text-emerald-400" />
+            </div>
+            <div className="font-bold text-white text-[11px]">
+              {rigProfile?.ram?.totalGB
+                ? `${rigProfile.ram.totalGB} GB ${rigProfile.ram.memoryType && rigProfile.ram.memoryType !== 'Unknown' ? rigProfile.ram.memoryType : ''}`
+                : (sysStats?.totalMemGB ? `${sysStats.totalMemGB} GB` : 'Detecting RAM...')}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {rigProfile?.ram
+                ? `${rigProfile.ram.speedMHz ? `${rigProfile.ram.speedMHz} MHz` : 'Clock N/A'} • ${rigProfile.ram.moduleCount || 0} DIMM(s)`
+                : 'Reading SMBIOS memory table...'}
+            </div>
+          </div>
+
+          {/* Storage NVMe/SSD vs HDD */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">STORAGE MEDIA</span>
+              <HardDrive className="w-3.5 h-3.5 text-[#22f3c4]" />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {nvmeCount > 0 && (
+                <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{nvmeCount} NVMe</span>
+              )}
+              {ssdCount > 0 && (
+                <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{ssdCount} SSD</span>
+              )}
+              {hddCount > 0 && (
+                <span className="safety-chip rounded-full border font-bold" data-chip-tone="warning">{hddCount} HDD</span>
+              )}
+              {storageList.length === 0 && (
+                <span className="font-bold text-white text-[11px]">Detecting Physical Disks...</span>
+              )}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate" title={storageList.map(d => `${d.friendlyName} (${d.mediaType}, ${d.sizeGB} GB)`).join(' • ')}>
+              {storageList.length > 0
+                ? storageList.map(d => `${d.friendlyName} (${d.mediaType} ${d.sizeGB}G)`).join(' · ')
+                : 'NVMe / SSD / HDD classification'}
+            </div>
+          </div>
+
+          {/* Motherboard & BIOS */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">MOTHERBOARD &amp; BIOS</span>
+              <CircuitBoard className="w-3.5 h-3.5 text-purple-400" />
+            </div>
+            <div className="font-bold text-white text-[11px] truncate" title={`${rigProfile?.motherboard?.vendor || ''} ${rigProfile?.motherboard?.product || ''}`}>
+              {rigProfile?.motherboard
+                ? `${rigProfile.motherboard.vendor} ${rigProfile.motherboard.product}`
+                : 'Detecting BaseBoard...'}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate">
+              {rigProfile?.bios
+                ? `BIOS ${rigProfile.bios.version}${rigProfile.bios.releaseDate ? ` (${rigProfile.bios.releaseDate})` : ''}`
+                : 'Reading SMBIOS BIOS...'}
+            </div>
+          </div>
+
+          {/* Form Factor & Power */}
+          <div className="chrono-well rounded-xl p-3 space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span className="font-bold tracking-wider">CHASSIS &amp; POWER</span>
+              <Laptop className="w-3.5 h-3.5 text-amber-400" />
+            </div>
+            <div className="font-bold text-white text-[11px]">
+              {rigProfile?.chassis?.formFactor || 'Detecting Chassis...'}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {rigProfile
+                ? (rigProfile.power?.hasBattery
+                    ? `${rigProfile.power.onBattery ? 'On Battery' : 'AC Plugged In'}${rigProfile.power.estimatedChargeRemaining !== null ? ` (${rigProfile.power.estimatedChargeRemaining}%)` : ''}`
+                    : 'Desktop AC Power (No Battery)')
+                : 'Inspecting enclosure & power...'}
+            </div>
           </div>
         </div>
       </div>

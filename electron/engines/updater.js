@@ -1,0 +1,975 @@
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const crypto = require('crypto');
+const appPaths = require('./app-paths');
+const { isPrivateOrRestrictedHost } = require('./system-info');
+
+const RELEASES_LATEST_URL = 'https://api.github.com/repos/SkullNeel-Repo/SkullNeels-PC-Suite/releases/latest';
+const ALLOWED_RELEASE_HOSTS = new Set([
+  'api.github.com',
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com'
+]);
+
+const REQUEST_TIMEOUT_MS = 8000;
+const DOWNLOAD_TIMEOUT_MS = 60000;
+const WEEKLY_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_REDIRECTS = 8;
+const SETUP_ASSET_REGEX = /^.*Setup.*x64.*\.exe$/i;
+const SHA256SUMS_NAME_REGEX = /^SHA256SUMS\.txt$/i;
+const UNSTABLE_TAG_REGEX = /(?:^|[-_.])(alpha|beta|rc\d*|preview|canary|nightly|dev|insiders|ptb|pre)(?:$|[.\-_0-9])/i;
+
+const PKG_JSON_PATH = path.join(__dirname, '..', '..', 'package.json');
+const CHANGELOG_JSON_PATH = path.join(__dirname, '..', '..', 'CHANGELOG.json');
+
+let updaterState = {
+  checking: false,
+  downloading: false,
+  downloadProgress: null,
+  availableUpdate: null,
+  downloadedFilePath: '',
+  verifiedSha256: '',
+  verifiedVersion: '',
+  lastCheckedAt: '',
+  error: ''
+};
+
+function getCurrentAppVersion(pkgPath = PKG_JSON_PATH) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return normalizeVersionString(pkg.version) || pkg.version.trim();
+    }
+  } catch {}
+  return '1.2.0';
+}
+
+function parseSemver(input) {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim().replace(/^v/i, '');
+  const match = trimmed.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+    return null;
+  }
+  const preRaw = match[4] ? match[4].split('.').filter(Boolean) : [];
+  return {
+    major,
+    minor,
+    patch,
+    prerelease: preRaw,
+    isPrerelease: preRaw.length > 0,
+    canonical: `${major}.${minor}.${patch}${preRaw.length ? `-${preRaw.join('.')}` : ''}`
+  };
+}
+
+function normalizeVersionString(input) {
+  const parsed = parseSemver(String(input || ''));
+  return parsed ? parsed.canonical : '';
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemver(String(a || ''));
+  const pb = parseSemver(String(b || ''));
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+
+  // Release > prerelease
+  if (!pa.isPrerelease && !pb.isPrerelease) return 0;
+  if (!pa.isPrerelease && pb.isPrerelease) return 1;
+  if (pa.isPrerelease && !pb.isPrerelease) return -1;
+
+  const len = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const idA = pa.prerelease[i];
+    const idB = pb.prerelease[i];
+    if (idA === undefined) return -1;
+    if (idB === undefined) return 1;
+    const numA = /^\d+$/.test(idA) ? Number(idA) : null;
+    const numB = /^\d+$/.test(idB) ? Number(idB) : null;
+    if (numA !== null && numB !== null) {
+      if (numA !== numB) return numA > numB ? 1 : -1;
+    } else if (numA !== null) {
+      return -1;
+    } else if (numB !== null) {
+      return 1;
+    } else if (idA !== idB) {
+      return idA > idB ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function isAllowedReleaseUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || isPrivateOrRestrictedHost(host)) return false;
+    return ALLOWED_RELEASE_HOSTS.has(host);
+  } catch {
+    return false;
+  }
+}
+
+function parseSha256Sums(sumsText, expectedFilename) {
+  const map = {};
+  if (typeof sumsText === 'string' && sumsText.trim()) {
+    for (const rawLine of sumsText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      // Strict standard format: 64-char hex digest followed by whitespace and optional '*' + filename
+      const match = line.match(/^([0-9a-fA-F]{64})\s+\*?(.+?)$/);
+      if (!match) continue;
+      const digest = match[1].toLowerCase();
+      const rawName = match[2].trim();
+      const baseName = path.posix.basename(rawName.replace(/\\/g, '/').replace(/^\.\//, ''));
+      if (baseName) {
+        map[baseName] = digest;
+      }
+    }
+  }
+
+  if (expectedFilename !== undefined) {
+    const target = path.posix.basename(String(expectedFilename || '').replace(/\\/g, '/').trim());
+    if (!target) return null;
+    if (map[target]) return map[target];
+    const lowerTarget = target.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === lowerTarget) return v;
+    }
+    return null;
+  }
+  return map;
+}
+
+function cleanBulletText(line) {
+  return String(line || '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+\(#\d+\)\s*$/g, '')
+    .trim();
+}
+
+function parseReleaseNotes(markdownBody) {
+  const changes = [];
+  const fixes = [];
+  const notes = [];
+  const raw = String(markdownBody || '').trim();
+  if (!raw) {
+    return { changes, fixes, notes };
+  }
+
+  let section = 'notes';
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (/^#{1,6}\s+/.test(line)) {
+      const heading = line.replace(/^#{1,6}\s+/, '').toLowerCase();
+      if (/(fix|bug|patch|hotfix|security|issue|resolved)/i.test(heading)) {
+        section = 'fixes';
+      } else if (/(change|feature|what's new|whats new|added|enhancement|update|highlight)/i.test(heading)) {
+        section = 'changes';
+      } else {
+        section = 'notes';
+      }
+      continue;
+    }
+
+    if (/^(?:[-*•]|\d+[.)])\s+/.test(line)) {
+      const cleaned = cleanBulletText(line);
+      if (!cleaned) continue;
+      if (section === 'fixes' || /^(?:fix|fixed|bugfix|patch)\s*[:\-]/i.test(cleaned)) {
+        fixes.push(cleaned);
+      } else if (section === 'changes' || /^(?:feat|feature|add|added|update|updated|improve|improved)\s*[:\-]/i.test(cleaned)) {
+        changes.push(cleaned);
+      } else {
+        notes.push(cleaned);
+      }
+    }
+  }
+
+  if (changes.length === 0 && fixes.length === 0 && notes.length === 0) {
+    for (const para of raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+      if (!/^#{1,6}\s+/.test(para)) notes.push(cleanBulletText(para));
+    }
+  }
+
+  return { changes, fixes, notes };
+}
+
+function performAllowlistedHttpsRequest(initialUrl, options = {}) {
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : REQUEST_TIMEOUT_MS;
+  const maxRedirects = Number(options.maxRedirects) > 0 ? Number(options.maxRedirects) : MAX_REDIRECTS;
+  const requestImpl = typeof options.requestImpl === 'function' ? options.requestImpl : https.request;
+  const headers = {
+    'User-Agent': `SkullNeels-PC-Suite/${getCurrentAppVersion()} (Windows NT 10.0; Win64; x64)`,
+    ...(options.headers || {})
+  };
+
+  return new Promise((resolve, reject) => {
+    let activeReq = null;
+    let activeTimer = null;
+    let settled = false;
+
+    const clearTimer = () => {
+      if (activeTimer) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    };
+
+    const fail = (err) => {
+      clearTimer();
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+    const succeed = (val) => {
+      clearTimer();
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const visit = (currentUrl, hopsLeft) => {
+      if (!isAllowedReleaseUrl(currentUrl)) {
+        return fail(new Error(`Blocked non-allowlisted release URL: ${currentUrl}`));
+      }
+      clearTimer();
+      const parsed = new URL(currentUrl);
+      const req = requestImpl(
+        {
+          protocol: parsed.protocol,
+          hostname: parsed.hostname,
+          port: parsed.port || 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: 'GET',
+          headers,
+          timeout: timeoutMs
+        },
+        (res) => {
+          const resetTimer = () => {
+            clearTimer();
+            activeTimer = setTimeout(() => {
+              try { req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`)); } catch {}
+              fail(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
+            }, timeoutMs);
+            activeTimer.unref?.();
+          };
+          resetTimer();
+          const status = Number(res.statusCode) || 0;
+          if ([301, 302, 303, 307, 308].includes(status) && res.headers?.location) {
+            res.resume();
+            if (hopsLeft <= 0) {
+              return fail(new Error('Too many HTTP redirects while fetching release asset.'));
+            }
+            let nextUrl;
+            try {
+              nextUrl = new URL(res.headers.location, currentUrl).toString();
+            } catch {
+              return fail(new Error('Invalid redirect location header.'));
+            }
+            if (!isAllowedReleaseUrl(nextUrl)) {
+              return fail(new Error(`Redirect blocked outside HTTPS release allowlist: ${nextUrl}`));
+            }
+            return visit(nextUrl, hopsLeft - 1);
+          }
+
+          if (status < 200 || status >= 300) {
+            let errBody = '';
+            res.setEncoding('utf8');
+            res.on('data', chunk => {
+              resetTimer();
+              if (errBody.length < 1024) errBody += chunk;
+            });
+            res.on('end', () => {
+              const err = new Error(`GitHub release request failed with HTTP ${status}${errBody ? `: ${errBody.slice(0, 180)}` : ''}`);
+              err.statusCode = status;
+              fail(err);
+            });
+            res.on('error', fail);
+            return;
+          }
+
+          if (typeof options.onResponseStream === 'function') {
+            res.on('data', resetTimer);
+            Promise.resolve(options.onResponseStream(res, currentUrl))
+              .then(succeed)
+              .catch(fail);
+            return;
+          }
+
+          const chunks = [];
+          let totalBytes = 0;
+          const maxBytes = Number(options.maxResponseBytes) > 0 ? Number(options.maxResponseBytes) : 2 * 1024 * 1024;
+          res.on('data', (chunk) => {
+            resetTimer();
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.length;
+            if (totalBytes > maxBytes) {
+              req.destroy(new Error('Release metadata response exceeded safety size limit.'));
+              return;
+            }
+            chunks.push(buf);
+          });
+          res.on('end', () => {
+            succeed({
+              statusCode: status,
+              headers: res.headers || {},
+              finalUrl: currentUrl,
+              body: Buffer.concat(chunks).toString('utf8')
+            });
+          });
+          res.on('error', fail);
+        }
+      );
+
+      activeReq = req;
+      activeTimer = setTimeout(() => {
+        try { req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`)); } catch {}
+        fail(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      }, timeoutMs);
+      activeTimer.unref?.();
+
+      req.on('timeout', () => {
+        req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
+        fail(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      });
+      req.on('error', fail);
+      req.end();
+    };
+
+    visit(initialUrl, maxRedirects);
+
+    if (options.signal && typeof options.signal.addEventListener === 'function') {
+      options.signal.addEventListener('abort', () => {
+        try { activeReq?.destroy(new Error('Aborted')); } catch {}
+        fail(new Error('Request aborted.'));
+      }, { once: true });
+    }
+  });
+}
+
+function selectReleaseAssets(assets) {
+  const list = Array.isArray(assets) ? assets : [];
+  let installerAsset = null;
+  let sumsAsset = null;
+
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    const name = String(a.name || '').trim();
+    const url = String(a.browser_download_url || a.url || '').trim();
+    if (!name || !url) continue;
+
+    if (!installerAsset && SETUP_ASSET_REGEX.test(name)) {
+      installerAsset = {
+        name: path.posix.basename(name.replace(/\\/g, '/')),
+        url,
+        size: Number(a.size) || 0,
+        contentType: String(a.content_type || '')
+      };
+    } else if (!sumsAsset && SHA256SUMS_NAME_REGEX.test(name)) {
+      sumsAsset = {
+        name: 'SHA256SUMS.txt',
+        url,
+        size: Number(a.size) || 0
+      };
+    }
+  }
+  return { installerAsset, sumsAsset };
+}
+
+function validateStableReleasePayload(releaseData, currentVersion) {
+  if (!releaseData || typeof releaseData !== 'object' || Array.isArray(releaseData)) {
+    return { valid: false, reason: 'invalid_payload', error: 'Invalid GitHub release payload.' };
+  }
+  if (releaseData.draft === true || releaseData.prerelease === true) {
+    return {
+      valid: false,
+      reason: 'rejected_unstable',
+      error: 'Draft and pre-release builds are strictly excluded (stable-only policy).'
+    };
+  }
+
+  const tagName = String(releaseData.tag_name || '').trim();
+  const parsed = parseSemver(tagName);
+  if (!parsed || parsed.isPrerelease || UNSTABLE_TAG_REGEX.test(tagName) || UNSTABLE_TAG_REGEX.test(String(releaseData.name || ''))) {
+    return {
+      valid: false,
+      reason: 'rejected_unstable',
+      error: `Release "${tagName || releaseData.name || 'unknown'}" is not a valid stable release tag.`
+    };
+  }
+
+  const latestVersion = parsed.canonical;
+  const isNewer = compareSemver(latestVersion, currentVersion) > 0;
+  const { installerAsset, sumsAsset } = selectReleaseAssets(releaseData.assets);
+  const parsedNotes = parseReleaseNotes(releaseData.body || '');
+
+  const htmlUrl = typeof releaseData.html_url === 'string' && isAllowedReleaseUrl(releaseData.html_url)
+    ? releaseData.html_url
+    : `https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/tag/${encodeURIComponent(tagName)}`;
+
+  return {
+    valid: true,
+    isNewer,
+    release: {
+      version: latestVersion,
+      tagName,
+      name: String(releaseData.name || `v${latestVersion}`).trim(),
+      htmlUrl,
+      publishedAt: String(releaseData.published_at || ''),
+      body: String(releaseData.body || ''),
+      parsedNotes,
+      installerAsset: installerAsset && isAllowedReleaseUrl(installerAsset.url) ? installerAsset : null,
+      sumsAsset: sumsAsset && isAllowedReleaseUrl(sumsAsset.url) ? sumsAsset : null,
+      draft: false,
+      prerelease: false
+    }
+  };
+}
+
+/**
+ * Queries GitHub releases/latest (8s timeout), strictly rejecting draft & prerelease builds.
+ */
+async function checkForStableUpdate(options = {}) {
+  const currentVersion = options.currentVersion || getCurrentAppVersion();
+  const endpointUrl = options.releaseUrl || RELEASES_LATEST_URL;
+  const checkedAt = new Date().toISOString();
+
+  if (!isAllowedReleaseUrl(endpointUrl)) {
+    return {
+      success: false,
+      updateAvailable: false,
+      currentVersion,
+      latestVersion: currentVersion,
+      checkedAt,
+      error: 'Release check URL rejected by HTTPS host allowlist.'
+    };
+  }
+
+  updaterState.checking = true;
+  updaterState.error = '';
+  try {
+    const res = await performAllowlistedHttpsRequest(endpointUrl, {
+      timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
+      requestImpl: options.requestImpl,
+      headers: {
+        Accept: 'application/vnd.github+json'
+      }
+    });
+
+    const parsedJson = JSON.parse(res.body);
+    const checked = validateStableReleasePayload(parsedJson, currentVersion);
+    updaterState.lastCheckedAt = checkedAt;
+
+    if (!checked.valid) {
+      updaterState.availableUpdate = null;
+      return {
+        success: true,
+        updateAvailable: false,
+        currentVersion,
+        latestVersion: currentVersion,
+        reason: checked.reason,
+        checkedAt,
+        error: checked.error
+      };
+    }
+
+    const release = checked.release;
+    const updateAvailable = checked.isNewer;
+    updaterState.availableUpdate = updateAvailable ? release : null;
+
+    return {
+      success: true,
+      updateAvailable,
+      currentVersion,
+      latestVersion: release.version,
+      release,
+      checkedAt,
+      reason: updateAvailable ? 'update_available' : 'up_to_date'
+    };
+  } catch (err) {
+    updaterState.lastCheckedAt = checkedAt;
+    if (err && err.statusCode === 404) {
+      updaterState.availableUpdate = null;
+      return {
+        success: true,
+        updateAvailable: false,
+        currentVersion,
+        latestVersion: currentVersion,
+        reason: 'no_releases',
+        checkedAt
+      };
+    }
+    const msg = err?.message || 'Unable to check for updates.';
+    updaterState.error = msg;
+    return {
+      success: false,
+      updateAvailable: false,
+      currentVersion,
+      latestVersion: currentVersion,
+      checkedAt,
+      error: msg
+    };
+  } finally {
+    updaterState.checking = false;
+  }
+}
+
+function safeUnlinkIfExists(targetPath) {
+  if (!targetPath) return false;
+  try {
+    if (fs.existsSync(targetPath)) {
+      fs.unlinkSync(targetPath);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function verifyFileSha256TimingSafe(filePath, expectedSha256Hex) {
+  if (typeof expectedSha256Hex !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256Hex.trim())) {
+    return { valid: false, actualHex: '', expectedHex: '' };
+  }
+  const normalizedExpected = expectedSha256Hex.trim().toLowerCase();
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { valid: false, actualHex: '', expectedHex: normalizedExpected };
+  }
+  const stat = fs.lstatSync(filePath);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return { valid: false, actualHex: '', expectedHex: normalizedExpected };
+  }
+
+  const actualBuf = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest();
+  const expectedBuf = Buffer.from(normalizedExpected, 'hex');
+  const valid = actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
+  return {
+    valid,
+    actualHex: actualBuf.toString('hex'),
+    expectedHex: normalizedExpected
+  };
+}
+
+function getUpdatesStagingDir(userDataPath) {
+  const dir = path.join(appPaths.getCanonicalUserDataDir(userDataPath), 'updates');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+/**
+ * Downloads a stable setup .exe over allowlisted HTTPS, fetches SHA256SUMS.txt,
+ * verifies exact 64-char SHA-256 using crypto.timingSafeEqual, and immediately deletes
+ * the downloaded file on missing checksums or mismatch.
+ */
+async function downloadAndVerifyUpdate(options = {}) {
+  const release = options.release || updaterState.availableUpdate;
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+  if (!release || release.draft === true || release.prerelease === true) {
+    return { success: false, error: 'No verified stable release selected for download.' };
+  }
+  if (!release.installerAsset || !SETUP_ASSET_REGEX.test(release.installerAsset.name || '')) {
+    return { success: false, error: 'Release is missing a valid *Setup*x64*.exe installer asset.' };
+  }
+  if (!release.sumsAsset || !release.sumsAsset.url) {
+    return { success: false, error: 'Release is missing SHA256SUMS.txt; unverified downloads are blocked.' };
+  }
+  if (!isAllowedReleaseUrl(release.installerAsset.url) || !isAllowedReleaseUrl(release.sumsAsset.url)) {
+    return { success: false, error: 'Release asset URL rejected by HTTPS host allowlist.' };
+  }
+
+  const fileName = path.basename(String(release.installerAsset.name));
+  if (!SETUP_ASSET_REGEX.test(fileName) || fileName.includes('..')) {
+    return { success: false, error: 'Invalid installer asset filename.' };
+  }
+
+  const destDir = options.destDir ? path.resolve(options.destDir) : getUpdatesStagingDir(options.userDataPath);
+  if (!fs.existsSync(destDir)) {
+    fs.mkdirSync(destDir, { recursive: true });
+  }
+  const finalPath = path.join(destDir, fileName);
+  const partPath = `${finalPath}.part`;
+
+  safeUnlinkIfExists(partPath);
+
+  updaterState.downloading = true;
+  updaterState.error = '';
+  updaterState.downloadedFilePath = '';
+  updaterState.verifiedSha256 = '';
+  updaterState.verifiedVersion = '';
+
+  const emitProgress = (payload) => {
+    updaterState.downloadProgress = payload;
+    try { onProgress(payload); } catch {}
+  };
+
+  try {
+    emitProgress({ phase: 'fetching_sums', percent: 0, receivedBytes: 0, totalBytes: release.installerAsset.size || 0, fileName });
+
+    // 1. Fetch & parse SHA256SUMS.txt
+    const sumsRes = await performAllowlistedHttpsRequest(release.sumsAsset.url, {
+      timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
+      requestImpl: options.requestImpl
+    });
+    const expectedSha256 = parseSha256Sums(sumsRes.body, fileName);
+    if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
+      safeUnlinkIfExists(partPath);
+      safeUnlinkIfExists(finalPath);
+      const errMsg = `SHA256SUMS.txt did not contain a valid 64-char SHA-256 digest for ${fileName}.`;
+      updaterState.error = errMsg;
+      emitProgress({ phase: 'error', percent: 0, error: errMsg, fileName });
+      return { success: false, deleted: true, error: errMsg };
+    }
+
+    // 2. Stream installer .exe over allowlisted HTTPS (across all redirects)
+    emitProgress({ phase: 'downloading', percent: 0, receivedBytes: 0, totalBytes: release.installerAsset.size || 0, fileName });
+
+    await performAllowlistedHttpsRequest(release.installerAsset.url, {
+      timeoutMs: options.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS,
+      requestImpl: options.requestImpl,
+      onResponseStream: (res) => new Promise((resolve, reject) => {
+        const headerTotal = Number(res.headers?.['content-length']) || Number(release.installerAsset.size) || 0;
+        let receivedBytes = 0;
+        let lastEmitAt = 0;
+        const ws = fs.createWriteStream(partPath, { flags: 'w', mode: 0o600 });
+
+        const cleanupAndReject = (err) => {
+          try { ws.destroy(); } catch {}
+          safeUnlinkIfExists(partPath);
+          reject(err);
+        };
+
+        res.on('data', (chunk) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          receivedBytes += buf.length;
+          if (!ws.write(buf)) {
+            res.pause();
+            ws.once('drain', () => res.resume());
+          }
+          const now = Date.now();
+          if (now - lastEmitAt >= 100 || (headerTotal > 0 && receivedBytes >= headerTotal)) {
+            lastEmitAt = now;
+            const percent = headerTotal > 0 ? Math.min(99, Math.round((receivedBytes / headerTotal) * 100)) : 0;
+            emitProgress({ phase: 'downloading', percent, receivedBytes, totalBytes: headerTotal, fileName });
+          }
+        });
+
+        res.on('end', () => {
+          ws.end(() => resolve({ receivedBytes, totalBytes: headerTotal }));
+        });
+        res.on('error', cleanupAndReject);
+        ws.on('error', cleanupAndReject);
+      })
+    });
+
+    // 3. Verify SHA-256 via crypto.timingSafeEqual
+    emitProgress({ phase: 'verifying', percent: 99, fileName });
+    const verifyRes = verifyFileSha256TimingSafe(partPath, expectedSha256);
+    if (!verifyRes.valid) {
+      // Mandatory immediate deletion on tamper or corruption
+      safeUnlinkIfExists(partPath);
+      safeUnlinkIfExists(finalPath);
+      const errMsg = `SHA-256 verification failed for ${fileName}. Expected ${expectedSha256}, got ${verifyRes.actualHex || 'unreadable'}. Downloaded file was deleted immediately.`;
+      updaterState.error = errMsg;
+      emitProgress({ phase: 'tampered', percent: 0, error: errMsg, fileName });
+      return {
+        success: false,
+        tampered: true,
+        deleted: true,
+        expectedSha256,
+        actualSha256: verifyRes.actualHex,
+        error: errMsg
+      };
+    }
+
+    safeUnlinkIfExists(finalPath);
+    fs.renameSync(partPath, finalPath);
+
+    updaterState.downloadedFilePath = finalPath;
+    updaterState.verifiedSha256 = expectedSha256;
+    updaterState.verifiedVersion = release.version;
+    emitProgress({
+      phase: 'verified',
+      percent: 100,
+      fileName,
+      filePath: finalPath,
+      sha256: expectedSha256
+    });
+
+    return {
+      success: true,
+      filePath: finalPath,
+      fileName,
+      sha256: expectedSha256,
+      version: release.version
+    };
+  } catch (err) {
+    safeUnlinkIfExists(partPath);
+    const msg = err?.message || 'Update download failed.';
+    updaterState.error = msg;
+    emitProgress({ phase: 'error', percent: 0, error: msg, fileName });
+    return {
+      success: false,
+      deleted: true,
+      error: msg
+    };
+  } finally {
+    updaterState.downloading = false;
+  }
+}
+
+/**
+ * Launches ONLY an installer file verified in this session whose on-disk SHA-256
+ * still passes crypto.timingSafeEqual immediately before launch.
+ */
+async function launchVerifiedInstaller(filePath, options = {}) {
+  const target = typeof filePath === 'string' && filePath.trim() ? path.resolve(filePath.trim()) : '';
+  const expectedPath = options.expectedPath ? path.resolve(options.expectedPath) : updaterState.downloadedFilePath;
+  const expectedSha256 = options.expectedSha256 || updaterState.verifiedSha256;
+
+  if (!target || !expectedPath || target.toLowerCase() !== expectedPath.toLowerCase()) {
+    return { success: false, error: 'Refused: installer path does not match the verified session download.' };
+  }
+  if (!SETUP_ASSET_REGEX.test(path.basename(target))) {
+    return { success: false, error: 'Refused: invalid installer filename.' };
+  }
+  if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
+    return { success: false, error: 'Refused: missing verified 64-char SHA-256 digest.' };
+  }
+
+  const verifyRes = verifyFileSha256TimingSafe(target, expectedSha256);
+  if (!verifyRes.valid) {
+    safeUnlinkIfExists(target);
+    updaterState.downloadedFilePath = '';
+    updaterState.verifiedSha256 = '';
+    return {
+      success: false,
+      tampered: true,
+      deleted: true,
+      error: 'Refused: installer failed pre-launch SHA-256 verification and was deleted.'
+    };
+  }
+
+  let openInstallerFn = options.openInstallerFn;
+  if (typeof openInstallerFn !== 'function') {
+    const { shell } = require('electron');
+    openInstallerFn = async (p) => {
+      const errStr = await shell.openPath(p);
+      return errStr ? { success: false, error: errStr } : { success: true };
+    };
+  }
+
+  const launchRes = await openInstallerFn(target);
+  if (launchRes && launchRes.success === false) {
+    return { success: false, error: launchRes.error || 'Failed to launch installer.' };
+  }
+  return { success: true, launched: true, filePath: target, sha256: expectedSha256 };
+}
+
+/**
+ * Dual-notification & fullscreen-game quiet guard coordinator.
+ * Ensures at most ONE desktop notification per version, deferred while d3dFullscreen === true.
+ */
+function createUpdateNotifier({ getSettings, saveSettings, getHardwareLatest, notifyUser } = {}) {
+  let pendingRelease = null;
+
+  const tryNotifyNow = (release) => {
+    if (!release || !release.version) {
+      return { notified: false, deferred: false, reason: 'missing_release' };
+    }
+    const settings = typeof getSettings === 'function' ? (getSettings() || {}) : {};
+    if (settings.lastNotifiedVersion === release.version) {
+      if (pendingRelease?.version === release.version) pendingRelease = null;
+      return { notified: false, deferred: false, deduplicated: true, reason: 'already_notified' };
+    }
+
+    const hw = typeof getHardwareLatest === 'function' ? (getHardwareLatest() || {}) : {};
+    if (hw.d3dFullscreen === true) {
+      pendingRelease = release;
+      return { notified: false, deferred: true, reason: 'd3d_fullscreen' };
+    }
+
+    const title = `SkullNeel's PC Suite v${release.version} Available`;
+    const body = `Stable release v${release.version} is ready. Open the suite to review changes & fixes and verify the installer.`;
+    if (typeof notifyUser === 'function') {
+      notifyUser(title, body);
+    }
+    if (typeof saveSettings === 'function') {
+      saveSettings({ lastNotifiedVersion: release.version });
+    }
+    pendingRelease = null;
+    return { notified: true, deferred: false, version: release.version };
+  };
+
+  const handleHardwareTelemetry = (hwSample) => {
+    if (!pendingRelease) {
+      return { notified: false, deferred: false, reason: 'none_pending' };
+    }
+    if (hwSample && hwSample.d3dFullscreen === false) {
+      return tryNotifyNow(pendingRelease);
+    }
+    return { notified: false, deferred: true, reason: 'still_fullscreen' };
+  };
+
+  return {
+    notifyIfEligible: tryNotifyNow,
+    handleHardwareTelemetry,
+    getPendingRelease: () => pendingRelease,
+    clearPending: () => { pendingRelease = null; }
+  };
+}
+
+function readBundledChangelog(changelogPath = CHANGELOG_JSON_PATH) {
+  try {
+    if (!fs.existsSync(changelogPath)) return { schemaVersion: 1, releases: [] };
+    const parsed = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+    if (parsed && Array.isArray(parsed.releases)) {
+      return parsed;
+    }
+  } catch {}
+  return { schemaVersion: 1, releases: [] };
+}
+
+/**
+ * Compares installed package.json version against lastSeenAppVersion from tray_settings.json
+ * and extracts the offline CHANGELOG.json diff for the post-update in-app card.
+ */
+function getPostUpdateChangelog({
+  currentVersion = getCurrentAppVersion(),
+  lastSeenAppVersion = '',
+  settingsExisted = false,
+  changelogData = null
+} = {}) {
+  const curVer = normalizeVersionString(currentVersion) || String(currentVersion || '1.2.0');
+  const prevVer = normalizeVersionString(lastSeenAppVersion);
+  const changelog = changelogData || readBundledChangelog();
+  const allReleases = Array.isArray(changelog?.releases) ? changelog.releases : [];
+
+  let matchedReleases = [];
+  let shouldShow = false;
+
+  if (prevVer) {
+    if (compareSemver(curVer, prevVer) > 0) {
+      matchedReleases = allReleases
+        .filter((r) => {
+          const v = normalizeVersionString(r?.version);
+          return v && compareSemver(v, prevVer) > 0 && compareSemver(v, curVer) <= 0;
+        })
+        .sort((a, b) => compareSemver(b.version, a.version));
+      shouldShow = true;
+    }
+  } else if (settingsExisted) {
+    // Existing pre-Stage-8 installation upgraded without lastSeenAppVersion yet
+    const curEntry = allReleases.find(r => normalizeVersionString(r?.version) === curVer);
+    if (curEntry) matchedReleases = [curEntry];
+    shouldShow = true;
+  }
+
+  if (shouldShow && matchedReleases.length === 0) {
+    const curEntry = allReleases.find(r => normalizeVersionString(r?.version) === curVer);
+    if (curEntry) {
+      matchedReleases = [curEntry];
+    } else {
+      matchedReleases = [{
+        version: curVer,
+        date: '',
+        title: `SkullNeel's PC Suite v${curVer}`,
+        changes: [`Updated SkullNeel's PC Suite to v${curVer}.`],
+        fixes: []
+      }];
+    }
+  }
+
+  const changes = [];
+  const fixes = [];
+  for (const rel of matchedReleases) {
+    if (Array.isArray(rel.changes)) changes.push(...rel.changes.filter(Boolean));
+    if (Array.isArray(rel.fixes)) fixes.push(...rel.fixes.filter(Boolean));
+  }
+
+  return {
+    shouldShow,
+    currentVersion: curVer,
+    previousVersion: prevVer || null,
+    releases: matchedReleases,
+    changes,
+    fixes
+  };
+}
+
+function shouldRunWeeklyCheck(settings = {}, nowMs = Date.now()) {
+  if (settings.autoCheckUpdatesWeekly === false) return false;
+  if (!settings.lastUpdateCheckAt) return true;
+  const parsed = Date.parse(settings.lastUpdateCheckAt);
+  if (!Number.isFinite(parsed)) return true;
+  return (nowMs - parsed) >= WEEKLY_CHECK_INTERVAL_MS;
+}
+
+function getUpdaterState() {
+  return {
+    ...updaterState,
+    currentVersion: getCurrentAppVersion()
+  };
+}
+
+function resetUpdaterStateForTests() {
+  updaterState = {
+    checking: false,
+    downloading: false,
+    downloadProgress: null,
+    availableUpdate: null,
+    downloadedFilePath: '',
+    verifiedSha256: '',
+    verifiedVersion: '',
+    lastCheckedAt: '',
+    error: ''
+  };
+}
+
+module.exports = {
+  RELEASES_LATEST_URL,
+  ALLOWED_RELEASE_HOSTS,
+  REQUEST_TIMEOUT_MS,
+  WEEKLY_CHECK_INTERVAL_MS,
+  SETUP_ASSET_REGEX,
+  getCurrentAppVersion,
+  parseSemver,
+  normalizeVersionString,
+  compareSemver,
+  isAllowedReleaseUrl,
+  parseSha256Sums,
+  parseReleaseNotes,
+  selectReleaseAssets,
+  validateStableReleasePayload,
+  checkForStableUpdate,
+  verifyFileSha256TimingSafe,
+  downloadAndVerifyUpdate,
+  launchVerifiedInstaller,
+  createUpdateNotifier,
+  readBundledChangelog,
+  getPostUpdateChangelog,
+  shouldRunWeeklyCheck,
+  getUpdaterState,
+  resetUpdaterStateForTests
+};

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "releases": [
+    {
+      "version": "1.2.0",
+      "date": "2026-12-03",
+      "title": "SkullNeel's PC Suite v1.2.0 — Command Palette, Rig Diagnostics & Verified Self-Updater",
+      "changes": [
+        "Added in-app Ctrl+K Command Palette indexing every workstation tab, subtab, and quick action with keyboard navigation.",
+        "Added Rig-Enriched System Overview hardware cards (CPU, GPU, RAM GB/MHz, NVMe/SSD vs. HDD, Motherboard, Desktop/Laptop) and Sanitized Diagnostic Export (.md / .json / Clipboard).",
+        "Added Strictly Stable-Only GitHub Self-Updater with Before/After changelogs, SHA256SUMS.txt verification, and fullscreen game quiet guard for desktop notifications.",
+        "Added User-Mode WMI/CIM Rig Profile, 4-tier Universal Safety & Clarity UI badges, DISM WinSxS component breakdown, and Stable-Only Winget Updater with advisory hold-offs.",
+        "Added Atomic Config Ledger & Instant Rollback for debloaters, services, Gaming Ultra Mode, startup entries, and DNS adapters.",
+        "Added User-Mode ETW Frame-Time Ring Buffer (1% / 0.1% Lows), Opt-In Per-App Bandwidth Watcher, 4-corner HUD controls, and 18 bundled offline themes."
+      ],
+      "fixes": [
+        "Mandatory privacy redaction strips Wi-Fi keys, NextDNS profile IDs & Linked-IP secrets, Windows usernames, last 3 MAC octets, and public IP (opt-in only) from diagnostic reports.",
+        "Fixed PersistentPsWorker crash queue deadlock, NIC-switch bandwidth spikes, NTFS 8.3/LastAccess baseline restore, and OS-stub DNS leak detection.",
+        "Eliminated runtime PowerShell Add-Type P/Invoke and enforced 64-char SHA-256 verification on sn_telemetry.exe with strict Electron sandbox & offline CSP."
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-11-15",
+      "title": "SkullNeel's PC Suite v1.1.0 — Security, Signing & Multi-Endpoint Speedtest",
+      "changes": [
+        "Added Multi-Endpoint Ookla-grade Speedtest Engine with LibreSpeed fallback pool and custom HTTPS endpoint support.",
+        "Added multi-binary Windows Authenticode signing pipeline and post-sign sn_telemetry.sha256 synchronization."
+      ],
+      "fixes": [
+        "Hardened Scheduled Maintenance tasks to RunLevel Limited with fullscreen/protected-game RAM trim skip.",
+        "Replaced bulk Wi-Fi key dumping with explicit per-SSID opt-in XML key reveal."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-10-01",
+      "title": "SkullNeel's PC Suite v1.0.0 — Initial Release",
+      "changes": [
+        "Launched 100% user-mode Windows Maintenance, Debloater, Gaming Ultra, Network Troubleshooter, and DoH DNS Shield cockpit."
+      ],
+      "fixes": [
+        "Established ANTI_CHEAT_POLICY.md prohibiting kernel drivers, global hooks, and foreign memory access."
+      ]
+    }
+  ]
+}

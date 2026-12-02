@@ -1,96 +1,94 @@
-# PC Cleaner & Network Suite Pro
+# SkullNeel's PC Suite
 
-A unified, high-performance Windows desktop application combining CCleaner-style system and browser maintenance with advanced Network Troubleshooting and DNS Management (Cloudflare IPv4/IPv6, NextDNS profiles, and automatic DHCP restoration).
+A **100% user-mode**, anti-cheat-safe Windows desktop optimization, maintenance, telemetry, and network diagnostic workstation built on **Electron 45**, **React 19**, **Tailwind CSS v4**, **Vite 8**, and a lightweight .NET user-mode helper (`sn_telemetry.exe`).
 
----
-
-## Key Features & Tabs
-
-### 1. General PC Cleaning
-- **User Temporary Files:** Purges `%TEMP%` and `%LOCALAPPDATA%\Temp`.
-- **Windows System Temp:** Purges `C:\Windows\Temp`.
-- **Recycle Bin:** Queries total recyclable size and empties the bin.
-- **Thumbnail Cache:** Cleans `thumbcache_*.db` and icon caches.
-- **Recent Items & JumpLists:** Clears recent document shortcuts and taskbar jump lists.
-- **Crash Dumps & Minidumps:** Deletes `C:\Windows\Minidump`, `MEMORY.DMP`, and user crash reports.
-- **Windows Log Files:** Cleans accumulated `.log` files in Windows directories.
-- **Windows Error Reporting (WER):** Cleans queued diagnostic telemetry dumps.
-- **Clipboard:** Flushes system memory clipboard.
-- **Two-Phase Workflow:** Click **Analyze** to calculate recoverable space, toggle individual categories, and click **Clean Now**.
-
-### 2. System-Only Windows Cleaning
-- **Windows Update Cache:** Cleans downloaded update installation files in `C:\Windows\SoftwareDistribution\Download`.
-- **Delivery Optimization:** Removes P2P update parts and delivery caches.
-- **Windows Prefetch:** Purges `C:\Windows\Prefetch` application trace files.
-- **Windows Defender Scans:** Clears historical scan records and detection caches.
-- **Windows Event Logs:** Safely clears Application, System, and Security event logs via `wevtutil`.
-- **DISM Component Store (WinSxS):** Analyzes and cleans superseded OS packages (`Dism.exe /online /Cleanup-Image /StartComponentCleanup`).
-
-### 3. Browser Cleaning
-- **Multi-Browser Support:** Google Chrome, Microsoft Edge, Brave Browser, and Mozilla Firefox.
-- **Granular Category Toggles:**
-  - Cache, Code Cache & GPU Cache (enabled by default)
-  - Browsing History & Download History (optional)
-  - Cookies & Active Sessions (with sign-out warning)
-- **Active Process Detection:** Alerts you if a browser is currently open to prevent file lock errors (`EBUSY`).
-
-### 4. PC Optimisation Tools
-- **Instant RAM Working Set Flush:** Uses Windows `EmptyWorkingSet` kernel API to immediately release idle process memory back to the OS.
-- **Windows Startup Manager:** Inspects `HKCU`, `HKLM`, and Startup folders; lets you view and disable unnecessary auto-starting apps to boost boot speed.
-- **Windows Services Optimizer:** Curated list of non-essential telemetry and background services (`DiagTrack`, `dmwappushservice`, `SysMain`, `RetailDemo`, `Fax`, `Xbox`) with 1-click safe debloat.
-- **Storage Drive Space Visualizer:** Visual capacity bars and percentages across all drives (`C:`, `D:`, etc.).
-
-### 5. Network Troubleshooter (Matching Reference Design)
-1. **Flush DNS Resolver Cache:** `ipconfig /flushdns` (purges outdated or corrupt DNS lookup records).
-2. **Release & Renew IP Address:** `ipconfig /release && ipconfig /renew` (negotiates fresh local IP lease from your router).
-3. **Reset Winsock Catalog:** `netsh winsock reset` (restores Windows network socket API to clean defaults).
-4. **Reset TCP/IP Protocol Stack:** `netsh int ip reset` (rewrites core TCP/IP stack registry keys).
-5. **Clear ARP Address Cache:** `netsh interface ip delete arpcache` (purges local ARP gateway table).
-- **Run All 5 Fixes:** One-click batch runner to execute the full recovery routine.
-- **Network Adapter & IP Diagnostics:** Live detection of active adapter, Local IPv4, Default Gateway, Active DNS, MAC Address, Link Speed, and Public IP.
-- **Live Ping Probe:** Tests latency (ms) and packet loss (%) against Gateway Router, Cloudflare (`1.1.1.1`), and Google (`8.8.8.8`).
-
-### 6. DNS Profile Changer
-- **Cloudflare Default Preset:** One-click setup for Cloudflare DNS on both:
-  - **IPv4:** `1.1.1.1`, `1.0.0.1`
-  - **IPv6:** `2606:4700:4700::1111`, `2606:4700:4700::1001`
-- **NextDNS & Custom Profiles:**
-  - Enter custom profile name, NextDNS configuration ID, and custom IPv4 & IPv6 addresses.
-  - Profiles are automatically saved in local configuration so you can switch between profiles anytime.
-- **Turn Off All DNS Profiles & Revert to Default:**
-  - One-click button: Resets network adapter back to automatic DHCP configuration from your router on both IPv4 and IPv6, and automatically flushes the DNS cache.
-- **Real-Time Active DNS Status:** Live indicator on the selected adapter showing which DNS server is currently resolving queries.
+> **Zero Kernel Drivers · Zero Injection · Zero Global Input Hooks:** Every diagnostic, telemetry, and optimization feature adheres strictly to [`ANTI_CHEAT_POLICY.md`](ANTI_CHEAT_POLICY.md) and is statically gated by `npm run verify:ac`.
 
 ---
 
-## How to Run
+## Key Features & Workstations
 
-### Quick Start (One-Click)
-- **Standard Launch:** Double-click `Launch-App.bat`.
-- **Administrator Launch (Recommended):** Right-click `Launch-As-Admin.bat` and select **Run as Administrator** (enables full access to Winsock reset, IP renewal, TCP/IP stack rewrite, and system-level folder purges).
+### 1. Cockpit Overview, Rig Profile & Ctrl+K Command Palette
+- **`Ctrl+K` Command Palette:** In-window keyboard shortcut (`Ctrl+K`, `↑`/`↓`, `Enter`, `Esc`) and compact Header trigger indexing every tab, subtab, and quick action (RAM trim, Quick Clean, Stats/Net HUD toggles, Gaming Ultra Mode, Flush DNS, DNS Leak Test, Theme Picker, Diagnostic Export, Suite Updates, and Config Ledger Rollback) with zero OS keyboard hooks.
+- **Verified WMI/CIM Rig Specs (`rig-profile.js`):** Displays real CPU cores/threads/architecture, GPU vendor/driver (discrete vs. integrated), RAM capacity/type/MHz, storage media classification (`NVMe` / `SSD` vs. `HDD`), motherboard/BIOS details, and Desktop/Laptop power status — without fabricating cooler or fan RPM telemetry.
+- **Sanitized Diagnostic Export (`diagnostics-export.js`):** Builds privacy-redacted Markdown or JSON reports (Clipboard or Save Dialog) covering app elevation, `ANTI_CHEAT_POLICY.md` flags, Rig Profile, active NIC/DNS/DoH/last DNS leak verdict, last 5 speedtests, applied tweaks, Gaming Ultra status, startup/scheduler counts, and Config Ledger counts. Automatically strips Wi-Fi keys, NextDNS profile IDs & Linked-IP secret URLs, Windows usernames (`C:\Users\<name>\` -> `C:\Users\<REDACTED>\`), last 3 MAC octets, and public IP (unless explicitly opted in).
 
-### Command Line
-```bash
-# Install dependencies (already completed)
+### 2. System, OS & Browser Cleanup
+- **Quick & Temp Clean:** Two-phase Analyze & Clean workflow across User `%TEMP%`, Windows Temp, Thumbnail Cache, Recent Items, Windows Logs, WER, Clipboard, Crash Dumps, and Recycle Bin with lock-safe skipping.
+- **Windows OS Clean & DISM WinSxS Breakdown:** Cleans Windows Update Download Cache (checking active update locks), Delivery Optimization, Prefetch, Defender scan histories, Event Logs, and parses `Dism /AnalyzeComponentStore` into a 7-field breakdown with guarded `ResetBase` support.
+- **Browser Cache Purge:** Supports Google Chrome, Microsoft Edge, Brave, and Mozilla Firefox with open-process conflict detection (`EBUSY` prevention) and granular Cache, History, and Cookies toggles.
+- **Universal 4-Tier Safety & Clarity Badges:** Every cleaner, optimizer, service, network, and Winget entry exposes beginner-friendly explanations, side effects, and strict default-false safety invariants for non-`safe_recommended` items.
+
+### 3. Storage Analyzer
+- **Large Files Finder:** Scans local drives for oversized files with safe reveal-in-folder and permanent deletion.
+- **Duplicate File Hunter:** Recursive size + MD5 deduplication with explicit file/depth truncation alerts.
+- **Empty Dirs & Broken Shortcuts:** Bottom-up empty folder pruning and dead `.lnk` target detection.
+
+### 4. PC Optimization, Debloater & Gaming Ultra Mode
+- **RAM Working Set Trimmer (`sn_telemetry.exe --trim-ram`):** Least-privilege (`PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION`) trimming that skips protected anti-cheats, game launchers, foreground windows, and active gaming sessions, paired with rig-aware RAM trim guidance.
+- **Drive Space & Boot Startup Manager:** Per-drive usage gauges plus full `HKCU`, `HKLM`, `WOW6432Node`, and `ProgramData` startup enumeration/removal.
+- **Windows Services & 10 Kernel Tweaks:** Curated service/debloater optimization (including HDD `SysMain` caution and laptop/battery hibernation warnings) plus 1-click **Gaming Ultra Mode** (Ultimate Performance power scheme + unthrottled multimedia networking).
+
+### 5. Apps, Stable-Only Winget Updater & Maintenance Scheduler
+- **Revo-Style App Uninstaller:** Enumerates installed desktop/Store apps, runs native uninstallers, and scans leftover files and registry entries guarded by `anticheat-guard.js`.
+- **App Updates (`winget-updater.js`):** Queries `winget.exe` excluding unstable tags (`alpha`/`beta`/`rc`/`preview`/`canary`/`nightly`/`dev`/`insiders`/`ptb`/`pre`), classifies packages into 4 categories with rig vendor matching, checks [`advisories/update-advisories.json`](advisories/update-advisories.json) (with 2.5s HTTPS feed fallback) to block batch/silent installs on `hold_off` versions, and guards running/pinned/low-disk (`<2 GB` on `C:`) packages.
+- **Maintenance Scheduler:** Registers a `RunLevel Limited` Windows Scheduled Task that automatically skips RAM trimming whenever a fullscreen app or protected game is running.
+
+### 6. Network, Speedtest, DNS & Atomic Rollback
+- **Network & Socket Defense:** Active TCP connection inspector, opt-in user-mode `Microsoft-Windows-Kernel-Network` ETW per-app bandwidth table, 5-step network stack repair (`Flush DNS`, `Release/Renew IP`, `Winsock Reset`, `TCP/IP Reset`, `ARP Cache`), ping probe, and opt-in per-SSID XML Wi-Fi key reveal.
+- **Multi-Endpoint Speedtest Bench:** Cloudflare primary benchmark with LibreSpeed fallback pool, hard-stopped upload timing, and custom HTTPS endpoint support (with explicit LAN opt-in).
+- **DNS & DoH Shield:** Windows 11 Native DNS-over-HTTPS (Cloudflare, Google, Quad9, AdGuard, OpenDNS, Control D, NextDNS, and custom profiles), SSRF-guarded Linked-IP sync, and genuine OS-stub DNS leak audit (`bash.ws`, `test.nextdns.io`, `whoami.ds.akahelp.net`).
+- **Restore Points & Atomic Config Ledger:** Creates Windows System Protection restore points and tracks original baselines before suite changes (`suite_config_ledger.json` + `.bak` atomic recovery) for 1-click per-item rollback or guarded **Revert All Suite Changes**.
+
+### 7. Real-Time Telemetry HUDs, 18 Themes & Verified Self-Updater
+- **User-Mode Telemetry & 4-Corner HUDs:** Present ETW 1,500-sample frame-time ring buffer (`FPS`, `1% Low`, `0.1% Low`, `Frame Time ms`), ACPI/NVML/MAHM sensors, customizable corner anchoring, opacity (`40%–100%`), metric checkboxes, `Alt+Shift+O` global hotkey, and `0%` CPU idle when hidden.
+- **18 Bundled Offline Themes:** Instant live switching across dark, metallic, glass, and light themes (`Forged Carbon`, `White Ruby`, `Glass Clear Milk`, `Doomsday`, `Marvel Heroes`, etc.) with bundled `@fontsource/*` typography and strict offline CSP.
+- **Stable-Only Self-Updater (`updater.js`):** Queries GitHub `releases/latest` (8s timeout, strictly rejecting drafts and pre-releases), delivers game-aware dual notifications (in-app header badge/banner + single AUMID-safe desktop notification deferred when `d3dFullscreen === true`), enforces an HTTPS host allowlist across redirects, verifies `*Setup*x64*.exe` against `SHA256SUMS.txt` via `crypto.timingSafeEqual` (deleting tampered files immediately), and shows Before/After changelogs via bundled [`CHANGELOG.json`](CHANGELOG.json).
+
+---
+
+## Anti-Cheat Safety & Policy Enforcement
+
+All modules under `electron/`, `src/`, and `build/` must comply with [`ANTI_CHEAT_POLICY.md`](ANTI_CHEAT_POLICY.md):
+- **User-Mode Only:** No `.sys` kernel drivers (`WinRing0`, `inpoutx64`, `PawnIO`), no `CreateService`/`sc create`, no `ReadProcessMemory`/`WriteProcessMemory`, no `SetWindowsHookEx` or DLL injection, and no `setIgnoreMouseEvents(..., { forward: true })`.
+- **OS Security Preserved:** Zero `bcdedit` boot modifications, zero Defender exclusions (`Add-MpPreference` / `Set-MpPreference`), and zero registry cleaners.
+- **Electron Hardening:** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, strict IPC validation (`electron/ipc-validator.js`), and 64-char SHA-256 verification on `sn_telemetry.exe`.
+
+Run the automated policy gate and unit/security test suite anytime:
+```powershell
+# Static anti-cheat & integrity policy gate
+npm run verify:ac
+
+# Full automated test suite (Stages 0–8)
+npm test
+```
+
+---
+
+## Windows Code Signing, Advisories & Packaging
+
+- **Authenticode Signing & WDSI:** See [`SIGNING.md`](SIGNING.md) for configuring Certum (`WIN_CERT_SHA1`), PFX (`CSC_LINK` / `CSC_KEY_PASSWORD`), or SignPath CI signing, post-sign `sn_telemetry.sha256` synchronization (`scripts/sign-windows.js`), signature verification (`scripts/verify-signatures.ps1`), and Microsoft WDSI submission guidance.
+- **Update Advisories Feed:** [`advisories/update-advisories.json`](advisories/update-advisories.json) ships bundled `hold_off` and `caution` package rules (schema v1) alongside remote advisory checks.
+
+### Running & Building
+```powershell
+# Install dependencies
 npm install
 
-# Start the application
+# Run renderer + native helper build + launch Electron
 npm start
 
-# Run in live developer mode with hot reload
+# Run Vite hot-reload dev mode
 npm run dev
-```
 
-### Building a Standalone Executable
-To package the app into a standalone portable `.exe`:
-```bash
+# Build Vite bundle + precompile sn_telemetry.exe + SHA-256 stamp
+npm run build
+
+# Build Windows x64 NSIS Setup installer or Portable executable (output in release/)
+npm run dist:installer
 npm run dist:portable
 ```
-The output executable will be placed in the `release/` directory.
 
----
-
-## Technical Architecture
-- **Runtime:** Node.js + Electron
-- **Frontend:** React 19 + Tailwind CSS v4 + Lucide Icons + Vite
-- **Privilege Handling:** UAC elevation badge + automatic `runas` elevation spawner + `highestAvailable` executable manifest.
+One-click launchers:
+- **Standard Launch:** Double-click `Launch-App.bat`.
+- **Administrator Launch:** Right-click `Launch-As-Admin.bat` -> **Run as Administrator**.

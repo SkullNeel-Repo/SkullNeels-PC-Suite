@@ -5,10 +5,10 @@
 
 ## Key Directories & Modules
 - **`electron/`** — Main process, preload bridges, tray, HUD overlay, Windows branding:
-  - `main.js` (31.5 KB): Window lifecycle, single-instance lock, IPC setup (`ipcValidator.guard`), `globalShortcut`, monitor/ETW demand.
-  - `ipc-validator.js` (22.4 KB): Strict IPC schema, PID, IP, Windows path, array & string validators (`guard`, `validateChannelArgs`) for privileged channels.
-  - `preload.js` (11.7 KB): `contextBridge` exposing `window.electronAPI`.
-  - `tray.js` **[>35 KB | 35.8 KB]**: System tray menu, net HUD widget, granular HUD/ETW settings persistence.
+  - `main.js` **[>35 KB | 38.6 KB]**: Window lifecycle, single-instance lock, IPC setup (`ipcValidator.guard`), `globalShortcut`, monitor/ETW demand, diagnostics & stable updater IPC.
+  - `ipc-validator.js` (24.4 KB): Strict IPC schema, PID, IP, Windows path, array & string validators (`guard`, `validateChannelArgs`) for privileged channels.
+  - `preload.js` (12.8 KB): `contextBridge` exposing `window.electronAPI`.
+  - `tray.js` **[>35 KB | 37.9 KB]**: System tray menu, net HUD widget, granular HUD/ETW/update settings persistence, AUMID-safe `notifyUser`.
   - `overlay.js` (8.1 KB) + `overlay.html` (14.7 KB) + `tray-widget.html` (7.9 KB): HUD windows (metrics/corners/shrink fix).
   - `hud-layout.js` (19.5 KB: `createHudWindowController`, 4-corner `computeHudPosition`, opacity/hotkey validation), `hud-theme.js` (5.6 KB), `hud-preload.js` (0.8 KB), `win-branding.js` (10.7 KB: AUMID sync via `sn_telemetry.exe`).
 - **`electron/engines/`** — System, cleaning, network, telemetry & optimizer backends:
@@ -18,7 +18,9 @@
   - `cleaner.js` **[>35 KB | 68.9 KB, 1825 L]**: General/system/browser cleanup, DISM WinSxS analyzer (`parseDismAnalyzeOutput`, `analyzeDismComponentStore`, `special_dism_reset_base`), `checkWindowsUpdateLock`, & symlink/lock safety.
   - `optimizer.js` **[>35 KB | 69.0 KB, 1590 L]**: Startup (`WOW6432Node`/`ProgramData`), services (HDD `SysMain` check), `--trim-ram` + `getRamTrimGuidance`, `measureHiberfilSize`, debloater, Gaming Ultra, ledger capture.
   - `speedtest.js` **[>35 KB | 43.9 KB, 1185 L]**: Multi-endpoint speedtest engine (`CLOUDFLARE_PROVIDER`, `LIBRESPEED_FALLBACK_POOL`, `validateCustomSpeedtestEndpoint`), upload hard-stop, & history.
-  - `dns.js` (27.1 KB) & `dns-verifier.js` (30.7 KB, 870 L): Presets, SSRF-guarded NextDNS sync, `buildSetDnsScript`, ledger hooks, & OS-stub-resolver DNS leak audit (`classifyLeakVerdict`, `mapAsnToProvider`).
+  - `dns.js` (27.1 KB) & `dns-verifier.js` (32.8 KB, 916 L): Presets, SSRF-guarded NextDNS sync, `buildSetDnsScript`, ledger hooks, & OS-stub-resolver DNS leak audit (`classifyLeakVerdict`, `mapAsnToProvider`, `getLastDnsLeakAudit`).
+  - `diagnostics-export.js` (16.4 KB): Rig-enriched Markdown/JSON diagnostic generator (`generateDiagnosticReport`, `sanitizeDiagnosticText`) redacting Wi-Fi keys, NextDNS secrets, `C:\Users\` usernames, MAC suffixes, & public IP (opt-in).
+  - `updater.js` (32.8 KB): Strictly stable-only GitHub updater (`checkForStableUpdate`, `isAllowedReleaseUrl`, `parseSha256Sums`, `downloadAndVerifyUpdate` w/ `timingSafeEqual` + tamper delete, `launchVerifiedInstaller`, `createUpdateNotifier`, `getPostUpdateChangelog`).
   - `config-ledger.js` (16.9 KB): Atomic JSON baseline ledger (`suite_config_ledger.json`, `.bak` recovery, immutable `originalState`, `revertLedgerEntry`, `revertAllSuiteChanges`).
   - `winget-updater.js` **[>35 KB | 41.7 KB, 1291 L]**: Strict `execFile('winget.exe')` stable-only updater (`UNSTABLE_RELEASE_REGEX`, 4-cat `classifyWingetPackage`, `loadAdvisories` HTTPS fallback, `getPackageReleaseNotesUrl`, `isRunning`/pin/`<2 GB` guards).
   - `rig-profile.js` (17.4 KB): User-mode WMI/CIM batched hardware/chassis/battery detector (`getRigProfile`, `clearRigProfileCache`, `parseRigProfileData`; zero cooler/fan fields).
@@ -31,29 +33,29 @@
 - **`electron/native/`** — Prebuilt helper binary & integrity hashes:
   - `sn_telemetry.exe` (225.5 KB, icon + PE metadata), `sn_telemetry.sha256` (64-char binary SHA-256), `sn_telemetry.src.sha256` (64-char source cache SHA-256).
 - **`src/`** — React 19 + Tailwind v4 renderer (offline `@fontsource/*` bundled in `main.jsx`):
-  - `index.css` **[>35 KB | 53.5 KB, 1231 L]**: Global styles, semantic design tokens (`--surface-card`, `--surface-well`, `--text-primary`, `--text-muted`, `--border-subtle`), safety tier styles, & 18-theme overrides.
-  - `App.jsx` (17.3 KB, 434 L): Shell, ErrorBoundary, ref-guarded startup init, lazy tab router (`navigateTo`).
+  - `index.css` **[>35 KB | 54.3 KB, 1259 L]**: Global styles, semantic design tokens (`--surface-card`, `--surface-well`, `--text-primary`, `--text-muted`, `--border-subtle`), `<dialog>` top-layer containment, safety tier styles, & 18-theme overrides.
+  - `App.jsx` **[>=35 KB | 35.0 KB]**: Shell, ErrorBoundary, ref-guarded startup init, `Ctrl+K` DOM listener, lazy tab router (`navigateTo`), top update banner & post-update changelog card.
   - `themes/themes.js` (14.2 KB, 451 L): `APP_THEMES` (18 themes, light/glass/dark metadata).
   - `context/`: `ActionModalContext.jsx` (9.3 KB), `ThemeContext.jsx` (2.0 KB).
-  - `utils/`: `actionDiagnostics.js` (7.5 KB), `actionHelpers.js` (5.7 KB), `networkHelpers.js` (5.5 KB), `tabDataCache.js` (0.7 KB).
+  - `utils/`: `actionDiagnostics.js` (7.5 KB), `actionHelpers.js` (5.7 KB), `commandPalette.mjs` (11.5 KB: `PALETTE_STATIC_ENTRIES`, `rankPaletteItems`), `networkHelpers.js` (5.5 KB), `tabDataCache.js` (0.7 KB).
   - `hooks/`: `useSafetyAndRig.js` **[>35 KB | 50.5 KB, 1197 L]**, `useNetworkTroubleshooter.js` (33.2 KB), `useDnsChanger.js` (21.5 KB), `useRevoUninstaller.js` (12.5 KB), `useStorageTools.js` (10.4 KB), `useSchedulerTool.js` (5.4 KB).
 - **`src/tabs/`** — Feature views & hubs:
   - `CheckpointsTab.jsx` **[>35 KB | 43.3 KB]** (includes **Suite Config Ledger & Instant Rollback** + guarded **Revert All Suite Changes**)
   - `SpeedtestTab.jsx` **[>35 KB | 50.4 KB, 1088 L]**
-  - `AdvancedToolsTab.jsx` (33.6 KB, 871 L, **App Updates (Winget)**, Uninstaller & opt-in Wi-Fi key UI), `WindowsDebloaterTab.jsx` (29.4 KB), `SystemOverviewTab.jsx` (21.0 KB).
+  - `AdvancedToolsTab.jsx` (33.6 KB, 871 L, **App Updates (Winget)**, Uninstaller & opt-in Wi-Fi key UI), `WindowsDebloaterTab.jsx` (29.4 KB), `SystemOverviewTab.jsx` (34.3 KB: Verified Rig Specs & Diagnostic Export).
   - `BrowserCleanTab.jsx` (20.5 KB), `OptimisationTab.jsx` (17.7 KB), `SystemCleanTab.jsx` (25.1 KB: WinSxS 7-field card), `GeneralCleanTab.jsx` (14.0 KB).
   - `NetworkTroubleshootTab.jsx` (6.4 KB, 140 L), `DNSChangerTab.jsx` (5.1 KB, 118 L), `CleanerHub.jsx` (2.4 KB), `SecurityHub.jsx` (2.1 KB).
 - **`src/components/`** — Shared UI, modals & extracted feature panels:
-  - `Header.jsx` **[>35 KB | 39.7 KB]**, `ActionExecutionModal.jsx` (23.2 KB), `RevoUninstallerModal.jsx` (15.9 KB, 372 L), `ForgedIcon.jsx` (15.0 KB).
-  - `Navigation.jsx` (13.2 KB), `SafetyTierBadge.jsx` (11.6 KB), `ConflictModal.jsx` (8.8 KB), `CircularRamInstrument.jsx` (8.7 KB), `ChronoGaugeCard.jsx` (7.8 KB).
-  - `ThemePickerModal.jsx` (7.0 KB), `LogDrawer.jsx` (4.7 KB), `SafetyCheckpointModal.jsx` (4.2 KB), `SubTabBar.jsx` (1.8 KB).
+  - `Header.jsx` **[>35 KB | 43.4 KB]**, `ActionExecutionModal.jsx` (23.2 KB), `RevoUninstallerModal.jsx` (15.9 KB, 372 L), `ForgedIcon.jsx` (15.0 KB).
+  - `Navigation.jsx` (13.2 KB), `SafetyTierBadge.jsx` (11.6 KB), `UpdateModal.jsx` (11.8 KB), `CommandPaletteModal.jsx` (9.7 KB), `ConflictModal.jsx` (8.8 KB), `CircularRamInstrument.jsx` (8.7 KB).
+  - `ChronoGaugeCard.jsx` (7.8 KB), `ThemePickerModal.jsx` (7.0 KB), `LogDrawer.jsx` (4.7 KB), `SafetyCheckpointModal.jsx` (4.2 KB), `SubTabBar.jsx` (1.8 KB).
   - Extracted subcomponents: `dns/` (5 panels/modals), `network/` (`NetworkRepairPanel`, `AppBandwidthTable`, `SocketGuardPanel`), `tools/` (7 panels incl. `WingetUpdatesPanel.jsx`), `uninstaller/` (4 stage/console panels).
-- **`advisories/`, `build/`, `public/`, `.github/` & Root** — `advisories/update-advisories.json` (2.1 KB, schema v1 `hold_off`/`caution` feed), `build/installer.nsh` (10.2 KB), `public/` (`favicon.ico`, `logo.png`), `.github/workflows/ci.yml` (3.6 KB), `package.json`, `vite.config.mjs`, `index.html`, `Launch-*.bat`, `windows_setup_builder.bat`.
+- **`advisories/`, `build/`, `public/`, `.github/` & Root** — `CHANGELOG.json` (bundled offline changelog), `advisories/update-advisories.json` (2.1 KB, schema v1 `hold_off`/`caution` feed), `build/installer.nsh` (10.2 KB), `public/` (`favicon.ico`, `logo.png`), `.github/workflows/ci.yml` (3.6 KB), `package.json`, `vite.config.mjs`, `index.html`, `Launch-*.bat`, `windows_setup_builder.bat`.
 - **`scripts/` & `tests/` & Docs**:
   - `ANTI_CHEAT_POLICY.md` & `SIGNING.md`: Non-negotiable user-mode standard + Certum/SignPath signing & Microsoft WDSI guide.
   - `scripts/verify-anticheat-policy.js` (`npm run verify:ac`): Static policy gate across `electron/`, `src/`, `build/`.
   - `scripts/sign-windows.js` & `scripts/verify-signatures.ps1`: `afterPack` + `signtoolOptions.sign` multi-binary SHA-256/RFC 3161 signing, post-sign `sn_telemetry.sha256` sync, and Authenticode verification.
-  - `tests/stage0-anticheat.test.js` .. `tests/stage7-rig-dism-winget-clarity.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3 network, Stage 4 ledger/Winget, Stage 5 telemetry/HUD, Stage 6 release-hardening, and Stage 7 rig/DISM/Winget/clarity tests.
+  - `tests/stage0-anticheat.test.js` .. `tests/stage8-ux-updater.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3 network, Stage 4 ledger/Winget, Stage 5 telemetry/HUD, Stage 6 release-hardening, Stage 7 rig/DISM/Winget/clarity, and Stage 8 UX/diagnostics/updater tests.
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
@@ -73,3 +75,4 @@
 - **Stage 5 (ETW 1%/0.1% Lows, Opt-In Per-App Bandwidth, Granular HUD Ticks & 4-Corner Controls)**: Added 1,500-sample Present frame-time ring buffer (`avgFrameTimeMs`, `fps1Low`, `fps01Low`) with foreground-PID & >2s pause reset in `telemetry_native.cs` / `hardware.js` (`FrameTimeRingBuffer`, `computeFrameTimeMetrics`); added opt-in `Microsoft-Windows-Kernel-Network` ETW (`wantAppBw`, `APPBW|`, `parseAppBwLine`, `network:setAppBandwidthWatch`) + sortable table & `etwStatus === 5` advisory in `NetworkTroubleshootTab.jsx`; extracted shared `createHudWindowController` in `hud-layout.js` with 4-corner `computeHudPosition`, opacity (`0.4`–`1.0`), `globalShortcut` (`Alt+Shift+O`), `{ remeasure: true }` shrink fix, granular `statsHudMetrics`/`netHudMetrics` ticks + all-unticked auto-hide in `tray.js`/`overlay.js`/`Header.jsx`, removed `trayRefreshTimer` and `global.skullNeel*`, and added `tests/stage5-telemetry-hud.test.js`.
 - **Stage 6 (Offline Fonts, Canonical App Paths, IPC Validator, Monolith Split & CI)**: Bundled `@fontsource/*` offline fonts in `main.jsx` & tightened `index.html` CSP (dropped external `https:` from `font-src`/`style-src`); removed duplicate `public/forged-carbon.png`, optimized `public/logo.png` & multi-res `public/favicon.ico`, fixed `Launch-As-Admin.bat` env quoting & `App.jsx` strict-mode init/no-op; added `electron/engines/app-paths.js` (`migrateLegacyUserData`) wired into `main.js`/engines and `electron/ipc-validator.js` (`guard`) across 15 privileged IPC channels; decomposed `NetworkTroubleshootTab`, `DNSChangerTab`, `AdvancedToolsTab` & `RevoUninstallerModal` into hooks/subcomponents + semantic CSS tokens across 18 themes in `index.css`; added `.github/workflows/ci.yml` and `tests/stage6-release-hardening.test.js`.
 - **Stage 7 (Rig Profile, DISM Breakdown, Stable-Only Winget v2 & Universal Clarity UI)**: Added 100% user-mode WMI/CIM `rig-profile.js` (zero cooler/fan RPM fields) and `safety-metadata.js` enforcing strict default-false invariant for non-`safe_recommended` entries; upgraded `winget-updater.js` + `advisories/update-advisories.json` (permanently excluding alpha/beta/rc/preview/canary/nightly/dev/insiders/ptb/pre, 4-category classification w/ rig `vendorMatch` & `--interactive` driver default, `hold_off` batch/silent blocks w/ 2.5s HTTPS fallback, `isRunning`/pin/`<2 GB` C:\ guards, `getPackageReleaseNotesUrl`); added locale-resilient 7-field `parseDismAnalyzeOutput`/`analyzeDismComponentStore`, `dism_reset_base` (`special_dism_reset_base`), `checkWindowsUpdateLock` & symlink/lock accounting in `cleaner.js`; added real `measureHiberfilSize`, HDD `SysMain` caution, laptop/battery warnings, & `getRamTrimGuidance` in `optimizer.js`; wired `SafetyTierBadge.jsx`, `useSafetyAndRig.js`, WinSxS card (`SystemCleanTab.jsx`), `WingetUpdatesPanel.jsx`, IPC bridges & `tests/stage7-rig-dism-winget-clarity.test.js`.
+- **Stage 8 (Ctrl+K Command Palette, Rig Diagnostics Export, Dual-Notify Verified Self-Updater & Changelogs)**: Added `diagnostics-export.js` (`generateDiagnosticReport`, `sanitizeDiagnosticText` redacting Wi-Fi keys, NextDNS IDs/Linked-IP secrets, `C:\Users\` usernames, MAC suffixes, & opt-in public IP), `getLastDnsLeakAudit` persistence in `dns-verifier.js`, and Verified Rig Specs + export UI in `SystemOverviewTab.jsx`. Added `commandPalette.mjs` (`PALETTE_STATIC_ENTRIES`, `rankPaletteItems`) & native `<dialog>` `CommandPaletteModal.jsx` triggered via in-window `Ctrl+K` (`App.jsx`) and `Header.jsx`. Added strictly stable-only `updater.js` (GitHub `releases/latest` rejecting draft/prerelease, HTTPS allowlist across redirects, `SHA256SUMS.txt` `timingSafeEqual` verify + immediate tamper deletion, `createUpdateNotifier` w/ `lastNotifiedVersion` dedupe & `d3dFullscreen` deferral), `UpdateModal.jsx`, bundled `CHANGELOG.json`, `README.md` overhaul, & `tests/stage8-ux-updater.test.js`.

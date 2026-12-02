@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -41,6 +41,8 @@ const bandwidth = require('./engines/bandwidth');
 const hardware = require('./engines/hardware');
 const rigProfile = require('./engines/rig-profile');
 const safetyMetadata = require('./engines/safety-metadata');
+const diagnosticsExport = require('./engines/diagnostics-export');
+const updater = require('./engines/updater');
 const overlay = require('./overlay');
 const trayModule = require('./tray');
 const {
@@ -58,6 +60,10 @@ let guardBusy = false;
 let isQuitting = false;
 let appBandwidthWatch = false;
 let registeredHudHotkey = '';
+let updateNotifier = null;
+let updateStartupTimer = null;
+let updatePeriodicTimer = null;
+let settingsExistedBeforeLaunch = true;
 
 const gotInstanceLock = app.requestSingleInstanceLock();
 if (!gotInstanceLock) {
@@ -201,6 +207,14 @@ function shutdownApp({ releaseLock = false } = {}) {
   if (guardTimer) {
     clearInterval(guardTimer);
     guardTimer = null;
+  }
+  if (updateStartupTimer) {
+    clearTimeout(updateStartupTimer);
+    updateStartupTimer = null;
+  }
+  if (updatePeriodicTimer) {
+    clearInterval(updatePeriodicTimer);
+    updatePeriodicTimer = null;
   }
   try {
     globalShortcut.unregisterAll();
@@ -356,12 +370,17 @@ app.whenReady().then(() => {
 
   hardware.on('stats', (hw) => {
     overlay.updateOverlayStats(hw);
+    updateNotifier?.handleHardwareTelemetry?.(hw);
     try {
       mainWindow?.webContents?.send('system:hardwareStats', hw);
     } catch {}
   });
 
+  settingsExistedBeforeLaunch = trayModule.hasSettingsFile();
   const initTraySettings = trayModule.loadSettings();
+  if (!settingsExistedBeforeLaunch && !initTraySettings.lastSeenAppVersion) {
+    trayModule.saveSettings({ lastSeenAppVersion: updater.getCurrentAppVersion(), _skipStartupSync: true });
+  }
   if (initTraySettings.showStatsOverlay) {
     setStatsOverlayEnabled(true);
   }
@@ -380,8 +399,41 @@ app.whenReady().then(() => {
     }
   });
 
+  updateNotifier = updater.createUpdateNotifier({
+    getSettings: () => trayModule.loadSettings(),
+    saveSettings: (partial) => {
+      const updated = trayModule.saveSettings({ ...partial, _skipStartupSync: true });
+      try { mainWindow?.webContents?.send('app:traySettingsChanged', updated); } catch {}
+      return updated;
+    },
+    getHardwareLatest: () => hardware.getLatest(),
+    notifyUser: (title, body) => {
+      trayManager?.notifyUser?.(title, body, () => {
+        showMainWindow();
+        try { mainWindow?.webContents?.send('app:openUpdateModal'); } catch {}
+      });
+    }
+  });
+
   syncBackgroundMonitors();
   syncGuardTimer();
+
+  const triggerAutoWeeklyUpdateCheck = async () => {
+    if (isQuitting) return;
+    const curSettings = trayModule.loadSettings();
+    if (!updater.shouldRunWeeklyCheck(curSettings)) return;
+    await runStableUpdateCheck({ manual: false });
+  };
+
+  updateStartupTimer = setTimeout(() => {
+    triggerAutoWeeklyUpdateCheck().catch(() => {});
+  }, 6000);
+  updateStartupTimer.unref?.();
+
+  updatePeriodicTimer = setInterval(() => {
+    triggerAutoWeeklyUpdateCheck().catch(() => {});
+  }, 12 * 60 * 60 * 1000);
+  updatePeriodicTimer.unref?.();
 
   // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
   // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
@@ -405,6 +457,23 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+
+async function runStableUpdateCheck({ manual = false } = {}) {
+  const res = await updater.checkForStableUpdate();
+  const checkedAt = res.checkedAt || new Date().toISOString();
+  const nextSettings = trayModule.saveSettings({ lastUpdateCheckAt: checkedAt, _skipStartupSync: true });
+  try {
+    mainWindow?.webContents?.send('app:traySettingsChanged', nextSettings);
+  } catch {}
+
+  if (res.success && res.updateAvailable && res.release) {
+    try {
+      mainWindow?.webContents?.send('updater:available', res.release);
+    } catch {}
+    updateNotifier?.notifyIfEligible?.(res.release);
+  }
+  return { ...res, manual };
+}
 
 function setupIpc() {
   // Window & System Tray controls
@@ -703,4 +772,124 @@ function setupIpc() {
     return await wingetUpdater.updateWingetPackage(id, safeOpts, sendWingetProgress);
   }));
   ipcMain.handle('tools:abortWingetUpdate', () => wingetUpdater.abortWingetUpdate());
+
+  // Sanitized Diagnostic Export (Clipboard & Save Dialog)
+  ipcMain.handle('diagnostics:buildReport', ipcValidator.guard('diagnostics:buildReport', async (_e, options) => {
+    const safeOpts = options && typeof options === 'object' ? options : {};
+    const format = safeOpts.format === 'json' ? 'json' : 'markdown';
+    const includePublicIp = Boolean(safeOpts.includePublicIp);
+    const copyToClipboard = safeOpts.copyToClipboard !== false;
+
+    const result = await diagnosticsExport.generateDiagnosticReport({
+      format,
+      includePublicIp,
+      userDataPath: app.getPath('userData')
+    });
+    if (copyToClipboard && result.content) {
+      clipboard.writeText(result.content);
+    }
+    return {
+      ...result,
+      copiedToClipboard: copyToClipboard
+    };
+  }));
+
+  ipcMain.handle('diagnostics:exportReport', ipcValidator.guard('diagnostics:exportReport', async (_e, options) => {
+    const safeOpts = options && typeof options === 'object' ? options : {};
+    const preferredFormat = safeOpts.format === 'json' ? 'json' : 'markdown';
+    const includePublicIp = Boolean(safeOpts.includePublicIp);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const defaultExt = preferredFormat === 'json' ? 'json' : 'md';
+    const defaultPath = path.join(app.getPath('documents') || app.getPath('desktop') || app.getPath('userData'), `SkullNeel-Diagnostics-${stamp}.${defaultExt}`);
+
+    const dialogOpts = {
+      title: 'Export Sanitized Diagnostic Report',
+      defaultPath,
+      filters: preferredFormat === 'json'
+        ? [
+            { name: 'JSON Diagnostic Report (*.json)', extensions: ['json'] },
+            { name: 'Markdown Report (*.md)', extensions: ['md'] }
+          ]
+        : [
+            { name: 'Markdown Report (*.md)', extensions: ['md'] },
+            { name: 'JSON Diagnostic Report (*.json)', extensions: ['json'] }
+          ]
+    };
+
+    const saveRes = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
+
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { success: true, canceled: true };
+    }
+
+    const chosenExt = path.extname(saveRes.filePath).toLowerCase();
+    const resolvedFormat = chosenExt === '.json' ? 'json' : (chosenExt === '.md' ? 'markdown' : preferredFormat);
+    const generated = await diagnosticsExport.generateDiagnosticReport({
+      format: resolvedFormat,
+      includePublicIp,
+      userDataPath: app.getPath('userData')
+    });
+
+    fs.writeFileSync(saveRes.filePath, generated.content, 'utf8');
+    return {
+      success: true,
+      canceled: false,
+      filePath: saveRes.filePath,
+      format: resolvedFormat,
+      includePublicIp
+    };
+  }));
+
+  // Strictly Stable-Only Self-Updater & Offline Changelog
+  ipcMain.handle('updater:check', ipcValidator.guard('updater:check', async (_e, options) => {
+    const manual = Boolean(options && typeof options === 'object' && options.manual);
+    return await runStableUpdateCheck({ manual });
+  }));
+
+  ipcMain.handle('updater:getStatus', () => {
+    const s = trayModule.loadSettings();
+    return {
+      ...updater.getUpdaterState(),
+      autoCheckUpdatesWeekly: s.autoCheckUpdatesWeekly !== false,
+      lastUpdateCheckAt: s.lastUpdateCheckAt || '',
+      lastNotifiedVersion: s.lastNotifiedVersion || '',
+      lastSeenAppVersion: s.lastSeenAppVersion || ''
+    };
+  });
+
+  ipcMain.handle('updater:download', ipcValidator.guard('updater:download', async () => {
+    const sendProgress = (payload) => {
+      try {
+        mainWindow?.webContents?.send('updater:progress', payload);
+      } catch {}
+    };
+    return await updater.downloadAndVerifyUpdate({
+      userDataPath: app.getPath('userData'),
+      onProgress: sendProgress
+    });
+  }));
+
+  ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath) => {
+    return await updater.launchVerifiedInstaller(filePath);
+  }));
+
+  ipcMain.handle('updater:getPostUpdateChangelog', () => {
+    const s = trayModule.loadSettings();
+    return updater.getPostUpdateChangelog({
+      currentVersion: updater.getCurrentAppVersion(),
+      lastSeenAppVersion: s.lastSeenAppVersion || '',
+      settingsExisted: settingsExistedBeforeLaunch
+    });
+  });
+
+  ipcMain.handle('updater:dismissPostUpdate', () => {
+    const currentVer = updater.getCurrentAppVersion();
+    const updated = trayModule.saveSettings({ lastSeenAppVersion: currentVer, _skipStartupSync: true });
+    try {
+      mainWindow?.webContents?.send('app:traySettingsChanged', updated);
+    } catch {}
+    return { success: true, lastSeenAppVersion: currentVer };
+  });
 }

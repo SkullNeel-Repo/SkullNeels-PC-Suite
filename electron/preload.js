@@ -182,5 +182,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, settings) => callback(settings);
     ipcRenderer.on('app:traySettingsChanged', listener);
     return () => ipcRenderer.removeListener('app:traySettingsChanged', listener);
+  },
+
+  // Diagnostics Export & Rig Reports
+  buildDiagnosticReport: (options) => ipcRenderer.invoke('diagnostics:buildReport', options),
+  exportDiagnosticReport: (options) => ipcRenderer.invoke('diagnostics:exportReport', options),
+
+  // Stable-Only Self-Updater & Offline Changelog
+  checkForUpdates: (options) => ipcRenderer.invoke('updater:check', options),
+  getUpdaterStatus: () => ipcRenderer.invoke('updater:getStatus'),
+  downloadUpdate: (options) => ipcRenderer.invoke('updater:download', options),
+  launchVerifiedInstaller: (filePath) => ipcRenderer.invoke('updater:launchVerifiedInstaller', filePath),
+  getPostUpdateChangelog: () => ipcRenderer.invoke('updater:getPostUpdateChangelog'),
+  dismissPostUpdateChangelog: () => ipcRenderer.invoke('updater:dismissPostUpdate'),
+  onUpdaterAvailable: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:available', listener);
+    return () => ipcRenderer.removeListener('updater:available', listener);
+  },
+  onUpdaterProgress: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:progress', listener);
+    return () => ipcRenderer.removeListener('updater:progress', listener);
+  },
+  onOpenUpdateModal: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('app:openUpdateModal', listener);
+    return () => ipcRenderer.removeListener('app:openUpdateModal', listener);
   }
 });

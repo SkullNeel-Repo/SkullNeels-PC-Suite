@@ -9,7 +9,7 @@ const SECURITY_TABS = [
   { id: 'checkpoints', label: 'Restore & Rollback', icon: 'checkpoints' }
 ];
 
-export default function SecurityHub({ onLog, isAdmin, onRestartAdmin, initialSubTab = 'dns', subTabKey = 0 }) {
+export default function SecurityHub({ onLog, isAdmin, onRestartAdmin, initialSubTab = 'dns', subTabKey = 0, autoPromptRevertAllSeq = 0 }) {
   const [subTab, setSubTab] = useState(
     ['dns', 'checkpoints'].includes(initialSubTab) ? initialSubTab : 'dns'
   );
@@ -49,7 +49,7 @@ export default function SecurityHub({ onLog, isAdmin, onRestartAdmin, initialSub
       />
 
       {subTab === 'dns' && <DNSChangerTab embedded onLog={onLog} isAdmin={isAdmin} onRestartAdmin={onRestartAdmin} />}
-      {subTab === 'checkpoints' && <CheckpointsTab embedded onLog={onLog} isAdmin={isAdmin} onRestartAdmin={onRestartAdmin} />}
+      {subTab === 'checkpoints' && <CheckpointsTab embedded onLog={onLog} isAdmin={isAdmin} onRestartAdmin={onRestartAdmin} autoPromptRevertAllSeq={autoPromptRevertAllSeq} />}
     </div>
   );
 }

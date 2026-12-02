@@ -15,7 +15,9 @@ import {
   Palette,
   Monitor,
   Settings,
-  Gauge
+  Gauge,
+  Search,
+  Download
 } from 'lucide-react';
 
 import { useActionModal } from '../context/ActionModalContext';
@@ -127,7 +129,12 @@ export default React.memo(function Header({
   onToggleOverlay,
   isNetOverlayEnabled = true,
   onToggleNetOverlay,
-  onOpenThemePicker
+  onOpenThemePicker,
+  onOpenCommandPalette,
+  availableUpdate = null,
+  onOpenUpdateModal,
+  onCheckUpdates,
+  isCheckingUpdates = false
 }) {
   const { showToast } = useActionModal();
   const { theme } = useTheme();
@@ -284,8 +291,36 @@ export default React.memo(function Header({
         </div>
       </div>
 
-      {/* Uncluttered Right Bar: Telemetry + Quick Trim + Settings Gear + Window Controls */}
-      <div className="flex items-center space-x-2.5 text-xs" style={{ WebkitAppRegion: 'no-drag' }}>
+      {/* Uncluttered Right Bar: Command Palette + Update Badge + Telemetry + Quick Trim + Settings Gear + Window Controls */}
+      <div className="flex items-center space-x-2 text-xs" style={{ WebkitAppRegion: 'no-drag' }}>
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="Open Command Palette (Ctrl+K)"
+            title="Command Palette (Ctrl+K)"
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-full chrono-btn-subtle text-slate-300 hover:text-white transition cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-[#ff661a]" aria-hidden="true" />
+            <span className="hidden lg:inline text-[10.5px] font-mono font-bold">Palette</span>
+            <kbd className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/50 border border-white/15 text-slate-300">
+              Ctrl+K
+            </kbd>
+          </button>
+        )}
+
+        {availableUpdate?.version && (
+          <button
+            type="button"
+            onClick={onOpenUpdateModal}
+            title={`Update v${availableUpdate.version} Available — View Changes`}
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-full bg-emerald-950/75 hover:bg-emerald-900/80 border border-emerald-500/55 text-emerald-300 text-[10.5px] font-mono font-bold transition cursor-pointer"
+          >
+            <Download className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+            <span>Update v{availableUpdate.version}</span>
+          </button>
+        )}
+
         {sysStats && (
           <div className="hidden md:flex items-center space-x-2">
             <div className="flex items-center space-x-2 chrono-well px-3 py-1.5 rounded-full">
@@ -777,6 +812,45 @@ export default React.memo(function Header({
                       />
                     </span>
                   </span>
+                </label>
+              </div>
+
+              {/* App Updates (Stable-Only) */}
+              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
+                  <span>Suite Updates (Stable-Only)</span>
+                  {availableUpdate?.version && (
+                    <span className="text-emerald-300">v{availableUpdate.version} Ready</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onOpenUpdateModal?.();
+                      onCheckUpdates?.();
+                    }}
+                    disabled={isCheckingUpdates}
+                    className="flex-1 chrono-well hover:border-[#ff5500]/60 px-3 py-1.5 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
+                  >
+                    <span className="flex items-center gap-2 text-[11px] font-bold text-white">
+                      <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <span>{isCheckingUpdates ? 'Checking...' : 'Check Updates'}</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-[#ff7029] font-bold">
+                      {availableUpdate?.version ? `v${availableUpdate.version}` : 'VIEW'}
+                    </span>
+                  </button>
+                </div>
+                <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1 rounded-xl transition">
+                  <span className="text-slate-300 text-[10.5px] font-medium">Weekly update check (notify only)</span>
+                  <input
+                    type="checkbox"
+                    checked={traySettings.autoCheckUpdatesWeekly !== false}
+                    onChange={(e) => onUpdateTraySetting?.({ autoCheckUpdatesWeekly: e.target.checked })}
+                    className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
+                  />
                 </label>
               </div>
 

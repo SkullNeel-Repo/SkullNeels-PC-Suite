@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { Download, Sparkles, Wrench, X } from 'lucide-react';
 import Header from './components/Header';
 import Navigation from './components/Navigation';
 import LogDrawer from './components/LogDrawer';
 import { ForgedIconDefs } from './components/ForgedIcon';
-import { ActionModalProvider } from './context/ActionModalContext';
+import { ActionModalProvider, useActionModal } from './context/ActionModalContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ActionExecutionModal from './components/ActionExecutionModal';
+import CommandPaletteModal from './components/CommandPaletteModal';
+import UpdateModal from './components/UpdateModal';
 import SystemOverviewTab from './tabs/SystemOverviewTab';
+import { patchTabCache } from './utils/tabDataCache';
 
 const ThemePickerModal = lazy(() => import('./components/ThemePickerModal'));
 const CleanerHub = lazy(() => import('./tabs/CleanerHub'));
@@ -58,8 +62,46 @@ class ErrorBoundary extends React.Component {
 }
 
 export default function App() {
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [logs, setLogs] = useState([]);
+
+  const addLog = useCallback((logItem) => {
+    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+    setLogs(prev => [...prev.slice(-150), { ...logItem, time }]);
+  }, []);
+
+  const handleRestartAdmin = useCallback(() => {
+    if (window.electronAPI) {
+      addLog({
+        title: 'Restarting as Administrator',
+        type: 'info',
+        message: 'Spawning elevated process via UAC prompt...'
+      });
+      window.electronAPI.restartAsAdmin();
+    }
+  }, [addLog]);
+
+  return (
+    <ThemeProvider>
+      <ActionModalProvider isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin}>
+        <AppShell
+          isAdmin={isAdmin}
+          setIsAdmin={setIsAdmin}
+          logs={logs}
+          setLogs={setLogs}
+          addLog={addLog}
+          handleRestartAdmin={handleRestartAdmin}
+        />
+      </ActionModalProvider>
+    </ThemeProvider>
+  );
+}
+
+function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdmin }) {
+  const { showToast } = useActionModal();
   const [activeTab, setActiveTab] = useState('overview'); // default to system overview flight controls
   const [subTabNav, setSubTabNav] = useState({ target: null, seq: 0 });
+  const [autoPromptRevertAllSeq, setAutoPromptRevertAllSeq] = useState(0);
 
   const navigateTo = useCallback((tabOrAlias, explicitSubTab = null) => {
     const routeMap = {
@@ -99,12 +141,25 @@ export default function App() {
       setSubTabNav((prev) => ({ target: nextSub, seq: prev.seq + 1 }));
     }
   }, []);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [sysStats, setSysStats] = useState(null);
   const [isLogOpen, setIsLogOpen] = useState(false);
-  const [logs, setLogs] = useState([]);
   const [isOverlayEnabled, setIsOverlayEnabled] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [isUpdateBannerDismissed, setIsUpdateBannerDismissed] = useState(false);
+  const [postUpdateChangelog, setPostUpdateChangelog] = useState(null);
+  const [updaterState, setUpdaterState] = useState({
+    currentVersion: '1.2.0',
+    checking: false,
+    downloading: false,
+    downloadProgress: null,
+    availableUpdate: null,
+    downloadedFilePath: '',
+    verifiedSha256: '',
+    lastCheckedAt: '',
+    error: ''
+  });
   const [traySettings, setTraySettings] = useState({
     closeToTray: true,
     runAtStartup: false,
@@ -131,10 +186,23 @@ export default function App() {
       upload: true,
       sessionTotal: true
     },
-    enablePerAppBandwidth: false
+    enablePerAppBandwidth: false,
+    autoCheckUpdatesWeekly: true
   });
 
   const hasInitializedRef = useRef(false);
+
+  // In-window Ctrl+K shortcut for Command Palette (zero global OS hooks)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
 
   useEffect(() => {
     if (!hasInitializedRef.current) {
@@ -168,6 +236,27 @@ export default function App() {
     const unsubOverlay = window.electronAPI?.onOverlayStateChanged?.((flag) => {
       setIsOverlayEnabled(Boolean(flag));
     });
+    const unsubUpdaterAvail = window.electronAPI?.onUpdaterAvailable?.((release) => {
+      if (release?.version) {
+        setIsUpdateBannerDismissed(false);
+        setUpdaterState((prev) => ({
+          ...prev,
+          availableUpdate: release,
+          error: ''
+        }));
+      }
+    });
+    const unsubUpdaterProg = window.electronAPI?.onUpdaterProgress?.((progress) => {
+      if (progress) {
+        setUpdaterState((prev) => ({
+          ...prev,
+          downloadProgress: progress
+        }));
+      }
+    });
+    const unsubOpenUpdate = window.electronAPI?.onOpenUpdateModal?.(() => {
+      setIsUpdateModalOpen(true);
+    });
 
     return () => {
       clearInterval(interval);
@@ -176,6 +265,9 @@ export default function App() {
       if (typeof unsubTrayAction === 'function') unsubTrayAction();
       if (typeof unsubTraySettings === 'function') unsubTraySettings();
       if (typeof unsubOverlay === 'function') unsubOverlay();
+      if (typeof unsubUpdaterAvail === 'function') unsubUpdaterAvail();
+      if (typeof unsubUpdaterProg === 'function') unsubUpdaterProg();
+      if (typeof unsubOpenUpdate === 'function') unsubOpenUpdate();
     };
   }, []);
 
@@ -183,15 +275,23 @@ export default function App() {
     await checkAdminStatus();
     await fetchStats();
     try {
-      const [ts, ov] = await Promise.all([
+      const [ts, ov, upStatus, postUpd] = await Promise.all([
         window.electronAPI?.getTraySettings?.(),
-        window.electronAPI?.getOverlayState?.()
+        window.electronAPI?.getOverlayState?.(),
+        window.electronAPI?.getUpdaterStatus?.(),
+        window.electronAPI?.getPostUpdateChangelog?.()
       ]);
       if (ts) setTraySettings(ts);
       if (typeof ov === 'boolean') setIsOverlayEnabled(ov);
+      if (upStatus && typeof upStatus === 'object') {
+        setUpdaterState((prev) => ({ ...prev, ...upStatus }));
+      }
+      if (postUpd?.shouldShow) {
+        setPostUpdateChangelog(postUpd);
+      }
     } catch {}
     addLog({
-      title: 'PC Cleaner & Network Suite Started',
+      title: "SkullNeel's PC Suite Started",
       type: 'info',
       message: 'Initialized system engines, live hardware sensors, Windows System Tray mode, and telemetry.'
     });
@@ -280,178 +380,486 @@ export default function App() {
     }
   }, []);
 
-  const addLog = useCallback((logItem) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setLogs(prev => [...prev.slice(-150), { ...logItem, time }]);
-  }, []);
-
-  const handleRestartAdmin = useCallback(() => {
-    if (window.electronAPI) {
-      addLog({
-        title: 'Restarting as Administrator',
-        type: 'info',
-        message: 'Spawning elevated process via UAC prompt...'
-      });
-      window.electronAPI.restartAsAdmin();
-    }
-  }, [addLog]);
-
   const handleToggleLogs = useCallback(() => setIsLogOpen(v => !v), []);
   const handleHideToTray = useCallback(() => window.electronAPI?.hideToTray?.(), []);
   const handleQuitApp = useCallback(() => window.electronAPI?.quitApp?.(), []);
   const handleOpenThemePicker = useCallback(() => setIsThemePickerOpen(true), []);
+  const handleOpenCommandPalette = useCallback(() => setIsCommandPaletteOpen(true), []);
+  const handleOpenUpdateModal = useCallback(() => setIsUpdateModalOpen(true), []);
+
+  const handleCheckUpdates = useCallback(async () => {
+    setUpdaterState((prev) => ({ ...prev, checking: true, error: '' }));
+    try {
+      const res = await window.electronAPI?.checkForUpdates?.({ manual: true });
+      const status = await window.electronAPI?.getUpdaterStatus?.();
+      if (status && typeof status === 'object') {
+        setUpdaterState((prev) => ({ ...prev, ...status, checking: false, error: res?.error || status.error || '' }));
+      } else {
+        setUpdaterState((prev) => ({
+          ...prev,
+          checking: false,
+          availableUpdate: res?.updateAvailable ? res.release : null,
+          error: res?.error || ''
+        }));
+      }
+      if (res?.updateAvailable && res?.release) {
+        setIsUpdateBannerDismissed(false);
+      }
+      return res;
+    } catch (e) {
+      setUpdaterState((prev) => ({ ...prev, checking: false, error: e.message }));
+      return { success: false, error: e.message };
+    }
+  }, []);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    setUpdaterState((prev) => ({ ...prev, downloading: true, error: '' }));
+    try {
+      const res = await window.electronAPI?.downloadUpdate?.({});
+      const status = await window.electronAPI?.getUpdaterStatus?.();
+      if (status && typeof status === 'object') {
+        setUpdaterState((prev) => ({ ...prev, ...status, downloading: false }));
+      } else {
+        setUpdaterState((prev) => ({ ...prev, downloading: false }));
+      }
+      if (res?.success) {
+        showToast?.({
+          title: 'Update Verified (SHA-256)',
+          message: `${res.fileName} passed SHA256SUMS.txt verification. Click Launch Verified Installer when ready.`,
+          type: 'success',
+          statusLabel: 'VERIFIED'
+        });
+      } else if (res?.error) {
+        showToast?.({
+          title: 'Update Verification Failed',
+          message: res.error,
+          type: 'error',
+          statusLabel: res.tampered ? 'DELETED' : 'FAILED'
+        });
+      }
+    } catch (e) {
+      setUpdaterState((prev) => ({ ...prev, downloading: false, error: e.message }));
+    }
+  }, [showToast]);
+
+  const handleLaunchVerifiedInstaller = useCallback(async (filePath) => {
+    const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath);
+    if (!res?.success) {
+      showToast?.({
+        title: 'Installer Launch Blocked',
+        message: res?.error || 'Installer failed pre-launch SHA-256 verification.',
+        type: 'error',
+        statusLabel: 'BLOCKED'
+      });
+      const status = await window.electronAPI?.getUpdaterStatus?.();
+      if (status) setUpdaterState((prev) => ({ ...prev, ...status }));
+    } else {
+      addLog({
+        title: 'Launched Verified Suite Installer',
+        type: 'success',
+        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) before launching setup wizard.`
+      });
+    }
+  }, [showToast, addLog]);
+
+  const handleDismissPostUpdate = useCallback(async () => {
+    setPostUpdateChangelog(null);
+    try {
+      await window.electronAPI?.dismissPostUpdateChangelog?.();
+    } catch {}
+  }, []);
+
+  const handleExecutePaletteCommand = useCallback(async (item) => {
+    if (!item) return;
+    if (item.kind === 'navigate') {
+      navigateTo(item.tab, item.subTab ?? null);
+      return;
+    }
+
+    switch (item.actionId) {
+      case 'flushRam': {
+        const res = await window.electronAPI?.flushRamWorkingSet?.();
+        const msg = res?.success
+          ? `Trimmed ${res.freedFormatted || 'idle memory'} cleanly.`
+          : (res?.error || 'Windows Memory Manager did not release additional pages.');
+        showToast?.({ title: 'Flush RAM Working Set', message: msg, type: res?.success ? 'success' : 'warning' });
+        addLog({ title: 'Command Palette: Flush RAM', type: res?.success ? 'success' : 'warning', message: msg });
+        fetchStats();
+        break;
+      }
+      case 'quickClean': {
+        const res = await window.electronAPI?.quickCleanCache?.();
+        const msg = res?.success
+          ? `Swept ${res.freedFormatted || '0 B'} (${res.totalFiles || 0} item(s) removed).`
+          : (res?.error || 'Quick clean completed with locked items skipped.');
+        showToast?.({ title: 'Quick Clean Complete', message: msg, type: res?.success ? 'success' : 'warning' });
+        addLog({ title: 'Command Palette: Quick Clean', type: res?.success ? 'success' : 'warning', message: msg });
+        fetchStats();
+        break;
+      }
+      case 'toggleGameHud':
+        await handleToggleOverlay();
+        break;
+      case 'toggleNetHud':
+        handleToggleNetOverlay();
+        break;
+      case 'toggleGamingUltra': {
+        const cur = await window.electronAPI?.getGamingUltraModeStatus?.().catch(() => ({ active: false }));
+        const target = !cur?.active;
+        const res = await window.electronAPI?.setGamingUltraMode?.(target);
+        const msg = res?.success
+          ? (res.message || `Gaming Ultra Mode ${target ? 'Engaged' : 'Restored'}.`)
+          : (res?.error || 'Administrator privileges required to toggle Gaming Ultra Mode.');
+        showToast?.({
+          title: `Gaming Ultra ${res?.success ? (target ? 'Engaged' : 'Standby') : 'Failed'}`,
+          message: msg,
+          type: res?.success ? 'success' : 'error',
+          requiresAdmin: !res?.success && !isAdmin
+        });
+        addLog({ title: 'Command Palette: Gaming Ultra Mode', type: res?.success ? 'success' : 'error', message: msg });
+        break;
+      }
+      case 'flushDns': {
+        const res = await window.electronAPI?.flushDns?.();
+        const msg = res?.success ? 'Windows DNS resolver cache flushed cleanly.' : (res?.error || 'DNS flush failed.');
+        showToast?.({ title: 'Flush DNS Cache', message: msg, type: res?.success ? 'success' : 'error' });
+        addLog({ title: 'Command Palette: Flush DNS', type: res?.success ? 'success' : 'error', message: msg });
+        break;
+      }
+      case 'runDnsLeakTest': {
+        const adapters = await window.electronAPI?.getAdapters?.().catch(() => []);
+        const targetAdapter = Array.isArray(adapters) && adapters[0]?.Name ? adapters[0].Name : '';
+        if (!targetAdapter) {
+          navigateTo('security', 'dns');
+          showToast?.({ title: 'DNS Leak Test', message: 'No active adapter detected — open DNS & DoH Shield to select one.', type: 'warning' });
+          break;
+        }
+        showToast?.({ title: 'Running DNS Leak Test...', message: `Probing OS-stub DNS egress on "${targetAdapter}"...`, type: 'info' });
+        const res = await window.electronAPI?.runDnsLeakTest?.(targetAdapter);
+        if (res?.success) {
+          patchTabCache('dns', { auditResult: res });
+          showToast?.({
+            title: `DNS Leak Audit: ${res.leakVerdict || 'Complete'}`,
+            message: res.message || `${res.protocolName || 'Audit finished'}`,
+            type: res.isLeakDetected ? 'warning' : 'success'
+          });
+          addLog({ title: `DNS Leak Test (${targetAdapter})`, type: res.isLeakDetected ? 'warning' : 'success', message: res.message || res.leakVerdict });
+        } else {
+          showToast?.({ title: 'DNS Leak Test Failed', message: res?.error || 'Unable to complete OS-stub leak audit.', type: 'error' });
+        }
+        break;
+      }
+      case 'openThemePicker':
+        setIsThemePickerOpen(true);
+        break;
+      case 'exportDiagnostics': {
+        const res = await window.electronAPI?.exportDiagnosticReport?.({ format: 'markdown', includePublicIp: false });
+        if (res && !res.canceled) {
+          const msg = res.success
+            ? `Saved sanitized diagnostic report to ${res.filePath}`
+            : (res.error || 'Failed to save diagnostic report.');
+          showToast?.({ title: res.success ? 'Diagnostic Report Saved' : 'Export Failed', message: msg, type: res.success ? 'success' : 'error' });
+          addLog({ title: 'Diagnostic Report Export', type: res.success ? 'success' : 'error', message: msg });
+        }
+        break;
+      }
+      case 'copyDiagnostics': {
+        const res = await window.electronAPI?.buildDiagnosticReport?.({ format: 'markdown', includePublicIp: false, copyToClipboard: true });
+        const msg = res?.success
+          ? 'Privacy-sanitized diagnostic report copied to clipboard.'
+          : (res?.error || 'Failed to build diagnostic report.');
+        showToast?.({ title: res?.success ? 'Diagnostic Report Copied' : 'Copy Failed', message: msg, type: res?.success ? 'success' : 'error' });
+        addLog({ title: 'Diagnostic Report Clipboard', type: res?.success ? 'success' : 'error', message: msg });
+        break;
+      }
+      case 'checkUpdates':
+        setIsUpdateModalOpen(true);
+        await handleCheckUpdates();
+        break;
+      case 'revertAllChanges': {
+        const plan = await window.electronAPI?.revertAllSuiteChanges?.({ dryRun: true }).catch(() => null);
+        if (!plan || !Array.isArray(plan.plan) || plan.plan.length === 0) {
+          showToast?.({
+            title: 'Nothing to Roll Back',
+            message: 'All tracked suite modifications have already been reverted or none are active.',
+            type: 'info',
+            statusLabel: 'CLEAN'
+          });
+        } else {
+          navigateTo('security', 'checkpoints');
+          setAutoPromptRevertAllSeq((seq) => seq + 1);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }, [navigateTo, showToast, addLog, fetchStats, handleToggleOverlay, handleToggleNetOverlay, isAdmin, handleCheckUpdates]);
 
   const clearLogs = useCallback(() => {
     setLogs([]);
-  }, []);
+  }, [setLogs]);
 
   return (
-    <ThemeProvider>
-      <ActionModalProvider isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin}>
-        <div className="flex flex-col h-screen w-screen chrono-bg text-slate-100 select-none overflow-hidden font-sans border border-white/[0.1]">
-          <ForgedIconDefs />
-          {/* Top Header & Window Controls */}
-          <Header
-            isAdmin={isAdmin}
-            onRestartAdmin={handleRestartAdmin}
-            sysStats={sysStats}
-            isLogOpen={isLogOpen}
-            onToggleLogs={handleToggleLogs}
-            onRefreshStats={fetchStats}
-            onLog={addLog}
-            traySettings={traySettings}
-            onUpdateTraySetting={handleUpdateTraySetting}
-            onHideToTray={handleHideToTray}
-            onQuitApp={handleQuitApp}
-            isOverlayEnabled={isOverlayEnabled}
-            onToggleOverlay={handleToggleOverlay}
-            isNetOverlayEnabled={isNetOverlayEnabled}
-            onToggleNetOverlay={handleToggleNetOverlay}
-            onOpenThemePicker={handleOpenThemePicker}
-          />
+    <div className="flex flex-col h-screen w-screen chrono-bg text-slate-100 select-none overflow-hidden font-sans border border-white/[0.1]">
+      <ForgedIconDefs />
+      {/* Top Header & Window Controls */}
+      <Header
+        isAdmin={isAdmin}
+        onRestartAdmin={handleRestartAdmin}
+        sysStats={sysStats}
+        isLogOpen={isLogOpen}
+        onToggleLogs={handleToggleLogs}
+        onRefreshStats={fetchStats}
+        onLog={addLog}
+        traySettings={traySettings}
+        onUpdateTraySetting={handleUpdateTraySetting}
+        onHideToTray={handleHideToTray}
+        onQuitApp={handleQuitApp}
+        isOverlayEnabled={isOverlayEnabled}
+        onToggleOverlay={handleToggleOverlay}
+        isNetOverlayEnabled={isNetOverlayEnabled}
+        onToggleNetOverlay={handleToggleNetOverlay}
+        onOpenThemePicker={handleOpenThemePicker}
+        onOpenCommandPalette={handleOpenCommandPalette}
+        availableUpdate={updaterState.availableUpdate}
+        onOpenUpdateModal={handleOpenUpdateModal}
+        onCheckUpdates={handleCheckUpdates}
+        isCheckingUpdates={updaterState.checking}
+      />
 
-          {/* Main App Workspace */}
-          <div className="flex flex-1 overflow-hidden relative bg-transparent">
-            {/* Floating Frosted Glass Navigation Dock */}
-            <Navigation 
-              activeTab={activeTab} 
-              onSelectTab={navigateTo}
-              sysStats={sysStats}
-              isAdmin={isAdmin}
-              isLogOpen={isLogOpen}
-              onToggleLogs={handleToggleLogs}
-              isOverlayEnabled={isOverlayEnabled}
-              onToggleOverlay={handleToggleOverlay}
-              isNetOverlayEnabled={isNetOverlayEnabled}
-              onToggleNetOverlay={handleToggleNetOverlay}
-            />
-
-          {/* Transparent Frosted Card Viewport */}
-          <main className="flex-1 bg-transparent overflow-hidden flex flex-col relative">
-            <div className="flex-1 overflow-y-auto px-5 md:px-7 lg:px-9 py-5 md:py-6">
-              <ErrorBoundary key={activeTab} tabName={activeTab}>
-                <Suspense fallback={<div className="p-8 text-xs font-mono text-slate-400">Loading module...</div>}>
-                  {activeTab === 'cleaner' && (
-                    <CleanerHub
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      onRestartAdmin={handleRestartAdmin}
-                      initialSubTab={subTabNav.target || 'general'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'storage' && (
-                    <AdvancedToolsTab
-                      key="storage"
-                      sectionMode="storage"
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      initialSubTab={subTabNav.target || 'largefiles'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'optimizer' && (
-                    <OptimisationTab 
-                      onLog={addLog} 
-                      isAdmin={isAdmin} 
-                      onRestartAdmin={handleRestartAdmin}
-                      sysStats={sysStats} 
-                      onRefreshStats={fetchStats}
-                      initialSubTab={subTabNav.target || 'memory'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'debloaters' && (
-                    <WindowsDebloaterTab onLog={addLog} isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin} />
-                  )}
-                  {activeTab === 'apps' && (
-                    <AdvancedToolsTab
-                      key="apps"
-                      sectionMode="apps"
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      initialSubTab={subTabNav.target || 'uninstaller'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'network' && (
-                    <NetworkTroubleshootTab
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      initialSubTab={subTabNav.target || 'sockets'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'speedtest' && (
-                    <SpeedtestTab
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      isNetOverlayEnabled={isNetOverlayEnabled}
-                      onToggleNetOverlay={handleToggleNetOverlay}
-                    />
-                  )}
-                  {activeTab === 'security' && (
-                    <SecurityHub
-                      onLog={addLog}
-                      isAdmin={isAdmin}
-                      onRestartAdmin={handleRestartAdmin}
-                      initialSubTab={subTabNav.target || 'dns'}
-                      subTabKey={subTabNav.seq}
-                    />
-                  )}
-                  {activeTab === 'overview' && (
-                    <SystemOverviewTab 
-                      sysStats={sysStats} 
-                      isAdmin={isAdmin} 
-                      onSelectTab={navigateTo} 
-                      onRestartAdmin={handleRestartAdmin}
-                      onLog={addLog}
-                      onRefreshStats={fetchStats}
-                    />
-                  )}
-                </Suspense>
-              </ErrorBoundary>
-            </div>
-
-            {/* Collapsible Execution Console */}
-            <LogDrawer
-              isOpen={isLogOpen}
-              onClose={() => setIsLogOpen(false)}
-              logs={logs}
-              onClearLogs={clearLogs}
-            />
-          </main>
+      {/* In-App Top Update Banner (Zero Spam, Click to View Changes) */}
+      {updaterState.availableUpdate?.version && !isUpdateBannerDismissed && (
+        <div className="px-5 py-2 bg-emerald-950/75 border-b border-emerald-500/40 flex items-center justify-between gap-3 text-xs shrink-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+            <span className="font-bold text-emerald-200 truncate">
+              Update v{updaterState.availableUpdate.version} Available — Stable Release Ready
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsUpdateModalOpen(true)}
+              className="px-3 py-1 rounded-full chrono-btn text-[10.5px] font-mono font-extrabold uppercase tracking-wider cursor-pointer"
+            >
+              View Changes
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsUpdateBannerDismissed(true)}
+              aria-label="Dismiss update banner"
+              className="p-1 rounded-lg text-emerald-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
+      )}
 
-          {/* Global Action Progress & Confirmation Popup Modal */}
-          <ActionExecutionModal />
-          {isThemePickerOpen && (
-            <Suspense fallback={null}>
-              <ThemePickerModal isOpen={isThemePickerOpen} onClose={() => setIsThemePickerOpen(false)} />
-            </Suspense>
+      {/* Main App Workspace */}
+      <div className="flex flex-1 overflow-hidden relative bg-transparent">
+        {/* Floating Frosted Glass Navigation Dock */}
+        <Navigation 
+          activeTab={activeTab} 
+          onSelectTab={navigateTo}
+          sysStats={sysStats}
+          isAdmin={isAdmin}
+          isLogOpen={isLogOpen}
+          onToggleLogs={handleToggleLogs}
+          isOverlayEnabled={isOverlayEnabled}
+          onToggleOverlay={handleToggleOverlay}
+          isNetOverlayEnabled={isNetOverlayEnabled}
+          onToggleNetOverlay={handleToggleNetOverlay}
+        />
+
+      {/* Transparent Frosted Card Viewport */}
+      <main className="flex-1 bg-transparent overflow-hidden flex flex-col relative">
+        <div className="flex-1 overflow-y-auto px-5 md:px-7 lg:px-9 py-5 md:py-6 space-y-5">
+          {/* Post-Update 100% Offline Changelog Card (First Launch After Any Upgrade) */}
+          {postUpdateChangelog?.shouldShow && (
+            <section
+              aria-label={`Updated to v${postUpdateChangelog.currentVersion} release notes`}
+              className="w-full max-w-[104rem] mx-auto chrono-plate rounded-2xl p-4 border-l-4 border-l-[#22f3c4] space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Sparkles className="w-4 h-4 text-[#22f3c4]" aria-hidden="true" />
+                    <h2 className="text-sm font-extrabold text-white tracking-wide">
+                      Updated to v{postUpdateChangelog.currentVersion} — What Changed &amp; What Was Fixed
+                    </h2>
+                    {postUpdateChangelog.previousVersion && (
+                      <span className="chrono-badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+                        FROM v{postUpdateChangelog.previousVersion}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-400">
+                    Offline changelog summary bundled with SkullNeel&apos;s PC Suite.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDismissPostUpdate}
+                  className="px-3 py-1 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-slate-200 hover:text-white cursor-pointer shrink-0"
+                >
+                  DISMISS
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                {postUpdateChangelog.changes?.length > 0 && (
+                  <div className="chrono-well rounded-xl p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-bold text-[#ff7029] uppercase">
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>What Changed</span>
+                    </div>
+                    <ul className="space-y-1 pl-4 list-disc text-slate-200">
+                      {postUpdateChangelog.changes.map((item, idx) => (
+                        <li key={`post-chg-${idx}`} className="leading-snug">{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {postUpdateChangelog.fixes?.length > 0 && (
+                  <div className="chrono-well rounded-xl p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-bold text-emerald-400 uppercase">
+                      <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>What Was Fixed</span>
+                    </div>
+                    <ul className="space-y-1 pl-4 list-disc text-slate-200">
+                      {postUpdateChangelog.fixes.map((item, idx) => (
+                        <li key={`post-fix-${idx}`} className="leading-snug">{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </section>
           )}
+
+          <ErrorBoundary key={activeTab} tabName={activeTab}>
+            <Suspense fallback={<div className="p-8 text-xs font-mono text-slate-400">Loading module...</div>}>
+              {activeTab === 'cleaner' && (
+                <CleanerHub
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  onRestartAdmin={handleRestartAdmin}
+                  initialSubTab={subTabNav.target || 'general'}
+                  subTabKey={subTabNav.seq}
+                />
+              )}
+              {activeTab === 'storage' && (
+                <AdvancedToolsTab
+                  key="storage"
+                  sectionMode="storage"
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  initialSubTab={subTabNav.target || 'largefiles'}
+                  subTabKey={subTabNav.seq}
+                />
+              )}
+              {activeTab === 'optimizer' && (
+                <OptimisationTab 
+                  onLog={addLog} 
+                  isAdmin={isAdmin} 
+                  onRestartAdmin={handleRestartAdmin}
+                  sysStats={sysStats} 
+                  onRefreshStats={fetchStats}
+                  initialSubTab={subTabNav.target || 'memory'}
+                  subTabKey={subTabNav.seq}
+                />
+              )}
+              {activeTab === 'debloaters' && (
+                <WindowsDebloaterTab onLog={addLog} isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin} />
+              )}
+              {activeTab === 'apps' && (
+                <AdvancedToolsTab
+                  key="apps"
+                  sectionMode="apps"
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  initialSubTab={subTabNav.target || 'uninstaller'}
+                  subTabKey={subTabNav.seq}
+                />
+              )}
+              {activeTab === 'network' && (
+                <NetworkTroubleshootTab
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  initialSubTab={subTabNav.target || 'sockets'}
+                  subTabKey={subTabNav.seq}
+                />
+              )}
+              {activeTab === 'speedtest' && (
+                <SpeedtestTab
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  isNetOverlayEnabled={isNetOverlayEnabled}
+                  onToggleNetOverlay={handleToggleNetOverlay}
+                />
+              )}
+              {activeTab === 'security' && (
+                <SecurityHub
+                  onLog={addLog}
+                  isAdmin={isAdmin}
+                  onRestartAdmin={handleRestartAdmin}
+                  initialSubTab={subTabNav.target || 'dns'}
+                  subTabKey={subTabNav.seq}
+                  autoPromptRevertAllSeq={autoPromptRevertAllSeq}
+                />
+              )}
+              {activeTab === 'overview' && (
+                <SystemOverviewTab 
+                  sysStats={sysStats} 
+                  isAdmin={isAdmin} 
+                  onSelectTab={navigateTo} 
+                  onRestartAdmin={handleRestartAdmin}
+                  onLog={addLog}
+                  onRefreshStats={fetchStats}
+                />
+              )}
+            </Suspense>
+          </ErrorBoundary>
         </div>
-      </ActionModalProvider>
-    </ThemeProvider>
+
+        {/* Collapsible Execution Console */}
+        <LogDrawer
+          isOpen={isLogOpen}
+          onClose={() => setIsLogOpen(false)}
+          logs={logs}
+          onClearLogs={clearLogs}
+        />
+      </main>
+    </div>
+
+      {/* Global Action Progress & Confirmation Popup Modal */}
+      <ActionExecutionModal />
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onExecuteCommand={handleExecutePaletteCommand}
+        availableUpdate={updaterState.availableUpdate}
+      />
+      <UpdateModal
+        isOpen={isUpdateModalOpen}
+        onClose={() => setIsUpdateModalOpen(false)}
+        currentVersion={updaterState.currentVersion}
+        updateState={updaterState}
+        autoCheckUpdatesWeekly={traySettings.autoCheckUpdatesWeekly !== false}
+        onToggleWeeklyCheck={(checked) => handleUpdateTraySetting({ autoCheckUpdatesWeekly: checked })}
+        onCheckUpdates={handleCheckUpdates}
+        onDownloadUpdate={handleDownloadUpdate}
+        onLaunchVerifiedInstaller={handleLaunchVerifiedInstaller}
+      />
+      {isThemePickerOpen && (
+        <Suspense fallback={null}>
+          <ThemePickerModal isOpen={isThemePickerOpen} onClose={() => setIsThemePickerOpen(false)} />
+        </Suspense>
+      )}
+    </div>
   );
 }

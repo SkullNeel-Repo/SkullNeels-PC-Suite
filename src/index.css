@@ -294,6 +294,34 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
+/* Native top-layer <dialog> scroll containment & visually-hidden utility */
+dialog.sn-modal-dialog:not([open]) {
+  display: none;
+}
+dialog.sn-modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.sn-modal-dialog::backdrop {
+  background: rgba(2, 6, 14, 0.78);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) dialog.sn-modal-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 :root[data-theme] header {
   background-color: var(--surface-header);
   backdrop-filter: var(--backdrop-header);

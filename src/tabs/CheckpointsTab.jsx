@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   ShieldCheck, 
   ShieldAlert, 
@@ -49,7 +49,7 @@ function formatLedgerState(kind, state) {
   }
 }
 
-export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
+export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoPromptRevertAllSeq = 0 }) {
   const { runActionModal, showToast } = useActionModal();
   const { resolveSafety } = useSafetyAndRig();
   const restoreSafety = resolveSafety('checkpoints_restore_point');
@@ -79,10 +79,18 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
   const [revertPlan, setRevertPlan] = useState(null);
   const [isPreparingRollback, setIsPreparingRollback] = useState(false);
   const [isRollingBackAll, setIsRollingBackAll] = useState(false);
+  const lastHandledRevertSeqRef = useRef(0);
 
   useEffect(() => {
     loadCheckpoints(false);
   }, []);
+
+  useEffect(() => {
+    if (autoPromptRevertAllSeq > 0 && autoPromptRevertAllSeq !== lastHandledRevertSeqRef.current) {
+      lastHandledRevertSeqRef.current = autoPromptRevertAllSeq;
+      handleRequestRevertAll();
+    }
+  }, [autoPromptRevertAllSeq]);
 
   useEffect(() => {
     if (!revertPlan) return undefined;
