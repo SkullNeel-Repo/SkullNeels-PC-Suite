@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, Globe, Zap, Lock, PowerOff } from 'lucide-react';
 import ChronoGaugeCard from '../ChronoGaugeCard';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsStatusBanner({
   currentDns,
@@ -11,6 +12,8 @@ export default function DnsStatusBanner({
   isCloudflareActive,
   isDefaultActive,
   isApplying,
+  safety,
+  onLog,
   onRevertToDefault
 }) {
   return (
@@ -104,6 +107,19 @@ export default function DnsStatusBanner({
               </span>
             </div>
           )}
+
+          <SafetyTierBadge
+            compact
+            safety={safety || {
+              tier: 'safe_recommended',
+              plainSummary: 'Applies Windows 11 Native DNS-over-HTTPS (DoH) on the selected adapter and saves your original DHCP/DNS baseline in Suite Config Ledger.',
+              expectedImpact: 'Encrypts DNS queries against ISP monitoring; click REVERT TO DHCP anytime for captive portals.',
+              sideEffects: 'Hotel/airport captive portals may require temporarily reverting to DHCP.',
+              nativeMethod: 'Set-DnsClientServerAddress + Add-DnsClientDohServerAddress + Config Ledger.',
+              chips: []
+            }}
+            onLog={onLog}
+          />
         </div>
       </div>
 

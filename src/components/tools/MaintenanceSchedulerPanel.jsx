@@ -1,4 +1,5 @@
 import React from 'react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function MaintenanceSchedulerPanel({
   taskStatus,
@@ -8,6 +9,9 @@ export default function MaintenanceSchedulerPanel({
   setScheduleTime,
   isUpdatingTask,
   isRunningTaskNow,
+  safety,
+  onLog,
+  showToast,
   onRunTaskNow,
   onRemoveTask,
   onCreateTask
@@ -37,6 +41,21 @@ export default function MaintenanceSchedulerPanel({
             </span>
           </div>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="Scheduled Maintenance Safety"
+          safety={safety || {
+            tier: 'safe_recommended',
+            plainSummary: 'Runs under Limited privilege, enforces ProgramData ACLs, and automatically skips RAM working-set trimming whenever a fullscreen app or protected game is active.',
+            expectedImpact: 'Automates %TEMP% hygiene with zero background idle CPU between triggers.',
+            sideEffects: 'None during gameplay — protected games and fullscreen apps prevent RAM trimming.',
+            nativeMethod: 'Windows Task Scheduler (RunLevel Limited).',
+            chips: []
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         {taskStatus.exists && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px] font-mono bg-[#07090e]/90 border border-[#1b2230] rounded-xl p-3">

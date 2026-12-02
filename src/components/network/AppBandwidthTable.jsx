@@ -1,5 +1,6 @@
 import React from 'react';
 import { Activity, ArrowUpDown, Lock } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function AppBandwidthTable({
   enablePerAppBandwidth,
@@ -10,6 +11,8 @@ export default function AppBandwidthTable({
   connPathByPid,
   killingPid,
   isAdmin,
+  safety,
+  onLog,
   onTogglePerAppBandwidth,
   onSortAppBw,
   onEnableStandaloneEtw,
@@ -41,6 +44,19 @@ export default function AppBandwidthTable({
             : 'OFF (0% CPU) — Opt-in Microsoft-Windows-Kernel-Network'}
         </span>
       </div>
+
+      <SafetyTierBadge
+        compact
+        safety={safety || {
+          tier: 'optional',
+          plainSummary: 'Opt-in user-mode Microsoft-Windows-Kernel-Network ETW tracker. Consumes 0% CPU when disabled and stops automatically when leaving Socket Guard.',
+          expectedImpact: 'Measures live Download, Upload, and Session Total per PID without kernel drivers.',
+          sideEffects: 'Requires Administrator or Performance Log Users membership.',
+          nativeMethod: 'User-mode ETW Kernel-Network session in sn_telemetry.exe.',
+          chips: []
+        }}
+        onLog={onLog}
+      />
 
       {enablePerAppBandwidth && appBandwidth?.etwStatus === 5 && (
         <div className="bg-amber-950/45 border border-amber-500/45 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono text-amber-200">

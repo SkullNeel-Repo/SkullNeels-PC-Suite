@@ -1,29 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Gauge, 
   Cpu, 
   HardDrive, 
   Trash2, 
   CheckCircle2, 
-  AlertTriangle, 
   Loader2, 
-  Zap, 
   RefreshCw,
-  Power,
-  ShieldCheck,
-  ShieldAlert,
-  Layers,
-  Settings
+  Power
 } from 'lucide-react';
 import CircularRamInstrument from '../components/CircularRamInstrument';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
 import SubTabBar from '../components/SubTabBar';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
 export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
   const { showToast } = useActionModal();
+  const { rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
+  const hasHdd = isHddRig(rigProfile);
   const [subTab, setSubTab] = useState(
     ['memory', 'startup', 'services'].includes(initialSubTab) ? initialSubTab : 'memory'
   );
@@ -68,7 +65,9 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
           patchTabCache('optimizer', { services: safeSvcs });
         }).catch(() => {});
 
-        await Promise.all([pDrives, pStartup, pServices]);
+        const pRig = force ? refreshRigProfile() : Promise.resolve();
+
+        await Promise.all([pDrives, pStartup, pServices, pRig]);
       }
     } catch (e) {
       console.error(e);
@@ -190,17 +189,42 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
           <CircularRamInstrument 
             sysStats={sysStats} 
             onRefresh={onRefreshStats} 
-            onLog={onLog} 
+            onLog={onLog}
+            rigProfile={rigProfile}
+            safety={resolveSafety('ram_trim')}
           />
 
           {/* 2. Storage Drive Space Visualizer */}
           <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
-            <div className="flex items-center space-x-2">
-              <HardDrive className="w-4 h-4 text-cyan-400" />
-              <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
-                Drive Storage Telemetry
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <HardDrive className="w-4 h-4 text-cyan-400" />
+                <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
+                  Drive Storage Telemetry
+                </h3>
+              </div>
+              {rigProfile && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                  {rigProfile.hasNvme && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">NVMe Detected</span>
+                  )}
+                  {rigProfile.hasSsd && !rigProfile.hasNvme && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">SSD Detected</span>
+                  )}
+                  {hasHdd && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="warning">HDD Detected</span>
+                  )}
+                </div>
+              )}
             </div>
+
+            <SafetyTierBadge
+              variant="banner"
+              title="Drive Space Guidance"
+              safety={resolveSafety('drive_space')}
+              onLog={onLog}
+              showToast={showToast}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 font-mono">
               {drives.map((d, idx) => {
@@ -250,6 +274,14 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
             </span>
           </div>
 
+          <SafetyTierBadge
+            variant="banner"
+            title="Boot Startup Apps Clarity Note"
+            safety={resolveSafety('startup_apps')}
+            onLog={onLog}
+            showToast={showToast}
+          />
+
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
             {startupItems.length === 0 ? (
               <div className="chrono-well p-6 text-center text-xs text-slate-500 font-mono rounded-xl xl:col-span-2">
@@ -293,13 +325,31 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
             <span className="text-[10px] text-slate-500 font-mono">SYSTEM SERVICES</span>
           </div>
 
+          <SafetyTierBadge
+            variant="banner"
+            title="Background Services Guidance"
+            safety={resolveSafety('services_panel')}
+            onLog={onLog}
+            showToast={showToast}
+          />
+
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
             {services.map(svc => {
               const isBusy = busyService === svc.name;
+              const svcSafety = resolveSafety(svc.name, svc);
+              const isSysMainHddWarning =
+                svc.name === 'SysMain' &&
+                (hasHdd || svcSafety.chips.includes('HDD Detected — Keep Enabled'));
+
               return (
-              <div key={svc.name} className="chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between">
-                <div className="space-y-0.5 pr-4">
-                  <div className="flex items-center space-x-2">
+              <div
+                key={svc.name}
+                className={`chrono-list-row chrono-well p-3.5 rounded-xl flex items-start justify-between gap-3 ${
+                  isSysMainHddWarning ? 'border-amber-500/60' : ''
+                }`}
+              >
+                <div className="space-y-1.5 pr-2 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-white">{svc.displayName}</span>
                     <span className="text-[10px] font-mono text-slate-500">({svc.name})</span>
                   </div>
@@ -307,6 +357,12 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                   <div className="text-[10px] text-slate-500 font-mono">
                     State: <strong className={svc.status === 'Running' ? 'text-amber-400' : 'text-slate-400'}>{svc.status}</strong> ({svc.startType})
                   </div>
+                  <SafetyTierBadge
+                    compact
+                    safety={svcSafety}
+                    onLog={onLog}
+                    showToast={showToast}
+                  />
                 </div>
 
                 <div className="shrink-0">

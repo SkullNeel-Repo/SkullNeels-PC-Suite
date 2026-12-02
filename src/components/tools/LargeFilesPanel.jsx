@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2, HardDrive, ExternalLink, Trash2, AlertTriangle, X } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function LargeFilesPanel({
   largeFiles,
@@ -7,6 +8,9 @@ export default function LargeFilesPanel({
   confirmDeletePath,
   setConfirmDeletePath,
   deletingPath,
+  safety,
+  onLog,
+  showToast,
   onScanLargeFiles,
   onPermanentDeleteFile
 }) {
@@ -39,6 +43,21 @@ export default function LargeFilesPanel({
             <span>{isScanningFiles ? 'SCANNING STORAGE...' : 'SCAN LARGE FILES'}</span>
           </button>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="Large Files Deletion Warning"
+          safety={safety || {
+            tier: 'caution',
+            plainSummary: 'Scanning is read-only, but clicking PERMANENT DELETE removes the file directly from disk without sending it to the Recycle Bin.',
+            expectedImpact: 'Reclaims large chunks of storage from forgotten ISOs, videos, or installers.',
+            sideEffects: 'Permanent deletion cannot be undone; use the Explorer icon to inspect unfamiliar files first.',
+            nativeMethod: 'User-mode directory scan + direct fs.unlink on confirmed paths.',
+            chips: ['Irreversible']
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3 max-h-[56vh] overflow-y-auto pr-1">
           {largeFiles.length === 0 ? (

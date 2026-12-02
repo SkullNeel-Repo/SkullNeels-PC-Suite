@@ -1,6 +1,8 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
 const telemetryService = require('./telemetry-service');
 const configLedger = require('./config-ledger');
+const { getRigProfile } = require('./rig-profile');
+const { getSafetyMetadata, adaptMetadataForRig, ADVISORY_CHIPS } = require('./safety-metadata');
 const {
   PS_PROTECTED_PROCESS_PATTERN,
   PS_PROTECTED_PATH_PATTERN,
@@ -354,8 +356,10 @@ const OPTIMIZABLE_SERVICES = [
 /**
  * Checks status of optimizable services in a single batched Get-Service call (~30ms instead of serial WMI queries).
  */
-async function getServicesStatus() {
-  return await servicesCache.getOrLoad(async () => {
+async function getServicesStatus(options = {}) {
+  const hasCustomOpts = Boolean(options.rigProfile || options.runPowerShellFn || options.forceRefresh);
+  const loader = async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
     const serviceNames = OPTIMIZABLE_SERVICES.map(s => `'${s.name}'`).join(',');
     const script = `
     $results = @(Get-Service -Name @(${serviceNames}) -ErrorAction SilentlyContinue | ForEach-Object {
@@ -371,9 +375,13 @@ async function getServicesStatus() {
     $results | ConvertTo-Json -Compress
   `;
 
-    const res = await runPowerShell(script);
+    const [res, rigProfile] = await Promise.all([
+      runPs(script),
+      options.rigProfile !== undefined ? Promise.resolve(options.rigProfile) : getRigProfile().catch(() => null)
+    ]);
+
     let liveData = [];
-    if (res.stdout) {
+    if (res && res.stdout) {
       try {
         const parsed = JSON.parse(res.stdout);
         liveData = Array.isArray(parsed) ? parsed : [parsed];
@@ -382,14 +390,35 @@ async function getServicesStatus() {
 
     return OPTIMIZABLE_SERVICES.map(meta => {
       const live = liveData.find(l => l.Name.toLowerCase() === meta.name.toLowerCase());
+      const baseSafety = getSafetyMetadata(meta.name, 'optimizer');
+      const adapted = adaptMetadataForRig(baseSafety, rigProfile, 'optimizer');
+      let recommendation = meta.recommendation;
+      if (meta.name === 'SysMain') {
+        if (rigProfile?.hasHdd) {
+          recommendation = ADVISORY_CHIPS.HDD_DETECTED_KEEP_ENABLED;
+        } else if (rigProfile?.hasSsd || rigProfile?.hasNvme) {
+          recommendation = 'Optional for SSD/NVMe';
+        }
+      }
       return {
         ...meta,
+        recommendation,
         status: live ? live.Status : 'Not Installed',
         startType: live ? live.StartType : 'Unknown',
-        isOptimized: live ? (live.StartType === 'Disabled' || live.Status === 'Stopped') : true
+        isOptimized: live ? (live.StartType === 'Disabled' || live.Status === 'Stopped') : true,
+        tier: adapted ? adapted.tier : 'optional',
+        defaultSelected: false,
+        chips: adapted ? adapted.chips : [],
+        rigAdvisory: adapted ? adapted.rigAdvisory : null,
+        safety: adapted
       };
     });
-  });
+  };
+
+  if (hasCustomOpts) {
+    return await loader();
+  }
+  return await servicesCache.getOrLoad(loader);
 }
 
 /**
@@ -544,6 +573,70 @@ function buildSafeMemoryTrimPs({ countVar = '$trimCnt' } = {}) {
  * Triggers non-destructive OS Working Set memory flush on non-game/non-AC background processes
  * via the SHA-256-verified native helper (`sn_telemetry.exe --trim-ram`), avoiding PowerShell `Add-Type`.
  */
+/**
+ * Generates rig-tailored guidance for manual working-set RAM trimming based on installed physical memory.
+ */
+function getRamTrimGuidance(rigProfile = null) {
+  const totalGB = Number(rigProfile?.ram?.totalGB) || 0;
+  const baseSafety = getSafetyMetadata('ram_trim', 'optimizer');
+  const adapted = adaptMetadataForRig(baseSafety, rigProfile, 'optimizer');
+  const gamingNote = 'Never run RAM trimming while gaming — Gaming Ultra Mode intentionally avoids automatic working-set flushes to prevent page-fault micro-stutters.';
+
+  if (totalGB <= 0) {
+    return {
+      totalGB: 0,
+      level: 'optional',
+      recommendation: 'Optional Manual Trim',
+      headline: 'Manual Working-Set Trim (User-Mode Safe)',
+      detail: 'Pages idle background app working sets to standby using sn_telemetry.exe while skipping foreground, OS core, and anti-cheat processes.',
+      gamingNote,
+      safety: adapted
+    };
+  }
+  if (totalGB <= 8) {
+    return {
+      totalGB,
+      level: 'helpful_when_busy',
+      recommendation: 'Helpful Before Heavy Apps',
+      headline: `${totalGB} GB RAM detected — trim before launching memory-heavy apps`,
+      detail: 'With 8 GB or less, trimming idle background browser/app working sets before launching a heavy app or game can reduce paging pressure.',
+      gamingNote,
+      safety: adapted
+    };
+  }
+  if (totalGB <= 16) {
+    return {
+      totalGB,
+      level: 'optional',
+      recommendation: 'Optional',
+      headline: `${totalGB} GB RAM detected — Windows manages standby memory well`,
+      detail: 'Trimming is optional on 16 GB rigs; use only when long-running background apps hold large idle working sets.',
+      gamingNote,
+      safety: adapted
+    };
+  }
+  return {
+    totalGB,
+    level: 'rarely_needed',
+    recommendation: 'Rarely Needed',
+    headline: `${totalGB} GB RAM detected — trimming is rarely needed`,
+    detail: `With ${totalGB} GB installed, keeping Windows Standby List file caches in RAM speeds up app launches and level loads better than flushing.`,
+    gamingNote,
+    safety: adapted
+  };
+}
+
+async function measureHiberfilSize(hiberfilPath = 'C:\\hiberfil.sys') {
+  if (!hiberfilPath || typeof hiberfilPath !== 'string') return 0;
+  try {
+    const st = await fs.promises.lstat(hiberfilPath);
+    if (st && !st.isSymbolicLink() && st.isFile() && Number.isFinite(st.size) && st.size > 0) {
+      return st.size;
+    }
+  } catch {}
+  return 0;
+}
+
 async function flushRamWorkingSet() {
   const initialMem = os.freemem();
   const res = await telemetryService.runOneShot(['--trim-ram'], { timeoutMs: 20000 });
@@ -819,8 +912,8 @@ const DEBLOATER_DEFINITIONS = [
     id: 'hibernation',
     name: 'Hibernation Storage Reclamation (hiberfil.sys)',
     category: 'Storage Reclaim',
-    description: 'Disables hibernation to immediately delete C:\\hiberfil.sys and reclaim 16 GB to 64 GB of SSD space.',
-    reclaimImpact: 'Reclaims 16 – 64 GB SSD',
+    description: 'Disables hibernation to immediately delete C:\\hiberfil.sys and reclaim actual on-disk hibernation space.',
+    reclaimImpact: 'Reclaims C:\\hiberfil.sys space',
     safe: true,
     check: `
       $hp = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power" -Name "HibernateEnabled" -ErrorAction SilentlyContinue
@@ -988,8 +1081,10 @@ const DEBLOATER_DEFINITIONS = [
 /**
  * Gets the current status of all debloater tweaks.
  */
-async function getDebloaterTweaks() {
-  return await debloatCache.getOrLoad(async () => {
+async function getDebloaterTweaks(options = {}) {
+  const hasCustomOpts = Boolean(options.hiberfilPath || options.rigProfile || options.runPowerShellFn || options.forceRefresh);
+  const loader = async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
     const checkBlocks = DEBLOATER_DEFINITIONS.map(d => `
     $c_${d.id} = try {
       [bool](& {
@@ -1005,10 +1100,14 @@ async function getDebloaterTweaks() {
   `;
 
     const script = `$ErrorActionPreference = 'SilentlyContinue'\n${checkBlocks}\n${jsonBlock}`;
-    const res = await runPowerShell(script);
+    const [res, rigProfile, hiberfilBytes] = await Promise.all([
+      runPs(script),
+      options.rigProfile !== undefined ? Promise.resolve(options.rigProfile) : getRigProfile().catch(() => null),
+      measureHiberfilSize(options.hiberfilPath || 'C:\\hiberfil.sys')
+    ]);
 
     let states = {};
-    if (res.stdout) {
+    if (res && res.stdout) {
       try {
         const parsed = JSON.parse(res.stdout);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1017,16 +1116,57 @@ async function getDebloaterTweaks() {
       } catch {}
     }
 
-    return DEBLOATER_DEFINITIONS.map(def => ({
-      id: def.id,
-      name: def.name,
-      category: def.category,
-      description: def.description,
-      reclaimImpact: def.reclaimImpact,
-      safe: def.safe,
-      isApplied: Boolean(states[def.id])
-    }));
-  });
+    const isLaptopOrBattery = Boolean(rigProfile?.chassis?.isLaptop || rigProfile?.power?.hasBattery);
+
+    return DEBLOATER_DEFINITIONS.map(def => {
+      const isApplied = Boolean(states[def.id]);
+      const baseSafety = getSafetyMetadata(def.id, 'debloater');
+      const adapted = adaptMetadataForRig(baseSafety, rigProfile, 'debloater');
+      let description = def.description;
+      let reclaimImpact = def.reclaimImpact;
+      let rigWarning = null;
+      const extraFields = {};
+
+      if (def.id === 'hibernation') {
+        extraFields.hiberfilBytes = hiberfilBytes;
+        if (hiberfilBytes > 0) {
+          const formatted = formatBytes(hiberfilBytes);
+          reclaimImpact = `Reclaims ${formatted}`;
+          description = `Disables hibernation to remove C:\\hiberfil.sys (${formatted} currently on disk).`;
+        } else {
+          reclaimImpact = isApplied ? 'Hibernation Off (0 B hiberfil.sys)' : '0 B on disk (hiberfil.sys inactive)';
+          description = 'Disables Windows hibernation and deletes C:\\hiberfil.sys when present (currently 0 B on disk).';
+        }
+        if (isLaptopOrBattery) {
+          rigWarning = adapted?.rigAdvisory || 'Laptop detected: disabling hibernation disables Fast Startup and sleep-to-disk battery protection.';
+        }
+      } else if (def.id === 'ultimate_power' && isLaptopOrBattery) {
+        rigWarning = adapted?.rigAdvisory || 'Laptop detected: Ultimate Performance prevents CPU downclocking and increases battery drain and heat.';
+      }
+
+      return {
+        id: def.id,
+        name: def.name,
+        category: def.category,
+        description,
+        reclaimImpact,
+        safe: def.safe,
+        isApplied,
+        tier: adapted ? adapted.tier : 'optional',
+        defaultSelected: false,
+        chips: adapted ? adapted.chips : [],
+        rigAdvisory: adapted ? adapted.rigAdvisory : null,
+        rigWarning,
+        safety: adapted,
+        ...extraFields
+      };
+    });
+  };
+
+  if (hasCustomOpts) {
+    return await loader();
+  }
+  return await debloatCache.getOrLoad(loader);
 }
 
 /**
@@ -1171,8 +1311,10 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
 /**
  * Checks whether Gaming Ultra Mode is currently active.
  */
-async function getGamingUltraModeStatus() {
-  return await gamingCache.getOrLoad(async () => {
+async function getGamingUltraModeStatus(options = {}) {
+  const hasCustomOpts = Boolean(options.rigProfile || options.runPowerShellFn || options.forceRefresh);
+  const loader = async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
     const script = `
     $scheme = (powercfg /getactivescheme | Out-String)
     $isUltPower = $scheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance"
@@ -1185,15 +1327,36 @@ async function getGamingUltraModeStatus() {
       PowerScheme = "$scheme".Trim()
     } | ConvertTo-Json -Compress
   `;
-    const res = await runPowerShell(script);
-    if (!res.stdout) return { active: false };
+    const [res, rigProfile] = await Promise.all([
+      runPs(script),
+      options.rigProfile !== undefined ? Promise.resolve(options.rigProfile) : getRigProfile().catch(() => null)
+    ]);
+
+    const baseSafety = getSafetyMetadata('gaming_ultra', 'debloater');
+    const adapted = adaptMetadataForRig(baseSafety, rigProfile, 'debloater');
+    const rigFields = {
+      tier: adapted ? adapted.tier : 'caution',
+      defaultSelected: false,
+      chips: adapted ? adapted.chips : [],
+      rigAdvisory: adapted ? adapted.rigAdvisory : null,
+      safety: adapted,
+      isLaptop: Boolean(rigProfile?.chassis?.isLaptop || rigProfile?.power?.hasBattery),
+      onBattery: Boolean(rigProfile?.power?.onBattery)
+    };
+
+    if (!res || !res.stdout) return { active: false, ...rigFields };
     try {
       const d = JSON.parse(res.stdout);
-      return { active: Boolean(d.Active), powerScheme: String(d.PowerScheme || '') };
+      return { active: Boolean(d.Active), powerScheme: String(d.PowerScheme || ''), ...rigFields };
     } catch {
-      return { active: false };
+      return { active: false, ...rigFields };
     }
-  });
+  };
+
+  if (hasCustomOpts) {
+    return await loader();
+  }
+  return await gamingCache.getOrLoad(loader);
 }
 
 /**
@@ -1416,6 +1579,8 @@ module.exports = {
   restoreStartupProgram,
   getServicesStatus,
   setServiceMode,
+  getRamTrimGuidance,
+  measureHiberfilSize,
   flushRamWorkingSet,
   getDriveSpace,
   getDebloaterTweaks,

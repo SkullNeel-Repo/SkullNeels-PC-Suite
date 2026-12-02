@@ -2,6 +2,7 @@ import React from 'react';
 import { Wifi } from 'lucide-react';
 import ForgedIcon from '../components/ForgedIcon';
 import { useDnsChanger } from '../hooks/useDnsChanger';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import DnsStatusBanner from '../components/dns/DnsStatusBanner';
 import DnsLeakAuditPanel from '../components/dns/DnsLeakAuditPanel';
 import DnsProfilesSection from '../components/dns/DnsProfilesSection';
@@ -10,6 +11,7 @@ import DnsProfileModal from '../components/dns/DnsProfileModal';
 
 export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
   const dns = useDnsChanger({ onLog, isAdmin });
+  const { resolveSafety } = useSafetyAndRig();
 
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
@@ -67,6 +69,8 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         isCloudflareActive={dns.isCloudflareActive}
         isDefaultActive={dns.isDefaultActive}
         isApplying={dns.isApplying}
+        safety={resolveSafety('dns_doh')}
+        onLog={onLog}
         onRevertToDefault={dns.handleRevertToDefault}
       />
 
@@ -75,6 +79,8 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         selectedAdapter={dns.selectedAdapter}
         isAuditing={dns.isAuditing}
         auditResult={dns.auditResult}
+        safety={resolveSafety('dns_leak_audit')}
+        onLog={onLog}
         onRunLeakTest={dns.handleRunLeakTest}
       />
 
@@ -87,6 +93,8 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         isApplying={dns.isApplying}
         confirmDeleteProfileId={dns.confirmDeleteProfileId}
         setConfirmDeleteProfileId={dns.setConfirmDeleteProfileId}
+        safety={resolveSafety('dns_custom_profiles')}
+        onLog={onLog}
         onOpenAddModal={dns.handleOpenAddModal}
         onOpenEditModal={dns.handleOpenEditModal}
         onSyncLinkedIp={dns.handleSyncLinkedIp}
@@ -103,6 +111,8 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         fastestId={dns.fastestId}
         isApplying={dns.isApplying}
         isBenchmarking={dns.isBenchmarking}
+        safety={resolveSafety('dns_doh')}
+        onLog={onLog}
         onApplyDns={dns.applyDns}
         onPingHost={dns.handlePingHost}
         onBenchmarkAll={dns.handleBenchmarkAll}

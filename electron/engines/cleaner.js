@@ -3,6 +3,21 @@ const path = require('path');
 const { execFile, spawn } = require('child_process');
 const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info');
 const { isProtectedProcessName, isProtectedPath, PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
+const { getSafetyMetadata } = require('./safety-metadata');
+
+function attachSafetyMetadata(target, categoryHint = '') {
+  const safety = getSafetyMetadata(target.id, categoryHint || target.category);
+  if (!safety) return target;
+  const defaultSelected = safety.tier === 'safe_recommended' ? Boolean(safety.defaultSelected) : false;
+  return {
+    ...target,
+    tier: safety.tier,
+    defaultSelected,
+    enabledDefault: defaultSelected,
+    chips: [...safety.chips],
+    safety
+  };
+}
 
 function discoverChromiumProfiles(userDataDir, fallbackList = []) {
   const found = [];
@@ -275,7 +290,7 @@ function getGeneralTargets() {
   const appData = process.env.APPDATA || '';
   const winDir = process.env.WINDIR || 'C:\\Windows';
 
-  return [
+  const targets = [
     {
       id: 'user_temp',
       category: 'general',
@@ -299,9 +314,9 @@ function getGeneralTargets() {
       id: 'recycle_bin',
       category: 'general',
       name: 'Recycle Bin',
-      description: 'Deleted files stored in Windows Recycle Bin.',
+      description: 'Permanently empties deleted files stored in the Windows Recycle Bin (irreversible).',
       type: 'special_recycle_bin',
-      enabledDefault: true
+      enabledDefault: false
     },
     {
       id: 'thumbnails',
@@ -320,13 +335,13 @@ function getGeneralTargets() {
       description: 'Recently accessed file shortcuts and taskbar JumpList history.',
       path: path.join(appData, 'Microsoft', 'Windows', 'Recent'),
       type: 'directory',
-      enabledDefault: true
+      enabledDefault: false
     },
     {
       id: 'crash_dumps',
       category: 'general',
       name: 'Crash Dumps & Minidumps',
-      description: 'Application crash reports and Windows BSOD minidumps.',
+      description: 'Application crash reports and Windows BSOD minidumps (needed if debugging crashes).',
       paths: [
         path.join(winDir, 'Minidump'),
         path.join(localAppData, 'CrashDumps'),
@@ -334,7 +349,7 @@ function getGeneralTargets() {
       ],
       type: 'multi_path',
       requiresAdmin: true,
-      enabledDefault: true
+      enabledDefault: false
     },
     {
       id: 'windows_logs',
@@ -367,6 +382,8 @@ function getGeneralTargets() {
       enabledDefault: false
     }
   ];
+
+  return targets.map(t => attachSafetyMetadata(t, 'general'));
 }
 
 /**
@@ -376,12 +393,12 @@ function getSystemTargets() {
   const winDir = process.env.WINDIR || 'C:\\Windows';
   const progData = process.env.PROGRAMDATA || 'C:\\ProgramData';
 
-  return [
+  const targets = [
     {
       id: 'software_distribution',
       category: 'system',
       name: 'Windows Update Cache',
-      description: 'Downloaded Windows updates installation files (SoftwareDistribution\\Download).',
+      description: 'Downloaded Windows updates installation files (SoftwareDistribution\\Download). Automatically paused if Windows Update is active.',
       path: path.join(winDir, 'SoftwareDistribution', 'Download'),
       type: 'directory',
       requiresAdmin: true,
@@ -401,11 +418,11 @@ function getSystemTargets() {
       id: 'prefetch',
       category: 'system',
       name: 'Windows Prefetch',
-      description: 'Cached application launch traces (*.pf files).',
+      description: 'Cached application launch traces (*.pf files). Windows automatically manages Prefetch on SSDs — clearing gives minimal space savings.',
       path: path.join(winDir, 'Prefetch'),
       type: 'special_prefetch',
       requiresAdmin: true,
-      enabledDefault: true
+      enabledDefault: false
     },
     {
       id: 'defender_scans',
@@ -421,7 +438,7 @@ function getSystemTargets() {
       id: 'event_logs',
       category: 'system',
       name: 'Windows Event Logs',
-      description: 'Clears accumulated Application, System, and Security event logs.',
+      description: 'Clears Application, System, and Security event logs permanently (erases crash and troubleshooting history).',
       type: 'special_event_logs',
       requiresAdmin: true,
       enabledDefault: false
@@ -430,12 +447,23 @@ function getSystemTargets() {
       id: 'dism_cleanup',
       category: 'system',
       name: 'DISM Component Store (WinSxS)',
-      description: 'Scans and prunes superseded Windows system components.',
+      description: 'Runs /StartComponentCleanup to prune superseded Windows backups safely without removing update uninstallability.',
       type: 'special_dism',
+      requiresAdmin: true,
+      enabledDefault: false
+    },
+    {
+      id: 'dism_reset_base',
+      category: 'system',
+      name: 'DISM Component Store Deep Reset (/ResetBase)',
+      description: 'Runs /StartComponentCleanup /ResetBase to permanently purge superseded backups. Existing Windows updates can no longer be uninstalled.',
+      type: 'special_dism_reset_base',
       requiresAdmin: true,
       enabledDefault: false
     }
   ];
+
+  return targets.map(t => attachSafetyMetadata(t, 'system'));
 }
 
 /**
@@ -565,7 +593,7 @@ function getBrowserTargets() {
     });
   }
 
-  return targets;
+  return targets.map(t => attachSafetyMetadata(t, 'browser'));
 }
 
 /**
@@ -588,13 +616,15 @@ async function isProcessRunning(processName) {
 /**
  * Scans an individual target dynamically and returns real sizes and file counts.
  */
-async function analyzeTarget(target) {
+async function analyzeTarget(target, options = {}) {
   if (!target || typeof target !== 'object') {
     return { size: 0, count: 0, exists: false, sizeFormatted: '0 B' };
   }
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   let size = 0;
   let count = 0;
   let exists = false;
+  const extraFields = {};
 
   try {
     if (target.type === 'directory') {
@@ -640,7 +670,7 @@ async function analyzeTarget(target) {
         }
         [PSCustomObject]@{ Size = $size; Count = $count } | ConvertTo-Json
       `;
-      const res = await runPowerShell(script);
+      const res = await runPs(script);
       if (res.stdout) {
         try {
           const parsed = JSON.parse(res.stdout);
@@ -657,7 +687,7 @@ async function analyzeTarget(target) {
           Count = if ($logs.Count) { $logs.Count } else { 0 }
         } | ConvertTo-Json
       `;
-      const res = await runPowerShell(script);
+      const res = await runPs(script);
       if (res.stdout) {
         try {
           const p = JSON.parse(res.stdout);
@@ -674,7 +704,7 @@ async function analyzeTarget(target) {
           Count = if ($pf.Count) { $pf.Count } else { 0 }
         } | ConvertTo-Json
       `;
-      const res = await runPowerShell(script);
+      const res = await runPs(script);
       if (res.stdout) {
         try {
           const p = JSON.parse(res.stdout);
@@ -697,7 +727,7 @@ async function analyzeTarget(target) {
         $s = if ($tot -gt 0) { $tot * 512 } else { 0 }
         [PSCustomObject]@{ Size = $s; Count = $tot } | ConvertTo-Json
       `;
-      const res = await runPowerShell(script);
+      const res = await runPs(script);
       if (res.stdout) {
         try {
           const p = JSON.parse(res.stdout);
@@ -714,28 +744,12 @@ async function analyzeTarget(target) {
         count = res.count;
         exists = count > 0;
       }
-    } else if (target.type === 'special_dism') {
-      const script = `
-        $path = "$env:SystemRoot\\WinSxS\\ManifestCache"
-        $s = 0; $c = 0
-        if (Test-Path $path) {
-          $measure = Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-          if ($measure -and $measure.Sum) {
-            $s = $measure.Sum
-            $c = $measure.Count
-          }
-        }
-        [PSCustomObject]@{ Size = $s; Count = $c } | ConvertTo-Json
-      `;
-      const res = await runPowerShell(script);
-      if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
-          size = p.Size || 0;
-          count = p.Count || 0;
-          exists = count > 0;
-        } catch {}
-      }
+    } else if (target.type === 'special_dism' || target.type === 'special_dism_reset_base') {
+      const dism = await analyzeDismComponentStore(options);
+      size = dism.estimatedReclaimableBytes || 0;
+      count = dism.reclaimablePackages || 0;
+      exists = size > 0;
+      extraFields.dismBreakdown = dism;
     } else if (target.type === 'special_clipboard') {
       exists = true;
       count = 1;
@@ -811,6 +825,7 @@ async function analyzeTarget(target) {
 
   return {
     ...target,
+    ...extraFields,
     size,
     count,
     exists,
@@ -840,12 +855,284 @@ function isProtectedCleanPath(rawPath) {
   return false;
 }
 
-async function cleanTarget(target) {
+function parseDismSize(rawValue) {
+  const s = String(rawValue || '').trim();
+  if (!s) return { bytes: 0, formatted: '0 B' };
+  const m = s.match(/([\d.,\s]+)\s*(TB|To|ТБ|GB|Go|ГБ|MB|Mo|МБ|KB|Ko|КБ|Bytes?|Octets?|B)\b/i);
+  if (!m) {
+    return { bytes: 0, formatted: s };
+  }
+  let numStr = m[1].replace(/\s+/g, '');
+  if (numStr.includes(',') && numStr.includes('.')) {
+    numStr = numStr.replace(/,/g, '');
+  } else if (numStr.includes(',') && !numStr.includes('.')) {
+    numStr = numStr.replace(/,/g, '.');
+  }
+  const val = Number(numStr);
+  if (!Number.isFinite(val) || val <= 0) {
+    return { bytes: 0, formatted: '0 B' };
+  }
+  const unit = m[2].toUpperCase();
+  let mult = 1;
+  if (unit.startsWith('K') || unit.startsWith('К')) mult = 1024;
+  else if (unit.startsWith('M') || unit.startsWith('М')) mult = 1024 ** 2;
+  else if (unit.startsWith('G') || unit.startsWith('Г')) mult = 1024 ** 3;
+  else if (unit.startsWith('T') || unit.startsWith('Т')) mult = 1024 ** 4;
+  const bytes = Math.round(val * mult);
+  return { bytes, formatted: formatBytes(bytes, 2) };
+}
+
+function parseDismYesNo(rawVal) {
+  const v = String(rawVal || '').trim().toLowerCase();
+  if (!v) return null;
+  if (/^(yes|ja|oui|sí|si|sim|sì|да|はい|是|예|true|1)$/i.test(v)) return true;
+  if (/^(no|nein|non|não|нет|いいえ|否|아니오|false|0)$/i.test(v)) return false;
+  return null;
+}
+
+/**
+ * Locale-resilient parser for `dism.exe /online /Cleanup-Image /AnalyzeComponentStore`.
+ * Extracts all 7 Microsoft Component Store metrics + Cleanup Recommended and computes
+ * `estimatedReclaimableBytes = backupsAndDisabledFeaturesBytes + cacheAndTempDataBytes`
+ * (never counting Explorer-reported size or Shared with Windows hardlinks).
+ */
+function parseDismAnalyzeOutput(stdout) {
+  const cleanText = String(stdout || '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+  const lines = cleanText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+  const pairs = [];
+  for (const line of lines) {
+    if (/^\[=+\s*\d/.test(line)) continue;
+    if (/^(Deployment Image|Version\s*:|Image Version\s*:|The operation completed)/i.test(line)) continue;
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const key = line.slice(0, colonIdx).trim();
+    const val = line.slice(colonIdx + 1).trim();
+    if (/^(Version|Image Version|Abbildversion|Version de l'image|Versión de imagen)$/i.test(key)) continue;
+    // Skip section heading line like "Component Store (WinSxS) information:" (no value and no space before colon)
+    if (!val && line[colonIdx - 1] !== ' ' && pairs.length === 0) continue;
+    pairs.push({ key, val, hasSpaceBeforeColon: line[colonIdx - 1] === ' ' });
+  }
+
+  let explorerRaw = null;
+  let actualRaw = null;
+  let sharedRaw = null;
+  let backupsRaw = null;
+  let cacheRaw = null;
+  let dateRaw = null;
+  let packagesRaw = null;
+  let recommendedRaw = null;
+
+  for (const p of pairs) {
+    const k = p.key.toLowerCase();
+    if (/explorer\s+reported\s+size/i.test(k)) explorerRaw = p.val;
+    else if (/actual\s+size\s+of\s+component\s+store/i.test(k)) actualRaw = p.val;
+    else if (/shared\s+with\s+windows/i.test(k)) sharedRaw = p.val;
+    else if (/backups?\s+and\s+disabled\s+features/i.test(k)) backupsRaw = p.val;
+    else if (/cache\s+and\s+temporary\s+data/i.test(k)) cacheRaw = p.val;
+    else if (/date\s+of\s+last\s+cleanup/i.test(k)) dateRaw = p.val;
+    else if (/reclaimable\s+packages/i.test(k)) packagesRaw = p.val;
+    else if (/cleanup\s+recommended/i.test(k)) recommendedRaw = p.val;
+  }
+
+  // Positional fallback for non-English Windows locales
+  const dataPairs = pairs.filter((p, idx) => !(idx === 0 && !p.val && !p.hasSpaceBeforeColon));
+  if (explorerRaw === null && actualRaw === null && dataPairs.length >= 7) {
+    const firstSizeIdx = dataPairs.findIndex(p => /\d/.test(p.val));
+    if (firstSizeIdx >= 0 && dataPairs.length - firstSizeIdx >= 7) {
+      explorerRaw = dataPairs[firstSizeIdx].val;
+      actualRaw = dataPairs[firstSizeIdx + 1].val;
+      sharedRaw = dataPairs[firstSizeIdx + 2].val;
+      backupsRaw = dataPairs[firstSizeIdx + 3].val;
+      cacheRaw = dataPairs[firstSizeIdx + 4].val;
+      dateRaw = dataPairs[firstSizeIdx + 5].val;
+      packagesRaw = dataPairs[firstSizeIdx + 6].val;
+      recommendedRaw = dataPairs[firstSizeIdx + 7]?.val ?? null;
+    }
+  }
+
+  const explorer = parseDismSize(explorerRaw);
+  const actual = parseDismSize(actualRaw);
+  const shared = parseDismSize(sharedRaw);
+  const backups = parseDismSize(backupsRaw);
+  const cache = parseDismSize(cacheRaw);
+
+  const normalizedDate = dateRaw && !/^(none|n\/a|keine|aucun|ninguno|—|-)$/i.test(dateRaw.trim())
+    ? dateRaw.trim()
+    : null;
+
+  const pkgNumMatch = String(packagesRaw || '').match(/\d+/);
+  const reclaimablePackages = pkgNumMatch ? parseInt(pkgNumMatch[0], 10) : 0;
+  const cleanupRecommended = parseDismYesNo(recommendedRaw);
+  const estimatedReclaimableBytes = backups.bytes + cache.bytes;
+
+  return {
+    explorerReportedSize: explorerRaw !== null ? explorer.formatted : null,
+    explorerReportedBytes: explorer.bytes,
+    actualSize: actualRaw !== null ? actual.formatted : null,
+    actualBytes: actual.bytes,
+    sharedWithWindows: sharedRaw !== null ? shared.formatted : null,
+    sharedWithWindowsBytes: shared.bytes,
+    backupsAndDisabledFeatures: backupsRaw !== null ? backups.formatted : null,
+    backupsAndDisabledFeaturesBytes: backups.bytes,
+    cacheAndTempData: cacheRaw !== null ? cache.formatted : null,
+    cacheAndTempDataBytes: cache.bytes,
+    lastCleanupDate: normalizedDate,
+    reclaimablePackages,
+    cleanupRecommended,
+    estimatedReclaimableBytes,
+    estimatedReclaimableSize: formatBytes(estimatedReclaimableBytes, 2)
+  };
+}
+
+/**
+ * Analyzes the Windows WinSxS Component Store via `dism.exe /online /Cleanup-Image /AnalyzeComponentStore`.
+ */
+async function analyzeDismComponentStore(options = {}) {
+  const isAdmin = typeof options.isAdmin === 'boolean' ? options.isAdmin : await checkIsAdmin();
+  if (!isAdmin) {
+    return {
+      success: false,
+      requiresAdmin: true,
+      ...parseDismAnalyzeOutput(''),
+      error: 'DISM Component Store analysis requires Administrator privileges.'
+    };
+  }
+
+  const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : execFile;
+  return await new Promise((resolve) => {
+    try {
+      execFileFn(
+        'dism.exe',
+        ['/online', '/Cleanup-Image', '/AnalyzeComponentStore'],
+        {
+          windowsHide: true,
+          timeout: options.timeoutMs || 90000,
+          maxBuffer: 4 * 1024 * 1024
+        },
+        (err, stdout, stderr) => {
+          const parsed = parseDismAnalyzeOutput(stdout);
+          const hasData = parsed.actualSize !== null || parsed.explorerReportedSize !== null;
+          if (err && !hasData) {
+            return resolve({
+              success: false,
+              requiresAdmin: false,
+              ...parsed,
+              error: String(stderr || err.message || 'Failed to analyze WinSxS Component Store.').trim()
+            });
+          }
+          resolve({
+            success: !err || hasData,
+            requiresAdmin: false,
+            ...parsed,
+            error: err && !hasData ? String(stderr || err.message).trim() : null
+          });
+        }
+      );
+    } catch (err) {
+      resolve({
+        success: false,
+        requiresAdmin: false,
+        ...parseDismAnalyzeOutput(''),
+        error: err?.message || 'Failed to run dism.exe.'
+      });
+    }
+  });
+}
+
+async function checkWindowsUpdateLock(options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const script = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $active = @(Get-Service -Name @('wuauserv', 'UsoSvc', 'TrustedInstaller') -ErrorAction SilentlyContinue |
+      Where-Object { $_.Status -eq 'Running' } |
+      Select-Object -ExpandProperty Name)
+    $wuReboot = Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired'
+    $cbsReboot = Test-Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Component Based Servicing\\RebootPending'
+    [PSCustomObject]@{
+      ActiveServices = $active
+      RebootPending = [bool]($wuReboot -or $cbsReboot)
+    } | ConvertTo-Json -Compress
+  `;
+  try {
+    const res = await runPs(script, { timeoutMs: 8000 });
+    if (res && res.stdout) {
+      const jsonMatch = res.stdout.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        const activeServices = Array.isArray(parsed.ActiveServices)
+          ? parsed.ActiveServices.filter(Boolean)
+          : (parsed.ActiveServices ? [String(parsed.ActiveServices)] : []);
+        const rebootPending = Boolean(parsed.RebootPending);
+        const locked = activeServices.length > 0 || rebootPending;
+        const reasons = [];
+        if (activeServices.length > 0) reasons.push(`active Windows Update service(s): ${activeServices.join(', ')}`);
+        if (rebootPending) reasons.push('pending Windows Update reboot');
+        return {
+          locked,
+          activeServices,
+          rebootPending,
+          reason: reasons.join(' and ')
+        };
+      }
+    }
+  } catch {}
+  return { locked: false, activeServices: [], rebootPending: false, reason: '' };
+}
+
+function unlinkBrowserFileSafe(filePath) {
+  const st = fs.lstatSync(filePath);
+  if (st.isSymbolicLink() || !st.isFile()) return 0;
+  const size = st.size;
+  safeUnlinkWithChmod(filePath);
+  return size;
+}
+
+async function runDismCommand(args, timeoutMs = 120000) {
+  cleanAbortRequested = false;
+  return await new Promise((resolve) => {
+    let finished = false;
+    let proc = null;
+    const finish = (payload) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (activeDismProc === proc) activeDismProc = null;
+      resolve(payload);
+    };
+    try {
+      proc = spawn('dism.exe', args, {
+        windowsHide: true,
+        stdio: 'ignore'
+      });
+      activeDismProc = proc;
+      proc.on('exit', (code) => finish({ timedOut: false, aborted: cleanAbortRequested, code: code ?? 0 }));
+      proc.on('error', () => finish({ timedOut: false, aborted: cleanAbortRequested, code: 1 }));
+    } catch {
+      finish({ timedOut: false, aborted: false, code: 1 });
+    }
+    const timer = setTimeout(() => {
+      if (proc && proc.pid) {
+        try {
+          execFile('taskkill.exe', ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+        } catch {}
+        try { proc.kill(); } catch {}
+      }
+      finish({ timedOut: true, aborted: false, code: 1 });
+    }, timeoutMs);
+  });
+}
+
+async function cleanTarget(target, options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const resolveIsAdmin = async () => (typeof options.isAdmin === 'boolean' ? options.isAdmin : await checkIsAdmin());
+
   if (!target || typeof target !== 'object') {
     return {
       id: '',
       name: 'Unknown Target',
       freedSize: 0,
+      freedBytes: 0,
       freedSizeFormatted: '0 B',
       deletedCount: 0,
       lockedCount: 0,
@@ -869,6 +1156,7 @@ async function cleanTarget(target) {
       id: target.id || '',
       name: target.name || 'Protected Path',
       freedSize: 0,
+      freedBytes: 0,
       freedSizeFormatted: '0 B',
       deletedCount: 0,
       lockedCount: 0,
@@ -901,7 +1189,7 @@ async function cleanTarget(target) {
         message = `Cleaned ${deletedCount.toLocaleString()} item(s) (${formatBytes(freedSize)}). ${lockedCount.toLocaleString()} active item(s) (${formatBytes(lockedSize)}) are locked by running processes.`;
       }
     } else if (deletedCount === 0 && lockedCount > 0) {
-      const needsElevation = target.requiresAdmin ? !(await checkIsAdmin()) : false;
+      const needsElevation = target.requiresAdmin ? !(await resolveIsAdmin()) : false;
       if (needsElevation) {
         status = 'error';
         actionStatus = 'ADMIN REQUIRED';
@@ -922,12 +1210,13 @@ async function cleanTarget(target) {
   try {
     if (target.type === 'directory') {
       if (target.id === 'software_distribution' || target.id === 'delivery_optimization') {
-        const isAdmin = await checkIsAdmin();
+        const isAdmin = await resolveIsAdmin();
         if (!isAdmin) {
           return {
             id: target.id,
             name: target.name,
             freedSize: 0,
+            freedBytes: 0,
             freedSizeFormatted: '0 B',
             deletedCount: 0,
             lockedCount: 0,
@@ -940,12 +1229,35 @@ async function cleanTarget(target) {
           };
         }
 
+        if (target.id === 'software_distribution') {
+          const wuLock = await checkWindowsUpdateLock(options);
+          if (wuLock.locked) {
+            return {
+              id: target.id,
+              name: target.name,
+              freedSize: 0,
+              freedBytes: 0,
+              freedSizeFormatted: '0 B',
+              deletedCount: 0,
+              lockedCount: 0,
+              lockedSize: 0,
+              lockedSizeFormatted: '0 B',
+              sampleLocked: wuLock.activeServices,
+              updateLocked: true,
+              status: 'locked',
+              actionStatus: 'IN USE / LOCKED',
+              message: `Skipped SoftwareDistribution\\Download due to ${wuLock.reason}. Finish or reboot Windows Update first.`
+            };
+          }
+        }
+
         const svcName = target.id === 'software_distribution' ? 'wuauserv' : 'DoSvc';
         const subFolder = target.id === 'software_distribution'
           ? '$env:SystemRoot\\SoftwareDistribution\\Download'
           : '$env:SystemRoot\\SoftwareDistribution\\DeliveryOptimization';
         const script = `
           $ErrorActionPreference = 'SilentlyContinue'
+          $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
           $wasRunning = $false
           $svc = Get-Service -Name "${svcName}" -ErrorAction SilentlyContinue
           if ($svc -and $svc.Status -eq 'Running') {
@@ -955,7 +1267,9 @@ async function cleanTarget(target) {
           $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
           $targetPath = "${subFolder}"
           if (Test-Path -LiteralPath $targetPath) {
-            Get-ChildItem -LiteralPath $targetPath -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-ChildItem -LiteralPath $targetPath -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern
+            } | ForEach-Object {
               try {
                 $len = $_.Length
                 [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
@@ -982,7 +1296,7 @@ async function cleanTarget(target) {
           }
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
-        const psRes = await runPowerShell(script, { timeoutMs: 45000 });
+        const psRes = await runPs(script, { timeoutMs: 45000 });
         if (psRes.timedOut) {
           status = 'info';
           actionStatus = 'PARTIAL';
@@ -1041,7 +1355,7 @@ async function cleanTarget(target) {
             }
             [PSCustomObject]@{ Count = $count; Freed = $freed; Remaining = $rem; RemainingSize = $remSize; Samples = $samples } | ConvertTo-Json
           `;
-          const psRes = await runPowerShell(script, { timeoutMs: 30000 });
+          const psRes = await runPs(script, { timeoutMs: 30000 });
           if (psRes.stdout) {
             try {
               const p = JSON.parse(psRes.stdout);
@@ -1123,7 +1437,7 @@ async function cleanTarget(target) {
           [PSCustomObject]@{ BeforeCount = $preCount; BeforeSize = $preSize; AfterCount = $afterCount; AfterSize = $afterSize } | ConvertTo-Json
         }
       `;
-      const res = await runPowerShell(script, { timeoutMs: 25000 });
+      const res = await runPs(script, { timeoutMs: 25000 });
       if (res.stdout) {
         try {
           const p = JSON.parse(res.stdout);
@@ -1139,7 +1453,7 @@ async function cleanTarget(target) {
       }
       await applyOutcomeClassification('Recycle Bin is already empty (0 B).');
     } else if (target.type === 'special_clipboard') {
-      const res = await runPowerShell('Set-Clipboard -Value $null', { timeoutMs: 10000 });
+      const res = await runPs('Set-Clipboard -Value $null', { timeoutMs: 10000 });
       if (res.code === 0) {
         deletedCount = 1;
         status = 'success';
@@ -1151,7 +1465,7 @@ async function cleanTarget(target) {
         message = res.stderr || 'Failed to flush clipboard.';
       }
     } else if (target.type === 'special_windows_logs') {
-      const isAdmin = await checkIsAdmin();
+      const isAdmin = await resolveIsAdmin();
       const before = await getDirSizeAsync(target.path);
       if (!isAdmin) {
         lockedCount = before.count;
@@ -1193,7 +1507,7 @@ async function cleanTarget(target) {
           }
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
-        const res = await runPowerShell(script, { timeoutMs: 25000 });
+        const res = await runPs(script, { timeoutMs: 25000 });
         if (res.stdout) {
           try {
             const p = JSON.parse(res.stdout);
@@ -1225,7 +1539,7 @@ async function cleanTarget(target) {
         }
         [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked } | ConvertTo-Json
       `;
-      const res = await runPowerShell(script, { timeoutMs: 20000 });
+      const res = await runPs(script, { timeoutMs: 20000 });
       if (res.stdout) {
         try {
           const p = JSON.parse(res.stdout);
@@ -1243,7 +1557,7 @@ async function cleanTarget(target) {
           : `Purged ${deletedCount} prefetch trace files (${formatBytes(freedSize)}).`;
       }
     } else if (target.type === 'special_event_logs') {
-      const res = await runPowerShell(`
+      const res = await runPs(`
         $cleared = 0; $denied = 0
         foreach ($log in @('Application', 'System', 'Security', 'Setup')) {
           wevtutil cl $log 2>$null | Out-Null
@@ -1271,7 +1585,7 @@ async function cleanTarget(target) {
         message = 'Requires Administrator elevation to clear Windows Event Logs.';
       }
     } else if (target.type === 'special_defender') {
-      const res = await runPowerShell(`
+      const res = await runPs(`
         $p = "$env:ProgramData\\Microsoft\\Windows Defender\\Scans\\History\\Service"
         $count = 0; $freed = 0; $locked = 0
         if (Test-Path -LiteralPath $p) {
@@ -1295,69 +1609,50 @@ async function cleanTarget(target) {
         } catch {}
       }
       message = `Windows Defender scan history processed (${deletedCount} files purged, ${formatBytes(freedSize)}). Active shield files remain protected by Tamper Protection.`;
-    } else if (target.type === 'special_dism') {
-      const isAdmin = await checkIsAdmin();
+    } else if (target.type === 'special_dism' || target.type === 'special_dism_reset_base') {
+      const isResetBase = target.type === 'special_dism_reset_base';
+      const isAdmin = await resolveIsAdmin();
       if (!isAdmin) {
         return {
           id: target.id,
           name: target.name,
           freedSize: 0,
+          freedBytes: 0,
           freedSizeFormatted: '0 B',
           deletedCount: 0,
           lockedCount: 0,
           status: 'error',
-          message: 'DISM Component Store cleanup requires Administrator privileges.'
+          actionStatus: 'ADMIN REQUIRED',
+          message: `DISM Component Store ${isResetBase ? 'ResetBase' : 'cleanup'} requires Administrator privileges.`
         };
       }
-      const winsxsTemp = path.join(process.env.SystemRoot || 'C:\\Windows', 'WinSxS', 'Temp');
-      if (fs.existsSync(winsxsTemp)) {
+      const winsxsTemp = typeof options.winsxsTempPath === 'string'
+        ? options.winsxsTempPath
+        : path.join(process.env.SystemRoot || 'C:\\Windows', 'WinSxS', 'Temp');
+      if (winsxsTemp && fs.existsSync(winsxsTemp)) {
         const tmpRes = await cleanDirectoryContentsAsync(winsxsTemp);
         deletedCount += tmpRes.deletedCount;
         freedSize += tmpRes.freedSize;
       }
 
-      cleanAbortRequested = false;
-      const dismOutcome = await new Promise((resolve) => {
-        let finished = false;
-        let proc = null;
-        const finish = (payload) => {
-          if (finished) return;
-          finished = true;
-          clearTimeout(timer);
-          if (activeDismProc === proc) activeDismProc = null;
-          resolve(payload);
-        };
-        try {
-          proc = spawn('dism.exe', ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/Quiet'], {
-            windowsHide: true,
-            stdio: 'ignore'
-          });
-          activeDismProc = proc;
-          proc.on('exit', (code) => finish({ timedOut: false, aborted: cleanAbortRequested, code: code ?? 0 }));
-          proc.on('error', () => finish({ timedOut: false, aborted: cleanAbortRequested, code: 1 }));
-        } catch {
-          finish({ timedOut: false, aborted: false, code: 1 });
-        }
-        const timer = setTimeout(() => {
-          if (proc && proc.pid) {
-            try {
-              execFile('taskkill.exe', ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
-            } catch {}
-            try { proc.kill(); } catch {}
-          }
-          finish({ timedOut: true, aborted: false, code: 1 });
-        }, 120000);
-      });
+      const dismArgs = isResetBase
+        ? ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/ResetBase', '/Quiet']
+        : ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/Quiet'];
+      const dismOutcome = typeof options.runDismFn === 'function'
+        ? await options.runDismFn(dismArgs, isResetBase ? 180000 : 120000)
+        : await runDismCommand(dismArgs, isResetBase ? 180000 : 120000);
 
       if (dismOutcome.aborted) {
         status = 'info';
         actionStatus = 'SKIPPED';
-        message = `DISM cleanup cancelled by user (${deletedCount} WinSxS Temp items cleared).`;
+        message = `DISM ${isResetBase ? 'ResetBase' : 'cleanup'} cancelled by user (${deletedCount} WinSxS Temp items cleared).`;
       } else if (dismOutcome.timedOut) {
         status = 'info';
-        message = `DISM servicing exceeded 120s and terminated cleanly (${deletedCount} WinSxS Temp items cleared).`;
+        message = `DISM servicing exceeded timeout and terminated cleanly (${deletedCount} WinSxS Temp items cleared).`;
       } else if (dismOutcome.code === 0) {
-        message = `DISM Component Store cleaned successfully (${deletedCount} staging items purged).`;
+        message = isResetBase
+          ? `DISM /StartComponentCleanup /ResetBase completed (${deletedCount} staging items purged; installed updates are now permanent).`
+          : `DISM /StartComponentCleanup completed successfully (${deletedCount} staging items purged).`;
       } else {
         status = 'error';
         message = `DISM cleanup exited with code ${dismOutcome.code}. Ensure no Windows Update restart is pending.`;
@@ -1384,10 +1679,8 @@ async function cleanTarget(target) {
                 const hFile = path.join(profile, hf);
                 if (fs.existsSync(hFile)) {
                   try {
-                    const s = fs.statSync(hFile).size;
-                    safeUnlinkWithChmod(hFile);
-                    freedSize += s;
-                    deletedCount++;
+                    const s = unlinkBrowserFileSafe(hFile);
+                    if (s > 0) { freedSize += s; deletedCount++; }
                   } catch { lockedCount++; }
                 }
               }
@@ -1396,10 +1689,8 @@ async function cleanTarget(target) {
                 const cFile = path.join(profile, cf);
                 if (fs.existsSync(cFile)) {
                   try {
-                    const s = fs.statSync(cFile).size;
-                    safeUnlinkWithChmod(cFile);
-                    freedSize += s;
-                    deletedCount++;
+                    const s = unlinkBrowserFileSafe(cFile);
+                    if (s > 0) { freedSize += s; deletedCount++; }
                   } catch { lockedCount++; }
                 }
               }
@@ -1420,10 +1711,8 @@ async function cleanTarget(target) {
                   const full = path.join(p, h);
                   if (fs.existsSync(full)) {
                     try {
-                      const s = fs.statSync(full).size;
-                      safeUnlinkWithChmod(full);
-                      freedSize += s;
-                      deletedCount++;
+                      const s = unlinkBrowserFileSafe(full);
+                      if (s > 0) { freedSize += s; deletedCount++; }
                     } catch { lockedCount++; }
                   }
                 }
@@ -1432,10 +1721,8 @@ async function cleanTarget(target) {
                   const full = path.join(p, c);
                   if (fs.existsSync(full)) {
                     try {
-                      const s = fs.statSync(full).size;
-                      safeUnlinkWithChmod(full);
-                      freedSize += s;
-                      deletedCount++;
+                      const s = unlinkBrowserFileSafe(full);
+                      if (s > 0) { freedSize += s; deletedCount++; }
                     } catch { lockedCount++; }
                   }
                 }
@@ -1464,6 +1751,7 @@ async function cleanTarget(target) {
     id: target.id,
     name: target.name,
     freedSize,
+    freedBytes: freedSize,
     freedSizeFormatted: formatBytes(freedSize),
     deletedCount,
     lockedCount,
@@ -1494,7 +1782,7 @@ function formatBytes(bytes, decimals = 1) {
 async function quickCleanCache() {
   cleanAbortRequested = false;
   const general = getGeneralTargets();
-  const safeTargets = general.filter(t => ['user_temp', 'windows_temp', 'recycle_bin', 'thumbnails'].includes(t.id));
+  const safeTargets = general.filter(t => ['user_temp', 'windows_temp', 'thumbnails', 'windows_logs', 'error_reporting'].includes(t.id));
   
   let totalFreed = 0;
   let totalFiles = 0;
@@ -1523,6 +1811,10 @@ module.exports = {
   getSystemTargets,
   getBrowserTargets,
   analyzeTarget,
+  parseDismAnalyzeOutput,
+  analyzeDismComponentStore,
+  checkWindowsUpdateLock,
+  cleanDirectoryContentsAsync,
   cleanTarget,
   abortActiveClean,
   formatBytes,

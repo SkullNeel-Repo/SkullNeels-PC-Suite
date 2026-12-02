@@ -11,6 +11,7 @@ import {
   Zap
 } from 'lucide-react';
 import { toArray } from '../../hooks/useDnsChanger';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsProfilesSection({
   customProfiles,
@@ -20,6 +21,8 @@ export default function DnsProfilesSection({
   isApplying,
   confirmDeleteProfileId,
   setConfirmDeleteProfileId,
+  safety,
+  onLog,
   onOpenAddModal,
   onOpenEditModal,
   onSyncLinkedIp,
@@ -52,6 +55,19 @@ export default function DnsProfilesSection({
           <span>ADD PRIVATE PROFILE</span>
         </button>
       </div>
+
+      <SafetyTierBadge
+        compact
+        safety={safety || {
+          tier: 'optional',
+          plainSummary: 'Custom NextDNS, Control D, and AdGuard DoH profiles let you apply personalized tracker/ad-block filtering and SSRF-validated Linked IP updates.',
+          expectedImpact: 'Applies encrypted DoH filtering rules on the selected adapter.',
+          sideEffects: 'Strict DNS blocklists may block specific ad/tracking links or analytics domains.',
+          nativeMethod: 'Local encrypted profile store + strict HTTPS DoH & Linked IP URL validation.',
+          chips: []
+        }}
+        onLog={onLog}
+      />
 
       {customProfiles.length === 0 ? (
         <div className="chrono-well p-8 text-center rounded-2xl space-y-3">

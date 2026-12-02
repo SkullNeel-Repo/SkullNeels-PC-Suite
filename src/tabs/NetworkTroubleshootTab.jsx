@@ -5,11 +5,13 @@ import ForgedIcon from '../components/ForgedIcon';
 import SubTabBar from '../components/SubTabBar';
 import AdvancedToolsTab from './AdvancedToolsTab';
 import { useNetworkTroubleshooter } from '../hooks/useNetworkTroubleshooter';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import NetworkRepairPanel from '../components/network/NetworkRepairPanel';
 import SocketGuardPanel from '../components/network/SocketGuardPanel';
 
 export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const net = useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab, subTabKey });
+  const { resolveSafety } = useSafetyAndRig();
 
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
@@ -100,6 +102,8 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
           actionStatuses={net.actionStatuses}
           runningAction={net.runningAction}
           isAdmin={isAdmin}
+          resolveSafety={resolveSafety}
+          onLog={onLog}
           onTriggerAction={net.triggerActionWithSafety}
         />
       )}
@@ -126,6 +130,8 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
           sortedAppBandwidth={net.sortedAppBandwidth}
           connPathByPid={net.connPathByPid}
           isAdmin={isAdmin}
+          resolveSafety={resolveSafety}
+          onLog={onLog}
           onRefreshSockets={() => {
             net.loadActiveConnections(true);
             net.loadSecurityPolicy();

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2, Search, Trash2 } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function OrphanShortcutsPanel({
   emptyDirs,
@@ -7,6 +8,9 @@ export default function OrphanShortcutsPanel({
   shortcutScanInfo,
   isScanningShortcuts,
   isCleaningShortcuts,
+  safety,
+  onLog,
+  showToast,
   onScanShortcuts,
   onCleanShortcuts,
   onDeleteSingleOrphan
@@ -51,6 +55,21 @@ export default function OrphanShortcutsPanel({
             )}
           </div>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="Orphan Shortcut & Empty Dir Clarity"
+          safety={safety || {
+            tier: 'safe_recommended',
+            plainSummary: 'Identifies Desktop/Start Menu .lnk shortcuts pointing to missing targets and bottom-up empty folders in %TEMP%.',
+            expectedImpact: 'Cleans dead shortcuts and empty temp directory clutter without touching real programs.',
+            sideEffects: 'Shortcuts pointing to disconnected USB/network drives may appear broken while offline.',
+            nativeMethod: 'WScript.Shell .lnk inspection + bottom-up empty dir walk.',
+            chips: []
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-2">

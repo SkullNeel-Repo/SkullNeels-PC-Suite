@@ -1,19 +1,83 @@
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
 const { execFile } = require('child_process');
 const {
   isProtectedProcessName,
   isProtectedPath,
   isProtectedService
 } = require('./anticheat-guard');
+const { isPrivateOrRestrictedHost } = require('./system-info');
+const { getRigProfile } = require('./rig-profile');
+const { getSafetyMetadata } = require('./safety-metadata');
 
 const WINGET_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{1,127}$/;
+const UNSTABLE_RELEASE_REGEX = /\b(alpha|beta|rc\d*|preview|canary|nightly|dev|insiders|ptb|pre)\b/i;
 const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07/g;
 const SEPARATOR_LINE_REGEX = /^-{10,}\s*$/;
 const SPINNER_OR_BAR_REGEX = /^(?:[\s\\|/=]{1,16}|[\s\-\\|/]{1,10}|[\s█▓▒░▄▀■]+(?:\d{1,3}%\s*)?)$/;
+
+const BUNDLED_ADVISORIES_PATH = path.join(__dirname, '..', '..', 'advisories', 'update-advisories.json');
+const DEFAULT_ADVISORY_URL = 'https://raw.githubusercontent.com/SkullNeel-Repo/SkullNeels-PC-Suite/main/advisories/update-advisories.json';
+const ADVISORY_FETCH_TIMEOUT_MS = 2500;
+const ADVISORY_CACHE_TTL_MS = 10 * 60 * 1000;
+const LOW_DISK_THRESHOLD_GB = 2;
+
+let remoteAdvisoryCache = null;
+
+const GAMES_LAUNCHERS_REGEX = /(steam|epicgames|epic\s*games|riot|valorant|league\s*of\s*legends|battle\.?net|blizzard|electronic\s*arts|eadesktop|origin|ubisoft|uplay|gog\.com|gog\s*galaxy|galaxyclient|playnite|rockstar|wargaming|minecraft|roblox|hoyoverse|curseforge|heroic|xbox|gamingservices|gamingapp|vanguard|easyanticheat|battleye|faceit|anticheat)/i;
+const DRIVERS_HARDWARE_REGEX = /\b(nvidia|geforce|cuda|physx|amd|radeon|ryzen|intel|realtek|razer|logitech|logi|corsair|icue|steelseries|asus|armoury|aura|msi|dragon\s*center|afterburner|gigabyte|aorus|nzxt|elgato|hyperx|wacom|creative|synaptics|displaylink|killer|samsung\.magician)\b/i;
+const SYSTEM_RUNTIME_REGEX = /^Microsoft\./i;
+const SYSTEM_RUNTIME_KEYWORDS_REGEX = /\b(vc\+\+|visual\s*c\+\+|redistributable|\.net|dotnet|webview2|powershell|windows\s*terminal|directx|openal|vulkan\s*runtime|windows\s*app\s*runtime|desktop\s*runtime)\b/i;
+
+const KNOWN_PROCESS_ALIASES = {
+  'microsoft.visualstudiocode': ['code'],
+  '7zip.7zip': ['7zfm', '7zg', '7z'],
+  'notepad++.notepad++': ['notepad++'],
+  'obsproject.obsstudio': ['obs64', 'obs32'],
+  'mozilla.firefox': ['firefox'],
+  'google.chrome': ['chrome'],
+  'microsoft.edge': ['msedge'],
+  'brave.brave': ['brave'],
+  'videolan.vlc': ['vlc'],
+  'discord.discord': ['discord'],
+  'spotify.spotify': ['spotify'],
+  'valve.steam': ['steam'],
+  'epicgames.epicgameslauncher': ['epicgameslauncher'],
+  'git.git': ['git'],
+  'openjs.nodejs.lts': ['node'],
+  'openjs.nodejs': ['node'],
+  'docker.dockerdesktop': ['docker desktop', 'com.docker.backend'],
+  'nvidia.geforceexperience': ['geforceexperience', 'nvcontainer'],
+  'nvidia.app': ['nvidia app', 'nvidia overlay'],
+  'logitech.ghub': ['lghub', 'lghub_agent'],
+  'corsair.icue.5': ['icue'],
+  'microsoft.windowsterminal': ['windowsterminal']
+};
+
+const GENERIC_PROCESS_TOKENS = new Set([
+  'microsoft', 'windows', 'adobe', 'google', 'apple', 'oracle', 'mozilla', 'openjs',
+  'python', 'software', 'system', 'runtime', 'redistributable', 'desktop', 'player',
+  'media', 'update', 'updater', 'client', 'launcher', 'suite', 'tools', 'tool',
+  'utility', 'app', 'apps', 'driver', 'drivers', 'control', 'panel', 'service',
+  'services', 'helper', 'installer', 'setup', 'manager', 'edition', 'standard',
+  'home', 'pro', 'plus', 'free', 'core', 'common', 'x64', 'x86', 'arm64', 'lts'
+]);
 
 let activeUpdateAbort = null;
 
 function isValidWingetId(id) {
   return typeof id === 'string' && WINGET_ID_REGEX.test(id);
+}
+
+function isUnstableRelease(pkgOrFields = {}) {
+  const fields = [
+    pkgOrFields.id,
+    pkgOrFields.name,
+    pkgOrFields.version,
+    pkgOrFields.available
+  ];
+  return fields.some(val => typeof val === 'string' && UNSTABLE_RELEASE_REGEX.test(val));
 }
 
 function isProtectedWingetPackage(id, name = '') {
@@ -65,9 +129,8 @@ function extractColumnOffsets(headerLine) {
 function snapTokenStart(line, expectedPos, allowForward = false) {
   if (expectedPos <= 0) return 0;
   if (expectedPos >= line.length) return line.length;
-  let pos = expectedPos;
+  const pos = expectedPos;
 
-  // Walk backward if wide/truncated char shifted the line left so pos landed mid-word
   if (!/\s/.test(line[pos]) && !/\s/.test(line[pos - 1])) {
     let left = pos;
     let steps = 0;
@@ -80,7 +143,6 @@ function snapTokenStart(line, expectedPos, allowForward = false) {
     }
   }
 
-  // Optionally advance across spaces if surrogate/wide characters shifted right
   if (allowForward && /\s/.test(line[pos])) {
     let right = pos;
     let steps = 0;
@@ -98,7 +160,8 @@ function snapTokenStart(line, expectedPos, allowForward = false) {
 
 /**
  * Locale-independent column-offset parser for `winget.exe upgrade` table output.
- * Strips ANSI escapes, spinner/progress `\r` noise, separator bars, and localized footers.
+ * Permanently excludes alpha/beta/rc/preview/canary/nightly/dev/insiders/ptb/pre entries
+ * and preserves the exact `{ name, id, version, available, source, protected }` object shape.
  */
 function parseWingetUpgradeOutput(rawStdout) {
   const raw = String(rawStdout || '').replace(/\r\n/g, '\n');
@@ -127,7 +190,6 @@ function parseWingetUpgradeOutput(rawStdout) {
     }
 
     if (!cols || cols.length < 4) continue;
-    // Skip any repeated header right before a second table's separator
     let nextNonEmpty = i + 1;
     while (nextNonEmpty < lines.length && !lines[nextNonEmpty]) nextNonEmpty++;
     if (nextNonEmpty < lines.length && SEPARATOR_LINE_REGEX.test(lines[nextNonEmpty])) continue;
@@ -148,6 +210,7 @@ function parseWingetUpgradeOutput(rawStdout) {
     const source = cols.length >= 5 ? line.slice(b4).trim() : '';
 
     if (!name || !isValidWingetId(id) || !version || !available) continue;
+    if (isUnstableRelease({ name, id, version, available })) continue;
     if (seenIds.has(id.toLowerCase())) continue;
     seenIds.add(id.toLowerCase());
 
@@ -163,6 +226,529 @@ function parseWingetUpgradeOutput(rawStdout) {
   }
 
   return packages;
+}
+
+function loadBundledAdvisories(advisoriesPath = BUNDLED_ADVISORIES_PATH) {
+  try {
+    if (!fs.existsSync(advisoriesPath)) {
+      return { schemaVersion: 1, updatedAt: null, advisories: [] };
+    }
+    const raw = fs.readFileSync(advisoriesPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.advisories)) {
+      return parsed;
+    }
+  } catch {}
+  return { schemaVersion: 1, updatedAt: null, advisories: [] };
+}
+
+function isValidAdvisoriesPayload(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (payload.schemaVersion !== 1 || !Array.isArray(payload.advisories)) return false;
+  return payload.advisories.every(a =>
+    a &&
+    typeof a.packageId === 'string' &&
+    (a.severity === 'hold_off' || a.severity === 'caution') &&
+    typeof a.summary === 'string'
+  );
+}
+
+function defaultHttpsGetJson(url, timeoutMs = ADVISORY_FETCH_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || !parsed.hostname || isPrivateOrRestrictedHost(parsed.hostname)) {
+        return reject(new Error('Advisory URL must be a public HTTPS endpoint.'));
+      }
+    } catch (err) {
+      return reject(err);
+    }
+
+    let settled = false;
+    const req = https.get(parsed, { timeout: timeoutMs }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        if (!settled) {
+          settled = true;
+          reject(new Error(`HTTP ${res.statusCode}`));
+        }
+        return;
+      }
+      const chunks = [];
+      let totalBytes = 0;
+      res.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > 512 * 1024) {
+          req.destroy(new Error('Advisory response too large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (settled) return;
+        settled = true;
+        try {
+          const json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(json);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('Advisory refresh timed out'));
+    });
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+  });
+}
+
+function clearAdvisoryCache() {
+  remoteAdvisoryCache = null;
+}
+
+async function loadAdvisories(options = {}) {
+  if (options.advisoriesData && isValidAdvisoriesPayload(options.advisoriesData)) {
+    return { ...options.advisoriesData, source: 'override' };
+  }
+
+  const bundled = loadBundledAdvisories(options.bundledPath || BUNDLED_ADVISORIES_PATH);
+  const shouldTryRemote =
+    !options.skipNetwork &&
+    (
+      options.refreshAdvisories === true ||
+      Boolean(options.advisoryUrl) ||
+      typeof options.httpsGetFn === 'function' ||
+      typeof options.execFileFn !== 'function'
+    );
+
+  if (!shouldTryRemote) {
+    return { ...bundled, source: 'bundled' };
+  }
+
+  const targetUrl = options.advisoryUrl || DEFAULT_ADVISORY_URL;
+  const allowCache = typeof options.httpsGetFn !== 'function' && !options.forceAdvisoryRefresh && !options.forceRefresh;
+  const now = Date.now();
+  if (
+    allowCache &&
+    remoteAdvisoryCache &&
+    remoteAdvisoryCache.url === targetUrl &&
+    (now - remoteAdvisoryCache.fetchedAt) < ADVISORY_CACHE_TTL_MS
+  ) {
+    return { ...remoteAdvisoryCache.data, source: 'remote-cache' };
+  }
+
+  const timeoutMs = typeof options.advisoryTimeoutMs === 'number'
+    ? Math.min(ADVISORY_FETCH_TIMEOUT_MS, Math.max(100, options.advisoryTimeoutMs))
+    : ADVISORY_FETCH_TIMEOUT_MS;
+
+  try {
+    const remotePromise = typeof options.httpsGetFn === 'function'
+      ? Promise.resolve(options.httpsGetFn(targetUrl, timeoutMs))
+      : defaultHttpsGetJson(targetUrl, timeoutMs);
+
+    const remoteData = await Promise.race([
+      remotePromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Advisory refresh timeout')), timeoutMs))
+    ]);
+
+    if (isValidAdvisoriesPayload(remoteData)) {
+      if (allowCache) {
+        remoteAdvisoryCache = { url: targetUrl, data: remoteData, fetchedAt: Date.now() };
+      }
+      return { ...remoteData, source: 'remote' };
+    }
+  } catch {}
+
+  return { ...bundled, source: 'bundled' };
+}
+
+function detectPackageDriverVendor(pkg) {
+  const haystack = `${pkg?.id || ''} ${pkg?.name || ''}`;
+  const vendorPatterns = [
+    ['NVIDIA', /\b(nvidia|geforce|cuda|physx)\b/i],
+    ['AMD', /\b(amd|radeon|ryzen)\b/i],
+    ['Intel', /\bintel\b/i],
+    ['Realtek', /\brealtek\b/i],
+    ['Razer', /\brazer\b/i],
+    ['Logitech', /\b(logitech|logi)\b/i],
+    ['Corsair', /\b(corsair|icue)\b/i],
+    ['SteelSeries', /\bsteelseries\b/i],
+    ['ASUS', /\b(asus|armoury|aura)\b/i],
+    ['MSI', /\b(msi|afterburner|dragon\s*center)\b/i],
+    ['Gigabyte', /\b(gigabyte|aorus)\b/i]
+  ];
+  for (const [vendor, re] of vendorPatterns) {
+    if (re.test(haystack)) return vendor;
+  }
+  return null;
+}
+
+function getRigVendorsSet(rigProfile) {
+  const vendors = new Set();
+  if (!rigProfile || typeof rigProfile !== 'object') return vendors;
+
+  if (Array.isArray(rigProfile.gpuVendors)) {
+    for (const v of rigProfile.gpuVendors) {
+      if (v && v !== 'Microsoft') vendors.add(String(v).toUpperCase());
+    }
+  }
+  if (Array.isArray(rigProfile.gpus)) {
+    for (const g of rigProfile.gpus) {
+      if (g?.vendor && g.vendor !== 'Microsoft') vendors.add(String(g.vendor).toUpperCase());
+    }
+  }
+  if (rigProfile.motherboard?.vendor && rigProfile.motherboard.vendor !== 'Unknown') {
+    vendors.add(String(rigProfile.motherboard.vendor).toUpperCase());
+  }
+  if (rigProfile.motherboard?.manufacturer && rigProfile.motherboard.manufacturer !== 'Unknown') {
+    vendors.add(String(rigProfile.motherboard.manufacturer).toUpperCase());
+  }
+  if (rigProfile.cpu?.name) {
+    if (/\bamd\b/i.test(rigProfile.cpu.name)) vendors.add('AMD');
+    if (/\bintel\b/i.test(rigProfile.cpu.name)) vendors.add('INTEL');
+  }
+  return vendors;
+}
+
+function findMatchingAdvisory(pkg, advisoriesInput) {
+  const list = Array.isArray(advisoriesInput)
+    ? advisoriesInput
+    : (Array.isArray(advisoriesInput?.advisories) ? advisoriesInput.advisories : []);
+  if (list.length === 0 || !pkg?.id) return null;
+
+  const pkgIdLower = String(pkg.id).trim().toLowerCase();
+  const avail = String(pkg.available || '').trim();
+  const matches = [];
+
+  for (const adv of list) {
+    if (!adv || typeof adv.packageId !== 'string') continue;
+    if (adv.packageId.trim().toLowerCase() !== pkgIdLower) continue;
+
+    const pattern = String(adv.affectedVersionPattern || '').trim();
+    if (!pattern || pattern === '*') {
+      matches.push(adv);
+      continue;
+    }
+    try {
+      const re = new RegExp(pattern, 'i');
+      if (re.test(avail)) {
+        matches.push(adv);
+      }
+    } catch {}
+  }
+
+  if (matches.length === 0) return null;
+  return matches.find(m => m.severity === 'hold_off') || matches[0];
+}
+
+/**
+ * Classifies a Winget package into one of 4 strict categories (`third_party`, `system_runtime`,
+ * `drivers_hardware`, `games_launchers`), enriches safety metadata, matches rig hardware vendors,
+ * and evaluates known update advisories.
+ */
+function classifyWingetPackage(pkg, rigProfile = null, advisories = null) {
+  const id = String(pkg?.id || '').trim();
+  const name = String(pkg?.name || '').trim();
+  const isProtected = typeof pkg?.protected === 'boolean'
+    ? pkg.protected
+    : isProtectedWingetPackage(id, name);
+
+  const combined = `${id} ${name}`;
+  let category = 'third_party';
+  let categoryLabel = '3rd-Party Apps & Tools';
+  let tier = 'safe_recommended';
+  let defaultSelected = !isProtected;
+  let interactiveRecommended = false;
+  let advisory = null;
+  let vendorMatch = false;
+  let driverVendor = null;
+  let chips = [];
+
+  if (isProtected || GAMES_LAUNCHERS_REGEX.test(combined)) {
+    category = 'games_launchers';
+    categoryLabel = 'Games & Launchers';
+    tier = 'caution';
+    defaultSelected = false;
+    interactiveRecommended = false;
+    advisory = isProtected
+      ? 'Protected by anti-cheat / game launcher safety policy — updates are hard-blocked.'
+      : 'Self-updating launcher — unchecked by default';
+    chips = ['Close App First'];
+  } else if (DRIVERS_HARDWARE_REGEX.test(combined)) {
+    category = 'drivers_hardware';
+    categoryLabel = 'Drivers & Hardware';
+    tier = 'caution';
+    defaultSelected = false;
+    interactiveRecommended = true;
+    driverVendor = detectPackageDriverVendor(pkg);
+    const rigVendors = getRigVendorsSet(rigProfile);
+    vendorMatch = Boolean(driverVendor && rigVendors.has(driverVendor.toUpperCase()));
+    advisory = 'Driver update — fresh releases can cause game stutters or crashes; check notes & make Restore Point first';
+    chips = ['Make Restore Point First', 'Interactive Installer', 'Reboot May Be Required'];
+  } else if (SYSTEM_RUNTIME_REGEX.test(id) || SYSTEM_RUNTIME_KEYWORDS_REGEX.test(combined)) {
+    category = 'system_runtime';
+    categoryLabel = 'System & Runtimes';
+    tier = 'safe_recommended';
+    defaultSelected = !isProtected;
+    chips = ['Reboot May Be Required'];
+  } else {
+    category = 'third_party';
+    categoryLabel = '3rd-Party Apps & Tools';
+    tier = 'safe_recommended';
+    defaultSelected = !isProtected;
+    chips = [];
+  }
+
+  let holdOff = false;
+  let cautionAdvisory = false;
+  let advisoryIssueType = null;
+  let advisorySeverity = null;
+  let advisoryRecommendation = null;
+  let advisoryMatch = null;
+
+  const matched = findMatchingAdvisory(pkg, advisories);
+  if (matched) {
+    advisoryMatch = {
+      packageId: matched.packageId,
+      affectedVersionPattern: matched.affectedVersionPattern,
+      severity: matched.severity,
+      issueType: matched.issueType,
+      summary: matched.summary,
+      recommendation: matched.recommendation
+    };
+    advisorySeverity = matched.severity;
+    advisoryIssueType = matched.issueType || null;
+    advisoryRecommendation = matched.recommendation || null;
+    advisory = matched.summary;
+
+    if (matched.severity === 'hold_off') {
+      holdOff = true;
+      tier = 'caution';
+      defaultSelected = false;
+      if (!chips.includes('Make Restore Point First')) {
+        chips.push('Make Restore Point First');
+      }
+    } else if (matched.severity === 'caution') {
+      cautionAdvisory = true;
+      tier = 'caution';
+      defaultSelected = false;
+    }
+  }
+
+  if (tier !== 'safe_recommended' || isProtected || holdOff) {
+    defaultSelected = false;
+  }
+
+  const safetyKey = `winget_${category}`;
+  const baseSafety = getSafetyMetadata(safetyKey);
+  const safety = baseSafety
+    ? {
+        ...baseSafety,
+        tier,
+        defaultSelected,
+        chips: [...new Set([...(baseSafety.chips || []), ...chips])]
+      }
+    : null;
+
+  return {
+    ...pkg,
+    protected: isProtected,
+    category,
+    categoryLabel,
+    tier,
+    defaultSelected,
+    interactiveRecommended,
+    vendorMatch,
+    driverVendor,
+    holdOff,
+    cautionAdvisory,
+    advisory,
+    advisorySeverity,
+    advisoryIssueType,
+    advisoryRecommendation,
+    advisoryMatch,
+    chips,
+    safety
+  };
+}
+
+function parsePinnedIdsOutput(rawStdout) {
+  const pinned = new Set();
+  const raw = String(rawStdout || '').replace(/\r\n/g, '\n');
+  const lines = raw.split('\n').map(normalizeWingetLine);
+  let cols = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    if (SEPARATOR_LINE_REGEX.test(line)) {
+      let hIdx = i - 1;
+      while (hIdx >= 0 && !lines[hIdx]) hIdx--;
+      const headerLine = hIdx >= 0 ? lines[hIdx] : '';
+      if (headerLine) {
+        if (/available|verfügbar/i.test(headerLine)) return new Set();
+        const extracted = extractColumnOffsets(headerLine);
+        if (extracted.length >= 2) {
+          cols = extracted;
+          continue;
+        }
+      }
+      cols = null;
+      continue;
+    }
+    if (!cols || cols.length < 2) continue;
+    if (line.length <= cols[1]) continue;
+    const b1 = snapTokenStart(line, cols[1], true);
+    const drift = Math.max(-4, Math.min(4, b1 - cols[1]));
+    const b2 = cols.length >= 3 ? snapTokenStart(line, cols[2] + drift, false) : line.length;
+    if (b1 <= 0 || b2 <= b1) continue;
+    const id = line.slice(b1, b2).trim();
+    if (isValidWingetId(id)) {
+      pinned.add(id.toLowerCase());
+    }
+  }
+  return pinned;
+}
+
+async function getPinnedPackageIds(options = {}) {
+  if (options.pinnedIds instanceof Set) {
+    return new Set([...options.pinnedIds].map(s => String(s).toLowerCase()));
+  }
+  if (Array.isArray(options.pinnedIds)) {
+    return new Set(options.pinnedIds.map(s => String(s).toLowerCase()));
+  }
+  if (options.skipPins) return new Set();
+
+  const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : defaultExecFile;
+  return await new Promise((resolve) => {
+    try {
+      execFileFn(
+        'winget.exe',
+        ['pin', 'list', '--accept-source-agreements'],
+        { windowsHide: true, timeout: options.pinTimeoutMs || 12000, maxBuffer: 2 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) return resolve(new Set());
+          resolve(parsePinnedIdsOutput(stdout));
+        }
+      );
+    } catch {
+      resolve(new Set());
+    }
+  });
+}
+
+async function getRunningProcessSet(options = {}) {
+  if (options.runningProcesses instanceof Set) {
+    return new Set([...options.runningProcesses].map(s => String(s).toLowerCase().replace(/\.exe$/i, '')));
+  }
+  if (Array.isArray(options.runningProcesses)) {
+    return new Set(options.runningProcesses.map(s => String(s).toLowerCase().replace(/\.exe$/i, '')));
+  }
+
+  return await new Promise((resolve) => {
+    try {
+      execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 4000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+        if (err || !stdout) return resolve(new Set());
+        const names = new Set();
+        for (const line of String(stdout).split(/\r?\n/)) {
+          const m = line.match(/^"([^"]+)"/);
+          if (m && m[1]) {
+            names.add(m[1].trim().toLowerCase().replace(/\.exe$/i, ''));
+          }
+        }
+        resolve(names);
+      });
+    } catch {
+      resolve(new Set());
+    }
+  });
+}
+
+function isPackageRunning(pkg, runningProcSet) {
+  if (!runningProcSet || runningProcSet.size === 0 || !pkg) return false;
+  const idLower = String(pkg.id || '').trim().toLowerCase();
+  const aliases = KNOWN_PROCESS_ALIASES[idLower];
+  if (aliases) {
+    for (const a of aliases) {
+      if (runningProcSet.has(a)) return true;
+    }
+  }
+
+  const candidateTokens = new Set();
+  const idParts = idLower.split('.').filter(Boolean);
+  for (const part of idParts) {
+    for (const tok of part.split(/[-_\s]+/)) {
+      if (tok.length >= 3 && !GENERIC_PROCESS_TOKENS.has(tok) && !/^\d+$/.test(tok)) {
+        candidateTokens.add(tok);
+      }
+    }
+  }
+  const nameLower = String(pkg.name || '').trim().toLowerCase();
+  for (const tok of nameLower.split(/[\s._\-()]+/)) {
+    if (tok.length >= 4 && !GENERIC_PROCESS_TOKENS.has(tok) && !/^\d+$/.test(tok)) {
+      candidateTokens.add(tok);
+    }
+  }
+
+  for (const tok of candidateTokens) {
+    if (runningProcSet.has(tok)) return true;
+  }
+  return false;
+}
+
+function computeDiskSpaceResult(freeBytes) {
+  const safeBytes = Math.max(0, freeBytes);
+  const freeDiskGB = Number((safeBytes / (1024 ** 3)).toFixed(2));
+  return {
+    freeDiskBytes: safeBytes,
+    freeDiskGB,
+    lowDiskSpace: freeDiskGB < LOW_DISK_THRESHOLD_GB
+  };
+}
+
+function checkSystemDriveFreeSpaceSync(options = {}) {
+  if (typeof options.freeDiskBytes === 'number' && Number.isFinite(options.freeDiskBytes)) {
+    return computeDiskSpaceResult(options.freeDiskBytes);
+  }
+  if (typeof fs.statfsSync !== 'function') {
+    return { freeDiskBytes: null, freeDiskGB: null, lowDiskSpace: false };
+  }
+  try {
+    const driveRoot = process.env.SystemDrive ? `${process.env.SystemDrive.replace(/\\+$/, '')}\\` : 'C:\\';
+    const st = fs.statfsSync(driveRoot);
+    const bsize = Number(st?.bsize) || 0;
+    const bavail = Number(st?.bavail ?? st?.bfree) || 0;
+    if (bsize > 0) {
+      return computeDiskSpaceResult(bsize * bavail);
+    }
+  } catch {}
+  return { freeDiskBytes: null, freeDiskGB: null, lowDiskSpace: false };
+}
+
+async function checkSystemDriveFreeSpace(options = {}) {
+  if (typeof options.freeDiskBytes === 'number' && Number.isFinite(options.freeDiskBytes)) {
+    return computeDiskSpaceResult(options.freeDiskBytes);
+  }
+  if (typeof fs.promises?.statfs !== 'function') {
+    return checkSystemDriveFreeSpaceSync(options);
+  }
+  try {
+    const driveRoot = process.env.SystemDrive ? `${process.env.SystemDrive.replace(/\\+$/, '')}\\` : 'C:\\';
+    const st = await fs.promises.statfs(driveRoot);
+    const bsize = Number(st?.bsize) || 0;
+    const bavail = Number(st?.bavail ?? st?.bfree) || 0;
+    if (bsize > 0) {
+      return computeDiskSpaceResult(bsize * bavail);
+    }
+  } catch {}
+  return { freeDiskBytes: null, freeDiskGB: null, lowDiskSpace: false };
 }
 
 function defaultExecFile(file, args, options, callback) {
@@ -198,14 +784,108 @@ async function checkWingetAvailable(options = {}) {
   });
 }
 
+function extractValidHttpUrl(rawUrl) {
+  const s = String(rawUrl || '').trim().replace(/^<|>$/g, '');
+  if (!s || /\s/.test(s)) return null;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function parseShowOutputUrls(stdout) {
+  const text = String(stdout || '').replace(ANSI_REGEX, '');
+  const pickField = (labelRegex) => {
+    const match = text.match(labelRegex);
+    return match && match[1] ? extractValidHttpUrl(match[1]) : null;
+  };
+  const releaseNotesUrl = pickField(/^\s*Release\s*Notes\s*Url\s*:\s*(\S+)/im);
+  const packageUrl = pickField(/^\s*Package\s*Url\s*:\s*(\S+)/im);
+  const homepage = pickField(/^\s*Homepage\s*:\s*(\S+)/im);
+  const publisherUrl = pickField(/^\s*Publisher\s*Url\s*:\s*(\S+)/im);
+  const url = releaseNotesUrl || packageUrl || homepage || publisherUrl || null;
+  return { releaseNotesUrl, packageUrl, homepage, publisherUrl, url };
+}
+
 /**
- * Scans outdated installed packages using `execFile('winget.exe', ['upgrade', '--accept-source-agreements'])`.
+ * Fetches official Release Notes / Package / Homepage URL via strict `execFile('winget.exe', ['show', ...])`.
+ */
+async function getPackageReleaseNotesUrl(packageId, options = {}) {
+  if (!isValidWingetId(packageId)) {
+    return {
+      success: false,
+      id: typeof packageId === 'string' ? packageId : '',
+      releaseNotesUrl: null,
+      packageUrl: null,
+      homepage: null,
+      url: null,
+      error: 'Invalid Winget package ID format.'
+    };
+  }
+
+  const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : defaultExecFile;
+  return await new Promise((resolve) => {
+    try {
+      execFileFn(
+        'winget.exe',
+        ['show', '--id', packageId, '--exact', '--accept-source-agreements'],
+        {
+          windowsHide: true,
+          timeout: options.timeoutMs || 15000,
+          maxBuffer: 4 * 1024 * 1024
+        },
+        (err, stdout, stderr) => {
+          const urls = parseShowOutputUrls(stdout);
+          if (err && !urls.url) {
+            return resolve({
+              success: false,
+              id: packageId,
+              releaseNotesUrl: null,
+              packageUrl: null,
+              homepage: null,
+              url: null,
+              error: String(stderr || err?.message || `Failed to fetch metadata for ${packageId}.`).trim()
+            });
+          }
+          resolve({
+            success: Boolean(urls.url),
+            id: packageId,
+            releaseNotesUrl: urls.releaseNotesUrl,
+            packageUrl: urls.packageUrl,
+            homepage: urls.homepage,
+            url: urls.url,
+            error: urls.url ? null : `No release notes or homepage URL published for ${packageId}.`
+          });
+        }
+      );
+    } catch (err) {
+      resolve({
+        success: false,
+        id: packageId,
+        releaseNotesUrl: null,
+        packageUrl: null,
+        homepage: null,
+        url: null,
+        error: err?.message || 'Failed to invoke winget.exe show.'
+      });
+    }
+  });
+}
+
+/**
+ * Scans outdated installed packages using `execFile('winget.exe', ['upgrade', '--accept-source-agreements'])`,
+ * strictly excludes unstable builds, classifies into 4 categories, checks advisories, pins, running processes,
+ * and system drive free space.
  */
 async function scanOutdatedApps(options = {}) {
   const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : defaultExecFile;
   const args = ['upgrade', '--accept-source-agreements'];
 
-  return await new Promise((resolve) => {
+  const upgradePromise = new Promise((resolve) => {
     try {
       execFileFn(
         'winget.exe',
@@ -216,34 +896,80 @@ async function scanOutdatedApps(options = {}) {
           maxBuffer: 8 * 1024 * 1024
         },
         (err, stdout, stderr) => {
-          const rawOut = String(stdout || '');
-          const rawErr = String(stderr || '');
-          const apps = parseWingetUpgradeOutput(rawOut);
-
-          // Winget returns 0 when upgrades found (or 0 upgrades message). Reject only on true execution errors without table output.
-          if (err && apps.length === 0 && rawOut.trim().length === 0) {
-            return resolve({
-              success: false,
-              apps: [],
-              error: rawErr.trim() || err.message || 'Failed to scan outdated applications via winget.exe.'
-            });
-          }
-
-          resolve({
-            success: true,
-            apps,
-            error: null
-          });
+          resolve({ err, rawOut: String(stdout || ''), rawErr: String(stderr || '') });
         }
       );
     } catch (err) {
-      resolve({
-        success: false,
-        apps: [],
-        error: err?.message || 'Failed to execute winget.exe.'
-      });
+      resolve({ err, rawOut: '', rawErr: err?.message || 'Failed to execute winget.exe.' });
     }
   });
+
+  const [upgradeRes, pinnedIds, runningProcs, diskInfo, rigProfile, advisoriesData] = await Promise.all([
+    upgradePromise,
+    getPinnedPackageIds(options),
+    getRunningProcessSet(options),
+    checkSystemDriveFreeSpace(options),
+    options.rigProfile !== undefined ? Promise.resolve(options.rigProfile) : getRigProfile().catch(() => null),
+    loadAdvisories(options)
+  ]);
+
+  const parsedApps = parseWingetUpgradeOutput(upgradeRes.rawOut);
+
+  if (upgradeRes.err && parsedApps.length === 0 && upgradeRes.rawOut.trim().length === 0) {
+    return {
+      success: false,
+      apps: [],
+      lowDiskSpace: diskInfo.lowDiskSpace,
+      freeDiskGB: diskInfo.freeDiskGB,
+      advisoriesUpdatedAt: advisoriesData.updatedAt || null,
+      error: upgradeRes.rawErr.trim() || upgradeRes.err.message || 'Failed to scan outdated applications via winget.exe.'
+    };
+  }
+
+  const enrichedApps = parsedApps.map((pkg) => {
+    const classified = classifyWingetPackage(pkg, rigProfile, advisoriesData);
+    const isRunning = isPackageRunning(pkg, runningProcs);
+    const pinned = pinnedIds.has(pkg.id.toLowerCase());
+    const chips = Array.isArray(classified.chips) ? [...classified.chips] : [];
+    let defaultSelected = classified.defaultSelected;
+
+    if (isRunning) {
+      if (!chips.includes('Close App First')) chips.push('Close App First');
+      defaultSelected = false;
+    }
+    if (pinned) {
+      defaultSelected = false;
+    }
+    if (diskInfo.lowDiskSpace) {
+      defaultSelected = false;
+    }
+
+    const safety = classified.safety
+      ? {
+          ...classified.safety,
+          defaultSelected,
+          chips: [...new Set([...(classified.safety.chips || []), ...chips])]
+        }
+      : null;
+
+    return {
+      ...classified,
+      isRunning,
+      pinned,
+      defaultSelected,
+      chips,
+      safety
+    };
+  });
+
+  return {
+    success: true,
+    apps: enrichedApps,
+    lowDiskSpace: diskInfo.lowDiskSpace,
+    freeDiskGB: diskInfo.freeDiskGB,
+    advisoriesUpdatedAt: advisoriesData.updatedAt || null,
+    error: null
+  };
 }
 
 function parseProgressChunk(chunkText) {
@@ -305,7 +1031,8 @@ function abortWingetUpdate() {
 
 /**
  * Updates a single Winget package by strict exact ID, enforcing anti-cheat protection,
- * streaming progress callbacks, and supporting cooperative abort.
+ * unstable-build exclusion, advisory hold-off blocks, low-disk guard, driver interactive defaults,
+ * streaming progress callbacks, and cooperative abort.
  */
 async function updateWingetPackage(id, options = {}, onProgress) {
   if (!isValidWingetId(id)) {
@@ -317,6 +1044,9 @@ async function updateWingetPackage(id, options = {}, onProgress) {
   }
 
   const pkgName = typeof options?.name === 'string' ? options.name : '';
+  const pkgVersion = typeof options?.version === 'string' ? options.version : '';
+  const pkgAvailable = typeof options?.available === 'string' ? options.available : '';
+
   if (isProtectedWingetPackage(id, pkgName)) {
     return {
       success: false,
@@ -327,6 +1057,59 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     };
   }
 
+  if (isUnstableRelease({ id, name: pkgName, version: pkgVersion, available: pkgAvailable })) {
+    return {
+      success: false,
+      unstableBlocked: true,
+      refused: true,
+      id,
+      error: `Refused: "${pkgName || id}" is an unstable alpha/beta/preview/dev/PTB release and is permanently excluded.`
+    };
+  }
+
+  const diskInfo = checkSystemDriveFreeSpaceSync(options);
+  if (diskInfo.lowDiskSpace) {
+    return {
+      success: false,
+      lowDiskSpace: true,
+      freeDiskGB: diskInfo.freeDiskGB,
+      refused: true,
+      id,
+      error: `Blocked: Only ${diskInfo.freeDiskGB} GB free on C:\\ (minimum ${LOW_DISK_THRESHOLD_GB} GB required before installing updates).`
+    };
+  }
+
+  const advisoriesData = options.advisoriesData && isValidAdvisoriesPayload(options.advisoriesData)
+    ? options.advisoriesData
+    : loadBundledAdvisories(options.bundledPath || BUNDLED_ADVISORIES_PATH);
+  const classified = classifyWingetPackage(
+    { id, name: pkgName, version: pkgVersion, available: pkgAvailable },
+    options.rigProfile || null,
+    advisoriesData
+  );
+
+  if (classified.holdOff) {
+    if (options.isBatch) {
+      return {
+        success: false,
+        holdOff: true,
+        refused: true,
+        id,
+        error: `Blocked from batch update: "${pkgName || id}" has an active HOLD OFF advisory (${classified.advisory}).`
+      };
+    }
+    if (!options.confirmHoldOff && options.interactive !== true) {
+      return {
+        success: false,
+        holdOff: true,
+        refused: true,
+        requiresConfirmation: true,
+        id,
+        error: `Blocked silent update: "${pkgName || id}" has a HOLD OFF advisory (${classified.advisory}). Confirm manually or run interactively.`
+      };
+    }
+  }
+
   if (activeUpdateAbort) {
     return {
       success: false,
@@ -335,7 +1118,10 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     };
   }
 
-  const interactive = Boolean(options?.interactive);
+  const interactive = options.interactive !== undefined
+    ? Boolean(options.interactive)
+    : (classified.category === 'drivers_hardware');
+
   const execFileFn = typeof options?.execFileFn === 'function' ? options.execFileFn : defaultExecFile;
   const emitProgress = typeof onProgress === 'function' ? onProgress : () => {};
 
@@ -484,10 +1270,21 @@ async function updateWingetPackage(id, options = {}, onProgress) {
 
 module.exports = {
   WINGET_ID_REGEX,
+  UNSTABLE_RELEASE_REGEX,
+  LOW_DISK_THRESHOLD_GB,
+  DEFAULT_ADVISORY_URL,
   isValidWingetId,
+  isUnstableRelease,
   isProtectedWingetPackage,
+  classifyWingetPackage,
+  loadBundledAdvisories,
+  loadAdvisories,
+  clearAdvisoryCache,
   parseWingetUpgradeOutput,
+  parsePinnedIdsOutput,
   checkWingetAvailable,
+  getPackageReleaseNotesUrl,
+  checkSystemDriveFreeSpace,
   scanOutdatedApps,
   updateWingetPackage,
   abortWingetUpdate

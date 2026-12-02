@@ -1,5 +1,6 @@
 import React from 'react';
 import { Search, RefreshCw, Trash2 } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function AppUninstallerPanel({
   apps,
@@ -8,6 +9,9 @@ export default function AppUninstallerPanel({
   appSearch,
   setAppSearch,
   isAppsLoading,
+  safety,
+  onLog,
+  showToast,
   getAppKey,
   getAppMonogram,
   onRefresh,
@@ -47,6 +51,21 @@ export default function AppUninstallerPanel({
             </button>
           </div>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="Uninstaller Safety & Leftover Guide"
+          safety={safety || {
+            tier: 'caution',
+            plainSummary: 'Runs each application’s official uninstaller first, then scans AppData, ProgramData, and Registry for residual files using your chosen depth (Safe, Moderate, or Advanced).',
+            expectedImpact: 'Cleanly removes unwanted apps and leftover folders without breaking other installed software.',
+            sideEffects: 'Always review checked leftover items before confirming deletion; Moderate/Advanced modes may list shared config folders.',
+            nativeMethod: 'Native MSI/EXE/AppX uninstaller + anti-cheat/protected folder guard.',
+            chips: ['Make Restore Point First', 'Close App First']
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[54vh] overflow-y-auto pr-1">
           {filteredApps.length === 0 ? (

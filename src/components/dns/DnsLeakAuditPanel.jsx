@@ -9,11 +9,14 @@ import {
   ShieldCheck,
   Lock
 } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsLeakAuditPanel({
   selectedAdapter,
   isAuditing,
   auditResult,
+  safety,
+  onLog,
   onRunLeakTest
 }) {
   return (
@@ -47,6 +50,19 @@ export default function DnsLeakAuditPanel({
           <span>{isAuditing ? 'PROBING TUNNELS...' : 'RUN ZERO-LEAK AUDIT'}</span>
         </button>
       </div>
+
+      <SafetyTierBadge
+        compact
+        safety={safety || {
+          tier: 'safe_recommended',
+          plainSummary: 'Queries your live Windows OS stub resolver through bash.ws, test.nextdns.io, and akahelp to prove whether DNS packets use encrypted DoH or leak to your ISP.',
+          expectedImpact: 'Read-only verification showing real egress DNS IPs, ASNs, and AllowFallbackToUdp status.',
+          sideEffects: 'None (diagnostic probe only).',
+          nativeMethod: 'Windows OS stub DNS echo probes + Win11 DoH registry read.',
+          chips: []
+        }}
+        onLog={onLog}
+      />
 
       {auditResult ? (
         <div className="space-y-3">

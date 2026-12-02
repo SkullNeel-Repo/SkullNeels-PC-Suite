@@ -938,6 +938,281 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   contain: layout style;
 }
 
+/* =========================================================================
+   STAGE 7 SAFETY TIER BADGES, CHIPS, CLARITY DISCLOSURES & DISM CARD (18 THEMES)
+   ========================================================================= */
+.safety-tier-badge {
+  font-size: 0.65rem;
+  line-height: 1.2;
+  padding: 0.18rem 0.55rem;
+  text-shadow: none;
+}
+.safety-tier-badge[data-compact="true"] {
+  font-size: 0.62rem;
+  padding: 0.14rem 0.48rem;
+}
+.safety-tier-badge[data-tier="safe_recommended"] {
+  background-color: rgba(6, 78, 59, 0.58);
+  border-color: rgba(16, 185, 129, 0.52);
+  color: #6ee7b7;
+}
+.safety-tier-badge[data-tier="optional"] {
+  background-color: rgba(8, 51, 68, 0.62);
+  border-color: rgba(34, 211, 238, 0.5);
+  color: #67e8f9;
+}
+.safety-tier-badge[data-tier="caution"] {
+  background-color: rgba(69, 26, 3, 0.68);
+  border-color: rgba(245, 158, 11, 0.58);
+  color: #fcd34d;
+}
+.safety-tier-badge[data-tier="advanced"] {
+  background-color: rgba(76, 5, 25, 0.72);
+  border-color: rgba(244, 63, 94, 0.6);
+  color: #fda4af;
+}
+
+.safety-chip {
+  font-size: 0.62rem;
+  line-height: 1.2;
+  padding: 0.14rem 0.48rem;
+  text-shadow: none;
+}
+.safety-chip[data-chip-tone="info"] {
+  background-color: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+}
+.safety-chip[data-chip-tone="warning"] {
+  background-color: rgba(69, 26, 3, 0.68);
+  border-color: rgba(245, 158, 11, 0.52);
+  color: #fde68a;
+}
+.safety-chip[data-chip-tone="danger"] {
+  background-color: rgba(76, 5, 25, 0.78);
+  border-color: rgba(244, 63, 94, 0.62);
+  color: #fecdd3;
+}
+.safety-chip[data-chip-tone="keep"] {
+  background-color: rgba(8, 51, 68, 0.72);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #bae6fd;
+}
+
+.safety-restore-btn {
+  font-size: 0.62rem;
+  line-height: 1.2;
+  padding: 0.15rem 0.55rem;
+  background-color: rgba(var(--th-accent-rgb), 0.18);
+  border-color: rgba(var(--th-accent-rgb), 0.62);
+  color: #fed7aa;
+  text-shadow: none;
+}
+.safety-restore-btn:hover:not(:disabled) {
+  background-color: rgba(var(--th-accent-rgb), 0.32);
+  color: #ffffff;
+}
+.safety-restore-btn[data-status="done"] {
+  background-color: rgba(6, 78, 59, 0.7);
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #6ee7b7;
+}
+
+.safety-help-toggle {
+  font-size: 0.65rem;
+  line-height: 1.2;
+  padding: 0.15rem 0.52rem;
+  background-color: rgba(15, 23, 42, 0.62);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #cbd5e1;
+  text-shadow: none;
+}
+.safety-help-toggle:hover {
+  border-color: rgba(var(--th-accent-rgb), 0.62);
+  color: #ffffff;
+}
+
+.safety-clarity-banner {
+  background: var(--surface-well);
+  border-color: var(--border-subtle);
+  text-shadow: none;
+}
+.safety-clarity-title {
+  color: var(--text-primary);
+}
+.safety-clarity-summary {
+  color: var(--text-secondary);
+}
+
+.safety-disclosure-panel {
+  background-color: rgba(6, 10, 18, 0.88);
+  border-color: rgba(255, 255, 255, 0.14);
+  text-shadow: none;
+}
+.safety-disclosure-label {
+  color: #93c5fd;
+}
+.safety-disclosure-text {
+  color: #e2e8f0;
+}
+.safety-disclosure-code {
+  background-color: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #67e8f9;
+}
+
+.safety-holdoff-banner {
+  background-color: rgba(76, 5, 25, 0.82);
+  border-color: rgba(244, 63, 94, 0.72);
+  color: #ffe4e6;
+  text-shadow: none;
+}
+
+.dism-store-card {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+}
+
+/* Smoked Satin Glass Theme Contrast Boost */
+:root[data-theme="glass-smoked-satin"] .safety-tier-badge[data-tier="safe_recommended"] {
+  background-color: rgba(4, 47, 36, 0.9);
+  border-color: rgba(52, 211, 153, 0.78);
+  color: #a7f3d0;
+}
+:root[data-theme="glass-smoked-satin"] .safety-tier-badge[data-tier="optional"] {
+  background-color: rgba(8, 47, 73, 0.9);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #bae6fd;
+}
+:root[data-theme="glass-smoked-satin"] .safety-tier-badge[data-tier="caution"] {
+  background-color: rgba(69, 26, 3, 0.92);
+  border-color: rgba(251, 191, 36, 0.8);
+  color: #fde68a;
+}
+:root[data-theme="glass-smoked-satin"] .safety-tier-badge[data-tier="advanced"] {
+  background-color: rgba(76, 5, 25, 0.92);
+  border-color: rgba(251, 113, 133, 0.82);
+  color: #fecdd3;
+}
+:root[data-theme="glass-smoked-satin"] .safety-chip[data-chip-tone="info"],
+:root[data-theme="glass-smoked-satin"] .safety-help-toggle {
+  background-color: rgba(12, 20, 34, 0.88);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #f1f5f9;
+}
+:root[data-theme="glass-smoked-satin"] .safety-restore-btn {
+  background-color: rgba(12, 42, 66, 0.92);
+  border-color: rgba(125, 211, 252, 0.78);
+  color: #e0f2fe;
+}
+:root[data-theme="glass-smoked-satin"] .safety-disclosure-panel {
+  background-color: rgba(9, 17, 30, 0.94);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+:root[data-theme="glass-smoked-satin"] .safety-clarity-banner {
+  background: rgba(10, 20, 36, 0.82);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+/* Light & Milky Glass Themes WCAG Contrast (white-ruby, glass-clear-milk, glass-mica-milk) */
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-tier-badge[data-tier="safe_recommended"] {
+  background-color: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.55);
+  color: #065f46;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-tier-badge[data-tier="optional"] {
+  background-color: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.55);
+  color: #075985;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-tier-badge[data-tier="caution"] {
+  background-color: #fef3c7;
+  border-color: rgba(217, 119, 6, 0.6);
+  color: #92400e;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-tier-badge[data-tier="advanced"] {
+  background-color: #ffe4e6;
+  border-color: rgba(225, 29, 72, 0.58);
+  color: #9f1239;
+}
+
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-chip[data-chip-tone="info"] {
+  background-color: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.24);
+  color: #1e293b;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-chip[data-chip-tone="warning"] {
+  background-color: #fef3c7;
+  border-color: rgba(217, 119, 6, 0.55);
+  color: #92400e;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-chip[data-chip-tone="danger"] {
+  background-color: #ffe4e6;
+  border-color: rgba(225, 29, 72, 0.55);
+  color: #9f1239;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-chip[data-chip-tone="keep"] {
+  background-color: #dbeafe;
+  border-color: rgba(29, 78, 216, 0.55);
+  color: #1e40af;
+}
+
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-restore-btn {
+  background-color: #fff1f2;
+  border-color: rgba(var(--th-accent-rgb), 0.65);
+  color: var(--th-accent);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-restore-btn:hover:not(:disabled) {
+  background-color: var(--th-accent);
+  color: #ffffff;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-restore-btn[data-status="done"] {
+  background-color: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.55);
+  color: #065f46;
+}
+
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-help-toggle {
+  background-color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.24);
+  color: #0f172a;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-help-toggle:hover {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-clarity-banner {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-disclosure-panel {
+  background-color: rgba(248, 250, 252, 0.96);
+  border-color: rgba(15, 23, 42, 0.18);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-disclosure-label {
+  color: #0369a1;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-disclosure-text {
+  color: #0f172a;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-disclosure-code {
+  background-color: #e2e8f0;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .safety-holdoff-banner {
+  background-color: #ffe4e6;
+  border-color: rgba(225, 29, 72, 0.65);
+  color: #881337;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .bg-rose-950\/20 {
+  background-color: #ffe4e6;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-rose-100, .text-rose-200) {
+  color: #881337;
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

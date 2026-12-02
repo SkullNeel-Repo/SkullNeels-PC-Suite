@@ -39,6 +39,8 @@ const wingetUpdater = require('./engines/winget-updater');
 const speedtest = require('./engines/speedtest');
 const bandwidth = require('./engines/bandwidth');
 const hardware = require('./engines/hardware');
+const rigProfile = require('./engines/rig-profile');
+const safetyMetadata = require('./engines/safety-metadata');
 const overlay = require('./overlay');
 const trayModule = require('./tray');
 const {
@@ -495,6 +497,14 @@ function setupIpc() {
     return { elevating: false, ...res };
   });
   ipcMain.handle('system:getSystemStats', async () => await systemInfo.getSystemStats());
+  ipcMain.handle('system:getRigProfile', async (_e, options) => {
+    const forceRefresh = Boolean(options && typeof options === 'object' && options.forceRefresh);
+    return await rigProfile.getRigProfile({ forceRefresh });
+  });
+  ipcMain.handle('safety:getAllMetadata', async () => {
+    const profile = await rigProfile.getRigProfile().catch(() => null);
+    return safetyMetadata.getAllSafetyMetadata(profile);
+  });
   ipcMain.handle('system:getHardwareStats', () => hardware.getLatest());
   ipcMain.handle('overlay:toggle', (_e, enabled) => {
     const next = typeof enabled === 'boolean' ? enabled : !overlay.isOverlayVisible();
@@ -524,6 +534,7 @@ function setupIpc() {
   ipcMain.handle('cleaner:getConflictingApps', async () => await cleaner.getRunningConflictingApps());
   ipcMain.handle('cleaner:closeConflictingApps', async (e, names) => await cleaner.closeConflictingApps(names));
   ipcMain.handle('cleaner:quickCleanCache', async () => await cleaner.quickCleanCache());
+  ipcMain.handle('cleaner:analyzeDismStore', async () => await cleaner.analyzeDismComponentStore());
 
   // Network
   ipcMain.handle('network:flushDns', async () => await network.flushDnsCache());
@@ -608,6 +619,10 @@ function setupIpc() {
   ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
   ipcMain.handle('optimizer:setServiceMode', ipcValidator.guard('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:flushRamWorkingSet', async () => await optimizer.flushRamWorkingSet());
+  ipcMain.handle('optimizer:getRamTrimGuidance', async () => {
+    const profile = await rigProfile.getRigProfile().catch(() => null);
+    return optimizer.getRamTrimGuidance(profile);
+  });
   ipcMain.handle('optimizer:getDriveSpace', async () => await optimizer.getDriveSpace());
   ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
   ipcMain.handle('optimizer:setDebloaterTweak', ipcValidator.guard('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') })));
@@ -659,9 +674,31 @@ function setupIpc() {
   };
   ipcMain.handle('tools:checkWingetAvailable', async () => await wingetUpdater.checkWingetAvailable());
   ipcMain.handle('tools:scanOutdatedApps', async () => await wingetUpdater.scanOutdatedApps());
+  ipcMain.handle('tools:getPackageReleaseNotesUrl', ipcValidator.guard('tools:getPackageReleaseNotesUrl', async (_e, packageId) => {
+    return await wingetUpdater.getPackageReleaseNotesUrl(packageId);
+  }));
+  ipcMain.handle('tools:openExternalUrl', ipcValidator.guard('tools:openExternalUrl', async (_e, url) => {
+    try {
+      const parsed = new URL(String(url || '').trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { success: false, error: 'Only http and https URLs are permitted.' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err?.message || 'Failed to open external URL.' };
+    }
+  }));
   ipcMain.handle('tools:updateWingetPackage', ipcValidator.guard('tools:updateWingetPackage', async (_e, id, options) => {
     const safeOpts = options && typeof options === 'object'
-      ? { interactive: Boolean(options.interactive), name: typeof options.name === 'string' ? options.name : '' }
+      ? {
+          ...(typeof options.interactive === 'boolean' ? { interactive: options.interactive } : {}),
+          name: typeof options.name === 'string' ? options.name : '',
+          version: typeof options.version === 'string' ? options.version : '',
+          available: typeof options.available === 'string' ? options.available : '',
+          isBatch: Boolean(options.isBatch),
+          confirmHoldOff: Boolean(options.confirmHoldOff)
+        }
       : {};
     return await wingetUpdater.updateWingetPackage(id, safeOpts, sendWingetProgress);
   }));

@@ -12,7 +12,8 @@ const CLEAN_TARGET_TYPES = new Set([
   'special_prefetch',
   'special_defender',
   'special_event_logs',
-  'special_dism'
+  'special_dism',
+  'special_dism_reset_base'
 ]);
 const BROWSER_ITEM_TYPES = new Set(['cache', 'history', 'cookies']);
 const SERVICE_MODES = new Set(['Disabled', 'Manual', 'Automatic']);
@@ -193,6 +194,23 @@ function validateHttpsUrl(val, label = 'URL') {
     return ok(strRes.value);
   } catch {
     return fail(`${label} must be a valid HTTPS URL.`);
+  }
+}
+
+function validateHttpOrHttpsUrl(val, label = 'URL') {
+  const strRes = validateString(val, { maxLength: 2048, label });
+  if (!strRes.valid) return strRes;
+  if (/\s/.test(strRes.value)) {
+    return fail(`${label} must not contain whitespace.`);
+  }
+  try {
+    const parsed = new URL(strRes.value);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return fail(`${label} must be a valid HTTP or HTTPS URL.`);
+    }
+    return ok(strRes.value);
+  } catch {
+    return fail(`${label} must be a valid HTTP or HTTPS URL.`);
   }
 }
 
@@ -568,12 +586,39 @@ const CHANNEL_VALIDATORS = {
       if (options.interactive !== undefined && typeof options.interactive !== 'boolean') {
         return fail('options.interactive must be a boolean.');
       }
+      if (options.isBatch !== undefined && typeof options.isBatch !== 'boolean') {
+        return fail('options.isBatch must be a boolean.');
+      }
+      if (options.confirmHoldOff !== undefined && typeof options.confirmHoldOff !== 'boolean') {
+        return fail('options.confirmHoldOff must be a boolean.');
+      }
       if (options.name !== undefined && options.name !== '') {
         const pkgNameRes = validateString(options.name, { maxLength: 256, label: 'options.name' });
         if (!pkgNameRes.valid) return pkgNameRes;
       }
+      if (options.version !== undefined && options.version !== '') {
+        const verRes = validateString(options.version, { maxLength: 128, label: 'options.version' });
+        if (!verRes.valid) return verRes;
+      }
+      if (options.available !== undefined && options.available !== '') {
+        const availRes = validateString(options.available, { maxLength: 128, label: 'options.available' });
+        if (!availRes.valid) return availRes;
+      }
     }
     return ok(args);
+  },
+
+  'tools:getPackageReleaseNotesUrl': (args) => {
+    return validateString(args[0], {
+      maxLength: 128,
+      trim: false,
+      pattern: WINGET_ID_RE,
+      label: 'packageId'
+    });
+  },
+
+  'tools:openExternalUrl': (args) => {
+    return validateHttpOrHttpsUrl(args[0], 'url');
   },
 
   'tools:revealWifiKey': (args) => {

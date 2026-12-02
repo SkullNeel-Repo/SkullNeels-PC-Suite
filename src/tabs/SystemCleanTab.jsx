@@ -1,18 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Server, 
   Trash2, 
   Search, 
   CheckSquare, 
   Square, 
-  CheckCircle2, 
-  ShieldAlert, 
-  Loader2
+  Loader2,
+  ShieldCheck,
+  Database,
+  RefreshCw,
+  Info,
+  AlertTriangle
 } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
   ACTION_BADGE_MAP,
   analyzeTargetsConcurrently,
@@ -22,10 +26,13 @@ import {
 import { getTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
-  const { runActionModal, hasLastReport, reopenLastReport } = useActionModal();
+  const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const { resolveSafety } = useSafetyAndRig();
   const [targets, setTargets] = useState(() => getTabCache('clean:system')?.targets || []);
   const [selectedIds, setSelectedIds] = useState(() => new Set(getTabCache('clean:system')?.selectedIds || []));
   const [analyzedData, setAnalyzedData] = useState(() => getTabCache('clean:system')?.analyzedData || {});
+  const [dismStore, setDismStore] = useState(() => getTabCache('clean:system')?.dismStore || null);
+  const [isAnalyzingDism, setIsAnalyzingDism] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
   const [lastActionMap, setLastActionMap] = useState(() => getTabCache('clean:system')?.lastActionMap || {});
@@ -39,15 +46,22 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
   }, []);
 
   useEffect(() => {
-    if (targets.length > 0) {
+    if (targets.length > 0 || dismStore) {
       setTabCache('clean:system', {
         targets,
         selectedIds: Array.from(selectedIds),
         analyzedData,
+        dismStore,
         lastActionMap
       });
     }
-  }, [targets, selectedIds, analyzedData, lastActionMap]);
+  }, [targets, selectedIds, analyzedData, dismStore, lastActionMap]);
+
+  const isTargetSafeDefault = (target) => {
+    const safety = resolveSafety(target.id, target);
+    if (typeof target.defaultSelected === 'boolean') return target.defaultSelected;
+    return safety.tier === 'safe_recommended';
+  };
 
   const loadTargets = async () => {
     try {
@@ -56,12 +70,47 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
         const list = Array.isArray(raw) ? raw.filter(Boolean) : [];
         setTargets(list);
         if (!getTabCache('clean:system')?.selectedIds) {
-          const defaults = new Set(list.filter(t => t.enabledDefault).map(t => t.id));
+          const defaults = new Set(list.filter(isTargetSafeDefault).map(t => t.id));
           setSelectedIds(defaults);
         }
       }
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleAnalyzeDismStore = async () => {
+    if (isAnalyzingDism) return;
+    setIsAnalyzingDism(true);
+    onLog?.({
+      title: 'Analyzing WinSxS Component Store',
+      type: 'info',
+      message: 'Running DISM /Online /Cleanup-Image /AnalyzeComponentStore...'
+    });
+    try {
+      const res = await window.electronAPI?.analyzeDismStore?.();
+      if (res && typeof res === 'object') {
+        setDismStore(res);
+        if (res.success) {
+          onLog?.({
+            title: 'WinSxS Store Analyzed',
+            type: 'success',
+            message: `Actual Size: ${res.actualSize || 'N/A'} • Shared (Not Reclaimable): ${res.sharedWithWindows || 'N/A'} • Reclaimable: ${formatBytes(res.estimatedReclaimableBytes || 0)}`
+          });
+        } else {
+          onLog?.({
+            title: 'DISM Store Notice',
+            type: 'warning',
+            message: res.error || 'Administrator rights required to run DISM /AnalyzeComponentStore.'
+          });
+        }
+      }
+    } catch (e) {
+      const msg = e?.message || 'Failed to analyze DISM component store.';
+      setDismStore({ success: false, requiresAdmin: !isAdmin, error: msg });
+      onLog?.({ title: 'DISM Store Error', type: 'error', message: msg });
+    } finally {
+      setIsAnalyzingDism(false);
     }
   };
 
@@ -74,6 +123,17 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
     });
   };
 
+  const selectSafeOnly = () => {
+    const safeSet = new Set(
+      targets
+        .filter((t) => {
+          const safety = resolveSafety(t.id, t);
+          return safety.tier === 'safe_recommended' || t.defaultSelected === true;
+        })
+        .map(t => t.id)
+    );
+    setSelectedIds(safeSet);
+  };
   const selectAll = () => setSelectedIds(new Set(targets.map(t => t.id)));
   const deselectAll = () => setSelectedIds(new Set());
 
@@ -103,6 +163,10 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
       });
 
       setAnalyzedData(results);
+      const dismBreakdown = results.dism_cleanup?.dismBreakdown || results.dism_reset_base?.dismBreakdown;
+      if (dismBreakdown && typeof dismBreakdown === 'object') {
+        setDismStore(dismBreakdown);
+      }
       const totalBytes = Object.values(results).reduce((acc, cur) => acc + (cur?.size || 0), 0);
       onLog?.({
         title: 'System Scan Finished',
@@ -117,8 +181,12 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
   const handleInitiateClean = async () => {
     if (selectedIds.size === 0 || isCleaning || isScanning) return;
 
-    // Check if high-impact OS components are selected (DISM, Windows Update, Delivery Optimization)
-    const isSensitive = selectedIds.has('dism_cleanup') || selectedIds.has('software_distribution') || selectedIds.has('delivery_optimization');
+    // Check if high-impact OS components are selected (DISM, ResetBase, Windows Update, Delivery Optimization)
+    const isSensitive =
+      selectedIds.has('dism_cleanup') ||
+      selectedIds.has('dism_reset_base') ||
+      selectedIds.has('software_distribution') ||
+      selectedIds.has('delivery_optimization');
     if (isSensitive) {
       setIsSafetyModalOpen(true);
       return;
@@ -267,8 +335,134 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
         </div>
       </div>
 
+      {/* Tab Clarity Banner */}
+      <SafetyTierBadge
+        variant="banner"
+        title="Windows System & WinSxS Safety Guide"
+        safety={{
+          tier: 'optional',
+          plainSummary: 'Windows Update Cache and Delivery Optimization are Safe & Recommended (pending update locks are checked automatically). Prefetch (auto-managed on SSDs) and Event Logs (clears crash audit trail) remain unchecked by default. Default WinSxS runs /StartComponentCleanup only; /ResetBase is separated as opt-in Advanced.',
+          expectedImpact: 'Reclaims gigabytes of superseded update installers while protecting rollback & troubleshooting history.',
+          sideEffects: 'Always keep Prefetch & Event Logs unchecked unless you specifically intend to purge them.',
+          nativeMethod: 'DISM /StartComponentCleanup, SoftwareDistribution lock inspection & user-mode OS target cleanup.',
+          chips: []
+        }}
+        onLog={onLog}
+        showToast={showToast}
+      />
+
+      {/* WinSxS Component Store Breakdown Card */}
+      <div className="dism-store-card chrono-plate rounded-2xl p-4 sm:p-5 border space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div className="flex items-start space-x-3">
+            <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
+              <Database className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                  WinSxS Component Store Breakdown
+                </h3>
+                {dismStore?.success && (
+                  <span
+                    className="safety-tier-badge inline-flex items-center gap-1 rounded-full border font-mono font-bold uppercase"
+                    data-tier={dismStore.cleanupRecommended ? 'caution' : 'safe_recommended'}
+                  >
+                    <span>
+                      {dismStore.cleanupRecommended === true
+                        ? 'Recommended: Yes'
+                        : dismStore.cleanupRecommended === false
+                        ? 'Recommended: No'
+                        : 'Recommended: Check Below'}
+                    </span>
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Shared hardlinks with <code className="font-mono">Windows\System32</code> are <strong>NOT reclaimable</strong> (Explorer double-counts them). Default cleanup runs <code className="font-mono">/StartComponentCleanup</code> only; <code className="font-mono">/ResetBase</code> is opt-in Advanced.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleAnalyzeDismStore}
+            disabled={isAnalyzingDism}
+            className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-200 transition cursor-pointer flex items-center space-x-1.5 shrink-0 disabled:opacity-50"
+          >
+            {isAnalyzingDism ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{isAnalyzingDism ? 'ANALYZING WINSXS...' : dismStore ? 'REFRESH DISM STORE' : 'ANALYZE WINSXS STORE'}</span>
+          </button>
+        </div>
+
+        {!dismStore ? (
+          <div className="chrono-well rounded-xl p-4 text-xs text-slate-400 flex items-center gap-2.5">
+            <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>
+              Click <strong>ANALYZE WINSXS STORE</strong> to inspect all 7 Microsoft DISM component store metrics before deciding whether WinSxS cleanup is actually recommended.
+            </span>
+          </div>
+        ) : !dismStore.success ? (
+          <div className="chrono-well rounded-xl p-3.5 border border-amber-500/40 flex items-start gap-2.5 text-xs text-amber-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">
+                {dismStore.requiresAdmin ? 'Administrator Privileges Required' : 'DISM Component Store Analysis Failed'}
+              </div>
+              <div className="text-slate-300 mt-0.5">{dismStore.error || 'Run SkullNeel’s PC Suite as Administrator to query DISM /AnalyzeComponentStore.'}</div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 font-mono text-xs">
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Explorer Reported Size</div>
+                <div className="text-sm font-extrabold text-white">{dismStore.explorerReportedSize || '—'}</div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Actual Size</div>
+                <div className="text-sm font-extrabold text-cyan-300">{dismStore.actualSize || '—'}</div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Shared with Windows [Not Reclaimable]</div>
+                <div className="text-sm font-extrabold text-slate-300">{dismStore.sharedWithWindows || '—'}</div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Backups &amp; Disabled Features</div>
+                <div className="text-sm font-extrabold text-amber-300">{dismStore.backupsAndDisabledFeatures || '—'}</div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Cache &amp; Temp</div>
+                <div className="text-sm font-extrabold text-amber-300">{dismStore.cacheAndTempData || '—'}</div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Last Cleanup Date</div>
+                <div className="text-xs font-bold text-slate-200 truncate" title={String(dismStore.lastCleanupDate || 'Never')}>
+                  {dismStore.lastCleanupDate || '—'}
+                </div>
+              </div>
+              <div className="chrono-well p-2.5 rounded-xl space-y-0.5">
+                <div className="text-[10px] text-slate-400 font-sans font-bold">Reclaimable Packages</div>
+                <div className="text-sm font-extrabold text-emerald-300">
+                  {dismStore.reclaimablePackages ?? '0'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 px-1">
+              <span>
+                Estimated genuinely reclaimable space: <strong className="text-emerald-300">{formatBytes(dismStore.estimatedReclaimableBytes || 0)}</strong> (Backups + Cache/Temp only)
+              </span>
+              <span>
+                Default cleanup preserves update rollback (<code className="text-cyan-300">/StartComponentCleanup</code>)
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Stats Bar with Circular Selection Gauge */}
-      <div className="chrono-plate rounded-2xl px-4 py-3 flex items-center justify-between gap-4 text-xs font-mono">
+      <div className="chrono-plate rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs font-mono">
         <div className="flex items-center space-x-4">
           <ChronoGaugeCard
             size="sm"
@@ -279,13 +473,22 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
           />
           <div className="space-y-0.5">
             <div className="text-slate-400">RECOVERABLE STORE: <strong className="text-[#ff661a] font-bold">{formatBytes(totalCalculatedBytes)}</strong></div>
-            <div className="text-[11px] text-slate-400">DISM, Update Cache & Prefetch</div>
+            <div className="text-[11px] text-slate-400">DISM, Update Cache &amp; Prefetch</div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-[11px] shrink-0">
-          <button onClick={selectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[#ff5500] hover:text-white font-bold cursor-pointer whitespace-nowrap">Select All</button>
-          <button onClick={deselectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white font-bold cursor-pointer whitespace-nowrap">Deselect All</button>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+          <button
+            type="button"
+            onClick={selectSafeOnly}
+            className="px-3 py-1.5 rounded-lg safety-tier-badge border font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            data-tier="safe_recommended"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Select Safe &amp; Recommended Only</span>
+          </button>
+          <button type="button" onClick={selectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[#ff5500] hover:text-white font-bold cursor-pointer whitespace-nowrap">Select All</button>
+          <button type="button" onClick={deselectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white font-bold cursor-pointer whitespace-nowrap">Deselect All</button>
         </div>
       </div>
 
@@ -296,21 +499,22 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
           const data = analyzedData[target.id];
           const actionResult = lastActionMap[target.id];
           const badgeClass = actionResult ? (ACTION_BADGE_MAP[actionResult.actionStatus] || ACTION_BADGE_MAP['ALREADY CLEAN']) : '';
+          const targetSafety = resolveSafety(target.id, target);
 
           return (
             <div
               key={target.id}
               onClick={() => toggleSelect(target.id)}
-              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                 isSelected
                   ? 'chrono-plate border-t-[#ff5500]/60'
-                  : 'chrono-well border-white/[0.07] opacity-70 hover:opacity-100'
+                  : 'chrono-well border-white/[0.07] opacity-80 hover:opacity-100'
               }`}
             >
-              <div className="flex items-center space-x-3">
+              <div className="flex items-start space-x-3 min-w-0 flex-1">
                 <button
                   type="button"
-                  className="text-[#ff5500] shrink-0"
+                  className="text-[#ff5500] shrink-0 mt-0.5"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSelect(target.id);
@@ -323,7 +527,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
                   )}
                 </button>
 
-                <div>
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-bold text-xs text-white tracking-wide">{target.name}</span>
                     <span className="text-[9px] bg-black/60 text-slate-400 border border-white/10 px-1 rounded uppercase font-bold tracking-wider font-mono">
@@ -340,14 +544,20 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                  <p className="text-[11px] text-slate-400 leading-tight">
                     {actionResult ? actionResult.message : target.description}
                   </p>
+                  <SafetyTierBadge
+                    compact
+                    safety={targetSafety}
+                    onLog={onLog}
+                    showToast={showToast}
+                  />
                 </div>
               </div>
 
               {/* Size Badge */}
-              <div className="text-right shrink-0 pl-4 font-mono">
+              <div className="text-right shrink-0 pl-2 font-mono">
                 {data ? (
                   <div>
                     <span className="text-xs font-bold text-emerald-400">{data.sizeFormatted}</span>

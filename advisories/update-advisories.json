@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-01T00:00:00Z",
+  "advisories": [
+    {
+      "packageId": "Nvidia.GeForceExperience",
+      "affectedVersionPattern": "^(3\\.28\\.0\\.|572\\.(16|42))",
+      "severity": "hold_off",
+      "issueType": "game_crash",
+      "summary": "Reported game stutters, black-screen flicker, and overlay crashes on specific GeForce releases.",
+      "recommendation": "Check NVIDIA release notes and create a Windows Restore Point before updating; stay on your working driver if gaming."
+    },
+    {
+      "packageId": "Nvidia.App",
+      "affectedVersionPattern": "^11\\.0\\.1\\.",
+      "severity": "caution",
+      "issueType": "game_crash",
+      "summary": "Game Filters & Photo Mode overlay can reduce frame rates by 5-15% in DirectX 12 titles when enabled.",
+      "recommendation": "Disable NVIDIA Overlay Game Filters if experiencing frame drops, or review release notes before upgrading."
+    },
+    {
+      "packageId": "AMD.RyzenMaster",
+      "affectedVersionPattern": "^2\\.14\\.0\\.",
+      "severity": "hold_off",
+      "issueType": "driver_bsod",
+      "summary": "Known VBS/HVCI compatibility crash (BSOD) reported with early 2.14.0 builds on Windows 11 24H2.",
+      "recommendation": "Hold off on this release and verify AMD release notes for Windows 11 24H2 HVCI fixes before installing."
+    },
+    {
+      "packageId": "Logitech.GHUB",
+      "affectedVersionPattern": "^2024\\.6\\.",
+      "severity": "caution",
+      "issueType": "app_crash",
+      "summary": "Occasional infinite loading loop or reset of local peripheral DPI/macro profiles after in-place update.",
+      "recommendation": "Back up your G HUB profiles and close G HUB cleanly from the tray before applying the update."
+    },
+    {
+      "packageId": "Corsair.iCUE.5",
+      "affectedVersionPattern": "^5\\.14\\.",
+      "severity": "hold_off",
+      "issueType": "regression",
+      "summary": "Corrupted plugin module upgrade reported in 5.14.x causing high CPU polling or missing sensor/RGB devices.",
+      "recommendation": "Hold off or export your iCUE profiles first and inspect Corsair changelog before upgrading."
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Zap, Check, Loader2, Cpu, RefreshCw } from 'lucide-react';
+import { Zap, Check, Loader2, RefreshCw, Info } from 'lucide-react';
 import { useActionModal } from '../context/ActionModalContext';
+import SafetyTierBadge from './SafetyTierBadge';
+import { useSafetyAndRig, getRamTrimRigGuidance } from '../hooks/useSafetyAndRig';
 
 const STATIC_RAM_TICKS = Array.from({ length: 60 }, (_, idx) => {
   const isMajor = idx % 5 === 0;
@@ -20,10 +22,16 @@ export default React.memo(function CircularRamInstrument({
   sysStats, 
   onRefresh, 
   onLog,
+  rigProfile: rigProfileProp = null,
+  safety: safetyProp = null,
   title = "WORKING SET TELEMETRY",
   subtitle = "Directly forces Windows Memory Manager to trim idle working sets and cache pages."
 }) {
   const { showToast } = useActionModal();
+  const { rigProfile: hookRig, resolveSafety } = useSafetyAndRig();
+  const activeRig = rigProfileProp || hookRig;
+  const ramSafety = safetyProp || resolveSafety('ram_trim');
+  const rigGuidance = getRamTrimRigGuidance(activeRig, sysStats);
   const [isFlushing, setIsFlushing] = useState(false);
   const [flushResult, setFlushResult] = useState(null);
 
@@ -157,6 +165,17 @@ export default React.memo(function CircularRamInstrument({
             <p className="text-xs text-slate-400 font-sans max-w-md leading-relaxed">
               {subtitle}
             </p>
+
+            <div className="safety-clarity-banner rounded-xl border px-3 py-2 max-w-xl space-y-1.5">
+              <div className="flex items-start gap-2 text-[11px]">
+                <Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="safety-clarity-title font-bold">{rigGuidance.headline}</div>
+                  <div className="safety-clarity-summary leading-snug mt-0.5">{rigGuidance.detail}</div>
+                </div>
+              </div>
+              <SafetyTierBadge compact safety={ramSafety} onLog={onLog} showToast={showToast} />
+            </div>
 
             {flushResult && (
               <div className="text-xs font-mono text-emerald-400 font-bold flex items-center space-x-1.5 pt-0.5 animate-in fade-in">

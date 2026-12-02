@@ -3,6 +3,7 @@ import RevoUninstallerModal from '../components/RevoUninstallerModal';
 import ForgedIcon from '../components/ForgedIcon';
 import SubTabBar from '../components/SubTabBar';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig, classifyWingetFallback } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import { useStorageTools } from '../hooks/useStorageTools';
 import { useSchedulerTool } from '../hooks/useSchedulerTool';
@@ -30,6 +31,7 @@ export default function AdvancedToolsTab({
   embedded = false
 }) {
   const { runActionModal, showToast } = useActionModal();
+  const { rigProfile, resolveSafety } = useSafetyAndRig();
   const resolveValidSubTab = (candidate) => {
     const allowedByMode = {
       storage: ['largefiles', 'duplicates', 'shortcuts'],
@@ -82,12 +84,16 @@ export default function AdvancedToolsTab({
   // Winget App Updates state
   const [wingetStatus, setWingetStatus] = useState(() => getTabCache('tools:winget')?.wingetStatus || { available: null, version: '', error: null });
   const [outdatedApps, setOutdatedApps] = useState(() => getTabCache('tools:winget')?.outdatedApps || []);
+  const [wingetScanMeta, setWingetScanMeta] = useState(() => getTabCache('tools:winget')?.wingetScanMeta || { lowDiskSpace: false, freeDiskGB: null });
+  const [selectedWingetIds, setSelectedWingetIds] = useState(() => new Set(getTabCache('tools:winget')?.selectedWingetIds || []));
+  const [wingetCategoryFilter, setWingetCategoryFilter] = useState('all');
   const [wingetHasScanned, setWingetHasScanned] = useState(() => getTabCache('tools:winget')?.wingetHasScanned || false);
   const [wingetSearch, setWingetSearch] = useState('');
   const [isScanningWinget, setIsScanningWinget] = useState(false);
   const [wingetError, setWingetError] = useState(null);
   const [updatingWingetId, setUpdatingWingetId] = useState(null);
   const [wingetProgress, setWingetProgress] = useState(null);
+  const [loadingChangelogId, setLoadingChangelogId] = useState(null);
 
   const storage = useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, showToast });
   const scheduler = useSchedulerTool({ onLog, isAdmin, showToast });
@@ -135,9 +141,15 @@ export default function AdvancedToolsTab({
         scheduleFreq: scheduler.scheduleFreq,
         scheduleTime: scheduler.scheduleTime
       });
-      patchTabCache('tools:winget', { wingetStatus, outdatedApps, wingetHasScanned });
+      patchTabCache('tools:winget', {
+        wingetStatus,
+        outdatedApps,
+        wingetScanMeta,
+        selectedWingetIds: Array.from(selectedWingetIds),
+        wingetHasScanned
+      });
     }
-  }, [sectionMode, apps, appIcons, scheduler.taskStatus, scheduler.scheduleFreq, scheduler.scheduleTime, wingetStatus, outdatedApps, wingetHasScanned]);
+  }, [sectionMode, apps, appIcons, scheduler.taskStatus, scheduler.scheduleFreq, scheduler.scheduleTime, wingetStatus, outdatedApps, wingetScanMeta, selectedWingetIds, wingetHasScanned]);
 
   // 1. Wi-Fi Loader (metadata only; plaintext keys require explicit per-SSID click)
   const loadWifi = async (force = true) => {
@@ -292,6 +304,21 @@ export default function AdvancedToolsTab({
   };
 
   // 2b. Winget Outdated-App Scanner & Updater
+  const isWingetSafeAutoTick = (pkg) => {
+    if (!pkg || typeof pkg !== 'object') return false;
+    const cat = classifyWingetFallback(pkg);
+    if (pkg.holdOff || pkg.protected || pkg.pinned || pkg.isRunning) return false;
+    if (cat === 'drivers_hardware' || cat === 'games_launchers') return false;
+    return pkg.defaultSelected === true;
+  };
+
+  const isWingetSafeStableCandidate = (pkg) => {
+    if (!pkg || typeof pkg !== 'object') return false;
+    const cat = classifyWingetFallback(pkg);
+    if (pkg.holdOff || pkg.protected || pkg.pinned || pkg.isRunning) return false;
+    return cat === 'third_party' || cat === 'system_runtime' || pkg.tier === 'safe_recommended';
+  };
+
   const handleScanWinget = async () => {
     if (isScanningWinget) return;
     setIsScanningWinget(true);
@@ -299,7 +326,7 @@ export default function AdvancedToolsTab({
     onLog?.({
       title: 'Scanning Outdated Applications (Winget)',
       type: 'info',
-      message: 'Querying Windows Package Manager (winget.exe) for available package updates...'
+      message: 'Querying Windows Package Manager (winget.exe) for stable package updates...'
     });
     try {
       const avail = await window.electronAPI?.checkWingetAvailable?.();
@@ -308,6 +335,7 @@ export default function AdvancedToolsTab({
         if (!avail.available) {
           setWingetError(avail.error || 'Windows Package Manager (winget.exe) is not installed.');
           setOutdatedApps([]);
+          setSelectedWingetIds(new Set());
           setWingetHasScanned(true);
           return;
         }
@@ -315,12 +343,19 @@ export default function AdvancedToolsTab({
       const res = await window.electronAPI?.scanOutdatedApps?.();
       if (res?.success) {
         const list = Array.isArray(res.apps) ? res.apps : [];
+        const initialSelected = new Set(list.filter(isWingetSafeAutoTick).map(p => p.id));
+        const hasLowDisk = Boolean(res.lowDiskSpace || list.some(p => p?.lowDiskSpace));
         setOutdatedApps(list);
+        setSelectedWingetIds(initialSelected);
+        setWingetScanMeta({
+          lowDiskSpace: hasLowDisk,
+          freeDiskGB: res.freeDiskGB ?? null
+        });
         setWingetHasScanned(true);
         onLog?.({
           title: 'Winget Update Scan Completed',
           type: 'success',
-          message: `Found ${list.length} outdated package(s).`
+          message: `Found ${list.length} outdated stable package(s) (${initialSelected.size} safe pre-selected).`
         });
       } else {
         const errMsg = res?.error || 'Could not scan Winget updates.';
@@ -336,7 +371,67 @@ export default function AdvancedToolsTab({
     }
   };
 
-  const handleUpdateWingetPackage = async (pkg, interactive = false) => {
+  const handleToggleWingetSelect = (pkg) => {
+    if (!pkg || pkg.protected || pkg.holdOff) return;
+    setSelectedWingetIds(prev => {
+      const next = new Set(prev);
+      if (next.has(pkg.id)) next.delete(pkg.id);
+      else next.add(pkg.id);
+      return next;
+    });
+  };
+
+  const handleSelectSafeStableWinget = () => {
+    setSelectedWingetIds(new Set(outdatedApps.filter(isWingetSafeStableCandidate).map(p => p.id)));
+  };
+
+  const handleClearWingetSelection = () => {
+    setSelectedWingetIds(new Set());
+  };
+
+  const handleOpenPackageReleaseNotes = async (pkg) => {
+    if (!pkg?.id || loadingChangelogId) return;
+    setLoadingChangelogId(pkg.id);
+    try {
+      const res = await window.electronAPI?.getPackageReleaseNotesUrl?.(pkg.id);
+      const url = res?.releaseNotesUrl || res?.packageUrl || res?.url || '';
+      if (!res?.success || !url) {
+        showToast?.({
+          title: 'Changelog URL Unavailable',
+          statusLabel: 'NOT PUBLISHED',
+          type: 'info',
+          message: res?.error || `Winget metadata for "${pkg.name}" did not include a vendor release notes or homepage URL.`
+        });
+        return;
+      }
+      const openRes = await window.electronAPI?.openExternalUrl?.(url);
+      if (openRes && openRes.success === false) {
+        showToast?.({
+          title: 'Could Not Open Browser',
+          statusLabel: 'BLOCKED',
+          type: 'warning',
+          message: openRes.error || 'Failed to launch external vendor URL.'
+        });
+      } else {
+        onLog?.({
+          title: `Opened Vendor Changelog: ${pkg.name}`,
+          type: 'info',
+          message: url
+        });
+      }
+    } catch (e) {
+      showToast?.({
+        title: 'Changelog Lookup Error',
+        statusLabel: 'ERROR',
+        type: 'error',
+        message: e?.message || 'Could not resolve package release notes URL.'
+      });
+    } finally {
+      setLoadingChangelogId(null);
+    }
+  };
+
+  const handleUpdateWingetPackage = async (pkg, interactive = false, extraOptions = {}) => {
     if (!pkg || updatingWingetId) return;
     if (pkg.protected) {
       showToast?.({
@@ -344,6 +439,15 @@ export default function AdvancedToolsTab({
         statusLabel: 'PROTECTED',
         type: 'warning',
         message: `"${pkg.name}" (${pkg.id}) is protected by anti-cheat/launcher safety policy.`
+      });
+      return;
+    }
+    if (pkg.holdOff && !extraOptions?.confirmHoldOff) {
+      showToast?.({
+        title: 'Hold-Off Advisory Active',
+        statusLabel: 'HOLD OFF',
+        type: 'warning',
+        message: `"${pkg.name}" (${pkg.id}) has known issues reported on v${pkg.available}. Review the advisory & changelog first.`
       });
       return;
     }
@@ -355,9 +459,20 @@ export default function AdvancedToolsTab({
       message: `Running winget ${interactive ? 'interactive' : 'silent'} upgrade for ${pkg.id} (${pkg.version} -> ${pkg.available})...`
     });
     try {
-      const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, { interactive, name: pkg.name });
+      const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, {
+        interactive,
+        name: pkg.name,
+        version: pkg.version || '',
+        available: pkg.available || '',
+        confirmHoldOff: Boolean(extraOptions?.confirmHoldOff)
+      });
       if (res?.success) {
         setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
+        setSelectedWingetIds(prev => {
+          const next = new Set(prev);
+          next.delete(pkg.id);
+          return next;
+        });
         const msg = `Updated "${pkg.name}" (${pkg.id}) to v${pkg.available}.`;
         showToast?.({ title: 'Package Updated', statusLabel: 'UPDATED', type: 'success', message: msg });
         onLog?.({ title: `Updated: ${pkg.name}`, type: 'success', message: msg });
@@ -391,19 +506,27 @@ export default function AdvancedToolsTab({
   };
 
   const handleUpdateAllSafeWinget = async () => {
-    const queue = outdatedApps.filter(a => !a.protected);
-    if (queue.length === 0 || updatingWingetId) return;
+    const queue = outdatedApps.filter(a => selectedWingetIds.has(a.id) && !a.protected && !a.holdOff);
+    if (queue.length === 0 || updatingWingetId) {
+      showToast?.({
+        title: 'No Eligible Packages Checked',
+        statusLabel: 'SELECT PACKAGES',
+        type: 'info',
+        message: 'Check one or more eligible packages (or click Select Safe & Stable Only) before running batch updates. Protected and Hold-Off packages are always excluded.'
+      });
+      return;
+    }
 
     await runActionModal({
-      title: 'Silent Batch Update via Winget',
-      subtitle: `Updating ${queue.length} non-protected package(s) (--silent)`,
+      title: 'Checked Batch Update via Winget',
+      subtitle: `Updating ${queue.length} checked safe package(s)`,
       iconName: 'updates',
       mode: 'actions',
       steps: queue.map(pkg => ({
         id: pkg.id,
         name: pkg.name,
         detailBadge: `${pkg.version} → ${pkg.available}`,
-        pendingMessage: `Queued ${pkg.id} for silent Winget upgrade...`
+        pendingMessage: `Queued ${pkg.id} for Winget upgrade...`
       })),
       executor: async ({ startStep, finishStep, setNote, signal }) => {
         const abortListener = () => {
@@ -415,12 +538,25 @@ export default function AdvancedToolsTab({
           for (let i = 0; i < queue.length; i++) {
             if (signal?.aborted) break;
             const pkg = queue[i];
+            const cat = classifyWingetFallback(pkg);
+            const useInteractive = Boolean(pkg.interactiveRecommended || cat === 'drivers_hardware');
             setUpdatingWingetId(pkg.id);
             startStep(i, `Updating (${i + 1}/${queue.length}): ${pkg.name} (${pkg.id})...`);
             try {
-              const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, { interactive: false, name: pkg.name });
+              const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, {
+                interactive: useInteractive,
+                isBatch: true,
+                name: pkg.name,
+                version: pkg.version || '',
+                available: pkg.available || ''
+              });
               if (res?.success) {
                 setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
+                setSelectedWingetIds(prev => {
+                  const next = new Set(prev);
+                  next.delete(pkg.id);
+                  return next;
+                });
                 const msg = `Successfully upgraded "${pkg.name}" to ${pkg.available}.`;
                 finishStep(i, {
                   category: 'system',
@@ -481,13 +617,29 @@ export default function AdvancedToolsTab({
       (a.publisher || '').toLowerCase().includes(q);
   });
 
+  const wingetCategoryCounts = outdatedApps.reduce(
+    (acc, pkg) => {
+      if (!pkg || typeof pkg !== 'object') return acc;
+      const cat = classifyWingetFallback(pkg);
+      acc.all += 1;
+      if (acc[cat] !== undefined) acc[cat] += 1;
+      return acc;
+    },
+    { all: 0, third_party: 0, system_runtime: 0, drivers_hardware: 0, games_launchers: 0 }
+  );
+
   const filteredOutdatedApps = outdatedApps.filter(pkg => {
     if (!pkg || typeof pkg !== 'object') return false;
+    const cat = classifyWingetFallback(pkg);
+    if (wingetCategoryFilter !== 'all' && cat !== wingetCategoryFilter) return false;
     const q = (wingetSearch || '').toLowerCase();
     return (pkg.name || '').toLowerCase().includes(q) ||
       (pkg.id || '').toLowerCase().includes(q);
   });
-  const safeUpdatableCount = outdatedApps.filter(p => !p.protected).length;
+  const checkedSafeUpdatableCount = outdatedApps.filter(
+    p => selectedWingetIds.has(p.id) && !p.protected && !p.holdOff
+  ).length;
+  const safeUpdatableCount = outdatedApps.filter(isWingetSafeStableCandidate).length;
 
   const allUtilityTabs = [
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
@@ -573,6 +725,9 @@ export default function AdvancedToolsTab({
           wifiKeyErrors={wifiKeyErrors}
           copyStatus={copyStatus}
           isWifiLoading={isWifiLoading}
+          safety={resolveSafety('network_wifi_keys')}
+          onLog={onLog}
+          showToast={showToast}
           onRefresh={() => loadWifi(true)}
           onToggleRevealKey={toggleRevealKey}
           onCopyPassword={copyPassword}
@@ -588,6 +743,9 @@ export default function AdvancedToolsTab({
           appSearch={appSearch}
           setAppSearch={setAppSearch}
           isAppsLoading={isAppsLoading}
+          safety={resolveSafety('app_uninstaller')}
+          onLog={onLog}
+          showToast={showToast}
           getAppKey={getAppKey}
           getAppMonogram={getAppMonogram}
           onRefresh={() => loadApps(true)}
@@ -608,6 +766,21 @@ export default function AdvancedToolsTab({
           updatingWingetId={updatingWingetId}
           wingetProgress={wingetProgress}
           safeUpdatableCount={safeUpdatableCount}
+          checkedSafeUpdatableCount={checkedSafeUpdatableCount}
+          selectedWingetIds={selectedWingetIds}
+          wingetCategoryFilter={wingetCategoryFilter}
+          setWingetCategoryFilter={setWingetCategoryFilter}
+          wingetCategoryCounts={wingetCategoryCounts}
+          wingetScanMeta={wingetScanMeta}
+          loadingChangelogId={loadingChangelogId}
+          rigProfile={rigProfile}
+          resolveSafety={resolveSafety}
+          onLog={onLog}
+          showToast={showToast}
+          onToggleWingetSelect={handleToggleWingetSelect}
+          onSelectSafeStableWinget={handleSelectSafeStableWinget}
+          onClearWingetSelection={handleClearWingetSelection}
+          onOpenPackageReleaseNotes={handleOpenPackageReleaseNotes}
           onScanWinget={handleScanWinget}
           onUpdateAllSafeWinget={handleUpdateAllSafeWinget}
           onUpdateWingetPackage={handleUpdateWingetPackage}
@@ -622,6 +795,9 @@ export default function AdvancedToolsTab({
           shortcutScanInfo={storage.shortcutScanInfo}
           isScanningShortcuts={storage.isScanningShortcuts}
           isCleaningShortcuts={storage.isCleaningShortcuts}
+          safety={resolveSafety('orphan_shortcuts')}
+          onLog={onLog}
+          showToast={showToast}
           onScanShortcuts={storage.handleScanShortcuts}
           onCleanShortcuts={storage.handleCleanShortcuts}
           onDeleteSingleOrphan={storage.handleDeleteSingleOrphan}
@@ -635,6 +811,9 @@ export default function AdvancedToolsTab({
           confirmDeletePath={storage.confirmDeletePath}
           setConfirmDeletePath={storage.setConfirmDeletePath}
           deletingPath={storage.deletingPath}
+          safety={resolveSafety('large_files')}
+          onLog={onLog}
+          showToast={showToast}
           onScanLargeFiles={storage.handleScanLargeFiles}
           onPermanentDeleteFile={storage.handlePermanentDeleteFile}
         />
@@ -649,6 +828,9 @@ export default function AdvancedToolsTab({
           confirmDeletePath={storage.confirmDeletePath}
           setConfirmDeletePath={storage.setConfirmDeletePath}
           deletingPath={storage.deletingPath}
+          safety={resolveSafety('duplicate_hunter')}
+          onLog={onLog}
+          showToast={showToast}
           onScanDuplicates={storage.handleScanDuplicates}
           onPermanentDeleteFile={storage.handlePermanentDeleteFile}
         />
@@ -663,6 +845,9 @@ export default function AdvancedToolsTab({
           setScheduleTime={scheduler.setScheduleTime}
           isUpdatingTask={scheduler.isUpdatingTask}
           isRunningTaskNow={scheduler.isRunningTaskNow}
+          safety={resolveSafety('maintenance_scheduler')}
+          onLog={onLog}
+          showToast={showToast}
           onRunTaskNow={scheduler.handleRunTaskNow}
           onRemoveTask={scheduler.handleRemoveTask}
           onCreateTask={scheduler.handleCreateTask}

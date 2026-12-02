@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { safeText, formatEndpoint, TIER_STYLES } from '../../utils/networkHelpers';
 import AppBandwidthTable from './AppBandwidthTable';
+import SafetyTierBadge from '../SafetyTierBadge';
+import { useSafetyAndRig } from '../../hooks/useSafetyAndRig';
 
 export default function SocketGuardPanel({
   filteredConnections,
@@ -37,6 +39,8 @@ export default function SocketGuardPanel({
   sortedAppBandwidth,
   connPathByPid,
   isAdmin,
+  resolveSafety: resolveSafetyProp,
+  onLog,
   onRefreshSockets,
   onKillConnection,
   onBlockAndPrevent,
@@ -47,6 +51,13 @@ export default function SocketGuardPanel({
   onSortAppBw,
   onEnableStandaloneEtw
 }) {
+  const { resolveSafety: hookResolveSafety } = useSafetyAndRig();
+  const resolveSafety = resolveSafetyProp || hookResolveSafety;
+  const socketInspectorSafety = resolveSafety('network_sockets');
+  const killSafety = resolveSafety('network_kill');
+  const blockSafety = resolveSafety('network_block');
+  const bwSafety = resolveSafety('network_app_bandwidth');
+
   return (
     <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-[#ff5500]/40">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
@@ -196,6 +207,24 @@ export default function SocketGuardPanel({
             </button>
           </div>
         )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          <SafetyTierBadge
+            variant="banner"
+            title="Socket Guard & Terminate Safety"
+            safety={socketInspectorSafety}
+            onLog={onLog}
+          />
+          <SafetyTierBadge
+            variant="banner"
+            title="Quarantine Block & Prevent Policy"
+            safety={{
+              ...blockSafety,
+              plainSummary: `${killSafety.plainSummary} ${blockSafety.plainSummary}`
+            }}
+            onLog={onLog}
+          />
+        </div>
       </div>
 
       <AppBandwidthTable
@@ -207,6 +236,8 @@ export default function SocketGuardPanel({
         connPathByPid={connPathByPid}
         killingPid={killingPid}
         isAdmin={isAdmin}
+        safety={bwSafety}
+        onLog={onLog}
         onTogglePerAppBandwidth={onTogglePerAppBandwidth}
         onSortAppBw={onSortAppBw}
         onEnableStandaloneEtw={onEnableStandaloneEtw}

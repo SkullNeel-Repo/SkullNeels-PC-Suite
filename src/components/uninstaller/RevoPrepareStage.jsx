@@ -1,5 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Loader2, PowerOff } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
+import { useSafetyAndRig } from '../../hooks/useSafetyAndRig';
 
 export default function RevoPrepareStage({
   app,
@@ -14,6 +16,25 @@ export default function RevoPrepareStage({
   setSilentMode,
   onCloseLockingProcesses
 }) {
+  const { resolveSafety } = useSafetyAndRig();
+  const baseSafety = resolveSafety('app_uninstaller');
+  const hasLocks = Boolean(inspectInfo?.runningProcesses?.length > 0);
+  const stageSafety = {
+    ...baseSafety,
+    tier: scanMode === 'advanced' ? 'advanced' : scanMode === 'safe' ? 'optional' : 'caution',
+    chips: Array.from(new Set([
+      ...(baseSafety.chips || []),
+      ...(hasLocks ? ['Close App First'] : []),
+      ...(scanMode === 'advanced' ? ['Irreversible'] : [])
+    ])),
+    plainSummary:
+      scanMode === 'safe'
+        ? 'Safe scan checks standard install folder & primary uninstall registry keys only.'
+        : scanMode === 'moderate'
+        ? 'Moderate scan adds AppData, ProgramData, Start Menu shortcuts, and vendor registry keys.'
+        : 'Advanced scan performs deep signature matching across AppData & Registry — verify every item before deleting.'
+  };
+
   return (
     <div className="space-y-4">
       {isInspecting || !inspectInfo ? (
@@ -23,6 +44,12 @@ export default function RevoPrepareStage({
         </div>
       ) : (
         <>
+          <SafetyTierBadge
+            variant="banner"
+            title={`Pre-Uninstall Safety (${scanMode.toUpperCase()} Leftover Scan)`}
+            safety={stageSafety}
+            restoreLabel={`Uninstall ${app?.name || 'Application'}`}
+          />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
             <div className="chrono-well p-3 rounded-xl space-y-1">
               <div className="flex items-center justify-between">

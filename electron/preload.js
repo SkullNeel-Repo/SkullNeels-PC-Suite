@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   restartAsAdmin: () => ipcRenderer.invoke('system:restartAsAdmin'),
   enableStandaloneTelemetry: () => ipcRenderer.invoke('system:enableStandaloneTelemetry'),
   getSystemStats: () => ipcRenderer.invoke('system:getSystemStats'),
+  getRigProfile: (options) => ipcRenderer.invoke('system:getRigProfile', options),
+  getSafetyMetadata: () => ipcRenderer.invoke('safety:getAllMetadata'),
   getHardwareStats: () => ipcRenderer.invoke('system:getHardwareStats'),
   onHardwareStats: (callback) => {
     const listener = (_event, data) => callback(data);
@@ -31,6 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getConflictingApps: () => ipcRenderer.invoke('cleaner:getConflictingApps'),
   closeConflictingApps: (processNames) => ipcRenderer.invoke('cleaner:closeConflictingApps', processNames),
   quickCleanCache: () => ipcRenderer.invoke('cleaner:quickCleanCache'),
+  analyzeDismStore: () => ipcRenderer.invoke('cleaner:analyzeDismStore'),
 
   // Network
   flushDns: () => ipcRenderer.invoke('network:flushDns'),
@@ -108,6 +111,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getServicesStatus: () => ipcRenderer.invoke('optimizer:getServicesStatus'),
   setServiceMode: (name, mode) => ipcRenderer.invoke('optimizer:setServiceMode', name, mode),
   flushRamWorkingSet: () => ipcRenderer.invoke('optimizer:flushRamWorkingSet'),
+  getRamTrimGuidance: () => ipcRenderer.invoke('optimizer:getRamTrimGuidance'),
   getDriveSpace: () => ipcRenderer.invoke('optimizer:getDriveSpace'),
   getDebloaterTweaks: () => ipcRenderer.invoke('optimizer:getDebloaterTweaks'),
   setDebloaterTweak: (id, enable) => ipcRenderer.invoke('optimizer:setDebloaterTweak', id, enable),
@@ -146,6 +150,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   revealWifiKey: (ssid) => ipcRenderer.invoke('tools:revealWifiKey', ssid),
   checkWingetAvailable: () => ipcRenderer.invoke('tools:checkWingetAvailable'),
   scanOutdatedApps: () => ipcRenderer.invoke('tools:scanOutdatedApps'),
+  getPackageReleaseNotesUrl: (packageId) => ipcRenderer.invoke('tools:getPackageReleaseNotesUrl', packageId),
+  openExternalUrl: (url) => ipcRenderer.invoke('tools:openExternalUrl', url),
   updateWingetPackage: (id, options) => ipcRenderer.invoke('tools:updateWingetPackage', id, options),
   abortWingetUpdate: () => ipcRenderer.invoke('tools:abortWingetUpdate'),
   onWingetProgress: (callback) => {

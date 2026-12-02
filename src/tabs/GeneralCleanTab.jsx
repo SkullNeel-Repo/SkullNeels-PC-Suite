@@ -1,20 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Sparkles, 
   Trash2, 
   Search, 
   CheckSquare, 
   Square, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Loader2, 
-  ShieldAlert,
-  ShieldPlus,
-  Info
+  Loader2,
+  ShieldCheck
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
   ACTION_BADGE_MAP,
   analyzeTargetsConcurrently,
@@ -24,7 +21,8 @@ import {
 import { getTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
-  const { runActionModal, hasLastReport, reopenLastReport } = useActionModal();
+  const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const { resolveSafety } = useSafetyAndRig();
   const [targets, setTargets] = useState(() => getTabCache('clean:general')?.targets || []);
   const [selectedIds, setSelectedIds] = useState(() => new Set(getTabCache('clean:general')?.selectedIds || []));
   const [analyzedData, setAnalyzedData] = useState(() => getTabCache('clean:general')?.analyzedData || {});
@@ -47,6 +45,13 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
     }
   }, [targets, selectedIds, analyzedData, lastActionMap]);
 
+  const isTargetSafeDefault = (target) => {
+    const safety = resolveSafety(target.id, target);
+    if (typeof target.defaultSelected === 'boolean') return target.defaultSelected;
+    if (safety.tier === 'safe_recommended') return true;
+    return false;
+  };
+
   const loadTargets = async () => {
     try {
       if (window.electronAPI) {
@@ -54,7 +59,7 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
         const list = Array.isArray(raw) ? raw.filter(Boolean) : [];
         setTargets(list);
         if (!getTabCache('clean:general')?.selectedIds) {
-          const defaults = new Set(list.filter(t => t.enabledDefault).map(t => t.id));
+          const defaults = new Set(list.filter(isTargetSafeDefault).map(t => t.id));
           setSelectedIds(defaults);
         }
       }
@@ -72,6 +77,17 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
     });
   };
 
+  const selectSafeOnly = () => {
+    const safeSet = new Set(
+      targets
+        .filter((t) => {
+          const safety = resolveSafety(t.id, t);
+          return safety.tier === 'safe_recommended' || t.defaultSelected === true;
+        })
+        .map(t => t.id)
+    );
+    setSelectedIds(safeSet);
+  };
   const selectAll = () => setSelectedIds(new Set(targets.map(t => t.id)));
   const deselectAll = () => setSelectedIds(new Set());
 
@@ -206,8 +222,24 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
         </div>
       </div>
 
+      {/* Tab Clarity Banner */}
+      <SafetyTierBadge
+        variant="banner"
+        title="General Clean Safety Guide"
+        safety={{
+          tier: 'safe_recommended',
+          plainSummary: 'Temp directories, thumbnail caches, Windows logs, and WER queues are Safe & Recommended. Recycle Bin and Crash Dumps are Caution items (unchecked by default) because emptying them is permanent.',
+          expectedImpact: 'Reclaims temporary disk bloat safely without affecting installed apps or documents.',
+          sideEffects: 'Files actively locked by open programs are safely skipped and never counted as freed.',
+          nativeMethod: 'User-mode file enumeration with active-lock & symlink/junction guards.',
+          chips: []
+        }}
+        onLog={onLog}
+        showToast={showToast}
+      />
+
       {/* Stats Bar with Circular Selection Gauge */}
-      <div className="chrono-plate rounded-2xl px-4 py-3 flex items-center justify-between gap-4 text-xs font-mono">
+      <div className="chrono-plate rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs font-mono">
         <div className="flex items-center space-x-4">
           <ChronoGaugeCard
             size="sm"
@@ -218,13 +250,22 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
           />
           <div className="space-y-0.5">
             <div className="text-slate-400">RECOVERABLE SPACE: <strong className="text-[#ff661a] font-bold">{formatBytes(totalCalculatedBytes)}</strong></div>
-            <div className="text-[11px] text-slate-400">Safe lock-protected temp & recycle cleaner</div>
+            <div className="text-[11px] text-slate-400">Safe lock-protected temp &amp; recycle cleaner</div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 text-[11px] shrink-0">
-          <button onClick={selectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[#ff5500] hover:text-white font-bold cursor-pointer whitespace-nowrap">Select All</button>
-          <button onClick={deselectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white font-bold cursor-pointer whitespace-nowrap">Deselect All</button>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+          <button
+            type="button"
+            onClick={selectSafeOnly}
+            className="px-3 py-1.5 rounded-lg safety-tier-badge border font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            data-tier="safe_recommended"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Select Safe &amp; Recommended Only</span>
+          </button>
+          <button type="button" onClick={selectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[#ff5500] hover:text-white font-bold cursor-pointer whitespace-nowrap">Select All</button>
+          <button type="button" onClick={deselectAll} className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white font-bold cursor-pointer whitespace-nowrap">Deselect All</button>
         </div>
       </div>
 
@@ -235,21 +276,22 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
           const data = analyzedData[target.id];
           const actionResult = lastActionMap[target.id];
           const badgeClass = actionResult ? (ACTION_BADGE_MAP[actionResult.actionStatus] || ACTION_BADGE_MAP['ALREADY CLEAN']) : '';
+          const targetSafety = resolveSafety(target.id, target);
 
           return (
             <div
               key={target.id}
               onClick={() => toggleSelect(target.id)}
-              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                 isSelected
                   ? 'chrono-plate border-t-[#ff5500]/60'
-                  : 'chrono-well border-white/[0.07] opacity-70 hover:opacity-100'
+                  : 'chrono-well border-white/[0.07] opacity-80 hover:opacity-100'
               }`}
             >
-              <div className="flex items-center space-x-3">
+              <div className="flex items-start space-x-3 min-w-0 flex-1">
                 <button
                   type="button"
-                  className="text-[#ff5500] shrink-0"
+                  className="text-[#ff5500] shrink-0 mt-0.5"
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSelect(target.id);
@@ -262,7 +304,7 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
                   )}
                 </button>
 
-                <div>
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-bold text-xs text-white tracking-wide">{target.name}</span>
                     {target.requiresAdmin && !isAdmin && (
@@ -276,14 +318,20 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                  <p className="text-[11px] text-slate-400 leading-tight">
                     {actionResult ? actionResult.message : target.description}
                   </p>
+                  <SafetyTierBadge
+                    compact
+                    safety={targetSafety}
+                    onLog={onLog}
+                    showToast={showToast}
+                  />
                 </div>
               </div>
 
               {/* Size Badge */}
-              <div className="text-right shrink-0 pl-4 font-mono">
+              <div className="text-right shrink-0 pl-2 font-mono">
                 {data ? (
                   <div>
                     <span className="text-xs font-bold text-emerald-400">{data.sizeFormatted}</span>

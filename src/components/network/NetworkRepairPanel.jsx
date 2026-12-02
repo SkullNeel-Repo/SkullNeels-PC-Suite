@@ -1,6 +1,8 @@
 import React from 'react';
 import { Wifi, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import { safeText, toArray } from '../../utils/networkHelpers';
+import SafetyTierBadge from '../SafetyTierBadge';
+import { useSafetyAndRig, NETWORK_ACTION_META_MAP } from '../../hooks/useSafetyAndRig';
 
 export default function NetworkRepairPanel({
   adapters,
@@ -12,8 +14,13 @@ export default function NetworkRepairPanel({
   actionStatuses,
   runningAction,
   isAdmin,
+  resolveSafety: resolveSafetyProp,
+  onLog,
   onTriggerAction
 }) {
+  const { resolveSafety: hookResolveSafety } = useSafetyAndRig();
+  const resolveSafety = resolveSafetyProp || hookResolveSafety;
+
   return (
     <>
       <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4">
@@ -155,18 +162,34 @@ export default function NetworkRepairPanel({
           </h3>
         </div>
 
+        <SafetyTierBadge
+          variant="banner"
+          title="Network Repair Clarity Guide"
+          safety={{
+            tier: 'optional',
+            plainSummary: 'DNS Flush and ARP Clear are non-disruptive Safe & Recommended fixes. Renew IP drops internet for ~3–5s, while Winsock and TCP/IP resets rewrite socket/stack registry keys and require a reboot.',
+            expectedImpact: 'Restores broken routing, stale DNS lookups, and corrupt VPN/proxy socket hooks.',
+            sideEffects: 'Winsock/TCP/IP stack resets prompt for a Restore Point first and require a Windows restart to take full effect.',
+            nativeMethod: 'ipconfig & netsh standard Windows networking commands.',
+            chips: []
+          }}
+          onLog={onLog}
+        />
+
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           {troubleshooterActions.map((action) => {
             const status = actionStatuses[action.id];
             const isRunning = runningAction === action.id;
+            const metaId = NETWORK_ACTION_META_MAP[action.id] || action.id;
+            const actionSafety = resolveSafety(metaId, action);
 
             return (
               <div
                 key={action.id}
-                className="chrono-plate rounded-xl p-4 transition-all flex items-center justify-between hover:border-slate-700"
+                className="chrono-plate rounded-xl p-4 transition-all flex items-start justify-between gap-3 hover:border-slate-700"
               >
-                <div className="space-y-1 pr-4">
-                  <div className="flex items-center space-x-2">
+                <div className="space-y-1.5 pr-2 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold text-[#ff5500] bg-[#ff5500]/10 px-1.5 py-0.2 rounded border border-[#ff5500]/30">
                       {action.number}
                     </span>
@@ -201,6 +224,13 @@ export default function NetworkRepairPanel({
                       {action.command}
                     </span>
                   </div>
+
+                  <SafetyTierBadge
+                    compact
+                    safety={actionSafety}
+                    restoreLabel={action.title}
+                    onLog={onLog}
+                  />
                 </div>
 
                 <div className="shrink-0 pl-2">

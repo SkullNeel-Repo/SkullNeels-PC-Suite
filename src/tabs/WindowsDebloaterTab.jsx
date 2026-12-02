@@ -2,26 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { 
   Zap, 
   CheckCircle2, 
-  Sparkles, 
   RefreshCw, 
-  ShieldCheck, 
-  ShieldAlert, 
   Loader2, 
   Flame, 
   Gamepad2, 
-  HardDrive, 
-  Cpu, 
-  Activity,
-  Layers,
-  Sliders,
   Check,
   RotateCcw,
-  X
+  BatteryWarning
 } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig, isLaptopRig, isOnBatteryRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
 const safeText = (v, fallback = '') => {
@@ -33,6 +27,9 @@ const safeText = (v, fallback = '') => {
 
 export default function WindowsDebloaterTab({ onLog, isAdmin }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const { safetyMetadata, rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
+  const isLaptop = isLaptopRig(rigProfile);
+  const onBattery = isOnBatteryRig(rigProfile);
   const [debloaters, setDebloaters] = useState(() => getTabCache('debloaters')?.debloaters || []);
   const [gamingMode, setGamingMode] = useState(() => getTabCache('debloaters')?.gamingMode || { active: false, powerScheme: '' });
   const [isLoading, setIsLoading] = useState(false);
@@ -66,7 +63,9 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
           }
         }).catch(() => {});
 
-        await Promise.all([pTweaks, pGaming]);
+        const pRig = force ? refreshRigProfile() : Promise.resolve();
+
+        await Promise.all([pTweaks, pGaming, pRig]);
       }
     } catch (e) {
       console.error('Error loading debloaters:', e);
@@ -386,6 +385,18 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
     setPendingTweakAction(null);
   };
 
+  const resolveTweakSafety = (tweak) => {
+    const entries = safetyMetadata?.entries || {};
+    const key =
+      tweak?.safety?.id ||
+      (entries[`debloat_${tweak.id}`] ? `debloat_${tweak.id}` : null) ||
+      (tweak.id === 'delivery_optimization' && !entries[tweak.id]?.category?.includes?.('Debloat')
+        ? 'delivery_optimization_tweak'
+        : tweak.id);
+    return resolveSafety(key, tweak);
+  };
+
+  const gamingSafety = resolveSafety('gaming_ultra');
   const activeCount = debloaters.filter(d => d.isApplied).length;
   const debloatPercent = Math.round((activeCount / Math.max(1, debloaters.length)) * 100);
 
@@ -484,8 +495,8 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
               <Gamepad2 className="w-5 h-5" />
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center space-x-2.5">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h3 className="text-sm font-extrabold text-white uppercase tracking-wider font-sans">
                   One-Click "Gaming Ultra Mode"
                 </h3>
@@ -500,6 +511,24 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
               <p className="text-xs text-slate-400 leading-relaxed font-sans max-w-xl">
                 Unlocks 0% CPU core parking (Ultimate Performance), pauses Windows Search disk indexing, disables background Game DVR capture, disables Network Gaming Throttling, and trims RAM working sets.
               </p>
+
+              {(isLaptop || onBattery) && (
+                <div className="safety-chip inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-sans text-[11px] font-semibold" data-chip-tone="warning">
+                  <BatteryWarning className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {onBattery
+                      ? 'On Battery Now: Gaming Ultra locks CPU clocks high and will drain battery rapidly & increase fan noise.'
+                      : 'Laptop Detected: Keep plugged into AC power while Gaming Ultra Mode is active to avoid thermal/battery drain.'}
+                  </span>
+                </div>
+              )}
+
+              <SafetyTierBadge
+                compact
+                safety={gamingSafety}
+                onLog={onLog}
+                showToast={showToast}
+              />
             </div>
           </div>
 
@@ -543,12 +572,17 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
           {debloaters.map(tweak => {
             const isBusy = tweakInProgress === tweak.id;
+            const tweakSafety = resolveTweakSafety(tweak);
+            const isLaptopHibernationWarning = tweak.id === 'hibernation' && isLaptop;
+
             return (
               <div
                 key={tweak.id}
                 className={`chrono-list-row p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3.5 ${
                   tweak.isApplied
                     ? 'chrono-plate border-emerald-500/50 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+                    : isLaptopHibernationWarning
+                    ? 'chrono-well border-amber-500/50'
                     : 'chrono-well border-white/[0.08]'
                 }`}
               >
@@ -566,12 +600,30 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
                     {tweak.description}
                   </p>
 
-                  <div className="flex items-center space-x-2 pt-1 font-mono text-[10px]">
-                    <span className="text-slate-500 font-bold uppercase">Impact:</span>
+                  <div className="flex items-center space-x-2 pt-0.5 font-mono text-[10px]">
+                    <span className="text-slate-500 font-bold uppercase">
+                      {tweak.id === 'hibernation' ? 'hiberfil.sys:' : 'Impact:'}
+                    </span>
                     <span className="text-[#ff5500] bg-[#ff5500]/10 px-2 py-0.5 rounded border border-[#ff5500]/30 font-bold">
                       {tweak.reclaimImpact}
                     </span>
                   </div>
+
+                  {isLaptopHibernationWarning && (
+                    <div className="safety-chip flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg border font-sans text-[10.5px] font-semibold" data-chip-tone="warning">
+                      <BatteryWarning className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Laptop Warning: Disabling hibernation disables Windows Fast Startup and prevents hibernate-on-critical-battery protection.
+                      </span>
+                    </div>
+                  )}
+
+                  <SafetyTierBadge
+                    compact
+                    safety={tweakSafety}
+                    onLog={onLog}
+                    showToast={showToast}
+                  />
                 </div>
 
                 <div className="pt-2.5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">

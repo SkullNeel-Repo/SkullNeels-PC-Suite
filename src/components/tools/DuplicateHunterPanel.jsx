@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2, Copy, Trash2, X } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DuplicateHunterPanel({
   dupFolder,
@@ -9,6 +10,9 @@ export default function DuplicateHunterPanel({
   confirmDeletePath,
   setConfirmDeletePath,
   deletingPath,
+  safety,
+  onLog,
+  showToast,
   onScanDuplicates,
   onPermanentDeleteFile
 }) {
@@ -47,6 +51,21 @@ export default function DuplicateHunterPanel({
             </button>
           </div>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="MD5 Duplicate Verification & Deletion"
+          safety={safety || {
+            tier: 'caution',
+            plainSummary: 'Groups files only when both file size and cryptographic MD5 hash match 100%. Deleting a duplicate permanently removes that copy.',
+            expectedImpact: 'Safely identifies exact duplicate downloads, media, and documents.',
+            sideEffects: 'Always keep at least one ORIGINAL copy; permanent deletion bypasses the Recycle Bin.',
+            nativeMethod: 'Recursive size bucketing + streaming MD5 verification.',
+            chips: ['Irreversible']
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         <div className="space-y-3 max-h-[56vh] overflow-y-auto pr-1">
           {duplicateGroups.length === 0 ? (

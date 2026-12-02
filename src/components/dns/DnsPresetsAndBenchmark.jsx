@@ -1,5 +1,6 @@
 import React from 'react';
 import { Activity, Loader2, Play, RefreshCw } from 'lucide-react';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsPresetsAndBenchmark({
   presets,
@@ -9,6 +10,8 @@ export default function DnsPresetsAndBenchmark({
   fastestId,
   isApplying,
   isBenchmarking,
+  safety,
+  onLog,
   onApplyDns,
   onPingHost,
   onBenchmarkAll
@@ -16,10 +19,22 @@ export default function DnsPresetsAndBenchmark({
   return (
     <>
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-[10px] font-mono font-bold text-slate-500 uppercase tracking-widest">
             GLOBAL REPUTABLE PRESETS
           </h3>
+          <SafetyTierBadge
+            compact
+            safety={safety || {
+              tier: 'safe_recommended',
+              plainSummary: 'Reputable public DoH presets (Cloudflare, Quad9, Google, AdGuard) switch encrypted DNS safely and remain one-click reversible via REVERT TO DHCP.',
+              expectedImpact: 'Lowers DNS lookup latency and adds DoH privacy.',
+              sideEffects: 'Can be reverted to DHCP or rolled back from Suite Config Ledger anytime.',
+              nativeMethod: 'Windows 11 Native DoH template + adapter DNS assignment.',
+              chips: []
+            }}
+            onLog={onLog}
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw, Key, Loader2, EyeOff, Eye, Check, Copy } from 'lucide-react';
 import ForgedIcon from '../ForgedIcon';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function WifiKeysPanel({
   wifiData,
@@ -10,6 +11,9 @@ export default function WifiKeysPanel({
   wifiKeyErrors,
   copyStatus,
   isWifiLoading,
+  safety,
+  onLog,
+  showToast,
   onRefresh,
   onToggleRevealKey,
   onCopyPassword,
@@ -41,6 +45,21 @@ export default function WifiKeysPanel({
             <span>REFRESH NETWORKS</span>
           </button>
         </div>
+
+        <SafetyTierBadge
+          variant="banner"
+          title="Opt-In Wi-Fi Key Security"
+          safety={safety || {
+            tier: 'safe_recommended',
+            plainSummary: 'Initial Wi-Fi scanning never extracts saved passwords in bulk. Passphrases are only read for the single SSID you click Reveal Key on, then temp files are deleted immediately.',
+            expectedImpact: 'Read-only inspection with zero modifications to network adapters or profiles.',
+            sideEffects: 'None — passwords stay masked until explicitly revealed.',
+            nativeMethod: 'netsh wlan export profile (single SSID on explicit click) + XML parse.',
+            chips: []
+          }}
+          onLog={onLog}
+          showToast={showToast}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
           {wifiData.savedNetworks.length === 0 ? (

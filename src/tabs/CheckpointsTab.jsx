@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
 function formatLedgerState(kind, state) {
@@ -49,6 +51,10 @@ function formatLedgerState(kind, state) {
 
 export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
   const { runActionModal, showToast } = useActionModal();
+  const { resolveSafety } = useSafetyAndRig();
+  const restoreSafety = resolveSafety('checkpoints_restore_point');
+  const ledgerSafety = resolveSafety('checkpoints_config_ledger');
+  const revertAllSafety = resolveSafety('checkpoints_revert_all');
   const [points, setPoints] = useState(() => getTabCache('checkpoints')?.points || []);
   const [actionHistory, setActionHistory] = useState(() => getTabCache('checkpoints')?.actionHistory || []);
   const [ledger, setLedger] = useState(() => getTabCache('checkpoints')?.ledger || {
@@ -489,96 +495,125 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
       )}
 
       {/* System Protection Health Banner */}
-      <div className="chrono-plate rounded-2xl p-4 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-mono text-xs">
-        <div className="flex items-center space-x-4">
-          <ChronoGaugeCard
-            size="sm"
-            percent={isEnabled === true ? 100 : isEnabled === null ? 50 : 15}
-            valueText={isEnabled === null ? '?' : `${points.length}`}
-            label="POINTS"
-            accentColor={isEnabled === true ? '#22f3c4' : isEnabled === null ? '#f59e0b' : '#ef4444'}
-          />
-          <div>
-            <span className="font-bold text-white uppercase tracking-wider">
-              Windows System Protection Status:
-            </span>
-            <span className={
-              isEnabled === true
-                ? 'text-[#22f3c4] font-bold ml-2'
-                : isEnabled === null
-                  ? 'text-amber-400 font-bold ml-2'
-                  : 'text-rose-400 font-bold ml-2'
-            }>
-              {isEnabled === true ? 'ENABLED ON DRIVE C:' : isEnabled === null ? 'STATUS UNAVAILABLE' : 'DISABLED'}
-            </span>
-            <div className="text-[11px] text-slate-400 font-sans mt-0.5">
-              {restoreError
-                ? `System Restore query reported: ${restoreError}${!isAdmin ? ' (Run as Administrator to inspect Windows Shadow Copies.)' : ''}`
-                : 'Windows maintains shadow copies on disk to allow restoring system files, registry hives, and drivers.'}
+      <div className="chrono-plate rounded-2xl p-4 shadow-xl space-y-3 font-mono text-xs">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center space-x-4">
+            <ChronoGaugeCard
+              size="sm"
+              percent={isEnabled === true ? 100 : isEnabled === null ? 50 : 15}
+              valueText={isEnabled === null ? '?' : `${points.length}`}
+              label="POINTS"
+              accentColor={isEnabled === true ? '#22f3c4' : isEnabled === null ? '#f59e0b' : '#ef4444'}
+            />
+            <div>
+              <span className="font-bold text-white uppercase tracking-wider">
+                Windows System Protection Status:
+              </span>
+              <span className={
+                isEnabled === true
+                  ? 'text-[#22f3c4] font-bold ml-2'
+                  : isEnabled === null
+                    ? 'text-amber-400 font-bold ml-2'
+                    : 'text-rose-400 font-bold ml-2'
+              }>
+                {isEnabled === true ? 'ENABLED ON DRIVE C:' : isEnabled === null ? 'STATUS UNAVAILABLE' : 'DISABLED'}
+              </span>
+              <div className="text-[11px] text-slate-400 font-sans mt-0.5">
+                {restoreError
+                  ? `System Restore query reported: ${restoreError}${!isAdmin ? ' (Run as Administrator to inspect Windows Shadow Copies.)' : ''}`
+                  : 'Windows maintains shadow copies on disk to allow restoring system files, registry hives, and drivers.'}
+              </div>
             </div>
           </div>
+
+          <span className="text-[11px] bg-black/60 text-slate-400 border border-white/5 px-2.5 py-1 rounded-lg">
+            TOTAL RECOVERY POINTS: <strong className="text-white">{points.length}</strong>
+          </span>
         </div>
 
-        <span className="text-[11px] bg-black/60 text-slate-400 border border-white/5 px-2.5 py-1 rounded-lg">
-          TOTAL RECOVERY POINTS: <strong className="text-white">{points.length}</strong>
-        </span>
+        <SafetyTierBadge
+          compact
+          safety={restoreSafety}
+          onLog={onLog}
+          showToast={showToast}
+        />
       </div>
 
       {/* Suite Config Ledger & Instant Rollback Banner */}
-      <div className="chrono-plate rounded-2xl p-4 shadow-xl border-t border-t-cyan-500/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-start space-x-3">
-          <div className="w-10 h-10 rounded-xl bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center shrink-0">
-            <Database className="w-5 h-5 text-cyan-300" />
-          </div>
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
-                Suite Config Ledger &amp; Instant Rollback
-              </h3>
-              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                ledger.activeCount > 0
-                  ? 'bg-amber-950/70 text-amber-300 border-amber-500/45'
-                  : 'bg-emerald-950/70 text-emerald-300 border-emerald-500/45'
-              }`}>
-                {ledger.activeCount} ACTIVE MODIFICATION(S)
-              </span>
-              {ledger.recoveredFromBackup && (
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border bg-cyan-950/70 text-cyan-300 border-cyan-500/40">
-                  RECOVERED FROM .BAK
-                </span>
-              )}
+      <div className="chrono-plate rounded-2xl p-4 shadow-xl border-t border-t-cyan-500/40 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start space-x-3">
+            <div className="w-10 h-10 rounded-xl bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center shrink-0">
+              <Database className="w-5 h-5 text-cyan-300" />
             </div>
-            <p className="text-xs text-slate-400 font-sans">
-              First-touch baseline snapshot of every debloat tweak, service mode, Gaming Ultra, DNS override, and startup change made by this suite.
-            </p>
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                  Suite Config Ledger &amp; Instant Rollback
+                </h3>
+                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                  ledger.activeCount > 0
+                    ? 'bg-amber-950/70 text-amber-300 border-amber-500/45'
+                    : 'bg-emerald-950/70 text-emerald-300 border-emerald-500/45'
+                }`}>
+                  {ledger.activeCount} ACTIVE MODIFICATION(S)
+                </span>
+                {ledger.recoveredFromBackup && (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border bg-cyan-950/70 text-cyan-300 border-cyan-500/40">
+                    RECOVERED FROM .BAK
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 font-sans">
+                First-touch baseline snapshot of every debloat tweak, service mode, Gaming Ultra, DNS override, and startup change made by this suite.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('ledger')}
+              className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer"
+            >
+              INSPECT LEDGER ({ledger.totalCount})
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestRevertAll}
+              disabled={ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll}
+              className={`px-4 py-2 rounded-xl text-xs font-mono font-extrabold uppercase tracking-wider transition flex items-center space-x-1.5 ${
+                ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll
+                  ? 'chrono-well border border-white/[0.06] text-slate-500 cursor-not-allowed'
+                  : 'chrono-btn cursor-pointer'
+              }`}
+            >
+              {isPreparingRollback || isRollingBackAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>REVERT ALL SUITE CHANGES ({ledger.reversibleActiveCount})</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveView('ledger')}
-            className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer"
-          >
-            INSPECT LEDGER ({ledger.totalCount})
-          </button>
-          <button
-            type="button"
-            onClick={handleRequestRevertAll}
-            disabled={ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll}
-            className={`px-4 py-2 rounded-xl text-xs font-mono font-extrabold uppercase tracking-wider transition flex items-center space-x-1.5 ${
-              ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll
-                ? 'chrono-well border border-white/[0.06] text-slate-500 cursor-not-allowed'
-                : 'chrono-btn cursor-pointer'
-            }`}
-          >
-            {isPreparingRollback || isRollingBackAll ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="w-3.5 h-3.5" />
-            )}
-            <span>REVERT ALL SUITE CHANGES ({ledger.reversibleActiveCount})</span>
-          </button>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          <SafetyTierBadge
+            variant="banner"
+            title="Config Ledger Tracking"
+            safety={ledgerSafety}
+            onLog={onLog}
+            showToast={showToast}
+          />
+          <SafetyTierBadge
+            variant="banner"
+            title="Guarded Revert All Action"
+            safety={revertAllSafety}
+            restoreLabel="Revert All Suite Changes"
+            onLog={onLog}
+            showToast={showToast}
+          />
         </div>
       </div>
 
@@ -861,6 +896,21 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
               AUDITED LOG OF SUITE ACTIONS
             </span>
           </div>
+
+          <SafetyTierBadge
+            variant="banner"
+            title="Action & Checkpoint Audit Trail"
+            safety={{
+              tier: 'safe_recommended',
+              plainSummary: 'Read-only log showing every high-impact action executed by the suite and whether you opted to capture a Windows System Restore Point beforehand.',
+              expectedImpact: 'Full auditability of system changes and restore points.',
+              sideEffects: 'None (read-only audit timeline).',
+              nativeMethod: 'Local JSON checkpoint history store.',
+              chips: []
+            }}
+            onLog={onLog}
+            showToast={showToast}
+          />
 
           {actionHistory.length === 0 ? (
             <div className="chrono-well p-8 rounded-2xl text-center text-xs text-slate-500 space-y-2">

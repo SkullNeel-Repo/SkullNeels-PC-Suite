@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Globe, 
   Trash2, 
   Search, 
   CheckSquare, 
@@ -8,13 +7,14 @@ import {
   CheckCircle2, 
   AlertTriangle, 
   Loader2, 
-  ShieldCheck,
-  Info
+  ShieldCheck
 } from 'lucide-react';
 import ConflictModal from '../components/ConflictModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
+import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
   ACTION_BADGE_MAP,
   analyzeTargetsConcurrently,
@@ -24,7 +24,8 @@ import {
 import { getTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function BrowserCleanTab({ onLog, embedded = false }) {
-  const { runActionModal, hasLastReport, reopenLastReport } = useActionModal();
+  const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const { resolveSafety } = useSafetyAndRig();
   const [targets, setTargets] = useState(() => getTabCache('clean:browser')?.targets || []);
   const [selectedIds, setSelectedIds] = useState(() => new Set(getTabCache('clean:browser')?.selectedIds || []));
   const [analyzedData, setAnalyzedData] = useState(() => getTabCache('clean:browser')?.analyzedData || {});
@@ -53,6 +54,19 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
       });
     }
   }, [targets, selectedIds, analyzedData, runningBrowsers, lastActionMap]);
+
+  const getBrowserSafetyKey = (item) => {
+    if (item?.itemType === 'cache' || String(item?.id || '').endsWith('_cache')) return 'browser_cache';
+    if (item?.itemType === 'history' || String(item?.id || '').endsWith('_history')) return 'browser_history';
+    if (item?.itemType === 'cookies' || String(item?.id || '').endsWith('_cookies')) return 'browser_cookies';
+    return item?.id || 'browser_cache';
+  };
+
+  const isSafeCacheItem = (item) => {
+    const key = getBrowserSafetyKey(item);
+    const safety = resolveSafety(key, item);
+    return key === 'browser_cache' && safety.tier === 'safe_recommended';
+  };
 
   const loadTargets = async () => {
     try {
@@ -96,6 +110,12 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
       return next;
     });
   };
+
+  const selectSafeCachesOnly = () => {
+    setSelectedIds(new Set(targets.filter(isSafeCacheItem).map(t => t.id)));
+  };
+
+  const deselectAll = () => setSelectedIds(new Set());
 
   const handleAnalyze = async (options = {}) => {
     if (targets.length === 0 || selectedIds.size === 0) return;
@@ -306,8 +326,24 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
         </div>
       </div>
 
+      {/* Tab Clarity Banner */}
+      <SafetyTierBadge
+        variant="banner"
+        title="Browser Cleanup Safety Guide"
+        safety={{
+          tier: 'safe_recommended',
+          plainSummary: 'Web & GPU Caches are Safe & Recommended (reclaim disk bloat without logging you out). Browsing History and Cookies/Sessions are Caution items and remain unchecked unless you explicitly tick them.',
+          expectedImpact: 'Clears cached web assets while keeping bookmarks, passwords, and active logins intact when selecting Cache only.',
+          sideEffects: 'Cookies log you out of websites; close running browsers before cleaning so SQLite/cache locks release cleanly.',
+          nativeMethod: 'Detected browser profile Cache, GPUCache, History & Cookies paths with live process-lock detection.',
+          chips: ['Close App First']
+        }}
+        onLog={onLog}
+        showToast={showToast}
+      />
+
       {/* Stats Bar with Circular Target Gauge */}
-      <div className="chrono-plate rounded-2xl px-4 py-3 flex items-center justify-between text-xs font-mono">
+      <div className="chrono-plate rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono">
         <div className="flex items-center space-x-4">
           <ChronoGaugeCard
             size="sm"
@@ -318,12 +354,30 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
           />
           <div className="space-y-0.5">
             <div className="text-slate-400">SCANNED JUNK: <strong className="text-[#ff661a] font-bold">{formatBytes(totalCalculatedBytes)}</strong></div>
-            <div className="text-[11px] text-slate-400">Only ticked browsers trigger lock checks</div>
+            <div className="text-[11px] text-slate-400">
+              DETECTED BROWSERS: <strong className="text-white">{Object.keys(groupedBrowsers).length}</strong> • Only ticked browsers trigger lock checks
+            </div>
           </div>
         </div>
-        <span className="text-[11px] text-slate-400">
-          DETECTED BROWSERS: <strong className="text-white">{Object.keys(groupedBrowsers).length}</strong>
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+          <button
+            type="button"
+            onClick={selectSafeCachesOnly}
+            className="px-3 py-1.5 rounded-lg safety-tier-badge border font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+            data-tier="safe_recommended"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Select Safe &amp; Recommended Only</span>
+          </button>
+          <button
+            type="button"
+            onClick={deselectAll}
+            className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white font-bold cursor-pointer whitespace-nowrap"
+          >
+            Deselect All
+          </button>
+        </div>
       </div>
 
       {/* Browser Cards */}
@@ -366,21 +420,22 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
                     const data = analyzedData[item.id];
                     const actionResult = lastActionMap[item.id];
                     const badgeClass = actionResult ? (ACTION_BADGE_MAP[actionResult.actionStatus] || ACTION_BADGE_MAP['ALREADY CLEAN']) : '';
+                    const itemSafety = resolveSafety(getBrowserSafetyKey(item), item);
 
                     return (
                       <div
                         key={item.id}
                         onClick={() => toggleSelect(item.id)}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                        className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                           isSelected
                             ? 'chrono-plate border-t-[#ff5500]/50'
-                            : 'chrono-well border-white/[0.07] opacity-70 hover:opacity-100'
+                            : 'chrono-well border-white/[0.07] opacity-80 hover:opacity-100'
                         }`}
                       >
-                        <div className="flex items-center space-x-3">
+                        <div className="flex items-start space-x-3 min-w-0 flex-1">
                           <button
                             type="button"
-                            className="text-[#ff5500] shrink-0"
+                            className="text-[#ff5500] shrink-0 mt-0.5"
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleSelect(item.id);
@@ -393,7 +448,7 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
                             )}
                           </button>
 
-                          <div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-xs text-white tracking-wide">{item.name}</span>
                               {item.warning && (
@@ -407,14 +462,20 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                            <p className="text-[11px] text-slate-400 leading-tight">
                               {actionResult ? actionResult.message : item.description}
                             </p>
+                            <SafetyTierBadge
+                              compact
+                              safety={itemSafety}
+                              onLog={onLog}
+                              showToast={showToast}
+                            />
                           </div>
                         </div>
 
                         {/* Size */}
-                        <div className="text-right shrink-0 pl-4 font-mono">
+                        <div className="text-right shrink-0 pl-2 font-mono">
                           {data ? (
                             <div>
                               <span className="text-xs font-bold text-emerald-400">{data.sizeFormatted}</span>
