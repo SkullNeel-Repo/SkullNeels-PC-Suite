@@ -366,7 +366,22 @@ export default React.memo(function Header({
                 {hwStats?.fpsAdvisory === 'needs-admin' && (
                   <button
                     type="button"
-                    onClick={() => window.electronAPI?.enableStandaloneTelemetry?.()}
+                    onClick={async () => {
+                      const res = await window.electronAPI?.enableStandaloneTelemetry?.();
+                      if (res?.requiresRelogon) {
+                        onLog?.({
+                          title: 'ETW Telemetry Group Configured',
+                          type: 'info',
+                          message: 'Added your account to Performance Log Users (S-1-5-32-559). Please sign out and sign back in to Windows for standalone ETW FPS tracing.'
+                        });
+                      } else if (res?.addedToPerfLogUsers === false && res?.error) {
+                        onLog?.({
+                          title: 'ETW Telemetry Setup Failed',
+                          type: 'error',
+                          message: res.error
+                        });
+                      }
+                    }}
                     className="w-full text-left bg-amber-950/45 hover:bg-amber-900/55 border border-amber-500/40 rounded-lg p-2 text-[10px] font-mono text-amber-200 transition cursor-pointer"
                   >
                     <div className="font-bold text-amber-300">

@@ -21,25 +21,54 @@ const verifyApplicationRemoved = uninstaller.verifyApplicationRemoved;
 async function collectEmptyDirsAsync(roots, limit = 50) {
   const emptyDirs = [];
   async function walkDir(dir, depth) {
-    if (depth > 5 || emptyDirs.length >= limit) return;
+    if (depth > 5) return false;
+    let dirStat;
+    try {
+      dirStat = await fs.promises.lstat(dir);
+    } catch {
+      return false;
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+
     let entries;
     try {
       entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
-      return;
+      return false;
     }
-    if (depth > 0 && entries.length === 0) {
-      emptyDirs.push(dir);
-      return;
+
+    if (entries.length === 0) {
+      if (depth > 0 && emptyDirs.length < limit) {
+        emptyDirs.push(dir);
+        return true;
+      }
+      return false;
     }
+
+    let allChildrenRemoved = true;
     for (const ent of entries) {
-      if (emptyDirs.length >= limit) break;
-      if (ent.isDirectory() && !ent.isSymbolicLink()) {
-        await walkDir(path.join(dir, ent.name), depth + 1);
+      if (ent.isSymbolicLink() || !ent.isDirectory()) {
+        allChildrenRemoved = false;
+        continue;
+      }
+      const childEmpty = await walkDir(path.join(dir, ent.name), depth + 1);
+      if (!childEmpty) {
+        allChildrenRemoved = false;
       }
     }
+
+    if (depth > 0 && allChildrenRemoved && emptyDirs.length < limit) {
+      emptyDirs.push(dir);
+      return true;
+    }
+    return false;
   }
-  await Promise.all(roots.filter(r => r && fs.existsSync(r)).map(r => walkDir(r, 0)));
+
+  const validRoots = (Array.isArray(roots) ? roots : []).filter(r => r && fs.existsSync(r));
+  for (const r of validRoots) {
+    if (emptyDirs.length >= limit) break;
+    await walkDir(r, 0);
+  }
   return emptyDirs.slice(0, limit);
 }
 
@@ -69,32 +98,50 @@ async function collectLnkFilesAsync(roots) {
 /**
  * Scans for empty directories and broken .lnk shortcuts asynchronously via Node + minimal COM target resolution.
  */
-async function scanEmptyDirsAndBrokenShortcuts() {
-  const tempRoots = Array.from(new Set([
-    process.env.TEMP,
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : ''
-  ].filter(Boolean).map(p => path.resolve(p))));
+async function scanEmptyDirsAndBrokenShortcuts(options = {}) {
+  const tempRoots = Array.isArray(options.tempRoots)
+    ? options.tempRoots.filter(Boolean).map(p => path.resolve(p))
+    : Array.from(new Set([
+        process.env.TEMP,
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : ''
+      ].filter(Boolean).map(p => path.resolve(p))));
 
   const userProfile = process.env.USERPROFILE || os.homedir();
   const appData = process.env.APPDATA || path.join(userProfile, 'AppData', 'Roaming');
   const programData = process.env.ProgramData || 'C:\\ProgramData';
-  const shortcutRoots = Array.from(new Set([
-    path.join(userProfile, 'Desktop'),
-    process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '',
-    path.join(appData, 'Microsoft', 'Windows', 'Start Menu'),
-    path.join(programData, 'Microsoft', 'Windows', 'Start Menu')
-  ].filter(Boolean)));
+  const shortcutRoots = Array.isArray(options.shortcutRoots)
+    ? options.shortcutRoots.filter(Boolean)
+    : Array.from(new Set([
+        path.join(userProfile, 'Desktop'),
+        process.env.PUBLIC ? path.join(process.env.PUBLIC, 'Desktop') : '',
+        path.join(appData, 'Microsoft', 'Windows', 'Start Menu'),
+        path.join(programData, 'Microsoft', 'Windows', 'Start Menu')
+      ].filter(Boolean)));
+
+  const maxEmptyDirs = Math.max(1, Number(options.maxEmptyDirs) || 50);
+  const maxShortcuts = Math.max(1, Number(options.maxShortcuts) || 300);
 
   const [emptyDirs, lnkFiles] = await Promise.all([
-    collectEmptyDirsAsync(tempRoots, 50),
+    collectEmptyDirsAsync(tempRoots, maxEmptyDirs),
     collectLnkFilesAsync(shortcutRoots)
   ]);
 
-  if (lnkFiles.length === 0) {
-    return { emptyDirs, brokenLinks: [] };
+  const totalShortcuts = lnkFiles.length;
+  if (totalShortcuts === 0) {
+    return {
+      emptyDirs,
+      brokenLinks: [],
+      scannedShortcuts: 0,
+      totalShortcuts: 0,
+      truncated: false
+    };
   }
 
-  const escapedLnks = lnkFiles.slice(0, 300).map(p => `'${p.replace(/'/g, "''")}'`).join(', ');
+  const toScan = lnkFiles.slice(0, maxShortcuts);
+  const scannedShortcuts = toScan.length;
+  const truncated = totalShortcuts > scannedShortcuts;
+
+  const escapedLnks = toScan.map(p => `'${p.replace(/'/g, "''")}'`).join(', ');
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $wsh = New-Object -ComObject WScript.Shell
@@ -115,16 +162,23 @@ async function scanEmptyDirsAndBrokenShortcuts() {
     $brokenLinks | ConvertTo-Json -Compress -Depth 2
   `;
 
-  const res = await runPowerShell(script);
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const res = await runPs(script);
   let brokenLinks = [];
-  if (res.stdout) {
+  if (res && res.stdout) {
     try {
       const parsed = JSON.parse(res.stdout);
       if (parsed) brokenLinks = Array.isArray(parsed) ? parsed : [parsed];
     } catch {}
   }
 
-  return { emptyDirs, brokenLinks };
+  return {
+    emptyDirs,
+    brokenLinks,
+    scannedShortcuts,
+    totalShortcuts,
+    truncated
+  };
 }
 
 function isProtectedFileSystemPath(filePath) {
@@ -286,31 +340,62 @@ function computeFullStreamHash(filePath) {
 }
 
 /**
- * Finds duplicate files by streaming partial + full MD5 hash in user Downloads or Documents (non-blocking & O(1) memory).
+ * Finds duplicate files recursively (depth <= 4, symlink-safe) by streaming partial + full MD5 hash.
  */
-async function findDuplicateFiles(targetFolderName = 'Downloads') {
+async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) {
   const allowedFolders = new Set(['Downloads', 'Documents', 'Pictures', 'Videos', 'Desktop']);
   const safeFolder = allowedFolders.has(targetFolderName) ? targetFolderName : 'Downloads';
-  const userProfile = process.env.USERPROFILE || '';
-  const targetDir = path.join(userProfile, safeFolder);
-  if (!fs.existsSync(targetDir)) return [];
+  const userProfile = options.userProfile || process.env.USERPROFILE || '';
+  const targetDir = (typeof options.rootDir === 'string' && options.rootDir.trim())
+    ? path.resolve(options.rootDir.trim())
+    : path.join(userProfile, safeFolder);
+  const minBytes = typeof options.minBytes === 'number' && options.minBytes >= 0 ? options.minBytes : 1024;
+  if (!targetDir || !fs.existsSync(targetDir)) return [];
 
   const sizeMap = new Map();
   const duplicates = [];
 
-  try {
-    const entries = await fs.promises.readdir(targetDir, { withFileTypes: true });
+  async function walkFiles(dir, depth) {
+    if (depth > 4) return;
+    let dirStat;
+    try {
+      dirStat = await fs.promises.lstat(dir);
+    } catch {
+      return;
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
+
+    let entries;
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
     for (const ent of entries) {
-      if (ent.isSymbolicLink() || !ent.isFile()) continue;
-      const full = path.join(targetDir, ent.name);
+      if (!ent.name || ent.name.startsWith('.')) continue;
+      const upperName = ent.name.toUpperCase();
+      if (upperName === 'NODE_MODULES' || upperName === '$RECYCLE.BIN') continue;
+      if (ent.isSymbolicLink()) continue;
+
+      const full = path.join(dir, ent.name);
       try {
         const stat = await fs.promises.lstat(full);
-        if (!stat.isSymbolicLink() && stat.isFile() && stat.size > 1024) {
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isDirectory()) {
+          if (depth < 4) {
+            await walkFiles(full, depth + 1);
+          }
+        } else if (stat.isFile() && stat.size > minBytes) {
           if (!sizeMap.has(stat.size)) sizeMap.set(stat.size, []);
           sizeMap.get(stat.size).push({ name: ent.name, path: full, size: stat.size });
         }
       } catch {}
     }
+  }
+
+  try {
+    await walkFiles(targetDir, 0);
 
     for (const [size, list] of sizeMap.entries()) {
       if (list.length < 2) continue;
@@ -650,6 +735,8 @@ module.exports = {
   verifyApplicationRemoved,
   scanEmptyDirsAndBrokenShortcuts,
   cleanEmptyDirsAndBrokenShortcuts,
+  collectEmptyDirsAsync,
+  isProtectedFileSystemPath,
   getLargeFiles,
   deleteFilePermanently,
   findDuplicateFiles,

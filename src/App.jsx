@@ -80,6 +80,8 @@ export default function App() {
       apps: ['apps', 'uninstaller'],
       tools: ['apps', 'uninstaller'],
       uninstaller: ['apps', 'uninstaller'],
+      updates: ['apps', 'updates'],
+      winget: ['apps', 'updates'],
       scheduler: ['apps', 'scheduler'],
       network: ['network', 'sockets'],
       sockets: ['network', 'sockets'],

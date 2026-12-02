@@ -3,6 +3,7 @@ const path = require('path');
 const https = require('https');
 const net = require('net');
 const { runPowerShell, safeStr, safeStrArray, escapePsSingle, isPrivateOrRestrictedHost } = require('./system-info');
+const configLedger = require('./config-ledger');
 
 // Top-ranking public and privacy DNS presets
 const PRESETS = {
@@ -320,6 +321,25 @@ function buildSetDnsScript(adapterName, validIpv4 = [], validIpv6 = [], dohTempl
   `;
 }
 
+function normalizeDnsLedgerState(state) {
+  if (!state || typeof state !== 'object' || state.isDhcp) {
+    return {
+      isDhcp: true,
+      ipv4: [],
+      ipv6: [],
+      dohActive: false,
+      dohTemplate: null
+    };
+  }
+  return {
+    isDhcp: false,
+    ipv4: Array.isArray(state.ipv4) ? [...state.ipv4] : [],
+    ipv6: Array.isArray(state.ipv6) ? [...state.ipv6] : [],
+    dohActive: Boolean(state.dohActive),
+    dohTemplate: state.dohTemplate || null
+  };
+}
+
 /**
  * Applies DNS servers to the target adapter (IPv4, IPv6) and configures Windows 11 Native DoH strictly on that adapter.
  */
@@ -335,30 +355,69 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
     return { success: false, error: 'No valid IPv4 or IPv6 DNS server addresses provided.' };
   }
 
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const getCurrentDnsFn = typeof options.getCurrentDnsFn === 'function' ? options.getCurrentDnsFn : getCurrentDns;
+  const ledgerId = `dns_adapter:${adapterName}`;
+  let preState = null;
+  if (!options.skipLedger && !configLedger.hasLedgerEntry(ledgerId, options.userDataPath)) {
+    try {
+      preState = await getCurrentDnsFn(adapterName, options.userDataPath);
+    } catch {}
+  }
+
   const dohTemplate = isValidDohUrl(options.dohTemplate) ? options.dohTemplate.trim() : '';
   const script = buildSetDnsScript(adapterName, validIpv4, validIpv6, dohTemplate);
 
-  const result = await runPowerShell(script);
-  const success = result.stdout.includes('SUCCESS');
+  const result = await runPs(script);
+  const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
+
+  if (success && !options.skipLedger) {
+    await configLedger.recordSuiteChange({
+      id: ledgerId,
+      kind: 'dns_adapter',
+      target: adapterName,
+      label: `DNS Profile (${adapterName})`,
+      category: 'Network & DNS',
+      originalState: normalizeDnsLedgerState(preState),
+      currentState: normalizeDnsLedgerState({
+        isDhcp: false,
+        ipv4: validIpv4,
+        ipv6: validIpv6,
+        dohActive: Boolean(dohTemplate),
+        dohTemplate: dohTemplate || null
+      }),
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
 
   return {
     success,
     command: `Set-DnsClientServerAddress on "${adapterName}" with DoH`,
-    stdout: result.stdout,
-    stderr: result.stderr,
+    stdout: result?.stdout || '',
+    stderr: result?.stderr || '',
     dohConfigured: Boolean(dohTemplate && success),
     dohTemplate: dohTemplate || null,
-    error: success ? null : (result.stderr || 'Failed to set DNS. Please run as Administrator.')
+    error: success ? null : (result?.stderr || 'Failed to set DNS. Please run as Administrator.')
   };
 }
 
 /**
  * Turns off custom DNS profiles on the selected adapter and reverts it to DHCP Automatic.
  */
-async function revertToDefaultDns(adapterName) {
+async function revertToDefaultDns(adapterName, options = {}) {
   if (!adapterName) {
     return { success: false, error: 'No adapter specified.' };
+  }
+
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const getCurrentDnsFn = typeof options.getCurrentDnsFn === 'function' ? options.getCurrentDnsFn : getCurrentDns;
+  const ledgerId = `dns_adapter:${adapterName}`;
+  let preState = null;
+  if (!options.skipLedger && !configLedger.hasLedgerEntry(ledgerId, options.userDataPath)) {
+    try {
+      preState = await getCurrentDnsFn(adapterName, options.userDataPath);
+    } catch {}
   }
 
   const safeAdapter = escapePsSingle(adapterName);
@@ -392,16 +451,29 @@ async function revertToDefaultDns(adapterName) {
     }
   `;
 
-  const result = await runPowerShell(script);
-  const success = result.stdout.includes('SUCCESS');
+  const result = await runPs(script);
+  const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
+
+  if (success && !options.skipLedger) {
+    await configLedger.recordSuiteChange({
+      id: ledgerId,
+      kind: 'dns_adapter',
+      target: adapterName,
+      label: `DNS Profile (${adapterName})`,
+      category: 'Network & DNS',
+      originalState: normalizeDnsLedgerState(preState),
+      currentState: normalizeDnsLedgerState({ isDhcp: true }),
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
 
   return {
     success,
     command: `Revert DNS to DHCP on "${adapterName}"`,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    error: success ? null : (result.stderr || 'Failed to revert DNS. Please run as Administrator.')
+    stdout: result?.stdout || '',
+    stderr: result?.stderr || '',
+    error: success ? null : (result?.stderr || 'Failed to revert DNS. Please run as Administrator.')
   };
 }
 

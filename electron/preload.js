@@ -85,12 +85,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getCurrentDns: (adapterName) => ipcRenderer.invoke('dns:getCurrentDns', adapterName),
   runDnsLeakTest: (adapterName) => ipcRenderer.invoke('dns:runLeakTest', adapterName),
 
-  // System Restore & Checkpoint History
+  // System Restore, Checkpoint History & Suite Config Ledger
   getRestorePoints: () => ipcRenderer.invoke('system:getRestorePoints'),
   createRestorePoint: (desc) => ipcRenderer.invoke('system:createRestorePoint', desc),
   openSystemRestoreWizard: () => ipcRenderer.invoke('system:openSystemRestoreWizard'),
   getActionHistory: () => ipcRenderer.invoke('system:getActionHistory'),
   recordActionCheckpoint: (entry) => ipcRenderer.invoke('system:recordActionCheckpoint', entry),
+  getSuiteConfigLedger: () => ipcRenderer.invoke('ledger:getSuiteConfigLedger'),
+  revertLedgerEntry: (id) => ipcRenderer.invoke('ledger:revertLedgerEntry', id),
+  revertAllSuiteChanges: (options) => ipcRenderer.invoke('ledger:revertAllSuiteChanges', options),
 
   // Optimizer & Gaming Ultra Mode
   getStartupPrograms: () => ipcRenderer.invoke('optimizer:getStartupPrograms'),
@@ -134,6 +137,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   findDuplicateFiles: (targetFolder) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder),
   getWifiProfilesAndKey: (forceRefresh = false) => ipcRenderer.invoke('tools:getWifiProfilesAndKey', Boolean(forceRefresh)),
   revealWifiKey: (ssid) => ipcRenderer.invoke('tools:revealWifiKey', ssid),
+  checkWingetAvailable: () => ipcRenderer.invoke('tools:checkWingetAvailable'),
+  scanOutdatedApps: () => ipcRenderer.invoke('tools:scanOutdatedApps'),
+  updateWingetPackage: (id, options) => ipcRenderer.invoke('tools:updateWingetPackage', id, options),
+  abortWingetUpdate: () => ipcRenderer.invoke('tools:abortWingetUpdate'),
+  onWingetProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('tools:wingetProgress', listener);
+    return () => ipcRenderer.removeListener('tools:wingetProgress', listener);
+  },
 
   // Window & System Tray Controls
   minimizeWindow: () => ipcRenderer.send('window:minimize'),

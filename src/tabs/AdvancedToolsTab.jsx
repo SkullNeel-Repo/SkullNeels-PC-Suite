@@ -20,7 +20,9 @@ import {
   RefreshCw,
   FolderMinus,
   AlertTriangle,
-  X
+  X,
+  ArrowUpCircle,
+  ShieldAlert
 } from 'lucide-react';
 import RevoUninstallerModal from '../components/RevoUninstallerModal';
 import ForgedIcon from '../components/ForgedIcon';
@@ -47,9 +49,9 @@ export default function AdvancedToolsTab({
   const resolveValidSubTab = (candidate) => {
     const allowedByMode = {
       storage: ['largefiles', 'duplicates', 'shortcuts'],
-      apps: ['uninstaller', 'scheduler'],
+      apps: ['uninstaller', 'updates', 'scheduler'],
       wifi: ['wifi'],
-      all: ['wifi', 'uninstaller', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
+      all: ['wifi', 'uninstaller', 'updates', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
     };
     const allowed = allowedByMode[sectionMode] || allowedByMode.all;
     if (candidate && allowed.includes(candidate)) return candidate;
@@ -96,8 +98,19 @@ export default function AdvancedToolsTab({
   // Shortcuts & Empty Dirs state
   const [emptyDirs, setEmptyDirs] = useState(() => getTabCache('tools:storage')?.emptyDirs || []);
   const [brokenShortcuts, setBrokenShortcuts] = useState(() => getTabCache('tools:storage')?.brokenShortcuts || []);
+  const [shortcutScanInfo, setShortcutScanInfo] = useState(() => getTabCache('tools:storage')?.shortcutScanInfo || { scannedShortcuts: 0, totalShortcuts: 0, truncated: false });
   const [isScanningShortcuts, setIsScanningShortcuts] = useState(false);
   const [isCleaningShortcuts, setIsCleaningShortcuts] = useState(false);
+
+  // Winget App Updates state
+  const [wingetStatus, setWingetStatus] = useState(() => getTabCache('tools:winget')?.wingetStatus || { available: null, version: '', error: null });
+  const [outdatedApps, setOutdatedApps] = useState(() => getTabCache('tools:winget')?.outdatedApps || []);
+  const [wingetHasScanned, setWingetHasScanned] = useState(() => getTabCache('tools:winget')?.wingetHasScanned || false);
+  const [wingetSearch, setWingetSearch] = useState('');
+  const [isScanningWinget, setIsScanningWinget] = useState(false);
+  const [wingetError, setWingetError] = useState(null);
+  const [updatingWingetId, setUpdatingWingetId] = useState(null);
+  const [wingetProgress, setWingetProgress] = useState(null);
 
   // Large Files state
   const [largeFiles, setLargeFiles] = useState(() => getTabCache('tools:storage')?.largeFiles || []);
@@ -118,10 +131,28 @@ export default function AdvancedToolsTab({
   const [isRunningTaskNow, setIsRunningTaskNow] = useState(false);
 
   useEffect(() => {
+    const unsub = window.electronAPI?.onWingetProgress?.((prog) => {
+      if (prog && typeof prog === 'object') {
+        setWingetProgress(prog);
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
+
+  useEffect(() => {
     if (sectionMode === 'all' || sectionMode === 'wifi') loadWifi(false);
     if (sectionMode === 'all' || sectionMode === 'apps') {
       loadApps(false);
       loadScheduler();
+      if (wingetStatus.available === null) {
+        window.electronAPI?.checkWingetAvailable?.().then((status) => {
+          if (status && typeof status === 'object') {
+            setWingetStatus(status);
+          }
+        }).catch(() => {});
+      }
     }
   }, [sectionMode]);
 
@@ -136,14 +167,15 @@ export default function AdvancedToolsTab({
   useEffect(() => {
     if (sectionMode === 'apps' || sectionMode === 'all') {
       patchTabCache('tools:apps', { apps, appIcons, taskStatus, scheduleFreq, scheduleTime });
+      patchTabCache('tools:winget', { wingetStatus, outdatedApps, wingetHasScanned });
     }
-  }, [sectionMode, apps, appIcons, taskStatus, scheduleFreq, scheduleTime]);
+  }, [sectionMode, apps, appIcons, taskStatus, scheduleFreq, scheduleTime, wingetStatus, outdatedApps, wingetHasScanned]);
 
   useEffect(() => {
     if (sectionMode === 'storage' || sectionMode === 'all') {
-      patchTabCache('tools:storage', { emptyDirs, brokenShortcuts, largeFiles, dupFolder, duplicateGroups });
+      patchTabCache('tools:storage', { emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, dupFolder, duplicateGroups });
     }
-  }, [sectionMode, emptyDirs, brokenShortcuts, largeFiles, dupFolder, duplicateGroups]);
+  }, [sectionMode, emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, dupFolder, duplicateGroups]);
 
   // 1. Wi-Fi Loader (metadata only; plaintext keys require explicit per-SSID click)
   const loadWifi = async (force = true) => {
@@ -300,6 +332,189 @@ export default function AdvancedToolsTab({
     setSelectedUninstallApp(app);
   };
 
+  // 2b. Winget Outdated-App Scanner & Updater
+  const handleScanWinget = async () => {
+    if (isScanningWinget) return;
+    setIsScanningWinget(true);
+    setWingetError(null);
+    onLog?.({
+      title: 'Scanning Outdated Applications (Winget)',
+      type: 'info',
+      message: 'Querying Windows Package Manager (winget.exe) for available package updates...'
+    });
+    try {
+      const avail = await window.electronAPI?.checkWingetAvailable?.();
+      if (avail && typeof avail === 'object') {
+        setWingetStatus(avail);
+        if (!avail.available) {
+          setWingetError(avail.error || 'Windows Package Manager (winget.exe) is not installed.');
+          setOutdatedApps([]);
+          setWingetHasScanned(true);
+          return;
+        }
+      }
+      const res = await window.electronAPI?.scanOutdatedApps?.();
+      if (res?.success) {
+        const list = Array.isArray(res.apps) ? res.apps : [];
+        setOutdatedApps(list);
+        setWingetHasScanned(true);
+        onLog?.({
+          title: 'Winget Update Scan Completed',
+          type: 'success',
+          message: `Found ${list.length} outdated package(s).`
+        });
+      } else {
+        const errMsg = res?.error || 'Could not scan Winget updates.';
+        setWingetError(errMsg);
+        onLog?.({ title: 'Winget Scan Failed', type: 'error', message: errMsg });
+      }
+    } catch (e) {
+      const errMsg = e?.message || 'Winget scan failed.';
+      setWingetError(errMsg);
+      onLog?.({ title: 'Winget Scan Error', type: 'error', message: errMsg });
+    } finally {
+      setIsScanningWinget(false);
+    }
+  };
+
+  const handleUpdateWingetPackage = async (pkg, interactive = false) => {
+    if (!pkg || updatingWingetId) return;
+    if (pkg.protected) {
+      showToast?.({
+        title: 'Protected Package Refused',
+        statusLabel: 'PROTECTED',
+        type: 'warning',
+        message: `"${pkg.name}" (${pkg.id}) is protected by anti-cheat/launcher safety policy.`
+      });
+      return;
+    }
+    setUpdatingWingetId(pkg.id);
+    setWingetProgress({ id: pkg.id, stage: 'starting', percent: 0, line: `Starting update for ${pkg.name}...` });
+    onLog?.({
+      title: `Updating Package: ${pkg.name}`,
+      type: 'info',
+      message: `Running winget ${interactive ? 'interactive' : 'silent'} upgrade for ${pkg.id} (${pkg.version} -> ${pkg.available})...`
+    });
+    try {
+      const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, { interactive, name: pkg.name });
+      if (res?.success) {
+        setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
+        const msg = `Updated "${pkg.name}" (${pkg.id}) to v${pkg.available}.`;
+        showToast?.({ title: 'Package Updated', statusLabel: 'UPDATED', type: 'success', message: msg });
+        onLog?.({ title: `Updated: ${pkg.name}`, type: 'success', message: msg });
+      } else if (res?.aborted) {
+        showToast?.({ title: 'Update Aborted', statusLabel: 'ABORTED', type: 'info', message: `Aborted update for "${pkg.name}".` });
+        onLog?.({ title: `Update Aborted: ${pkg.name}`, type: 'info', message: res.error || 'Aborted by user.' });
+      } else {
+        const errMsg = res?.error || `Failed to update "${pkg.name}".`;
+        showToast?.({
+          title: 'Package Update Failed',
+          statusLabel: 'FAILED',
+          type: 'error',
+          message: errMsg,
+          requiresAdmin: !isAdmin && /admin|elevat|access|permission/i.test(errMsg)
+        });
+        onLog?.({ title: `Update Failed: ${pkg.name}`, type: 'error', message: errMsg });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Update Error', statusLabel: 'ERROR', type: 'error', message: e?.message || 'Winget update error.' });
+      onLog?.({ title: 'Winget Error', type: 'error', message: e?.message });
+    } finally {
+      setUpdatingWingetId(null);
+      setWingetProgress(null);
+    }
+  };
+
+  const handleAbortWinget = async () => {
+    try {
+      await window.electronAPI?.abortWingetUpdate?.();
+    } catch {}
+  };
+
+  const handleUpdateAllSafeWinget = async () => {
+    const queue = outdatedApps.filter(a => !a.protected);
+    if (queue.length === 0 || updatingWingetId) return;
+
+    await runActionModal({
+      title: 'Silent Batch Update via Winget',
+      subtitle: `Updating ${queue.length} non-protected package(s) (--silent)`,
+      iconName: 'updates',
+      mode: 'actions',
+      steps: queue.map(pkg => ({
+        id: pkg.id,
+        name: pkg.name,
+        detailBadge: `${pkg.version} → ${pkg.available}`,
+        pendingMessage: `Queued ${pkg.id} for silent Winget upgrade...`
+      })),
+      executor: async ({ startStep, finishStep, setNote, signal }) => {
+        const abortListener = () => {
+          window.electronAPI?.abortWingetUpdate?.();
+        };
+        signal?.addEventListener?.('abort', abortListener, { once: true });
+
+        try {
+          for (let i = 0; i < queue.length; i++) {
+            if (signal?.aborted) break;
+            const pkg = queue[i];
+            setUpdatingWingetId(pkg.id);
+            startStep(i, `Updating (${i + 1}/${queue.length}): ${pkg.name} (${pkg.id})...`);
+            try {
+              const res = await window.electronAPI?.updateWingetPackage?.(pkg.id, { interactive: false, name: pkg.name });
+              if (res?.success) {
+                setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
+                const msg = `Successfully upgraded "${pkg.name}" to ${pkg.available}.`;
+                finishStep(i, {
+                  category: 'system',
+                  name: pkg.name,
+                  success: true,
+                  actionStatus: 'COMPLETED',
+                  detailBadge: `${pkg.version} → ${pkg.available}`,
+                  message: msg
+                });
+                onLog?.({ title: `Updated: ${pkg.name}`, type: 'success', message: msg });
+              } else if (res?.aborted) {
+                finishStep(i, {
+                  category: 'system',
+                  name: pkg.name,
+                  success: false,
+                  actionStatus: 'SKIPPED',
+                  message: 'Aborted by user.'
+                });
+                break;
+              } else {
+                const errMsg = res?.error || `Winget upgrade failed for ${pkg.id}.`;
+                finishStep(i, {
+                  category: 'system',
+                  name: pkg.name,
+                  success: false,
+                  error: errMsg,
+                  requiresAdmin: !isAdmin && /admin|elevat|access|permission/i.test(errMsg),
+                  detailBadge: `${pkg.version} → ${pkg.available}`
+                });
+                onLog?.({ title: `Update Failed: ${pkg.name}`, type: 'error', message: errMsg });
+              }
+            } catch (err) {
+              finishStep(i, {
+                category: 'system',
+                name: pkg.name,
+                success: false,
+                error: err?.message || 'Unexpected Winget error.',
+                requiresAdmin: !isAdmin
+              });
+            } finally {
+              setUpdatingWingetId(null);
+            }
+          }
+          setNote('Refreshing Winget package state...');
+        } finally {
+          signal?.removeEventListener?.('abort', abortListener);
+          setUpdatingWingetId(null);
+          setWingetProgress(null);
+        }
+      }
+    });
+  };
+
   // 3. Shortcuts Scanner
   const handleScanShortcuts = async () => {
     setIsScanningShortcuts(true);
@@ -314,12 +529,18 @@ export default function AdvancedToolsTab({
       if (res) {
         const dirs = res.emptyDirs || [];
         const links = res.brokenLinks || [];
+        const scanInfo = {
+          scannedShortcuts: Number(res.scannedShortcuts) || 0,
+          totalShortcuts: Number(res.totalShortcuts) || 0,
+          truncated: Boolean(res.truncated)
+        };
         setEmptyDirs(dirs);
         setBrokenShortcuts(links);
+        setShortcutScanInfo(scanInfo);
         onLog?.({
           title: 'Shortcut Scan Completed',
           type: 'success',
-          message: `Found ${links.length} broken shortcut(s) and ${dirs.length} empty folder(s).`
+          message: `Found ${links.length} broken shortcut(s) and ${dirs.length} empty folder(s) (scanned ${scanInfo.scannedShortcuts}/${scanInfo.totalShortcuts} shortcuts${scanInfo.truncated ? ', truncated' : ''}).`
         });
       }
     } catch (e) {
@@ -674,9 +895,18 @@ export default function AdvancedToolsTab({
       (a.publisher || '').toLowerCase().includes(q);
   });
 
+  const filteredOutdatedApps = outdatedApps.filter(pkg => {
+    if (!pkg || typeof pkg !== 'object') return false;
+    const q = (wingetSearch || '').toLowerCase();
+    return (pkg.name || '').toLowerCase().includes(q) ||
+      (pkg.id || '').toLowerCase().includes(q);
+  });
+  const safeUpdatableCount = outdatedApps.filter(p => !p.protected).length;
+
   const allUtilityTabs = [
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
     { id: 'uninstaller', label: 'App Uninstaller', icon: 'uninstaller', badge: `${apps.length} APPS` },
+    { id: 'updates', label: 'App Updates (Winget)', icon: 'updates', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: largeFiles.length > 0 ? `${largeFiles.length}` : '>500MB' },
     { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: duplicateGroups.length > 0 ? `${duplicateGroups.length} SETS` : 'MD5' },
     { id: 'shortcuts', label: 'Orphans & Links', icon: 'shortcuts', badge: (brokenShortcuts.length + emptyDirs.length) > 0 ? `${brokenShortcuts.length + emptyDirs.length}` : 'READY' },
@@ -687,7 +917,7 @@ export default function AdvancedToolsTab({
     sectionMode === 'storage'
       ? allUtilityTabs.filter(t => ['largefiles', 'duplicates', 'shortcuts'].includes(t.id))
       : sectionMode === 'apps'
-      ? allUtilityTabs.filter(t => ['uninstaller', 'scheduler'].includes(t.id))
+      ? allUtilityTabs.filter(t => ['uninstaller', 'updates', 'scheduler'].includes(t.id))
       : sectionMode === 'wifi'
       ? allUtilityTabs.filter(t => t.id === 'wifi')
       : allUtilityTabs;
@@ -704,14 +934,14 @@ export default function AdvancedToolsTab({
       ? {
           icon: 'tools',
           title: 'Applications & Automated Maintenance',
-          badge: 'APPS & SCHEDULER',
-          desc: 'Deep application uninstaller with leftover registry sweep and Windows Task Scheduler silent maintenance.'
+          badge: '3 UTILITIES',
+          desc: 'Deep application uninstaller, Winget silent package updates, and Windows Task Scheduler silent maintenance.'
         }
       : {
           icon: 'tools',
           title: 'Advanced System & Hardware Tools',
-          badge: '6 UTILITIES',
-          desc: 'Saved Wi-Fi key viewer, deep application uninstaller, orphan sweeper, large file eraser, duplicate hunter, and scheduled maintenance.'
+          badge: '7 UTILITIES',
+          desc: 'Saved Wi-Fi key viewer, deep application uninstaller, Winget app updater, orphan sweeper, large file eraser, duplicate hunter, and scheduled maintenance.'
         };
 
   return (
@@ -999,6 +1229,204 @@ export default function AdvancedToolsTab({
         </div>
       )}
 
+      {/* 2b. APP UPDATES (WINGET) TAB */}
+      {activeSubTab === 'updates' && (
+        <div className="space-y-4">
+          <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-cyan-500/40">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 id="winget-updates-caption" className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                    App Updates (Winget)
+                  </h3>
+                  {wingetStatus.version && (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/40 text-cyan-300">
+                      WINGET {wingetStatus.version}
+                    </span>
+                  )}
+                  {wingetHasScanned && (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#ff5500]/15 border border-[#ff5500]/40 text-[#ff7029]">
+                      {outdatedApps.length} OUTDATED
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Scans outdated applications via Windows Package Manager (winget.exe). Anti-cheat and game launcher packages are protected automatically.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={wingetSearch}
+                    onChange={(e) => setWingetSearch(e.target.value)}
+                    aria-label="Filter outdated Winget packages"
+                    placeholder="Filter packages..."
+                    className="bg-[#07090e] border border-[#1b2230] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#ff5500] font-mono"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleScanWinget}
+                  disabled={isScanningWinget || Boolean(updatingWingetId)}
+                  className="px-4 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-200 transition cursor-pointer flex items-center space-x-1.5 disabled:opacity-50"
+                >
+                  {isScanningWinget ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  <span>{isScanningWinget ? 'SCANNING...' : 'SCAN UPDATES'}</span>
+                </button>
+
+                {safeUpdatableCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleUpdateAllSafeWinget}
+                    disabled={isScanningWinget || Boolean(updatingWingetId)}
+                    className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5 disabled:opacity-50"
+                  >
+                    <ArrowUpCircle className="w-3.5 h-3.5" />
+                    <span>UPDATE ALL SAFE ({safeUpdatableCount})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {wingetStatus.available === false && (
+              <div className="chrono-well p-4 rounded-xl border border-amber-500/40 bg-amber-950/20 flex items-start space-x-3 text-xs">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-amber-300">Windows Package Manager (winget.exe) Not Available</div>
+                  <div className="text-slate-300 mt-0.5">{wingetStatus.error || 'Install Microsoft App Installer from Microsoft Store to enable Winget scanning.'}</div>
+                </div>
+              </div>
+            )}
+
+            {wingetError && wingetStatus.available !== false && (
+              <div className="chrono-well p-3 rounded-xl border border-rose-500/40 bg-rose-950/25 text-xs font-mono text-rose-200">
+                {wingetError}
+              </div>
+            )}
+
+            {updatingWingetId && wingetProgress && (
+              <div className="chrono-well p-3.5 rounded-xl border border-[#ff5500]/50 space-y-2 font-mono text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff661a] shrink-0" />
+                    <span className="text-white font-bold truncate">
+                      {wingetProgress.id}: {wingetProgress.line || wingetProgress.stage}
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 shrink-0">
+                    {typeof wingetProgress.percent === 'number' && (
+                      <span className="text-[#ff7029] font-bold">{wingetProgress.percent}%</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleAbortWinget}
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-600 border border-rose-500/45 text-rose-200 hover:text-white text-[10px] font-bold cursor-pointer flex items-center space-x-1"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>ABORT</span>
+                    </button>
+                  </div>
+                </div>
+                {typeof wingetProgress.percent === 'number' && (
+                  <div className="w-full h-1.5 rounded-full bg-black/75 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#ff5500] to-[#ff8533] transition-all duration-200"
+                      style={{ width: `${Math.max(4, wingetProgress.percent)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!wingetHasScanned ? (
+              <div className="chrono-well p-8 rounded-xl text-center text-xs text-slate-400 font-mono">
+                Click SCAN UPDATES above to detect outdated packages installed on Windows.
+              </div>
+            ) : filteredOutdatedApps.length === 0 ? (
+              <div className="chrono-well p-8 rounded-xl text-center text-xs text-emerald-300 font-mono">
+                {outdatedApps.length === 0 ? 'All detected Winget packages are up to date.' : 'No packages match your filter.'}
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="winget-updates-caption"
+                className="chrono-well rounded-xl overflow-auto max-h-[54vh] border border-white/[0.06]"
+              >
+                <table className="w-full text-left border-collapse text-xs">
+                  <caption className="sr-only">Outdated Winget packages and update actions</caption>
+                  <thead className="sticky top-0 z-10 bg-[#0b0f17]/95 backdrop-blur border-b border-white/10 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 font-bold">Application</th>
+                      <th scope="col" className="px-4 py-3 font-bold">Package ID</th>
+                      <th scope="col" className="px-4 py-3 font-bold">Installed</th>
+                      <th scope="col" className="px-4 py-3 font-bold">Available</th>
+                      <th scope="col" className="px-4 py-3 font-bold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {filteredOutdatedApps.map((pkg) => {
+                      const isUpdatingThis = updatingWingetId === pkg.id;
+                      return (
+                        <tr key={pkg.id} className="hover:bg-white/[0.02] transition">
+                          <th scope="row" className="px-4 py-3 font-sans font-bold text-white align-middle">
+                            <div className="flex items-center space-x-2">
+                              <span className="truncate max-w-[260px]" title={pkg.name}>{pkg.name}</span>
+                              {pkg.protected && (
+                                <span className="inline-flex items-center space-x-1 text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-500/45 text-amber-300 shrink-0">
+                                  <ShieldAlert className="w-2.5 h-2.5" />
+                                  <span>PROTECTED</span>
+                                </span>
+                              )}
+                            </div>
+                          </th>
+                          <td className="px-4 py-3 font-mono text-[11px] text-slate-300 align-middle">{pkg.id}</td>
+                          <td className="px-4 py-3 font-mono text-[11px] text-slate-400 align-middle">{pkg.version}</td>
+                          <td className="px-4 py-3 font-mono text-[11px] text-emerald-300 font-bold align-middle">{pkg.available}</td>
+                          <td className="px-4 py-3 text-right align-middle">
+                            {pkg.protected ? (
+                              <span className="text-[10px] font-mono text-amber-300/80">
+                                Anti-Cheat / Launcher Guard
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center space-x-1.5">
+                                <button
+                                  type="button"
+                                  aria-label={`Update ${pkg.name} silently`}
+                                  onClick={() => handleUpdateWingetPackage(pkg, false)}
+                                  disabled={Boolean(updatingWingetId)}
+                                  className="px-3 py-1.5 rounded-xl chrono-btn text-[11px] font-mono font-bold transition inline-flex items-center space-x-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  {isUpdatingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowUpCircle className="w-3 h-3" />}
+                                  <span>UPDATE</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Update ${pkg.name} interactively`}
+                                  onClick={() => handleUpdateWingetPackage(pkg, true)}
+                                  disabled={Boolean(updatingWingetId)}
+                                  className="px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                                >
+                                  INTERACTIVE
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3. BROKEN SHORTCUTS & ORPHAN DIRECTORIES TAB */}
       {activeSubTab === 'shortcuts' && (
         <div className="space-y-4">
@@ -1010,6 +1438,11 @@ export default function AdvancedToolsTab({
                 </h3>
                 <p className="text-xs text-slate-400">
                   Scans Desktop and Start Menu for dead .lnk files and Temp for empty folders.
+                  {shortcutScanInfo.totalShortcuts > 0 && (
+                    <span className="ml-2 font-mono text-[11px] text-amber-300">
+                      Scanned {shortcutScanInfo.scannedShortcuts}/{shortcutScanInfo.totalShortcuts} shortcuts{shortcutScanInfo.truncated ? ' (capped)' : ''}.
+                    </span>
+                  )}
                 </p>
               </div>
 

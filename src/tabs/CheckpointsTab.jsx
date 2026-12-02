@@ -12,27 +12,82 @@ import {
   Loader2, 
   Plus, 
   History,
-  RotateCcw
+  RotateCcw,
+  AlertTriangle,
+  Database,
+  Check
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import ForgedIcon from '../components/ForgedIcon';
 import { useActionModal } from '../context/ActionModalContext';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
+function formatLedgerState(kind, state) {
+  if (!state || typeof state !== 'object') return 'Unknown';
+  switch (kind) {
+    case 'debloat_tweak': {
+      const base = state.isApplied ? 'Applied (Debloated)' : 'Windows Default';
+      if (state.ntfsDisableLastAccessUpdate !== undefined) {
+        const hexLa = `0x${(Number(state.ntfsDisableLastAccessUpdate) >>> 0).toString(16)}`;
+        return `${base} (8.3=${state.ntfsDisable8dot3NameCreation ?? '?'}, LastAccess=${hexLa})`;
+      }
+      return base;
+    }
+    case 'service_mode':
+      return `${state.startType || 'Unknown'}${state.status ? ` (${state.status})` : ''}`;
+    case 'gaming_ultra':
+      return state.active ? 'Engaged (Max Performance)' : 'Balanced / Standby';
+    case 'dns_adapter':
+      if (state.isDhcp) return 'Automatic (DHCP)';
+      return `${Array.isArray(state.ipv4) && state.ipv4.length > 0 ? state.ipv4.join(', ') : 'Custom'}${state.dohTemplate ? ' + DoH' : ''}`;
+    case 'startup_item':
+      return state.exists ? `Enabled (${state.command || state.path || 'Run Key'})` : 'Removed';
+    default:
+      return JSON.stringify(state);
+  }
+}
+
 export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
   const { runActionModal, showToast } = useActionModal();
   const [points, setPoints] = useState(() => getTabCache('checkpoints')?.points || []);
   const [actionHistory, setActionHistory] = useState(() => getTabCache('checkpoints')?.actionHistory || []);
-  const [activeView, setActiveView] = useState('timeline'); // 'timeline' or 'actions'
-  const [isEnabled, setIsEnabled] = useState(() => getTabCache('checkpoints')?.isEnabled ?? true);
+  const [ledger, setLedger] = useState(() => getTabCache('checkpoints')?.ledger || {
+    entries: [],
+    totalCount: 0,
+    activeCount: 0,
+    reversibleActiveCount: 0,
+    revertedCount: 0,
+    recoveredFromBackup: false
+  });
+  const [activeView, setActiveView] = useState('timeline'); // 'timeline' | 'ledger' | 'actions'
+  const [isEnabled, setIsEnabled] = useState(() => {
+    const cached = getTabCache('checkpoints');
+    return cached && 'isEnabled' in cached ? cached.isEnabled : true;
+  });
+  const [restoreError, setRestoreError] = useState(() => getTabCache('checkpoints')?.restoreError || null);
   const [isLoading, setIsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [customDesc, setCustomDesc] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [revertingId, setRevertingId] = useState(null);
+  const [revertPlan, setRevertPlan] = useState(null);
+  const [isPreparingRollback, setIsPreparingRollback] = useState(false);
+  const [isRollingBackAll, setIsRollingBackAll] = useState(false);
 
   useEffect(() => {
     loadCheckpoints(false);
   }, []);
+
+  useEffect(() => {
+    if (!revertPlan) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !isRollingBackAll) {
+        setRevertPlan(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [revertPlan, isRollingBackAll]);
 
   const loadCheckpoints = async (force = true) => {
     const cached = getTabCache('checkpoints');
@@ -41,11 +96,13 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
       const pRp = window.electronAPI?.getRestorePoints
         ? Promise.resolve(window.electronAPI.getRestorePoints()).then((res) => {
             if (res && typeof res === 'object') {
-              const enabledFlag = Boolean(res.enabled);
+              const enabledFlag = (res.enabled === null || res.enabled === undefined) ? null : Boolean(res.enabled);
+              const errMsg = res.error ? String(res.error) : null;
               const pts = Array.isArray(res.points) ? res.points : [];
               setIsEnabled(enabledFlag);
+              setRestoreError(errMsg);
               setPoints(pts);
-              patchTabCache('checkpoints', { isEnabled: enabledFlag, points: pts });
+              patchTabCache('checkpoints', { isEnabled: enabledFlag, restoreError: errMsg, points: pts });
             } else {
               setPoints([]);
               patchTabCache('checkpoints', { points: [] });
@@ -61,11 +118,185 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
           }).catch(() => {})
         : Promise.resolve();
 
-      await Promise.all([pRp, pHist]);
+      const pLedger = window.electronAPI?.getSuiteConfigLedger
+        ? Promise.resolve(window.electronAPI.getSuiteConfigLedger()).then((data) => {
+            if (data && typeof data === 'object') {
+              const normalized = {
+                entries: Array.isArray(data.entries) ? data.entries : [],
+                totalCount: Number(data.totalCount) || 0,
+                activeCount: Number(data.activeCount) || 0,
+                reversibleActiveCount: Number(data.reversibleActiveCount) || 0,
+                revertedCount: Number(data.revertedCount) || 0,
+                recoveredFromBackup: Boolean(data.recoveredFromBackup)
+              };
+              setLedger(normalized);
+              patchTabCache('checkpoints', { ledger: normalized });
+            }
+          }).catch(() => {})
+        : Promise.resolve();
+
+      await Promise.all([pRp, pHist, pLedger]);
     } catch (e) {
       console.error(e);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRevertSingleEntry = async (entry) => {
+    if (!entry || revertingId || isRollingBackAll) return;
+    setRevertingId(entry.id);
+    onLog?.({
+      title: `Reverting Suite Change: ${entry.label}`,
+      type: 'info',
+      message: `Restoring ${entry.label} back to original pre-suite baseline...`
+    });
+    try {
+      const res = await window.electronAPI?.revertLedgerEntry?.(entry.id);
+      if (res?.success) {
+        const msg = `Restored "${entry.label}" to its original pre-suite baseline.`;
+        showToast?.({
+          title: 'Configuration Reverted',
+          statusLabel: 'REVERTED',
+          type: 'success',
+          message: msg
+        });
+        onLog?.({ title: 'Suite Change Reverted', type: 'success', message: msg });
+        await loadCheckpoints(true);
+      } else {
+        const errMsg = res?.error || `Failed to revert "${entry.label}".`;
+        showToast?.({
+          title: 'Revert Failed',
+          statusLabel: 'FAILED',
+          type: 'error',
+          message: errMsg,
+          requiresAdmin: !isAdmin
+        });
+        onLog?.({ title: 'Revert Failed', type: 'error', message: errMsg });
+      }
+    } catch (err) {
+      showToast?.({
+        title: 'Revert Error',
+        statusLabel: 'ERROR',
+        type: 'error',
+        message: err?.message || 'Unexpected error reverting configuration.',
+        requiresAdmin: !isAdmin
+      });
+      onLog?.({ title: 'Revert Error', type: 'error', message: err?.message });
+    } finally {
+      setRevertingId(null);
+    }
+  };
+
+  const handleRequestRevertAll = async () => {
+    if (isPreparingRollback || isRollingBackAll) return;
+    setIsPreparingRollback(true);
+    try {
+      const planRes = await window.electronAPI?.revertAllSuiteChanges?.({ dryRun: true });
+      if (!planRes || !Array.isArray(planRes.plan) || planRes.plan.length === 0) {
+        showToast?.({
+          title: 'Nothing to Roll Back',
+          statusLabel: 'CLEAN',
+          type: 'info',
+          message: 'All tracked suite modifications have already been reverted or none are active.'
+        });
+        return;
+      }
+      setActiveView('ledger');
+      setRevertPlan(planRes);
+    } catch (err) {
+      showToast?.({
+        title: 'Dry-Run Failed',
+        statusLabel: 'ERROR',
+        type: 'error',
+        message: err?.message || 'Could not preview rollback plan.'
+      });
+    } finally {
+      setIsPreparingRollback(false);
+    }
+  };
+
+  const handleConfirmRevertAll = async () => {
+    if (!revertPlan || !Array.isArray(revertPlan.plan) || revertPlan.plan.length === 0) return;
+    const planItems = revertPlan.plan;
+    setRevertPlan(null);
+    setIsRollingBackAll(true);
+
+    try {
+      await runActionModal({
+        title: 'Revert All Suite Changes',
+        subtitle: `Rolling back ${planItems.length} tracked suite modification(s) to original baseline`,
+        iconName: 'checkpoints',
+        mode: 'actions',
+        steps: planItems.map(item => ({
+          id: item.id,
+          name: item.label,
+          detailBadge: item.category,
+          pendingMessage: item.reversible
+            ? `Queued to restore ${item.label} to original state...`
+            : 'Non-reversible item (will skip safely)...'
+        })),
+        executor: async ({ startStep, finishStep, setNote, signal }) => {
+          for (let i = 0; i < planItems.length; i++) {
+            if (signal?.aborted) break;
+            const item = planItems[i];
+            startStep(i, `Reverting (${i + 1}/${planItems.length}): ${item.label}...`);
+
+            if (!item.reversible) {
+              finishStep(i, {
+                category: 'debloater',
+                name: item.label,
+                success: true,
+                actionStatus: 'SKIPPED',
+                detailBadge: item.category,
+                message: item.revertReason || 'Requires manual restoration.'
+              });
+              continue;
+            }
+
+            try {
+              const res = await window.electronAPI?.revertLedgerEntry?.(item.id);
+              if (res?.success) {
+                const msg = `Restored "${item.label}" to original baseline (${formatLedgerState(item.kind, item.toState)}).`;
+                finishStep(i, {
+                  category: 'debloater',
+                  name: item.label,
+                  success: true,
+                  actionStatus: 'REVERTED',
+                  reverted: true,
+                  detailBadge: item.category,
+                  message: msg
+                });
+                onLog?.({ title: `Reverted: ${item.label}`, type: 'success', message: msg });
+              } else {
+                const errMsg = res?.error || `Could not revert "${item.label}".`;
+                finishStep(i, {
+                  category: 'debloater',
+                  name: item.label,
+                  success: false,
+                  error: errMsg,
+                  requiresAdmin: !isAdmin,
+                  detailBadge: item.category
+                });
+                onLog?.({ title: `Revert Failed: ${item.label}`, type: 'error', message: errMsg });
+              }
+            } catch (err) {
+              finishStep(i, {
+                category: 'debloater',
+                name: item.label,
+                success: false,
+                error: err?.message || 'Unexpected rollback error.',
+                requiresAdmin: !isAdmin,
+                detailBadge: item.category
+              });
+            }
+          }
+          setNote('Refreshing Config Ledger & Restore telemetry...');
+          await loadCheckpoints(true);
+        }
+      });
+    } finally {
+      setIsRollingBackAll(false);
     }
   };
 
@@ -262,20 +493,28 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
         <div className="flex items-center space-x-4">
           <ChronoGaugeCard
             size="sm"
-            percent={isEnabled ? 100 : 15}
-            valueText={`${points.length}`}
+            percent={isEnabled === true ? 100 : isEnabled === null ? 50 : 15}
+            valueText={isEnabled === null ? '?' : `${points.length}`}
             label="POINTS"
-            accentColor={isEnabled ? '#22f3c4' : '#ef4444'}
+            accentColor={isEnabled === true ? '#22f3c4' : isEnabled === null ? '#f59e0b' : '#ef4444'}
           />
           <div>
             <span className="font-bold text-white uppercase tracking-wider">
               Windows System Protection Status:
             </span>
-            <span className={isEnabled ? 'text-[#22f3c4] font-bold ml-2' : 'text-rose-400 font-bold ml-2'}>
-              {isEnabled ? 'ENABLED ON DRIVE C:' : 'DISABLED'}
+            <span className={
+              isEnabled === true
+                ? 'text-[#22f3c4] font-bold ml-2'
+                : isEnabled === null
+                  ? 'text-amber-400 font-bold ml-2'
+                  : 'text-rose-400 font-bold ml-2'
+            }>
+              {isEnabled === true ? 'ENABLED ON DRIVE C:' : isEnabled === null ? 'STATUS UNAVAILABLE' : 'DISABLED'}
             </span>
             <div className="text-[11px] text-slate-400 font-sans mt-0.5">
-              Windows maintains shadow copies on disk to allow restoring system files, registry hives, and drivers.
+              {restoreError
+                ? `System Restore query reported: ${restoreError}${!isAdmin ? ' (Run as Administrator to inspect Windows Shadow Copies.)' : ''}`
+                : 'Windows maintains shadow copies on disk to allow restoring system files, registry hives, and drivers.'}
             </div>
           </div>
         </div>
@@ -285,9 +524,135 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
         </span>
       </div>
 
-      {/* View Switcher: System Restore Points vs Action Audit Trail */}
-      <div className="flex items-center space-x-2 border-b border-white/[0.08] pb-2 font-mono text-xs">
+      {/* Suite Config Ledger & Instant Rollback Banner */}
+      <div className="chrono-plate rounded-2xl p-4 shadow-xl border-t border-t-cyan-500/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start space-x-3">
+          <div className="w-10 h-10 rounded-xl bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center shrink-0">
+            <Database className="w-5 h-5 text-cyan-300" />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                Suite Config Ledger &amp; Instant Rollback
+              </h3>
+              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                ledger.activeCount > 0
+                  ? 'bg-amber-950/70 text-amber-300 border-amber-500/45'
+                  : 'bg-emerald-950/70 text-emerald-300 border-emerald-500/45'
+              }`}>
+                {ledger.activeCount} ACTIVE MODIFICATION(S)
+              </span>
+              {ledger.recoveredFromBackup && (
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border bg-cyan-950/70 text-cyan-300 border-cyan-500/40">
+                  RECOVERED FROM .BAK
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400 font-sans">
+              First-touch baseline snapshot of every debloat tweak, service mode, Gaming Ultra, DNS override, and startup change made by this suite.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveView('ledger')}
+            className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer"
+          >
+            INSPECT LEDGER ({ledger.totalCount})
+          </button>
+          <button
+            type="button"
+            onClick={handleRequestRevertAll}
+            disabled={ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll}
+            className={`px-4 py-2 rounded-xl text-xs font-mono font-extrabold uppercase tracking-wider transition flex items-center space-x-1.5 ${
+              ledger.reversibleActiveCount === 0 || isPreparingRollback || isRollingBackAll
+                ? 'chrono-well border border-white/[0.06] text-slate-500 cursor-not-allowed'
+                : 'chrono-btn cursor-pointer'
+            }`}
+          >
+            {isPreparingRollback || isRollingBackAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5" />
+            )}
+            <span>REVERT ALL SUITE CHANGES ({ledger.reversibleActiveCount})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Guarded Dry-Run Confirmation Strip */}
+      {revertPlan && (
+        <div
+          role="alertdialog"
+          aria-labelledby="revert-all-guard-title"
+          className="chrono-plate rounded-2xl p-5 border-2 border-amber-500/70 bg-amber-950/20 shadow-2xl space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-500/25 pb-3">
+            <div className="flex items-center space-x-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+              <div>
+                <h4 id="revert-all-guard-title" className="text-xs font-extrabold text-white uppercase tracking-wider">
+                  Confirm Rollback Dry-Run Preview
+                </h4>
+                <p className="text-xs text-amber-200/85">
+                  {revertPlan.reversibleCount} setting(s) will be restored to their captured pre-suite original baselines
+                  {revertPlan.nonReversibleCount > 0 ? `, and ${revertPlan.nonReversibleCount} non-reversible shortcut entry(s) will be skipped.` : '.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRevertPlan(null)}
+                className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-300 cursor-pointer"
+              >
+                CANCEL
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRevertAll}
+                className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-extrabold uppercase tracking-wider flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>CONFIRM &amp; ROLLBACK ({revertPlan.reversibleCount})</span>
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1 font-mono text-[11px]">
+            {revertPlan.plan.map((item) => (
+              <div key={item.id} className="chrono-well p-2.5 rounded-xl flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-white font-bold truncate">{item.label}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {formatLedgerState(item.kind, item.fromState)} → <span className="text-emerald-300">{formatLedgerState(item.kind, item.toState)}</span>
+                  </div>
+                </div>
+                <span className={`text-[9px] px-1.5 py-0.5 rounded border shrink-0 ${
+                  item.reversible
+                    ? 'bg-cyan-950/60 border-cyan-500/40 text-cyan-300'
+                    : 'bg-slate-900 border-white/10 text-slate-400'
+                }`}>
+                  {item.reversible ? 'REVERT' : 'SKIP'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* View Switcher: System Restore Points vs Suite Config Ledger vs Action Audit Trail */}
+      <div
+        role="tablist"
+        aria-label="Recovery and rollback views"
+        className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-2 font-mono text-xs"
+      >
         <button
+          type="button"
+          role="tab"
+          id="tab-restore-timeline"
+          aria-selected={activeView === 'timeline'}
           onClick={() => setActiveView('timeline')}
           className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
             activeView === 'timeline'
@@ -300,6 +665,26 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
         </button>
 
         <button
+          type="button"
+          role="tab"
+          id="tab-config-ledger"
+          aria-selected={activeView === 'ledger'}
+          onClick={() => setActiveView('ledger')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'ledger'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5" />
+          <span>SUITE CONFIG LEDGER ({ledger.activeCount}/{ledger.totalCount})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-action-audit"
+          aria-selected={activeView === 'actions'}
           onClick={() => setActiveView('actions')}
           className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
             activeView === 'actions'
@@ -308,11 +693,102 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false }) {
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>ACTION & CHECKPOINT TIMELINE ({actionHistory.length})</span>
+          <span>ACTION &amp; CHECKPOINT TIMELINE ({actionHistory.length})</span>
         </button>
       </div>
 
-      {activeView === 'timeline' ? (
+      {activeView === 'ledger' ? (
+        <div role="tabpanel" aria-labelledby="tab-config-ledger" className="space-y-3 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span id="config-ledger-caption" className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+              ATOMIC SUITE CONFIGURATION BASELINE LEDGER ({ledger.totalCount} ENTRIES)
+            </span>
+            <span className="text-[10px] text-slate-500">
+              ORIGINAL BASELINE LOCKED ON FIRST MODIFICATION
+            </span>
+          </div>
+
+          {ledger.entries.length === 0 ? (
+            <div className="chrono-well p-8 rounded-2xl text-center text-xs text-slate-400 space-y-2">
+              <div>No suite configuration modifications recorded in ledger yet.</div>
+              <div className="text-[11px] text-slate-500 font-sans">
+                When you toggle Windows Debloaters, Background Services, Gaming Ultra Mode, DNS Profiles, or Startup items, their pre-suite baseline is captured here automatically.
+              </div>
+            </div>
+          ) : (
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="config-ledger-caption"
+              className="chrono-plate rounded-2xl overflow-auto max-h-[54vh] border border-white/[0.08]"
+            >
+              <table className="w-full text-left border-collapse text-xs">
+                <caption className="sr-only">Suite Config Ledger entries and rollback controls</caption>
+                <thead className="sticky top-0 z-10 bg-[#0b0f17]/95 backdrop-blur border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-bold">Setting / Target</th>
+                    <th scope="col" className="px-4 py-3 font-bold">Original Baseline</th>
+                    <th scope="col" className="px-4 py-3 font-bold">Current State</th>
+                    <th scope="col" className="px-4 py-3 font-bold">Status</th>
+                    <th scope="col" className="px-4 py-3 font-bold text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {ledger.entries.map((entry) => {
+                    const isModified = entry.status !== 'reverted';
+                    const isBusy = revertingId === entry.id;
+                    return (
+                      <tr key={entry.id} className="hover:bg-white/[0.02] transition">
+                        <th scope="row" className="px-4 py-3 font-sans font-bold text-white align-top">
+                          <div className="text-xs font-bold text-white">{entry.label}</div>
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            {entry.category} • {entry.updatedAt ? new Date(entry.updatedAt).toLocaleString() : ''}
+                          </div>
+                        </th>
+                        <td className="px-4 py-3 text-[11px] text-emerald-300 align-top">
+                          {formatLedgerState(entry.kind, entry.originalState)}
+                        </td>
+                        <td className="px-4 py-3 text-[11px] text-slate-200 align-top">
+                          {formatLedgerState(entry.kind, entry.currentState)}
+                        </td>
+                        <td className="px-4 py-3 align-top">
+                          <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            !isModified
+                              ? 'bg-cyan-950/60 text-cyan-300 border-cyan-500/45'
+                              : entry.reversible
+                                ? 'bg-amber-950/60 text-amber-300 border-amber-500/45'
+                                : 'bg-slate-900 text-slate-400 border-white/15'
+                          }`}>
+                            {!isModified ? 'REVERTED' : entry.reversible ? 'MODIFIED' : 'MANUAL'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right align-top">
+                          {isModified && entry.reversible ? (
+                            <button
+                              type="button"
+                              aria-label={`Revert ${entry.label}`}
+                              onClick={() => handleRevertSingleEntry(entry)}
+                              disabled={Boolean(revertingId) || isRollingBackAll}
+                              className="px-3 py-1.5 rounded-xl chrono-btn-subtle text-[11px] font-bold text-amber-300 hover:text-white hover:border-amber-500/50 transition inline-flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                              {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                              <span>REVERT</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">
+                              {!isModified ? 'At Baseline' : 'Manual Only'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : activeView === 'timeline' ? (
         /* Checkpoint History Timeline */
         <div className="space-y-3 font-mono">
           <div className="flex items-center justify-between">

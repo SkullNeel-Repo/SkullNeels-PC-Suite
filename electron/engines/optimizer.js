@@ -1,11 +1,13 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
 const telemetryService = require('./telemetry-service');
+const configLedger = require('./config-ledger');
 const {
   PS_PROTECTED_PROCESS_PATTERN,
   PS_PROTECTED_PATH_PATTERN,
   isProtectedProcessName,
   isProtectedPath,
-  isProtectedService
+  isProtectedService,
+  isProtectedRegistryPath
 } = require('./anticheat-guard');
 const fs = require('fs');
 const os = require('os');
@@ -17,10 +19,11 @@ const debloatCache = createTtlCache(30000);
 const gamingCache = createTtlCache(15000);
 
 /**
- * Lists startup applications configured in Windows Registry and Startup Folders.
+ * Lists startup applications configured in Windows Registry (64-bit, 32-bit WOW6432Node) and User/Common Startup Folders.
  */
-async function getStartupPrograms() {
-  return await startupCache.getOrLoad(async () => {
+async function getStartupPrograms(options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const loader = async () => {
     const script = `
     $results = @()
 
@@ -38,7 +41,7 @@ async function getStartupPrograms() {
       }
     }
 
-    # HKLM Run
+    # HKLM Run (64-bit)
     $hklm = Get-ItemProperty -Path "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -ErrorAction SilentlyContinue
     if ($hklm) {
       $hklm.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS.*" } | ForEach-Object {
@@ -52,16 +55,43 @@ async function getStartupPrograms() {
       }
     }
 
-    # Startup Folder
-    $startupDir = [Environment]::GetFolderPath('Startup')
-    if (Test-Path $startupDir) {
-      Get-ChildItem -Path $startupDir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {
+    # HKLM Run (32-bit WOW6432Node)
+    $hklm32 = Get-ItemProperty -Path "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run" -ErrorAction SilentlyContinue
+    if ($hklm32) {
+      $hklm32.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS.*" } | ForEach-Object {
         $results += [PSCustomObject]@{
-          Name = $_.BaseName
-          Command = $_.FullName
-          Location = "Startup Folder"
-          Path = $_.FullName
+          Name = $_.Name
+          Command = $_.Value
+          Location = "HKLM (32-bit All Users)"
+          Path = "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
           Enabled = $true
+        }
+      }
+    }
+
+    # Startup Folders (Current User + Common ProgramData)
+    $userStartup = [Environment]::GetFolderPath('Startup')
+    $commonStartup = [Environment]::GetFolderPath('CommonStartup')
+    if (-not $commonStartup -and $env:ProgramData) {
+      $commonStartup = Join-Path $env:ProgramData "Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+    }
+    $startupTargets = @()
+    if ($userStartup) {
+      $startupTargets += [PSCustomObject]@{ Dir = $userStartup; Label = "Startup Folder" }
+    }
+    if ($commonStartup -and ($commonStartup.TrimEnd('\\') -ine [string]$userStartup.TrimEnd('\\'))) {
+      $startupTargets += [PSCustomObject]@{ Dir = $commonStartup; Label = "ProgramData Startup Folder" }
+    }
+    foreach ($st in $startupTargets) {
+      if (Test-Path -LiteralPath $st.Dir) {
+        Get-ChildItem -LiteralPath $st.Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+          $results += [PSCustomObject]@{
+            Name = $_.BaseName
+            Command = $_.FullName
+            Location = $st.Label
+            Path = $_.FullName
+            Enabled = $true
+          }
         }
       }
     }
@@ -69,8 +99,8 @@ async function getStartupPrograms() {
     $results | ConvertTo-Json -Compress
   `;
 
-    const res = await runPowerShell(script);
-    if (!res.stdout) return [];
+    const res = await runPs(script);
+    if (!res || !res.stdout) return [];
     try {
       const data = JSON.parse(res.stdout);
       if (!data) return [];
@@ -85,50 +115,191 @@ async function getStartupPrograms() {
     } catch {
       return [];
     }
-  });
+  };
+  if (typeof options.runPowerShellFn === 'function') {
+    return await loader();
+  }
+  return await startupCache.getOrLoad(loader);
 }
 
 function isAllowedStartupTarget(locationPath) {
   if (!locationPath || typeof locationPath !== 'string') return false;
   const trimmed = locationPath.trim();
-  if (/^(HKCU|HKLM):\\Software\\Microsoft\\Windows\\CurrentVersion\\Run$/i.test(trimmed)) {
+  if (/^(?:HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|HKLM:\\Software\\(?:WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Run)$/i.test(trimmed)) {
     return true;
+  }
+  if (/^(?:HKCU|HKLM|HKCR|HKU|HKCC):/i.test(trimmed)) {
+    return false;
   }
   const low = path.resolve(trimmed).toLowerCase();
   const startupDirs = [
     process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') : '',
     process.env.ProgramData ? path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') : ''
-  ].filter(Boolean).map(d => path.resolve(d).toLowerCase() + '\\');
+  ].filter(Boolean).map(d => path.resolve(d).toLowerCase() + path.sep);
   return startupDirs.some(dir => low.startsWith(dir) && low.length > dir.length);
 }
 
 /**
- * Removes or toggles a startup program safely with single-quoted literals.
+ * Removes a startup program safely with single-quoted literals and records baseline in Config Ledger.
  */
-async function removeStartupProgram(name, locationPath) {
+async function removeStartupProgram(name, locationPath, options = {}) {
   if (!name || typeof name !== 'string' || !locationPath || typeof locationPath !== 'string') {
     return { success: false, error: 'Missing startup entry name or path.' };
   }
-  if (isProtectedProcessName(name) || isProtectedPath(name) || (!/^(HKCU|HKLM):/i.test(locationPath.trim()) && isProtectedPath(locationPath))) {
+  const trimmedPath = locationPath.trim();
+  if (isProtectedProcessName(name) || isProtectedPath(name) || (!/^(HKCU|HKLM):/i.test(trimmedPath) && isProtectedPath(trimmedPath))) {
     return { success: false, error: 'Refused: Protected OS core, security, anti-cheat, or game launcher startup item cannot be removed.' };
   }
-  if (!isAllowedStartupTarget(locationPath)) {
+  if (!isAllowedStartupTarget(trimmedPath)) {
     return { success: false, error: 'Protected path: only Registry Run keys or Startup folder items can be removed.' };
   }
-  const safePath = escapePsSingle(locationPath.trim());
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const safePath = escapePsSingle(trimmedPath);
   const safeName = escapePsSingle(name);
+  const isRegistry = /^(HKCU|HKLM):/i.test(trimmedPath);
   let script = '';
-  if (/^(HKCU|HKLM):/i.test(locationPath.trim())) {
-    script = `Remove-ItemProperty -LiteralPath '${safePath}' -Name '${safeName}' -ErrorAction Stop; "REMOVED"`;
+  if (isRegistry) {
+    script = `
+      $ErrorActionPreference = 'Stop'
+      $p = '${safePath}'
+      $n = '${safeName}'
+      $prevCmd = $null
+      $prevKind = 'String'
+      try {
+        $regKey = Get-Item -LiteralPath $p -ErrorAction Stop
+        $prevCmd = [string]$regKey.GetValue($n, $null, 'DoNotExpandEnvironmentNames')
+        $prevKind = $regKey.GetValueKind($n).ToString()
+      } catch {}
+      Remove-ItemProperty -LiteralPath $p -Name $n -ErrorAction Stop
+      [PSCustomObject]@{
+        Status = "REMOVED"
+        Command = $prevCmd
+        ValueKind = $prevKind
+      } | ConvertTo-Json -Compress
+    `;
   } else {
-    script = `Remove-Item -LiteralPath '${safePath}' -Force -ErrorAction Stop; "REMOVED"`;
+    script = `
+      $ErrorActionPreference = 'Stop'
+      Remove-Item -LiteralPath '${safePath}' -Force -ErrorAction Stop
+      [PSCustomObject]@{
+        Status = "REMOVED"
+        Command = '${safePath}'
+        ValueKind = 'Shortcut'
+      } | ConvertTo-Json -Compress
+    `;
   }
 
-  const res = await runPowerShell(script);
+  const res = await runPs(script);
   startupCache.invalidate();
+  const stdout = String(res?.stdout || '');
+  let parsed = null;
+  if (stdout) {
+    const m = stdout.match(/\{[\s\S]*\}/);
+    if (m) {
+      try { parsed = JSON.parse(m[0]); } catch {}
+    }
+  }
+  const success = parsed ? parsed.Status === 'REMOVED' : stdout.includes('REMOVED');
+
+  if (success && !options.skipLedger) {
+    if (isRegistry) {
+      const prevCommand = parsed?.Command ?? null;
+      const valueKind = parsed?.ValueKind || 'String';
+      await configLedger.recordSuiteChange({
+        id: `startup_item:${trimmedPath}::${name}`,
+        kind: 'startup_item',
+        target: name,
+        label: `Startup: ${name}`,
+        category: 'Startup Registry',
+        originalState: {
+          exists: true,
+          storage: 'registry',
+          path: trimmedPath,
+          name,
+          command: prevCommand,
+          valueKind
+        },
+        currentState: {
+          exists: false,
+          storage: 'registry',
+          path: trimmedPath,
+          name
+        },
+        reversible: typeof prevCommand === 'string' && prevCommand.length > 0,
+        revertReason: typeof prevCommand === 'string' && prevCommand.length > 0
+          ? ''
+          : 'Original command string was unavailable during removal.'
+      }, options.userDataPath).catch(() => {});
+    } else {
+      const resolvedShortcut = path.resolve(trimmedPath);
+      await configLedger.recordSuiteChange({
+        id: `startup_item:${resolvedShortcut}`,
+        kind: 'startup_item',
+        target: name,
+        label: `Startup Shortcut: ${name}`,
+        category: 'Startup Folder',
+        originalState: {
+          exists: true,
+          storage: 'folder',
+          path: resolvedShortcut,
+          name
+        },
+        currentState: {
+          exists: false,
+          storage: 'folder',
+          path: resolvedShortcut,
+          name
+        },
+        reversible: false,
+        revertReason: 'Deleted Startup folder shortcut (.lnk) files cannot be recreated automatically.'
+      }, options.userDataPath).catch(() => {});
+    }
+  }
+
   return {
-    success: res.stdout.includes('REMOVED'),
-    error: res.stderr
+    success,
+    error: success ? null : (res?.stderr || 'Failed to remove startup entry.')
+  };
+}
+
+/**
+ * Restores a previously removed Registry Run startup entry captured in the Config Ledger.
+ */
+async function restoreStartupProgram(originalState, options = {}) {
+  if (!originalState || typeof originalState !== 'object' || originalState.storage !== 'registry') {
+    return { success: false, error: 'Only Registry Run startup items can be restored automatically.' };
+  }
+  const { name, path: regPath, command, valueKind } = originalState;
+  if (!name || typeof name !== 'string' || !regPath || typeof regPath !== 'string' || typeof command !== 'string' || !command) {
+    return { success: false, error: 'Missing original startup command metadata.' };
+  }
+  if (isProtectedProcessName(name) || isProtectedPath(name) || isProtectedRegistryPath(regPath)) {
+    return { success: false, error: 'Refused: Protected startup target.' };
+  }
+  if (!isAllowedStartupTarget(regPath) || !/^(HKCU|HKLM):/i.test(regPath.trim())) {
+    return { success: false, error: 'Protected path: only Registry Run keys can be restored.' };
+  }
+  const allowedKinds = new Set(['String', 'ExpandString']);
+  const safeKind = allowedKinds.has(valueKind) ? valueKind : 'String';
+  const safePath = escapePsSingle(regPath.trim());
+  const safeName = escapePsSingle(name);
+  const safeCmd = escapePsSingle(command);
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $p = '${safePath}'
+    if (!(Test-Path -LiteralPath $p)) {
+      New-Item -Path $p -Force | Out-Null
+    }
+    Set-ItemProperty -LiteralPath $p -Name '${safeName}' -Value '${safeCmd}' -Type '${safeKind}' -Force -ErrorAction Stop
+    "RESTORED"
+  `;
+  const res = await runPs(script);
+  startupCache.invalidate();
+  const success = Boolean(res && typeof res.stdout === 'string' && res.stdout.includes('RESTORED'));
+  return {
+    success,
+    error: success ? null : (res?.stderr || 'Failed to restore startup registry entry.')
   };
 }
 
@@ -224,7 +395,7 @@ async function getServicesStatus() {
 /**
  * Sets service startup mode and stops/starts it safely (validates service name & startup type).
  */
-async function setServiceMode(serviceName, startupType = 'Disabled') {
+async function setServiceMode(serviceName, startupType = 'Disabled', options = {}) {
   const allowedModes = new Set(['Disabled', 'Manual', 'Automatic']);
   const safeMode = allowedModes.has(startupType) ? startupType : null;
   if (!safeMode || !serviceName || !/^[a-zA-Z0-9_.\- ]{1,128}$/.test(serviceName)) {
@@ -233,29 +404,76 @@ async function setServiceMode(serviceName, startupType = 'Disabled') {
   if (isProtectedService(serviceName)) {
     return { success: false, error: 'Refused: Protected OS core, security, anti-cheat, or game launcher service cannot be modified.' };
   }
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   const safeSvc = escapePsSingle(serviceName);
+  const startIfRunningManual = options.restoreStatus === 'Running' && safeMode === 'Manual';
   const script = `
     $svcName = '${safeSvc}'
     $mode = '${safeMode}'
     $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
     if ($svc) {
+      $prevStartType = "Manual"
+      try { if ($svc.StartType) { $prevStartType = $svc.StartType.ToString() } } catch {}
+      $prevStatus = "Stopped"
+      try { if ($svc.Status) { $prevStatus = $svc.Status.ToString() } } catch {}
+
       Set-Service -Name $svcName -StartupType $mode -ErrorAction Stop
       if ($mode -eq 'Disabled') {
         Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
-      } elseif ($mode -eq 'Automatic') {
+      } elseif ($mode -eq 'Automatic'${startIfRunningManual ? " -or $mode -eq 'Manual'" : ''}) {
         Start-Service -Name $svcName -ErrorAction SilentlyContinue
       }
-      "SUCCESS"
+      $afterSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+      $afterStart = if ($afterSvc -and $afterSvc.StartType) { $afterSvc.StartType.ToString() } else { $mode }
+      $afterStatus = if ($afterSvc -and $afterSvc.Status) { $afterSvc.Status.ToString() } else { "Unknown" }
+      [PSCustomObject]@{
+        Result = "SUCCESS"
+        PrevStartType = $prevStartType
+        PrevStatus = $prevStatus
+        AfterStartType = $afterStart
+        AfterStatus = $afterStatus
+      } | ConvertTo-Json -Compress
     } else {
-      "NOT_FOUND"
+      [PSCustomObject]@{ Result = "NOT_FOUND" } | ConvertTo-Json -Compress
     }
   `;
 
-  const res = await runPowerShell(script);
+  const res = await runPs(script);
   servicesCache.invalidate();
+  const stdout = String(res?.stdout || '');
+  let parsed = null;
+  if (stdout) {
+    const m = stdout.match(/\{[\s\S]*\}/);
+    if (m) {
+      try { parsed = JSON.parse(m[0]); } catch {}
+    }
+  }
+  const success = parsed ? parsed.Result === 'SUCCESS' : stdout.includes('SUCCESS');
+
+  if (success && !options.skipLedger) {
+    const meta = OPTIMIZABLE_SERVICES.find(s => s.name.toLowerCase() === serviceName.toLowerCase());
+    const prevStart = parsed?.PrevStartType || (safeMode === 'Disabled' ? 'Manual' : 'Disabled');
+    await configLedger.recordSuiteChange({
+      id: `service_mode:${serviceName}`,
+      kind: 'service_mode',
+      target: serviceName,
+      label: meta ? `${meta.displayName} (${serviceName})` : `Service: ${serviceName}`,
+      category: 'Background Services',
+      originalState: {
+        startType: prevStart,
+        status: parsed?.PrevStatus || 'Stopped'
+      },
+      currentState: {
+        startType: parsed?.AfterStartType || safeMode,
+        status: parsed?.AfterStatus || (safeMode === 'Disabled' ? 'Stopped' : 'Running')
+      },
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
+
   return {
-    success: res.stdout.includes('SUCCESS'),
-    error: res.stderr || (res.stdout.includes('NOT_FOUND') ? 'Service not found' : null)
+    success,
+    error: success ? null : (res?.stderr || (stdout.includes('NOT_FOUND') ? 'Service not found' : 'Failed to configure service startup mode.'))
   };
 }
 
@@ -697,13 +915,46 @@ const DEBLOATER_DEFINITIONS = [
       $n -and ($n.NtfsDisable8dot3NameCreation -eq 1) -and ($n.NtfsDisableLastAccessUpdate -eq 1)
     `,
     apply: `
-      Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -Name "NtfsDisable8dot3NameCreation" -Value 1 -Type DWord -Force -ErrorAction Stop
-      Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -Name "NtfsDisableLastAccessUpdate" -Value 1 -Type DWord -Force -ErrorAction Stop
+      $fsPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+      $suiteKey = "HKCU:\\Software\\SkullNeelsPCSuite"
+      if (!(Test-Path $suiteKey)) { New-Item -Path $suiteKey -Force | Out-Null }
+      $curFs = Get-ItemProperty -Path $fsPath -ErrorAction SilentlyContinue
+      $saved = Get-ItemProperty -Path $suiteKey -ErrorAction SilentlyContinue
+      function ConvertTo-UInt32Safe($raw, $fallback) {
+        if ($null -eq $raw) { return [uint32]$fallback }
+        $n = [int64]$raw
+        if ($n -lt 0) { return [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$n), 0) }
+        return [uint32]$n
+      }
+      if ($curFs -and $null -ne $curFs.NtfsDisable8dot3NameCreation -and ($null -eq $saved -or $null -eq $saved.PrevNtfsDisable8dot3NameCreation)) {
+        $v8 = ConvertTo-UInt32Safe $curFs.NtfsDisable8dot3NameCreation 2
+        if ($v8 -ne 1) {
+          Set-ItemProperty -Path $suiteKey -Name "PrevNtfsDisable8dot3NameCreation" -Value $v8 -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      }
+      if ($curFs -and $null -ne $curFs.NtfsDisableLastAccessUpdate -and ($null -eq $saved -or $null -eq $saved.PrevNtfsDisableLastAccessUpdate)) {
+        $vLa = ConvertTo-UInt32Safe $curFs.NtfsDisableLastAccessUpdate 0x80000002
+        if ($vLa -ne 1) {
+          Set-ItemProperty -Path $suiteKey -Name "PrevNtfsDisableLastAccessUpdate" -Value $vLa -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      }
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisable8dot3NameCreation" -Value 1 -Type DWord -Force -ErrorAction Stop
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisableLastAccessUpdate" -Value 1 -Type DWord -Force -ErrorAction Stop
       "OK"
     `,
     revert: `
-      Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -Name "NtfsDisable8dot3NameCreation" -Value 0 -Type DWord -Force -ErrorAction Stop
-      Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -Name "NtfsDisableLastAccessUpdate" -Value 0 -Type DWord -Force -ErrorAction Stop
+      $fsPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+      $saved = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
+      function ConvertTo-UInt32Safe($raw, $fallback) {
+        if ($null -eq $raw) { return [uint32]$fallback }
+        $n = [int64]$raw
+        if ($n -lt 0) { return [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$n), 0) }
+        return [uint32]$n
+      }
+      $target8dot3 = if ($saved -and $null -ne $saved.PrevNtfsDisable8dot3NameCreation) { ConvertTo-UInt32Safe $saved.PrevNtfsDisable8dot3NameCreation 2 } else { [uint32]2 }
+      $targetLastAccess = if ($saved -and $null -ne $saved.PrevNtfsDisableLastAccessUpdate) { ConvertTo-UInt32Safe $saved.PrevNtfsDisableLastAccessUpdate 0x80000002 } else { [uint32]0x80000002 }
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisable8dot3NameCreation" -Value $target8dot3 -Type DWord -Force -ErrorAction Stop
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisableLastAccessUpdate" -Value $targetLastAccess -Type DWord -Force -ErrorAction Stop
       "OK"
     `
   },
@@ -779,16 +1030,55 @@ async function getDebloaterTweaks() {
 }
 
 /**
- * Applies or reverts a debloater tweak.
+ * Applies or reverts a debloater tweak and records baseline state in the Config Ledger.
  */
-async function setDebloaterTweak(tweakId, enable = true) {
+async function setDebloaterTweak(tweakId, enable = true, options = {}) {
   const tweak = DEBLOATER_DEFINITIONS.find(t => t.id === tweakId);
   if (!tweak) {
     return { success: false, error: `Unknown debloater tweak: ${tweakId}` };
   }
 
-  const actionScript = enable ? tweak.apply : tweak.revert;
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  let actionScript = enable ? tweak.apply : tweak.revert;
+  if (tweakId === 'ntfs_speed' && !enable && options.restoreValues && typeof options.restoreValues === 'object') {
+    const raw8 = options.restoreValues.ntfsDisable8dot3NameCreation;
+    const rawLa = options.restoreValues.ntfsDisableLastAccessUpdate;
+    const safe8 = Number.isFinite(Number(raw8)) && Number(raw8) >= 0 && Number(raw8) <= 3 ? Math.trunc(Number(raw8)) : 2;
+    const safeLa = Number.isFinite(Number(rawLa)) && Number(rawLa) >= 0 && Number(rawLa) <= 0xFFFFFFFF ? Math.trunc(Number(rawLa)) : 0x80000002;
+    actionScript = `
+      $fsPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisable8dot3NameCreation" -Value ([uint32]${safe8}) -Type DWord -Force -ErrorAction Stop
+      Set-ItemProperty -Path $fsPath -Name "NtfsDisableLastAccessUpdate" -Value ([uint32]${safeLa}) -Type DWord -Force -ErrorAction Stop
+      "OK"
+    `;
+  }
+
+  const ntfsBeforeCapture = tweakId === 'ntfs_speed' ? `
+    $fsBefore = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -ErrorAction SilentlyContinue
+    $before8 = if ($fsBefore -and $null -ne $fsBefore.NtfsDisable8dot3NameCreation) {
+      if ([int64]$fsBefore.NtfsDisable8dot3NameCreation -lt 0) { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$fsBefore.NtfsDisable8dot3NameCreation), 0) } else { [uint32]$fsBefore.NtfsDisable8dot3NameCreation }
+    } else { $null }
+    $beforeLa = if ($fsBefore -and $null -ne $fsBefore.NtfsDisableLastAccessUpdate) {
+      if ([int64]$fsBefore.NtfsDisableLastAccessUpdate -lt 0) { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$fsBefore.NtfsDisableLastAccessUpdate), 0) } else { [uint32]$fsBefore.NtfsDisableLastAccessUpdate }
+    } else { $null }
+  ` : '';
+  const ntfsAfterCapture = tweakId === 'ntfs_speed' ? `
+    $fsAfter = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" -ErrorAction SilentlyContinue
+    $after8 = if ($fsAfter -and $null -ne $fsAfter.NtfsDisable8dot3NameCreation) {
+      if ([int64]$fsAfter.NtfsDisable8dot3NameCreation -lt 0) { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$fsAfter.NtfsDisable8dot3NameCreation), 0) } else { [uint32]$fsAfter.NtfsDisable8dot3NameCreation }
+    } else { $null }
+    $afterLa = if ($fsAfter -and $null -ne $fsAfter.NtfsDisableLastAccessUpdate) {
+      if ([int64]$fsAfter.NtfsDisableLastAccessUpdate -lt 0) { [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$fsAfter.NtfsDisableLastAccessUpdate), 0) } else { [uint32]$fsAfter.NtfsDisableLastAccessUpdate }
+    } else { $null }
+  ` : '';
+
   const fullScript = `
+    $before = try {
+      [bool](& {
+        ${tweak.check.trim()}
+      })
+    } catch { $false }
+    ${ntfsBeforeCapture}
     $errActionMsg = $null
     try {
       ${actionScript}
@@ -800,24 +1090,30 @@ async function setDebloaterTweak(tweakId, enable = true) {
         ${tweak.check.trim()}
       })
     } catch { $false }
+    ${ntfsAfterCapture}
     [PSCustomObject]@{
+      BeforeState = $before
       AfterState = $after
+      ${tweakId === 'ntfs_speed' ? 'Before8dot3 = $before8\n      BeforeLastAccess = $beforeLa\n      After8dot3 = $after8\n      AfterLastAccess = $afterLa' : ''}
       Error = $errActionMsg
-    } | ConvertTo-Json
+    } | ConvertTo-Json -Compress
   `;
-  const res = await runPowerShell(fullScript);
+  const res = await runPs(fullScript);
   debloatCache.invalidate();
   gamingCache.invalidate();
 
+  let beforeState = null;
   let afterState = null;
   let psError = null;
-  if (res.stdout) {
+  let parsed = null;
+  if (res && res.stdout) {
     const jsonMatch = res.stdout.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       try {
-        const parsed = JSON.parse(jsonMatch[0]);
+        parsed = JSON.parse(jsonMatch[0]);
         if (parsed && typeof parsed === 'object') {
-          afterState = Boolean(parsed.AfterState);
+          if (typeof parsed.BeforeState === 'boolean') beforeState = parsed.BeforeState;
+          if (typeof parsed.AfterState === 'boolean') afterState = parsed.AfterState;
           psError = parsed.Error || null;
         }
       } catch {}
@@ -825,8 +1121,41 @@ async function setDebloaterTweak(tweakId, enable = true) {
   }
 
   const stateMatchesTarget = afterState === null
-    ? (res.stdout.includes('OK') && !res.stderr && res.code === 0)
+    ? (Boolean(res?.stdout?.includes('OK')) && !res?.stderr && res?.code === 0)
     : (afterState === Boolean(enable));
+
+  if (stateMatchesTarget && !options.skipLedger) {
+    const origState = {
+      isApplied: beforeState !== null ? beforeState : !Boolean(enable)
+    };
+    const currState = {
+      isApplied: afterState !== null ? afterState : Boolean(enable)
+    };
+    if (tweakId === 'ntfs_speed' && parsed) {
+      if (parsed.Before8dot3 !== null && parsed.Before8dot3 !== undefined) {
+        origState.ntfsDisable8dot3NameCreation = Number(parsed.Before8dot3);
+      }
+      if (parsed.BeforeLastAccess !== null && parsed.BeforeLastAccess !== undefined) {
+        origState.ntfsDisableLastAccessUpdate = Number(parsed.BeforeLastAccess);
+      }
+      if (parsed.After8dot3 !== null && parsed.After8dot3 !== undefined) {
+        currState.ntfsDisable8dot3NameCreation = Number(parsed.After8dot3);
+      }
+      if (parsed.AfterLastAccess !== null && parsed.AfterLastAccess !== undefined) {
+        currState.ntfsDisableLastAccessUpdate = Number(parsed.AfterLastAccess);
+      }
+    }
+    await configLedger.recordSuiteChange({
+      id: `debloat_tweak:${tweakId}`,
+      kind: 'debloat_tweak',
+      target: tweakId,
+      label: tweak.name,
+      category: tweak.category,
+      originalState: origState,
+      currentState: currState,
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
 
   return {
     success: stateMatchesTarget,
@@ -835,7 +1164,7 @@ async function setDebloaterTweak(tweakId, enable = true) {
     isApplied: afterState !== null ? afterState : Boolean(enable),
     error: stateMatchesTarget
       ? null
-      : (psError || res.stderr || `Change did not persist — run SkullNeel's PC Suite as Administrator to ${enable ? 'apply' : 'revert'} "${tweak.name}".`)
+      : (psError || res?.stderr || `Change did not persist — run SkullNeel's PC Suite as Administrator to ${enable ? 'apply' : 'revert'} "${tweak.name}".`)
   };
 }
 
@@ -868,9 +1197,11 @@ async function getGamingUltraModeStatus() {
 }
 
 /**
- * Activates or deactivates Gaming Ultra Mode.
+ * Activates or deactivates Gaming Ultra Mode and captures baseline in Config Ledger.
  */
-async function setGamingUltraMode(enable = true) {
+async function setGamingUltraMode(enable = true, options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const restore = (options.restoreValues && typeof options.restoreValues === 'object') ? options.restoreValues : null;
   let script = '';
   if (enable) {
     script = `
@@ -879,10 +1210,23 @@ async function setGamingUltraMode(enable = true) {
         New-Item -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Force | Out-Null
       }
 
-      # Save prior active power scheme and WSearch state for clean restore
+      # Capture pre-change snapshot BEFORE applying Gaming Ultra
       $curScheme = (powercfg /getactivescheme | Out-String)
-      if ($curScheme -match '([0-9a-fA-F-]{36})' -and $Matches[1] -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
-        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPowerSchemeGuid" -Value $Matches[1] -Force -ErrorAction SilentlyContinue
+      $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+      $isUltBefore = $curScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance"
+      $markerBefore = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -ErrorAction SilentlyContinue
+      $hasFallbackBefore = $markerBefore -and $markerBefore.GamingUltraFallback -eq 1
+      $sysProfBefore = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -ErrorAction SilentlyContinue
+      $beforeThrottle = if ($sysProfBefore -and $null -ne $sysProfBefore.NetworkThrottlingIndex) { [string]$sysProfBefore.NetworkThrottlingIndex } else { $null }
+      $beforeResp = if ($sysProfBefore -and $null -ne $sysProfBefore.SystemResponsiveness) { [int]$sysProfBefore.SystemResponsiveness } else { $null }
+      $isNetThrottledBefore = $sysProfBefore -and ($sysProfBefore.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $sysProfBefore.NetworkThrottlingIndex -eq 4294967295 -or $sysProfBefore.NetworkThrottlingIndex -eq -1)
+      $beforeActive = [bool](($isUltBefore -or $hasFallbackBefore) -and $isNetThrottledBefore)
+      $gdvrBefore = Get-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -ErrorAction SilentlyContinue
+      $beforeGameDvr = if ($gdvrBefore -and $null -ne $gdvrBefore.GameDVR_Enabled) { [int]$gdvrBefore.GameDVR_Enabled } else { $null }
+
+      # Save prior active power scheme and WSearch state for clean restore
+      if ($beforeGuid -and $beforeGuid -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
+        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPowerSchemeGuid" -Value $beforeGuid -Force -ErrorAction SilentlyContinue
       }
       $wsSvc = Get-Service -Name "WSearch" -ErrorAction SilentlyContinue
       $wsWasRunning = if ($wsSvc -and $wsSvc.Status -eq 'Running') { 1 } else { 0 }
@@ -945,17 +1289,41 @@ async function setGamingUltraMode(enable = true) {
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "ACTIVATED" } else { "FAILED" }
         Errors = ($errors -join "; ")
-      } | ConvertTo-Json
+        BeforeState = [PSCustomObject]@{
+          active = $beforeActive
+          powerSchemeGuid = $beforeGuid
+          wsearchRunning = ($wsWasRunning -eq 1)
+          networkThrottlingIndex = $beforeThrottle
+          systemResponsiveness = $beforeResp
+          gameDvrEnabled = $beforeGameDvr
+        }
+      } | ConvertTo-Json -Compress -Depth 3
     `;
   } else {
+    const restoreGuid = (restore?.powerSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(restore.powerSchemeGuid))
+      ? escapePsSingle(restore.powerSchemeGuid)
+      : '';
+    const restoreThrottle = (restore && Number.isFinite(Number(restore.networkThrottlingIndex)) && Number(restore.networkThrottlingIndex) >= 0)
+      ? Math.trunc(Number(restore.networkThrottlingIndex))
+      : 10;
+    const restoreResp = (restore && Number.isFinite(Number(restore.systemResponsiveness)) && Number(restore.systemResponsiveness) >= 0 && Number(restore.systemResponsiveness) <= 100)
+      ? Math.trunc(Number(restore.systemResponsiveness))
+      : 20;
+    const restoreGameDvr = (restore && typeof restore.gameDvrEnabled === 'number' && (restore.gameDvrEnabled === 0 || restore.gameDvrEnabled === 1))
+      ? restore.gameDvrEnabled
+      : null;
+
     script = `
       $errors = @()
+      $curScheme = (powercfg /getactivescheme | Out-String)
+      $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
       $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
       if ($marker -and $marker.GamingUltraFallback -eq 1) {
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5 2>&1 | Out-Null
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
       }
-      $prevGuid = if ($marker -and $marker.PrevPowerSchemeGuid -match '^[0-9a-fA-F-]{36}$') { $marker.PrevPowerSchemeGuid } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
+      $explicitGuid = '${restoreGuid}'
+      $prevGuid = if ($explicitGuid -match '^[0-9a-fA-F-]{36}$') { $explicitGuid } elseif ($marker -and $marker.PrevPowerSchemeGuid -match '^[0-9a-fA-F-]{36}$') { $marker.PrevPowerSchemeGuid } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
       powercfg /setactive $prevGuid 2>&1 | Out-Null
       if ($LASTEXITCODE -ne 0) {
         powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
@@ -965,54 +1333,87 @@ async function setGamingUltraMode(enable = true) {
       }
 
       try {
-        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -Value 10 -Type DWord -Force -ErrorAction Stop
-        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value 20 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -Value ([uint32]${restoreThrottle}) -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value ([uint32]${restoreResp}) -Type DWord -Force -ErrorAction Stop
       } catch {
         $errors += ("Administrator permission required for HKLM restore: " + $_.Exception.Message)
       }
 
-      if (-not $marker -or $marker.PrevWSearchRunning -eq 1) {
+      ${restoreGameDvr !== null ? `
+      try {
+        if (Test-Path "HKCU:\\System\\GameConfigStore") {
+          Set-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -Value ${restoreGameDvr} -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      } catch {}
+      ` : ''}
+
+      if (${restore && typeof restore.wsearchRunning === 'boolean' ? (restore.wsearchRunning ? '$true' : '$false') : '(-not $marker -or $marker.PrevWSearchRunning -eq 1)'}) {
         Start-Service -Name "WSearch" -ErrorAction SilentlyContinue
       }
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "RESTORED" } else { "FAILED" }
         Errors = ($errors -join "; ")
-      } | ConvertTo-Json
+        BeforeState = [PSCustomObject]@{
+          active = $true
+          powerSchemeGuid = $beforeGuid
+        }
+      } | ConvertTo-Json -Compress -Depth 3
     `;
   }
 
-  const res = await runPowerShell(script);
+  const res = await runPs(script);
   // Note: Do NOT auto-flush working sets on Gaming Ultra activation — forced EmptyWorkingSet causes in-game page-fault stutter!
   gamingCache.invalidate();
   debloatCache.invalidate();
   servicesCache.invalidate();
 
   let psErrors = '';
-  if (res.stdout) {
+  let beforeState = null;
+  if (res && res.stdout) {
     const match = res.stdout.match(/\{[\s\S]*\}/);
     if (match) {
       try {
         const parsed = JSON.parse(match[0]);
         psErrors = String(parsed.Errors || '');
+        if (parsed.BeforeState && typeof parsed.BeforeState === 'object') {
+          beforeState = parsed.BeforeState;
+        }
       } catch {}
     }
   }
 
-  const after = await getGamingUltraModeStatus();
+  const after = typeof options.getStatusFn === 'function'
+    ? await options.getStatusFn()
+    : await getGamingUltraModeStatus();
   const success = after.active === Boolean(enable) && !psErrors;
+
+  if (success && !options.skipLedger) {
+    await configLedger.recordSuiteChange({
+      id: 'gaming_ultra:global',
+      kind: 'gaming_ultra',
+      target: 'gaming_ultra',
+      label: 'Gaming Ultra Mode',
+      category: 'Gaming & Latency',
+      originalState: beforeState || { active: !Boolean(enable) },
+      currentState: { active: after.active },
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
 
   return {
     success,
     active: after.active,
     powerScheme: after.powerScheme || '',
-    error: success ? null : (psErrors || res.stderr || "Change could not be applied — run SkullNeel's PC Suite as Administrator.")
+    error: success ? null : (psErrors || res?.stderr || "Change could not be applied — run SkullNeel's PC Suite as Administrator.")
   };
 }
 
 module.exports = {
   buildSafeMemoryTrimPs,
   getStartupPrograms,
+  isAllowedStartupTarget,
   removeStartupProgram,
+  restoreStartupProgram,
   getServicesStatus,
   setServiceMode,
   flushRamWorkingSet,

@@ -35,6 +35,8 @@ const restorePoint = require('./engines/restore-point');
 const dnsVerifier = require('./engines/dns-verifier');
 const scheduler = require('./engines/scheduler');
 const tools = require('./engines/tools');
+const configLedger = require('./engines/config-ledger');
+const wingetUpdater = require('./engines/winget-updater');
 const speedtest = require('./engines/speedtest');
 const bandwidth = require('./engines/bandwidth');
 const hardware = require('./engines/hardware');
@@ -478,29 +480,35 @@ function setupIpc() {
   ipcMain.handle('dns:loadCustomProfiles', () => dns.loadCustomProfiles(app.getPath('userData')));
   ipcMain.handle('dns:saveCustomProfiles', (e, profiles) => dns.saveCustomProfiles(profiles, app.getPath('userData')));
   ipcMain.handle('dns:syncNextDnsLinkedIp', async (e, url) => await dns.syncNextDnsLinkedIp(url));
-  ipcMain.handle('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, options));
-  ipcMain.handle('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName));
+  ipcMain.handle('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, { ...(options && typeof options === 'object' ? options : {}), userDataPath: app.getPath('userData') }));
+  ipcMain.handle('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName, { userDataPath: app.getPath('userData') }));
   ipcMain.handle('dns:getCurrentDns', async (e, adapterName) => await dns.getCurrentDns(adapterName, app.getPath('userData')));
   ipcMain.handle('dns:runLeakTest', async (e, adapterName) => await dnsVerifier.runDnsLeakTest(adapterName, app.getPath('userData')));
 
-  // System Restore & Checkpoint History
+  // System Restore, Checkpoint History & Atomic Config Ledger
   ipcMain.handle('system:getRestorePoints', async () => await restorePoint.getRestorePoints());
   ipcMain.handle('system:createRestorePoint', async (e, desc) => await restorePoint.createRestorePoint(desc));
   ipcMain.handle('system:openSystemRestoreWizard', async () => await restorePoint.openSystemRestoreWizard());
   ipcMain.handle('system:getActionHistory', () => restorePoint.getActionHistory(app.getPath('userData')));
   ipcMain.handle('system:recordActionCheckpoint', (e, entry) => restorePoint.recordActionCheckpoint(entry, app.getPath('userData')));
+  ipcMain.handle('ledger:getSuiteConfigLedger', () => configLedger.getSuiteConfigLedger(app.getPath('userData')));
+  ipcMain.handle('ledger:revertLedgerEntry', async (_e, id) => await configLedger.revertLedgerEntry(id, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('ledger:revertAllSuiteChanges', async (_e, options) => await configLedger.revertAllSuiteChanges({
+    dryRun: Boolean(options && typeof options === 'object' && options.dryRun),
+    userDataPath: app.getPath('userData')
+  }));
 
   // Optimizer & Gaming Mode
   ipcMain.handle('optimizer:getStartupPrograms', async () => await optimizer.getStartupPrograms());
-  ipcMain.handle('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location));
+  ipcMain.handle('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location, { userDataPath: app.getPath('userData') }));
   ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
-  ipcMain.handle('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode));
+  ipcMain.handle('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') }));
   ipcMain.handle('optimizer:flushRamWorkingSet', async () => await optimizer.flushRamWorkingSet());
   ipcMain.handle('optimizer:getDriveSpace', async () => await optimizer.getDriveSpace());
   ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
-  ipcMain.handle('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable));
+  ipcMain.handle('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') }));
   ipcMain.handle('optimizer:getGamingUltraModeStatus', async () => await optimizer.getGamingUltraModeStatus());
-  ipcMain.handle('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable));
+  ipcMain.handle('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') }));
 
   // Scheduler (Automated Silent Maintenance Task)
   ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus());
@@ -538,4 +546,20 @@ function setupIpc() {
   ipcMain.handle('tools:findDuplicateFiles', async (e, folder) => await tools.findDuplicateFiles(folder));
   ipcMain.handle('tools:getWifiProfilesAndKey', async (_e, forceRefresh) => await tools.getWifiProfilesAndKey(Boolean(forceRefresh)));
   ipcMain.handle('tools:revealWifiKey', async (_e, ssid) => await tools.revealWifiKey(ssid));
+
+  // Winget Outdated-App Scanner & Silent Updater
+  const sendWingetProgress = (payload) => {
+    try {
+      mainWindow?.webContents?.send('tools:wingetProgress', payload);
+    } catch {}
+  };
+  ipcMain.handle('tools:checkWingetAvailable', async () => await wingetUpdater.checkWingetAvailable());
+  ipcMain.handle('tools:scanOutdatedApps', async () => await wingetUpdater.scanOutdatedApps());
+  ipcMain.handle('tools:updateWingetPackage', async (_e, id, options) => {
+    const safeOpts = options && typeof options === 'object'
+      ? { interactive: Boolean(options.interactive), name: typeof options.name === 'string' ? options.name : '' }
+      : {};
+    return await wingetUpdater.updateWingetPackage(id, safeOpts, sendWingetProgress);
+  });
+  ipcMain.handle('tools:abortWingetUpdate', () => wingetUpdater.abortWingetUpdate());
 }

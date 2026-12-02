@@ -67,12 +67,13 @@ function recordActionCheckpoint(entry, userDataPath) {
 /**
  * Checks System Restore status and lists existing restore points.
  */
-async function getRestorePoints() {
-  return await restorePointsCache.getOrLoad(async () => {
+async function getRestorePoints(options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const loader = async () => {
     const script = `
-    $ErrorActionPreference = 'SilentlyContinue'
+    $ErrorActionPreference = 'Stop'
     try {
-      $points = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Select-Object SequenceNumber, Description, CreationTime, RestorePointType
+      $points = Get-ComputerRestorePoint -ErrorAction Stop | Select-Object SequenceNumber, Description, CreationTime, RestorePointType
       $status = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore" -ErrorAction SilentlyContinue
       
       $list = @()
@@ -90,23 +91,43 @@ async function getRestorePoints() {
       [PSCustomObject]@{
         Enabled = if ($status -and $status.DisableSR -eq 1) { $false } else { $true }
         Points = $list
+        Error = $null
       } | ConvertTo-Json -Compress -Depth 3
     } catch {
       [PSCustomObject]@{
-        Enabled = $false
+        Enabled = $null
         Points = @()
         Error = $_.Exception.Message
       } | ConvertTo-Json -Compress
     }
   `;
 
-    const res = await runPowerShell(script);
-    if (!res.stdout) return { enabled: true, points: [] };
+    let res;
+    try {
+      res = await runPs(script);
+    } catch (err) {
+      return { enabled: null, points: [], error: err?.message || 'Failed to execute System Restore query.' };
+    }
+
+    if (!res || !res.stdout) {
+      return {
+        enabled: null,
+        points: [],
+        error: (res && res.stderr) ? String(res.stderr).trim() : 'Empty response while querying Windows System Restore.'
+      };
+    }
+
     try {
       const data = JSON.parse(res.stdout);
+      if (!data || typeof data !== 'object') {
+        return { enabled: null, points: [], error: 'Malformed System Restore response payload.' };
+      }
+      if (data.Error) {
+        return { enabled: null, points: [], error: String(data.Error) };
+      }
       const points = Array.isArray(data.Points) ? data.Points : (data.Points ? [data.Points] : []);
       return {
-        enabled: Boolean(data.Enabled),
+        enabled: (data.Enabled === null || data.Enabled === undefined) ? null : Boolean(data.Enabled),
         points: points.map(p => {
           const rawType = p.RestorePointType;
           const typeStr = typeof rawType === 'number'
@@ -118,12 +139,22 @@ async function getRestorePoints() {
             creationTime: safeStr(p.CreationTime, ''),
             restorePointType: typeStr
           };
-        })
+        }),
+        error: null
       };
     } catch (e) {
-      return { enabled: true, points: [] };
+      return { enabled: null, points: [], error: e?.message || 'Failed to parse System Restore output.' };
     }
-  });
+  };
+
+  if (options.bypassCache || typeof options.runPowerShellFn === 'function') {
+    return await loader();
+  }
+  const result = await restorePointsCache.getOrLoad(loader);
+  if (result && (result.error || result.enabled === null)) {
+    restorePointsCache.invalidate();
+  }
+  return result;
 }
 
 /**

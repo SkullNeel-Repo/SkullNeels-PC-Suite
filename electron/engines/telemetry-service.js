@@ -195,25 +195,92 @@ class NativeTelemetryService extends EventEmitter {
    * When running with Administrator rights, configures Windows' built-in "Performance Log Users"
    * group silently once for driverless native ETW FPS tracing (100% user-mode, anti-cheat safe).
    */
-  async ensureStandalonePrerequisites() {
-    if (this.prereqPromise) return await this.prereqPromise;
-    this.prereqPromise = (async () => {
+  async ensureStandalonePrerequisites(options = {}) {
+    const useCustomPs = typeof options.runPowerShellFn === 'function';
+    if (!useCustomPs && this.prereqPromise) return await this.prereqPromise;
+    const runPs = useCustomPs ? options.runPowerShellFn : runPowerShell;
+
+    const task = (async () => {
       try {
         // Add current user SID cleanly to localized "Performance Log Users" (SID S-1-5-32-559)
         // Works on Microsoft Accounts, local accounts, and all Windows OS languages with zero drivers.
-        await runPowerShell(
-          `$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $sid -ErrorAction SilentlyContinue`,
-          { timeoutMs: 8000 }
-        ).catch(() => {});
-        return { driverFree: true };
-      } catch {
-        return { driverFree: true };
+        const script = `
+          $ErrorActionPreference = 'Stop'
+          try {
+            $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+            $sid = $id.User.Value
+            $grpSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-559')
+            $inToken = [bool]($id.Groups -contains $grpSid)
+            $alreadyMember = $false
+            try {
+              $members = Get-LocalGroupMember -SID 'S-1-5-32-559' -ErrorAction Stop
+              if ($members | Where-Object { $_.SID -and $_.SID.Value -eq $sid }) {
+                $alreadyMember = $true
+              }
+            } catch {}
+            $added = $false
+            if (-not $alreadyMember) {
+              Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $sid -ErrorAction Stop
+              $added = $true
+            }
+            [PSCustomObject]@{
+              Added = $added
+              AlreadyMember = $alreadyMember
+              InToken = $inToken
+              RequiresRelogon = [bool](($added -or $alreadyMember) -and (-not $inToken))
+              Error = $null
+            } | ConvertTo-Json -Compress
+          } catch {
+            [PSCustomObject]@{
+              Added = $false
+              AlreadyMember = $false
+              InToken = $false
+              RequiresRelogon = $false
+              Error = $_.Exception.Message
+            } | ConvertTo-Json -Compress
+          }
+        `;
+        const res = await runPs(script, { timeoutMs: 8000 });
+        if (res && res.stdout) {
+          const match = String(res.stdout).match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]);
+            const addedToPerfLogUsers = Boolean(parsed.Added);
+            const inToken = typeof parsed.InToken === 'boolean' ? parsed.InToken : !addedToPerfLogUsers;
+            const requiresRelogon = typeof parsed.RequiresRelogon === 'boolean'
+              ? parsed.RequiresRelogon
+              : Boolean(addedToPerfLogUsers && !inToken);
+            return {
+              driverFree: true,
+              addedToPerfLogUsers,
+              requiresRelogon,
+              ...(parsed.Error ? { error: String(parsed.Error) } : {})
+            };
+          }
+        }
+        return {
+          driverFree: true,
+          addedToPerfLogUsers: false,
+          requiresRelogon: false,
+          ...(res && res.stderr ? { error: String(res.stderr).trim() } : {})
+        };
+      } catch (err) {
+        return {
+          driverFree: true,
+          addedToPerfLogUsers: false,
+          requiresRelogon: false,
+          error: err?.message || 'Failed to configure Performance Log Users group.'
+        };
       } finally {
-        this.prereqPromise = null;
+        if (!useCustomPs) this.prereqPromise = null;
         this.sendReinit();
       }
     })();
-    return await this.prereqPromise;
+
+    if (!useCustomPs) {
+      this.prereqPromise = task;
+    }
+    return await task;
   }
 
   sendReinit() {

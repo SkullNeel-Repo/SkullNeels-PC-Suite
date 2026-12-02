@@ -256,6 +256,14 @@ function renderSculptedGlyph(name, p, wellFill) {
           <polygon points="26,28 32,34 38,28 40,30 34,36 40,42 38,44 32,38 26,44 24,42 30,36 24,30" fill={ember} filter={glow} />
         </>
       );
+    case 'updates':
+      return (
+        <>
+          <rect x="14" y="16" width="36" height="34" rx="6" fill={shadow} stroke={bright} strokeWidth="2" />
+          <path d="M32 22L42 32H36V44H28V32H22L32 22Z" fill={ember} filter={glow} />
+          <path d="M22 46H42" stroke={bright} strokeWidth="2.4" strokeLinecap="round" />
+        </>
+      );
     case 'shortcuts':
       return (
         <>
