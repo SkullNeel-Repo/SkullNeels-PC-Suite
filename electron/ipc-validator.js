@@ -698,6 +698,81 @@ const CHANNEL_VALIDATORS = {
 
   'updater:launchVerifiedInstaller': (args) => {
     return validateWindowsPath(args[0], { label: 'filePath' });
+  },
+
+  'cleaner:closeConflictingApps': (args) => {
+    return validateArray(
+      args[0],
+      (name) => validateString(name, { maxLength: 128, label: 'processName' }),
+      { maxLength: 64, label: 'processNames' }
+    );
+  },
+
+  'network:restartAdapter': (args) => {
+    return validateString(args[0], { maxLength: 128, label: 'adapterName' });
+  },
+
+  'dns:revertToDefaultDns': (args) => {
+    return validateString(args[0], { maxLength: 128, label: 'adapterName' });
+  },
+
+  'system:createRestorePoint': (args) => {
+    const desc = args[0];
+    if (desc === undefined || desc === null) return ok('');
+    return validateString(desc, { allowEmpty: true, maxLength: 256, label: 'description' });
+  },
+
+  'optimizer:setGamingUltraMode': (args) => {
+    return validateBoolean(args[0], { label: 'enable' });
+  },
+
+  'tools:closeApplicationProcesses': (args) => {
+    return validateArray(
+      args[0],
+      (pid) => validatePid(pid, { allowZero: false, label: 'pid' }),
+      { maxLength: 128, label: 'pids' }
+    );
+  },
+
+  'tools:runNativeUninstaller': (args) => {
+    const [appObj, opts] = args;
+    if (!isPlainObject(appObj)) {
+      return fail('app must be a plain object.');
+    }
+    const nameRes = validateString(appObj.name, { maxLength: 512, label: 'app.name' });
+    if (!nameRes.valid) return nameRes;
+
+    for (const field of ['uninstallString', 'quietUninstallString']) {
+      if (appObj[field] !== undefined && appObj[field] !== null) {
+        const strRes = validateString(appObj[field], { allowEmpty: true, maxLength: 4096, label: `app.${field}` });
+        if (!strRes.valid) return strRes;
+      }
+    }
+    if (appObj.packageFullName !== undefined && appObj.packageFullName !== null && appObj.packageFullName !== '') {
+      const pkgRes = validateString(appObj.packageFullName, {
+        maxLength: 256,
+        pattern: /^[A-Za-z0-9._~+-]{3,256}$/,
+        label: 'app.packageFullName'
+      });
+      if (!pkgRes.valid) return pkgRes;
+    }
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) {
+        return fail('options must be a plain object.');
+      }
+      if (opts.silentMode !== undefined && typeof opts.silentMode !== 'boolean') {
+        return fail('options.silentMode must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'tools:cleanEmptyDirsAndBrokenShortcuts': (args) => {
+    return validateArray(
+      args[0],
+      (p) => validateWindowsPath(p, { label: 'path' }),
+      { maxLength: 2000, label: 'paths' }
+    );
   }
 };
 

@@ -1,0 +1,732 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const HARD_TIMEOUT_MS = 30000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function queryWinProcesses() {
+  if (process.platform !== 'win32') return [];
+  try {
+    const ps = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      "$selfPid = $PID",
+      "$procs = Get-CimInstance Win32_Process -Filter \"Name = 'sn_telemetry.exe' OR Name = 'powershell.exe'\" | Where-Object { $_.ProcessId -ne $selfPid } | Select-Object ProcessId, ParentProcessId, Name, CommandLine",
+      "if (-not $procs) { '[]' } else { @($procs) | ConvertTo-Json -Compress }"
+    ].join('; ');
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000 }
+    );
+    const parsed = JSON.parse((out || '[]').trim() || '[]');
+    return Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+  } catch {
+    return [];
+  }
+}
+
+function killProcessTreeWin(pid) {
+  if (!pid || process.platform !== 'win32') return;
+  try {
+    execFileSync('taskkill.exe', ['/F', '/T', '/PID', String(pid)], {
+      stdio: 'ignore',
+      timeout: 5000
+    });
+  } catch {}
+}
+
+function requestSmoke(port, token, method, urlPath, body = null) {
+  return new Promise((resolve, reject) => {
+    const payload = body ? JSON.stringify(body) : null;
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method,
+        timeout: 8000,
+        headers: {
+          'x-smoke-token': token,
+          ...(payload
+            ? {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(payload)
+              }
+            : {})
+        }
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let parsed = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            return reject(new Error(`Invalid JSON from smoke endpoint ${urlPath}: ${text.slice(0, 200)}`));
+          }
+          if (res.statusCode >= 400 || !parsed?.ok) {
+            return reject(new Error(parsed?.error || `Smoke request ${urlPath} failed (${res.statusCode})`));
+          }
+          resolve(parsed);
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error(`Smoke request timeout: ${urlPath}`)));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function waitFor(fn, { timeoutMs = 5000, intervalMs = 60, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const val = await fn();
+      if (val) return val;
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`Timed out waiting for ${label}${lastErr ? `: ${lastErr.message}` : ''}`);
+}
+
+function assertOk(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+async function runSmokeTest() {
+  const distIndex = path.join(REPO_ROOT, 'dist', 'index.html');
+  if (!fs.existsSync(distIndex)) {
+    throw new Error('dist/index.html is missing. Run "npm run build" before "npm run test:smoke".');
+  }
+
+  const electronPath = require('electron');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-smoke-'));
+  const localAppDataDir = path.join(tmpRoot, 'LocalAppData');
+  const appDataDir = path.join(tmpRoot, 'AppData');
+  const canonicalDir = path.join(localAppDataDir, 'SkullNeelsPCSuite');
+  fs.mkdirSync(canonicalDir, { recursive: true });
+  fs.mkdirSync(appDataDir, { recursive: true });
+
+  // Seed isolated tray_settings.json with previous version 1.1.0 so post-update CHANGELOG.json card triggers cleanly
+  const seedSettings = {
+    closeToTray: false,
+    runAtStartup: false,
+    startMinimized: false,
+    showTraySpeedWidget: true,
+    showStatsOverlay: true,
+    hudFontSize: 'medium',
+    statsHudCorner: 'top-right',
+    netHudCorner: 'bottom-left',
+    hudOpacity: 1.0,
+    hudToggleHotkey: 'Alt+Shift+O',
+    theme: 'forged-carbon',
+    visualMode: 'full_3d',
+    hibernateWindowInTray: false,
+    autoCheckUpdatesWeekly: false,
+    lastSeenAppVersion: '1.1.0'
+  };
+  fs.writeFileSync(path.join(canonicalDir, 'tray_settings.json'), JSON.stringify(seedSettings, null, 2), 'utf8');
+
+  const smokeToken = crypto.randomBytes(32).toString('hex');
+  const baselineProcs = queryWinProcesses();
+  const baselinePids = new Set(baselineProcs.map((p) => Number(p.ProcessId)));
+
+  const childEnv = { ...process.env };
+  delete childEnv.VITE_DEV_SERVER_URL;
+  childEnv.LOCALAPPDATA = localAppDataDir;
+  childEnv.APPDATA = appDataDir;
+  childEnv.SN_SMOKE_TOKEN = smokeToken;
+
+  let child = null;
+  let electronPid = null;
+  let smokePort = null;
+  let timedOut = false;
+  const startedAt = Date.now();
+
+  const hardTimer = setTimeout(() => {
+    timedOut = true;
+    if (electronPid) killProcessTreeWin(electronPid);
+    else if (child?.pid) killProcessTreeWin(child.pid);
+  }, HARD_TIMEOUT_MS);
+
+  const evalRenderer = async (fnOrCode) => {
+    const code = typeof fnOrCode === 'function' ? `(${fnOrCode.toString()})()` : String(fnOrCode);
+    const res = await requestSmoke(smokePort, smokeToken, 'POST', '/eval', { code });
+    return res.result;
+  };
+
+  const getStatus = () => requestSmoke(smokePort, smokeToken, 'GET', '/status');
+  const getHudBounds = () => requestSmoke(smokePort, smokeToken, 'GET', '/hud-bounds');
+  const sendCtrlK = () => requestSmoke(smokePort, smokeToken, 'POST', '/ctrl-k');
+  const requestQuit = () => requestSmoke(smokePort, smokeToken, 'POST', '/quit');
+
+  try {
+    child = spawn(electronPath, [REPO_ROOT, '--smoke-test'], {
+      cwd: REPO_ROOT,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    electronPid = child.pid;
+
+    const stderrLogs = [];
+    let stdoutBuf = '';
+    const readyPromise = new Promise((resolve, reject) => {
+      child.stdout.on('data', (chunk) => {
+        stdoutBuf += chunk.toString('utf8');
+        const lines = stdoutBuf.split(/\r?\n/);
+        stdoutBuf = lines.pop() || '';
+        for (const line of lines) {
+          if (line.startsWith('SN_SMOKE_READY=')) {
+            try {
+              const info = JSON.parse(line.slice('SN_SMOKE_READY='.length));
+              smokePort = info.port;
+              electronPid = info.pid || electronPid;
+              resolve(info);
+            } catch (err) {
+              reject(err);
+            }
+          }
+        }
+      });
+      child.stderr.on('data', (chunk) => {
+        stderrLogs.push(chunk.toString('utf8'));
+      });
+      child.once('exit', (code, signal) => {
+        if (!smokePort) {
+          reject(new Error(`Electron exited prematurely before SN_SMOKE_READY (code=${code}, signal=${signal}): ${stderrLogs.join('').slice(0, 500)}`));
+        }
+      });
+    });
+
+    await readyPromise;
+    assertOk(!timedOut, 'Smoke test exceeded 30s hard timeout');
+
+    // Wait for React root & bundled fonts
+    await waitFor(async () => {
+      return await evalRenderer(() => {
+        const root = document.getElementById('root');
+        const main = document.querySelector('main');
+        const aside = document.querySelector('aside');
+        return Boolean(root && main && aside && (main.innerText || '').trim().length > 40);
+      });
+    }, { timeoutMs: 8000, label: 'initial app shell mount' });
+
+    const fontCheck = await evalRenderer(async () => {
+      await Promise.all([
+        document.fonts.load('400 14px "JetBrains Mono"'),
+        document.fonts.load('400 14px "Plus Jakarta Sans"'),
+        document.fonts.load('400 14px "Space Grotesk"')
+      ]);
+      await document.fonts.ready;
+      const loadedFamilies = new Set();
+      for (const f of document.fonts) {
+        if (f.status === 'loaded') loadedFamilies.add(f.family.replace(/["']/g, ''));
+      }
+      const externalFontLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"], link[href]'))
+        .map((l) => l.getAttribute('href') || '')
+        .filter((h) => /googleapis|gstatic|^https?:/i.test(h));
+      const brokenImgs = Array.from(document.querySelectorAll('img'))
+        .filter((img) => img.complete && img.naturalWidth === 0)
+        .map((img) => img.src);
+      return {
+        fontCount: document.fonts.size,
+        loadedFamilies: Array.from(loadedFamilies),
+        externalFontLinks,
+        brokenImgs
+      };
+    });
+    assertOk(fontCheck.externalFontLinks.length === 0, `External stylesheet/font links detected: ${fontCheck.externalFontLinks.join(', ')}`);
+    assertOk(fontCheck.brokenImgs.length === 0, `Broken initial images: ${fontCheck.brokenImgs.join(', ')}`);
+    for (const reqFamily of ['JetBrains Mono', 'Plus Jakarta Sans', 'Space Grotesk']) {
+      assertOk(
+        fontCheck.loadedFamilies.includes(reqFamily),
+        `Offline font family "${reqFamily}" failed to load (loaded: ${fontCheck.loadedFamilies.join(', ')})`
+      );
+    }
+
+    // Verify Post-Update CHANGELOG.json card & dismiss
+    const postUpdateVisible = await waitFor(async () => {
+      return await evalRenderer(() => {
+        const sec = document.querySelector('section[aria-label*="Updated to v"]');
+        if (!sec) return null;
+        const text = sec.innerText || '';
+        return text.includes('What Changed') && text.includes('What Was Fixed') ? text : null;
+      });
+    }, { timeoutMs: 5000, label: 'post-update CHANGELOG.json card' });
+    assertOk(Boolean(postUpdateVisible), 'Post-update CHANGELOG.json card did not render');
+
+    const dismissed = await evalRenderer(() => {
+      const sec = document.querySelector('section[aria-label*="Updated to v"]');
+      const btn = Array.from(sec?.querySelectorAll('button') || []).find((b) => /DISMISS/i.test(b.textContent || ''));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    });
+    assertOk(dismissed, 'Failed to click DISMISS on post-update changelog card');
+    await waitFor(async () => {
+      return await evalRenderer(() => !document.querySelector('section[aria-label*="Updated to v"]'));
+    }, { timeoutMs: 3000, label: 'post-update card dismissal' });
+
+    // Helper to click sidebar tab & assert healthy render
+    const clickNavTab = async (navLabel) => {
+      const clicked = await evalRenderer(`(() => {
+        const btns = Array.from(document.querySelectorAll('aside nav button'));
+        const btn = btns.find((b) => (b.textContent || '').includes(${JSON.stringify(navLabel)}));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      assertOk(clicked, `Sidebar nav tab "${navLabel}" not found`);
+      await waitFor(async () => {
+        return await evalRenderer(() => {
+          const main = document.querySelector('main');
+          if (!main) return false;
+          const text = (main.textContent || '').trim();
+          if (!text || text === 'Loading module...' || text.includes('Loading module...')) return false;
+          return text.length > 60;
+        });
+      }, { timeoutMs: 5000, label: `tab "${navLabel}" render` });
+    };
+
+    const clickSubTab = async (subTabLabel) => {
+      const clicked = await evalRenderer(`(() => {
+        const tabs = Array.from(document.querySelectorAll('main [role="tablist"] button[role="tab"]'));
+        const tab = tabs.find((b) => (b.textContent || '').includes(${JSON.stringify(subTabLabel)}));
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()`);
+      assertOk(clicked, `Subtab "${subTabLabel}" not found`);
+      await waitFor(async () => {
+        return await evalRenderer(`(() => {
+          const tabs = Array.from(document.querySelectorAll('main [role="tablist"] button[role="tab"]'));
+          const active = tabs.find((b) => b.getAttribute('aria-selected') === 'true');
+          return Boolean(active && (active.textContent || '').includes(${JSON.stringify(subTabLabel)}));
+        })()`);
+      }, { timeoutMs: 4000, label: `subtab "${subTabLabel}" active` });
+    };
+
+    const assertActiveViewHealthy = async (viewLabel) => {
+      const diag = await evalRenderer(async () => {
+        const main = document.querySelector('main');
+        const text = (main?.innerText || '').trim();
+        const hasErrorBoundary = text.includes('A display error occurred in tab:');
+        const imgs = Array.from(document.querySelectorAll('img'));
+        for (const img of imgs) {
+          if (img.loading === 'lazy') img.loading = 'eager';
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const failedImgs = imgs
+          .filter((img) => img.complete && img.naturalWidth === 0)
+          .map((img) => img.getAttribute('src') || img.src);
+        return {
+          textLength: text.length,
+          hasErrorBoundary,
+          failedImgs
+        };
+      });
+      assertOk(!diag.hasErrorBoundary, `React ErrorBoundary triggered in ${viewLabel}`);
+      assertOk(diag.textLength > 60, `Empty/minimal DOM in ${viewLabel} (${diag.textLength} chars)`);
+      assertOk(diag.failedImgs.length === 0, `Broken image assets in ${viewLabel}: ${diag.failedImgs.join(', ')}`);
+    };
+
+    // Walk every tab & subtab
+    const routePlan = [
+      { nav: 'Overview', subtabs: [] },
+      { nav: 'System & Clean', subtabs: ['Quick & Temp Clean', 'Windows System Clean', 'Browser Cache Purge'] },
+      { nav: 'Storage Analyzer', subtabs: ['Large Files', 'Duplicate Hunter', 'Orphans & Links'] },
+      { nav: 'PC Optimization', subtabs: ['RAM & Storage Drives', 'Boot Startup Apps', 'Background Services'] },
+      { nav: 'Game & Debloater', subtabs: [] },
+      { nav: 'Apps & Scheduler', subtabs: ['App Uninstaller', 'App Updates (Winget)', 'Maintenance Scheduler'] },
+      { nav: 'Network & Wi-Fi', subtabs: ['Socket Guard & Inspector', 'Adapter & IP Repairs', 'Wi-Fi Key Viewer'] },
+      { nav: 'Speedtest', subtabs: [] },
+      { nav: 'DNS & Recovery', subtabs: ['DNS & DoH Shield', 'Restore & Rollback'] }
+    ];
+
+    for (const entry of routePlan) {
+      await clickNavTab(entry.nav);
+      if (entry.subtabs.length === 0) {
+        await assertActiveViewHealthy(entry.nav);
+      } else {
+        for (const sub of entry.subtabs) {
+          await clickSubTab(sub);
+          await assertActiveViewHealthy(`${entry.nav} -> ${sub}`);
+
+          // Exercise Per-App Bandwidth toggle inside Network -> Socket Guard & Inspector
+          if (entry.nav === 'Network & Wi-Fi' && sub === 'Socket Guard & Inspector') {
+            const bwToggledOn = await evalRenderer(() => {
+              const labels = Array.from(document.querySelectorAll('main label'));
+              const lbl = labels.find((l) => /Live Per-App Bandwidth/i.test(l.textContent || ''));
+              const cb = lbl?.querySelector('input[type="checkbox"]');
+              if (!cb) return false;
+              cb.click();
+              return true;
+            });
+            assertOk(bwToggledOn, 'Per-App Bandwidth checkbox not found in Socket Guard');
+            await waitFor(async () => {
+              return await evalRenderer(() => {
+                const txt = document.querySelector('main')?.textContent || '';
+                return /ETW ACTIVE/i.test(txt) || /ETW Access Denied/i.test(txt);
+              });
+            }, { timeoutMs: 4000, label: 'per-app bandwidth ETW toggle ON' });
+
+            const bwToggledOff = await evalRenderer(() => {
+              const labels = Array.from(document.querySelectorAll('main label'));
+              const lbl = labels.find((l) => /Live Per-App Bandwidth/i.test(l.textContent || ''));
+              const cb = lbl?.querySelector('input[type="checkbox"]');
+              if (!cb) return false;
+              cb.click();
+              return true;
+            });
+            assertOk(bwToggledOff, 'Failed to toggle Per-App Bandwidth OFF');
+            await waitFor(async () => {
+              return await evalRenderer(() => /OFF \(0% CPU\)/i.test(document.querySelector('main')?.textContent || ''));
+            }, { timeoutMs: 3000, label: 'per-app bandwidth ETW toggle OFF' });
+          }
+        }
+      }
+    }
+
+    // Exercise Ctrl+K Command Palette
+    await sendCtrlK();
+    await waitFor(async () => {
+      return await evalRenderer(() => {
+        const dlg = document.querySelector('dialog[open][aria-labelledby="command-palette-title"]');
+        const inp = document.getElementById('command-palette-search');
+        return Boolean(dlg && inp && document.activeElement === inp);
+      });
+    }, { timeoutMs: 3000, label: 'Ctrl+K Command Palette open' });
+
+    await evalRenderer(() => {
+      const inp = document.getElementById('command-palette-search');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, 'Overview');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await waitFor(async () => {
+      return await evalRenderer(() => {
+        const firstOpt = document.querySelector('#command-palette-listbox [role="option"]');
+        return Boolean(firstOpt && /Overview/i.test(firstOpt.textContent || ''));
+      });
+    }, { timeoutMs: 3000, label: 'Command Palette filtered to Overview' });
+    await evalRenderer(() => {
+      const inp = document.getElementById('command-palette-search');
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await waitFor(async () => {
+      return await evalRenderer(() => {
+        const dlg = document.querySelector('dialog[open][aria-labelledby="command-palette-title"]');
+        const txt = document.querySelector('main')?.textContent || '';
+        return !dlg && /QUICK CLEAN/i.test(txt);
+      });
+    }, { timeoutMs: 4000, label: 'Command Palette navigation to Overview' });
+
+    // Helper to open/close App Settings popover
+    const ensureSettingsOpen = async (wantOpen = true) => {
+      const isOpen = await evalRenderer(() => Boolean(document.getElementById('app-settings-popover')));
+      if (isOpen !== wantOpen) {
+        const toggled = await evalRenderer(() => {
+          const btn = document.querySelector('button[aria-label="Open App Settings"]');
+          if (!btn) return false;
+          btn.click();
+          return true;
+        });
+        assertOk(toggled, 'App Settings gear button not found');
+        await waitFor(async () => {
+          return await evalRenderer(`Boolean(document.getElementById('app-settings-popover')) === ${wantOpen}`);
+        }, { timeoutMs: 3000, label: `settings popover ${wantOpen ? 'open' : 'close'}` });
+      }
+    };
+
+    // Exercise Theme Picker: white-ruby -> glass-clear-milk -> forged-carbon
+    await ensureSettingsOpen(true);
+    const openedThemeStudio = await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const btn = Array.from(pop?.querySelectorAll('button') || []).find((b) => /THEME STUDIO/i.test(b.textContent || ''));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    });
+    assertOk(openedThemeStudio, 'THEME STUDIO button not found');
+    await waitFor(async () => {
+      return await evalRenderer(() => Boolean(document.querySelector('div[role="dialog"][aria-label="Choose UI Theme"]')));
+    }, { timeoutMs: 4000, label: 'Theme Picker modal open' });
+
+    for (const [labelText, expectedId] of [
+      ['White & Ruby Red', 'white-ruby'],
+      ['Crisp Clear Frost & Milk', 'glass-clear-milk'],
+      ['Forged Carbon', 'forged-carbon']
+    ]) {
+      const picked = await evalRenderer(`(() => {
+        const dlg = document.querySelector('div[role="dialog"][aria-label="Choose UI Theme"]');
+        const btn = Array.from(dlg?.querySelectorAll('button') || []).find((b) => (b.textContent || '').includes(${JSON.stringify(labelText)}));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      assertOk(picked, `Theme card "${labelText}" not found`);
+      await waitFor(async () => {
+        return await evalRenderer(`document.documentElement.getAttribute('data-theme') === ${JSON.stringify(expectedId)}`);
+      }, { timeoutMs: 3000, label: `theme switch to ${expectedId}` });
+    }
+
+    await evalRenderer(() => {
+      const dlg = document.querySelector('div[role="dialog"][aria-label="Choose UI Theme"]');
+      const doneBtn = Array.from(dlg?.querySelectorAll('button') || []).find((b) => /^DONE$/i.test((b.textContent || '').trim()));
+      doneBtn?.click();
+    });
+    await waitFor(async () => {
+      return await evalRenderer(() => !document.querySelector('div[role="dialog"][aria-label="Choose UI Theme"]'));
+    }, { timeoutMs: 3000, label: 'Theme Picker close' });
+
+    // Exercise Update Modal
+    await ensureSettingsOpen(true);
+    const clickedUpdate = await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const btn = Array.from(pop?.querySelectorAll('button') || []).find((b) => /Check Updates/i.test(b.textContent || ''));
+      if (!btn) return false;
+      btn.click();
+      return true;
+    });
+    assertOk(clickedUpdate, 'Check Updates button not found in App Settings');
+    await waitFor(async () => {
+      return await evalRenderer(() => {
+        const dlg = document.querySelector('dialog[open][aria-labelledby="update-modal-title"]');
+        return Boolean(dlg && /Stable Suite Updater/i.test(dlg.textContent || ''));
+      });
+    }, { timeoutMs: 3000, label: 'Update Modal open' });
+
+    await evalRenderer(() => {
+      document.querySelector('button[aria-label="Close Updater"]')?.click();
+    });
+    await waitFor(async () => {
+      return await evalRenderer(() => !document.querySelector('dialog[open][aria-labelledby="update-modal-title"]'));
+    }, { timeoutMs: 3000, label: 'Update Modal close' });
+
+    // Exercise Granular HUD Tick Toggles + xlarge -> medium shrink check
+    const initialHud = await waitFor(async () => {
+      const b = await getHudBounds();
+      return b.statsHud?.visible && b.netHud?.visible && b.statsHud.bounds?.width > 260 ? b : null;
+    }, { timeoutMs: 5000, label: 'both HUD windows visible and sized' });
+    assertOk(Boolean(initialHud.statsHud.bounds && initialHud.netHud.bounds), 'Initial HUD bounds missing');
+
+    await ensureSettingsOpen(true);
+    await evalRenderer(() => {
+      const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
+      const btn = Array.from(grp?.querySelectorAll('button') || []).find((b) => (b.textContent || '').trim() === 'X-Large');
+      btn?.click();
+    });
+
+    let lastXlargeCheck = null;
+    const xlargeHud = await waitFor(async () => {
+      const b = await getHudBounds();
+      lastXlargeCheck = b;
+      const statsGrew = b.statsHud?.bounds && b.statsHud.bounds.width > initialHud.statsHud.bounds.width;
+      const netGrew = b.netHud?.bounds && b.netHud.bounds.width > initialHud.netHud.bounds.width;
+      return (statsGrew && netGrew) ? b : null;
+    }, { timeoutMs: 5000, label: `HUD expansion from Medium (${JSON.stringify(initialHud)}) to X-Large` }).catch((e) => {
+      throw new Error(`${e.message}; latest=${JSON.stringify(lastXlargeCheck)}`);
+    });
+
+    await evalRenderer(() => {
+      const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
+      const btn = Array.from(grp?.querySelectorAll('button') || []).find((b) => (b.textContent || '').trim() === 'Medium');
+      btn?.click();
+    });
+
+    let lastMediumCheck = null;
+    const mediumHud = await waitFor(async () => {
+      const b = await getHudBounds();
+      lastMediumCheck = b;
+      const sShrank = b.statsHud?.bounds &&
+        b.statsHud.bounds.width < xlargeHud.statsHud.bounds.width &&
+        b.statsHud.bounds.height <= xlargeHud.statsHud.bounds.height;
+      const nShrank = b.netHud?.bounds &&
+        b.netHud.bounds.width < xlargeHud.netHud.bounds.width &&
+        b.netHud.bounds.height <= xlargeHud.netHud.bounds.height;
+      return (sShrank && nShrank) ? b : null;
+    }, { timeoutMs: 5000, label: `HUD shrink from X-Large (${JSON.stringify(xlargeHud)}) to Medium` }).catch((e) => {
+      throw new Error(`${e.message}; latest=${JSON.stringify(lastMediumCheck)}`);
+    });
+    assertOk(
+      mediumHud.statsHud.bounds.width < xlargeHud.statsHud.bounds.width &&
+        mediumHud.netHud.bounds.width < xlargeHud.netHud.bounds.width,
+      `HUD failed to shrink (${xlargeHud.statsHud.bounds.width} -> ${mediumHud.statsHud.bounds.width})`
+    );
+
+    // Untick all Stats HUD checkboxes -> verify auto-hide -> tick FPS back ON
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const statsBlock = pop?.querySelector('[aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      for (const cb of Array.from(statsBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
+        if (cb.checked) cb.click();
+      }
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return b.statsHud?.visible === false;
+    }, { timeoutMs: 4000, label: 'Stats HUD auto-hide when all metrics unticked' });
+
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const statsBlock = pop?.querySelector('[aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      const fpsLabel = Array.from(statsBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').trim() === 'FPS');
+      const cb = fpsLabel?.querySelector('input[type="checkbox"]');
+      if (cb && !cb.checked) cb.click();
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return b.statsHud?.visible === true;
+    }, { timeoutMs: 4000, label: 'Stats HUD restore when FPS ticked' });
+
+    // Untick all Net HUD checkboxes -> verify auto-hide -> tick Download back ON
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const netBlock = pop?.querySelector('[aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      for (const cb of Array.from(netBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
+        if (cb.checked) cb.click();
+      }
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return b.netHud?.visible === false;
+    }, { timeoutMs: 4000, label: 'Net HUD auto-hide when all metrics unticked' });
+
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const netBlock = pop?.querySelector('[aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      const dlLabel = Array.from(netBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').includes('Download'));
+      const cb = dlLabel?.querySelector('input[type="checkbox"]');
+      if (cb && !cb.checked) cb.click();
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return b.netHud?.visible === true;
+    }, { timeoutMs: 4000, label: 'Net HUD restore when Download ticked' });
+
+    await ensureSettingsOpen(false);
+
+    // Exercise ActionStage3D mount + dispose cycle via safe user-mode RAM TRIM on Overview
+    const trimClicked = await evalRenderer(() => {
+      const btns = Array.from(document.querySelectorAll('main button'));
+      const trimBtn = btns.find((b) => (b.textContent || '').trim() === 'TRIM');
+      if (!trimBtn) return false;
+      trimBtn.click();
+      return true;
+    });
+    assertOk(trimClicked, 'RAM TRIM button not found on Overview to mount ActionStage3D');
+
+    const mountedStageInfo = await waitFor(async () => {
+      return await evalRenderer(() => {
+        const stage = document.querySelector('[data-stage-type="ram_trim"]');
+        if (!stage) return null;
+        const backend = stage.getAttribute('data-stage-backend') || '';
+        const hasCanvas = Boolean(stage.querySelector('canvas'));
+        if (backend && backend !== 'css-lite' && hasCanvas) {
+          return { backend, hasCanvas };
+        }
+        return null;
+      });
+    }, { timeoutMs: 3000, label: 'ActionStage3D WebGPU/WebGL2 canvas mount' }).catch(async () => {
+      return await evalRenderer(() => {
+        const stage = document.querySelector('[data-stage-type="ram_trim"]');
+        return stage
+          ? { backend: stage.getAttribute('data-stage-backend') || 'mounted', hasCanvas: Boolean(stage.querySelector('canvas')) }
+          : null;
+      });
+    });
+    assertOk(Boolean(mountedStageInfo), 'ActionStage3D did not mount on RAM TRIM');
+    const mountedStageBackend = `${mountedStageInfo.backend}${mountedStageInfo.hasCanvas ? '+canvas' : ''}`;
+
+    await waitFor(async () => {
+      return await evalRenderer(() => document.querySelectorAll('[data-stage-type]').length === 0);
+    }, { timeoutMs: 5000, label: 'ActionStage3D 1.2s settle + dispose teardown' });
+
+    // Assert ZERO trapped errors before quit
+    const finalStatus = await getStatus();
+    const { traps } = finalStatus;
+    const trapFailures = [];
+    for (const [k, list] of Object.entries(traps)) {
+      if (Array.isArray(list) && list.length > 0) {
+        trapFailures.push(`${k}: ${JSON.stringify(list)}`);
+      }
+    }
+    assertOk(trapFailures.length === 0, `Runtime traps recorded:\n  ${trapFailures.join('\n  ')}`);
+
+    // Clean shutdown
+    const exitPromise = new Promise((resolve) => {
+      child.once('exit', (code, signal) => resolve({ code, signal }));
+    });
+    await requestQuit();
+    const exitInfo = await Promise.race([
+      exitPromise,
+      sleep(6000).then(() => ({ timeout: true }))
+    ]);
+    if (exitInfo.timeout) {
+      throw new Error('Electron failed to exit cleanly within 6s after /quit');
+    }
+    assertOk(exitInfo.code === 0, `Electron exited with non-zero code ${exitInfo.code} (signal=${exitInfo.signal})`);
+
+    await sleep(300);
+    assertOk(!timedOut, 'Smoke test exceeded 30s hard timeout');
+
+    // Verify ZERO orphaned sn_telemetry.exe or powershell.exe processes remain
+    const afterProcs = queryWinProcesses();
+    const orphans = afterProcs.filter((p) => {
+      const pid = Number(p.ProcessId);
+      const ppid = Number(p.ParentProcessId);
+      const name = String(p.Name || '').toLowerCase();
+      const cmd = String(p.CommandLine || '');
+      if (baselinePids.has(pid)) return false;
+      if (ppid === electronPid) return true;
+      if (name === 'sn_telemetry.exe') return true;
+      if (name === 'powershell.exe' && (cmd.includes(tmpRoot) || cmd.includes('__SN_S_') || cmd.includes('SkullNeel'))) {
+        return true;
+      }
+      return false;
+    });
+    assertOk(
+      orphans.length === 0,
+      `Orphaned child process(es) detected after exit: ${JSON.stringify(orphans)}`
+    );
+
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+    console.log(`[test:smoke] PASSED in ${elapsedSec}s:`);
+    console.log(`  - Isolated userData: ${canonicalDir}`);
+    console.log(`  - Offline fonts loaded: ${fontCheck.loadedFamilies.join(', ')}`);
+    console.log(`  - Walked all 9 tabs & 15 subtabs + per-app bandwidth ETW toggle (0 ErrorBoundary, 0 broken AVIF/assets)`);
+    console.log(`  - Exercised Ctrl+K Command Palette, Theme Picker (white-ruby -> glass-clear-milk -> forged-carbon), Update Modal & post-update CHANGELOG.json card`);
+    console.log(`  - Verified HUD granular ticks + xlarge (${xlargeHud.statsHud.bounds.width}x${xlargeHud.statsHud.bounds.height}) -> medium (${mediumHud.statsHud.bounds.width}x${mediumHud.statsHud.bounds.height}) shrink`);
+    console.log(`  - Verified ActionStage3D mount (${mountedStageBackend}) + full settle dispose teardown`);
+    console.log(`  - Verified 0 console/CSP/load/render/main errors and 0 orphaned sn_telemetry.exe/powershell.exe processes`);
+  } finally {
+    clearTimeout(hardTimer);
+    if (child && child.exitCode === null && !child.killed) {
+      killProcessTreeWin(electronPid || child.pid);
+    }
+    try {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+runSmokeTest()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('[test:smoke] FAILED:', err?.stack || err?.message || err);
+    process.exit(1);
+  });

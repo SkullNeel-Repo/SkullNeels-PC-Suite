@@ -193,6 +193,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   });
 
   const hasInitializedRef = useRef(false);
+  const inFlightTrayUpdatesRef = useRef(0);
+  const trayUpdateSeqRef = useRef(0);
 
   // In-window Ctrl+K shortcut for Command Palette (zero global OS hooks)
   useEffect(() => {
@@ -228,7 +230,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       fetchStats();
     });
     const unsubTraySettings = window.electronAPI?.onTraySettingsChanged?.((next) => {
-      if (next) {
+      if (next && inFlightTrayUpdatesRef.current === 0) {
         setTraySettings(next);
         if (typeof next.showStatsOverlay === 'boolean') {
           setIsOverlayEnabled(next.showStatsOverlay);
@@ -318,10 +320,22 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   }, [isOverlayEnabled]);
 
   const handleUpdateTraySetting = useCallback(async (partial) => {
+    const seq = ++trayUpdateSeqRef.current;
+    inFlightTrayUpdatesRef.current += 1;
+    if (partial && typeof partial === 'object') {
+      setTraySettings(prev => ({
+        ...prev,
+        ...partial,
+        ...(partial.statsHudMetrics ? { statsHudMetrics: { ...(prev.statsHudMetrics || {}), ...partial.statsHudMetrics } } : {}),
+        ...(partial.netHudMetrics ? { netHudMetrics: { ...(prev.netHudMetrics || {}), ...partial.netHudMetrics } } : {})
+      }));
+    }
     try {
       const updated = await window.electronAPI?.updateTraySettings?.(partial);
       if (updated) {
-        setTraySettings(prev => ({ ...prev, ...updated }));
+        if (seq === trayUpdateSeqRef.current) {
+          setTraySettings(prev => ({ ...prev, ...updated }));
+        }
         if (updated.startupError) {
           setLogs(prev => [...prev.slice(-150), {
             title: 'Windows Logon Startup Registration Failed',
@@ -341,7 +355,9 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         }
         return updated;
       }
-    } catch {}
+    } catch {} finally {
+      inFlightTrayUpdatesRef.current = Math.max(0, inFlightTrayUpdatesRef.current - 1);
+    }
     return null;
   }, []);
 

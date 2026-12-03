@@ -1,0 +1,838 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+const IGNORED_DIRS = new Set(['node_modules', 'dist', 'release', '.git']);
+const BINARY_EXTS = new Set([
+  '.png', '.ico', '.avif', '.exe', '.dll', '.pdb', '.woff', '.woff2', '.ttf', '.eot', '.zip', '.7z', '.bin'
+]);
+
+const EXPECTED_17_ICONS = [
+  'overview',
+  'cleaner',
+  'general',
+  'system',
+  'browser',
+  'storage',
+  'optimizer',
+  'ram',
+  'debloaters',
+  'gaming',
+  'apps',
+  'winget',
+  'scheduler',
+  'network',
+  'speedtest',
+  'dns',
+  'checkpoints'
+];
+
+const REQUIRED_PRIVILEGED_VALIDATED_CHANNELS = [
+  'tools:deleteFilePermanently',
+  'cleaner:cleanTarget',
+  'cleaner:closeConflictingApps',
+  'tools:uninstallApplication',
+  'tools:closeApplicationProcesses',
+  'tools:runNativeUninstaller',
+  'tools:deleteApplicationLeftovers',
+  'tools:cleanEmptyDirsAndBrokenShortcuts',
+  'dns:setDns',
+  'dns:revertToDefaultDns',
+  'network:killProcess',
+  'network:blockProcess',
+  'network:unblockProcess',
+  'network:restartAdapter',
+  'system:createRestorePoint',
+  'optimizer:removeStartupProgram',
+  'optimizer:setServiceMode',
+  'optimizer:setDebloaterTweak',
+  'optimizer:setGamingUltraMode',
+  'scheduler:create',
+  'ledger:revertLedgerEntry',
+  'tools:updateWingetPackage',
+  'tools:getPackageReleaseNotesUrl',
+  'tools:openExternalUrl',
+  'tools:revealWifiKey',
+  'diagnostics:buildReport',
+  'diagnostics:exportReport',
+  'updater:check',
+  'updater:download',
+  'updater:launchVerifiedInstaller'
+];
+
+const PRIVILEGED_CHANNEL_NAME_RE = /(delete|cleanTarget|closeConflicting|uninstallApplication|runNativeUninstaller|closeApplication|killProcess|blockProcess|unblockProcess|restartAdapter|setDns|revertToDefaultDns|createRestorePoint|removeStartup|setServiceMode|setDebloater|setGamingUltraMode|scheduler:create|revertLedgerEntry|updateWingetPackage|revealWifiKey|openExternalUrl|getPackageReleaseNotesUrl|launchVerifiedInstaller|diagnostics:|updater:(?:check|download))/i;
+
+const SECRET_RULES = [
+  { id: 'github-classic-pat', regex: new RegExp('gh' + '[pousr]_[A-Za-z0-9]{20,}') },
+  { id: 'github-fine-pat', regex: new RegExp('github' + '_pat_[A-Za-z0-9_]{20,}') },
+  { id: 'aws-access-key', regex: new RegExp('AK' + 'IA[0-9A-Z]{16}') },
+  { id: 'google-api-key', regex: new RegExp('AI' + 'za[0-9A-Za-z\\-_]{35}') },
+  { id: 'slack-token', regex: new RegExp('xo' + 'x[baprs]-[A-Za-z0-9-]{10,}') },
+  { id: 'stripe-openai-key', regex: new RegExp('(?:sk' + '_live_|sk' + '-proj-)[A-Za-z0-9_-]{16,}') },
+  { id: 'npm-token', regex: new RegExp('np' + 'm_[A-Za-z0-9]{20,}') },
+  { id: 'private-key-pem', regex: new RegExp('-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE ' + 'KEY-----') }
+];
+
+function toPosixRel(rootDir, fullPath) {
+  return path.relative(rootDir, fullPath).replace(/\\/g, '/');
+}
+
+function walkRepoFiles(startDir, rootDir, filterFn = null, out = []) {
+  if (!fs.existsSync(startDir)) return out;
+  for (const ent of fs.readdirSync(startDir, { withFileTypes: true })) {
+    if (ent.isDirectory()) {
+      if (IGNORED_DIRS.has(ent.name)) continue;
+      walkRepoFiles(path.join(startDir, ent.name), rootDir, filterFn, out);
+    } else if (ent.isFile()) {
+      const full = path.join(startDir, ent.name);
+      const rel = toPosixRel(rootDir, full);
+      if (!filterFn || filterFn(full, rel, ent.name)) {
+        out.push({ full, rel, name: ent.name });
+      }
+    }
+  }
+  return out;
+}
+
+function checkJsSyntax(rootDir = REPO_ROOT) {
+  const dirsToCheck = ['electron', 'scripts', 'tests'];
+  const targets = [];
+  for (const dirName of dirsToCheck) {
+    walkRepoFiles(
+      path.join(rootDir, dirName),
+      rootDir,
+      (_full, _rel, name) => name.endsWith('.js') || name.endsWith('.mjs'),
+      targets
+    );
+  }
+  // Also include root .js/.mjs files such as vite.config.mjs
+  for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (ent.isFile() && (ent.name.endsWith('.js') || ent.name.endsWith('.mjs'))) {
+      targets.push({ full: path.join(rootDir, ent.name), rel: ent.name, name: ent.name });
+    }
+  }
+
+  const failures = [];
+  for (const file of targets) {
+    try {
+      execFileSync(process.execPath, ['--check', file.full], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15000
+      });
+    } catch (err) {
+      failures.push({
+        file: file.rel,
+        error: (err.stderr ? err.stderr.toString('utf8') : err.message).trim()
+      });
+    }
+  }
+
+  return {
+    ok: failures.length === 0 && targets.length > 0,
+    checkedCount: targets.length,
+    failures
+  };
+}
+
+function checkPowerShellAst(rootDir = REPO_ROOT) {
+  const psFiles = walkRepoFiles(
+    rootDir,
+    rootDir,
+    (_full, _rel, name) => name.toLowerCase().endsWith('.ps1')
+  );
+
+  if (psFiles.length === 0) {
+    return { ok: true, checkedCount: 0, failures: [] };
+  }
+
+  const pathsB64 = Buffer.from(JSON.stringify(psFiles.map(f => f.full)), 'utf8').toString('base64');
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$paths = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathsB64}')) | ConvertFrom-Json`,
+    '$results = @()',
+    'foreach ($p in $paths) {',
+    '  $errs = $null',
+    '  [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errs)',
+    '  $errMsgs = @()',
+    '  if ($errs -and $errs.Count -gt 0) {',
+    '    foreach ($e in $errs) { $errMsgs += "$($e.Extent.StartLineNumber): $($e.Message)" }',
+    '  }',
+    '  $results += [PSCustomObject]@{ Path = $p; Errors = $errMsgs }',
+    '}',
+    '$results | ConvertTo-Json -Depth 4 -Compress'
+  ].join('\n');
+
+  const raw = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000 }
+  );
+
+  let parsed = JSON.parse(raw.trim() || '[]');
+  if (!Array.isArray(parsed)) parsed = [parsed];
+
+  const failures = [];
+  for (const item of parsed) {
+    if (Array.isArray(item.Errors) && item.Errors.length > 0) {
+      failures.push({
+        file: toPosixRel(rootDir, item.Path),
+        errors: item.Errors
+      });
+    }
+  }
+
+  return {
+    ok: failures.length === 0,
+    checkedCount: psFiles.length,
+    failures
+  };
+}
+
+function extractBalancedParenBlock(source, openParenIdx) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let escaped = false;
+
+  for (let i = openParenIdx; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1] || '';
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inSingle || inDouble || inTemplate) {
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (inSingle && ch === "'") inSingle = false;
+      else if (inDouble && ch === '"') inDouble = false;
+      else if (inTemplate && ch === '`') inTemplate = false;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; continue; }
+    if (ch === '"') { inDouble = true; continue; }
+    if (ch === '`') { inTemplate = true; continue; }
+
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return source.slice(openParenIdx, i + 1);
+      }
+    }
+  }
+  return source.slice(openParenIdx);
+}
+
+function checkBrowserWindowSecurity(rootDir = REPO_ROOT) {
+  const electronFiles = walkRepoFiles(
+    path.join(rootDir, 'electron'),
+    rootDir,
+    (_full, _rel, name) => name.endsWith('.js') || name.endsWith('.mjs')
+  );
+
+  const violations = [];
+  let windowCount = 0;
+
+  for (const file of electronFiles) {
+    const text = fs.readFileSync(file.full, 'utf8');
+
+    // Global anti-weakening scan across electron/
+    const forbidden = [
+      { label: 'contextIsolation: false', re: /contextIsolation\s*:\s*false/i },
+      { label: 'nodeIntegration: true', re: /nodeIntegration\s*:\s*true/i },
+      { label: 'sandbox: false', re: /sandbox\s*:\s*false/i },
+      { label: 'webSecurity: false', re: /webSecurity\s*:\s*false/i },
+      { label: 'allowRunningInsecureContent: true', re: /allowRunningInsecureContent\s*:\s*true/i }
+    ];
+    for (const rule of forbidden) {
+      if (rule.re.test(text)) {
+        violations.push(`${file.rel}: forbidden webPreferences setting (${rule.label})`);
+      }
+    }
+
+    const ctorRe = /new\s+(?:BrowserWindow|WinCtor)\s*\(/g;
+    let m;
+    while ((m = ctorRe.exec(text)) !== null) {
+      windowCount++;
+      const openIdx = text.indexOf('(', m.index);
+      const block = extractBalancedParenBlock(text, openIdx);
+      const lineNum = text.slice(0, m.index).split(/\r?\n/).length;
+
+      if (!/webPreferences\s*:/.test(block)) {
+        violations.push(`${file.rel}:${lineNum} BrowserWindow missing webPreferences`);
+        continue;
+      }
+      if (!/contextIsolation\s*:\s*true/.test(block)) {
+        violations.push(`${file.rel}:${lineNum} BrowserWindow missing contextIsolation: true`);
+      }
+      if (!/nodeIntegration\s*:\s*false/.test(block)) {
+        violations.push(`${file.rel}:${lineNum} BrowserWindow missing nodeIntegration: false`);
+      }
+      if (!/sandbox\s*:\s*true/.test(block)) {
+        violations.push(`${file.rel}:${lineNum} BrowserWindow missing sandbox: true`);
+      }
+    }
+  }
+
+  if (windowCount === 0) {
+    violations.push('No BrowserWindow instantiations found in electron/');
+  }
+
+  return {
+    ok: violations.length === 0,
+    windowCount,
+    violations
+  };
+}
+
+function extractChannels(text, regex) {
+  const out = [];
+  let m;
+  while ((m = regex.exec(text)) !== null) {
+    out.push(m[1]);
+  }
+  return out;
+}
+
+function findDuplicates(arr) {
+  const seen = new Set();
+  const dupes = [];
+  for (const item of arr) {
+    if (seen.has(item)) dupes.push(item);
+    seen.add(item);
+  }
+  return dupes;
+}
+
+function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
+  const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(rootDir, 'electron', 'preload.js'), 'utf8');
+  const hudPreloadJs = fs.readFileSync(path.join(rootDir, 'electron', 'hud-preload.js'), 'utf8');
+  const hudLayoutJs = fs.readFileSync(path.join(rootDir, 'electron', 'hud-layout.js'), 'utf8');
+  const overlayJs = fs.readFileSync(path.join(rootDir, 'electron', 'overlay.js'), 'utf8');
+  const trayJs = fs.readFileSync(path.join(rootDir, 'electron', 'tray.js'), 'utf8');
+  const ipcValidator = require(path.join(rootDir, 'electron', 'ipc-validator.js'));
+
+  const violations = [];
+
+  const mainHandles = extractChannels(mainJs, /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g);
+  const mainOns = extractChannels(mainJs, /ipcMain\.on\(\s*['"]([^'"]+)['"]/g);
+  const hudOns = extractChannels(hudLayoutJs, /ipc\.on\(\s*['"]([^'"]+)['"]/g);
+
+  const preloadInvokes = extractChannels(preloadJs, /ipcRenderer\.invoke\(\s*['"]([^'"]+)['"]/g);
+  const preloadSends = extractChannels(preloadJs, /ipcRenderer\.send\(\s*['"]([^'"]+)['"]/g);
+  const preloadListeners = extractChannels(preloadJs, /ipcRenderer\.on\(\s*['"]([^'"]+)['"]/g);
+
+  const hudSends = extractChannels(hudPreloadJs, /ipcRenderer\.send\(\s*['"]([^'"]+)['"]/g);
+  const hudListeners = extractChannels(hudPreloadJs, /ipcRenderer\.on\(\s*['"]([^'"]+)['"]/g);
+
+  for (const [label, list] of [
+    ['ipcMain.handle', mainHandles],
+    ['ipcMain.on', mainOns],
+    ['preload invoke', preloadInvokes],
+    ['preload send', preloadSends],
+    ['preload on', preloadListeners]
+  ]) {
+    const dupes = findDuplicates(list);
+    if (dupes.length > 0) {
+      violations.push(`Duplicate ${label} registrations: ${dupes.join(', ')}`);
+    }
+  }
+
+  const mainHandleSet = new Set(mainHandles);
+  const preloadInvokeSet = new Set(preloadInvokes);
+  const mainOnSet = new Set(mainOns);
+  const preloadSendSet = new Set(preloadSends);
+  const hudOnSet = new Set(hudOns);
+
+  for (const ch of preloadInvokes) {
+    if (!mainHandleSet.has(ch)) violations.push(`preload.js invoke "${ch}" missing ipcMain.handle in main.js`);
+  }
+  for (const ch of mainHandles) {
+    if (!preloadInvokeSet.has(ch)) violations.push(`main.js ipcMain.handle "${ch}" unused in preload.js`);
+  }
+  for (const ch of preloadSends) {
+    if (!mainOnSet.has(ch)) violations.push(`preload.js send "${ch}" missing ipcMain.on in main.js`);
+  }
+  for (const ch of mainOns) {
+    if (!preloadSendSet.has(ch)) violations.push(`main.js ipcMain.on "${ch}" unused in preload.js`);
+  }
+  for (const ch of hudSends) {
+    if (!hudOnSet.has(ch) && !mainOnSet.has(ch)) {
+      violations.push(`hud-preload.js send "${ch}" missing ipc listener in hud-layout.js/main.js`);
+    }
+  }
+
+  const electronCombined = [mainJs, hudLayoutJs, overlayJs, trayJs].join('\n');
+  for (const ch of preloadListeners) {
+    if (!electronCombined.includes(`'${ch}'`) && !electronCombined.includes(`"${ch}"`)) {
+      violations.push(`preload.js listener "${ch}" has no matching webContents.send in electron/`);
+    }
+  }
+  for (const ch of hudListeners) {
+    if (!electronCombined.includes(`'${ch}'`) && !electronCombined.includes(`"${ch}"`)) {
+      violations.push(`hud-preload.js listener "${ch}" has no matching sender in electron/`);
+    }
+  }
+
+  // Verify ipc-validator.js coverage on every destructive/privileged handler
+  const validatorKeys = Object.keys(ipcValidator.CHANNEL_VALIDATORS || {});
+  for (const ch of REQUIRED_PRIVILEGED_VALIDATED_CHANNELS) {
+    if (typeof ipcValidator.CHANNEL_VALIDATORS?.[ch] !== 'function') {
+      violations.push(`Missing ipc-validator.js CHANNEL_VALIDATORS entry for "${ch}"`);
+    }
+    const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const guardRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*ipcValidator\\.guard\\(\\s*['"]${escaped}['"]`);
+    if (!guardRe.test(mainJs)) {
+      violations.push(`Channel "${ch}" must be wrapped in ipcValidator.guard('${ch}', ...) in electron/main.js`);
+    }
+  }
+
+  for (const ch of validatorKeys) {
+    const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const guardRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*ipcValidator\\.guard\\(\\s*['"]${escaped}['"]`);
+    if (!guardRe.test(mainJs)) {
+      violations.push(`Registered validator "${ch}" is not wired via ipcValidator.guard in electron/main.js`);
+    }
+  }
+
+  // Also check any handler whose name implies destructive/privileged input is either parameterless or guarded
+  for (const ch of mainHandles) {
+    if (!PRIVILEGED_CHANNEL_NAME_RE.test(ch)) continue;
+    if (validatorKeys.includes(ch)) continue;
+    const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const handlerMatch = mainJs.match(new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*(?:async\\s*)?\\(([^)]*)\\)`));
+    if (handlerMatch) {
+      const params = handlerMatch[1].split(',').map(s => s.trim()).filter(Boolean);
+      if (params.length > 1) {
+        violations.push(`Privileged IPC handler "${ch}" accepts arguments (${params.join(', ')}) without ipcValidator.guard`);
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    invokeCount: preloadInvokes.length,
+    sendCount: preloadSends.length + hudSends.length,
+    eventCount: preloadListeners.length + hudListeners.length,
+    guardedCount: validatorKeys.length,
+    violations
+  };
+}
+
+function checkCspAndAssets(rootDir = REPO_ROOT) {
+  const violations = [];
+  const indexHtmlPath = path.join(rootDir, 'index.html');
+  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+
+  if (/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html)) {
+    violations.push('index.html references external Google Fonts CDN');
+  }
+
+  const cspMatch = html.match(/http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]+)"/i);
+  if (!cspMatch) {
+    violations.push('index.html is missing Content-Security-Policy meta tag');
+  } else {
+    const csp = cspMatch[1];
+    const getDir = (name) => {
+      const m = csp.match(new RegExp(`${name}\\s+([^;]+)`, 'i'));
+      return m ? m[1] : '';
+    };
+    const scriptSrc = getDir('script-src');
+    const styleSrc = getDir('style-src');
+    const fontSrc = getDir('font-src');
+
+    if (!scriptSrc) violations.push('CSP missing script-src directive');
+    if (/'unsafe-inline'/i.test(scriptSrc)) violations.push("CSP script-src must not contain 'unsafe-inline'");
+    if (/'unsafe-eval'/i.test(scriptSrc)) violations.push("CSP script-src must not contain 'unsafe-eval'");
+    if (/\bhttps?:/i.test(scriptSrc)) violations.push('CSP script-src must not allow http:/https:');
+    if (!styleSrc) violations.push('CSP missing style-src directive');
+    if (/\bhttps?:/i.test(styleSrc)) violations.push('CSP style-src must not allow external http:/https:');
+    if (!fontSrc) violations.push('CSP missing font-src directive');
+    if (/\bhttps?:/i.test(fontSrc)) violations.push('CSP font-src must not allow external http:/https:');
+  }
+
+  // Verify offline @fontsource imports in src/main.jsx
+  const mainJsx = fs.readFileSync(path.join(rootDir, 'src', 'main.jsx'), 'utf8');
+  for (const pkg of ['@fontsource/jetbrains-mono', '@fontsource/plus-jakarta-sans', '@fontsource/space-grotesk']) {
+    if (!mainJsx.includes(pkg)) {
+      violations.push(`src/main.jsx missing offline font bundle import: ${pkg}`);
+    }
+  }
+
+  // Single forged-carbon.png check
+  const carbonFiles = walkRepoFiles(
+    rootDir,
+    rootDir,
+    (_full, _rel, name) => name.toLowerCase() === 'forged-carbon.png'
+  );
+  if (carbonFiles.length !== 1 || carbonFiles[0].rel !== 'src/assets/forged-carbon.png') {
+    violations.push(`Expected strictly one forged-carbon.png at src/assets/forged-carbon.png, found: ${carbonFiles.map(f => f.rel).join(', ') || 'none'}`);
+  }
+
+  // public/logo.png & public/favicon.ico
+  const logoPath = path.join(rootDir, 'public', 'logo.png');
+  if (!fs.existsSync(logoPath)) {
+    violations.push('Missing public/logo.png');
+  } else {
+    const logoBuf = fs.readFileSync(logoPath);
+    if (logoBuf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
+      violations.push('public/logo.png does not have a valid PNG signature');
+    }
+  }
+
+  const icoPath = path.join(rootDir, 'public', 'favicon.ico');
+  if (!fs.existsSync(icoPath)) {
+    violations.push('Missing public/favicon.ico');
+  } else {
+    const icoBuf = fs.readFileSync(icoPath);
+    if (icoBuf.length < 100 || icoBuf.readUInt16LE(0) !== 0 || icoBuf.readUInt16LE(2) !== 1 || icoBuf.readUInt16LE(4) < 4) {
+      violations.push('public/favicon.ico is invalid or lacks multi-resolution entries');
+    }
+  }
+
+  // All 17 .avif 3D icons
+  const iconsDir = path.join(rootDir, 'src', 'assets', 'icons-3d');
+  let iconBytes = 0;
+  let presentIcons = 0;
+  for (const name of EXPECTED_17_ICONS) {
+    const iconPath = path.join(iconsDir, `${name}.avif`);
+    if (!fs.existsSync(iconPath)) {
+      violations.push(`Missing 3D AVIF icon: src/assets/icons-3d/${name}.avif`);
+      continue;
+    }
+    const buf = fs.readFileSync(iconPath);
+    if (buf.length < 256 || buf.subarray(4, 8).toString('ascii') !== 'ftyp') {
+      violations.push(`Invalid AVIF header in src/assets/icons-3d/${name}.avif`);
+      continue;
+    }
+    const brandHeader = buf.subarray(8, Math.min(32, buf.length)).toString('ascii');
+    if (!brandHeader.includes('avif') && !brandHeader.includes('avis')) {
+      violations.push(`Missing avif/avis brand in src/assets/icons-3d/${name}.avif`);
+      continue;
+    }
+    iconBytes += buf.length;
+    presentIcons++;
+  }
+  if (iconBytes >= 2 * 1024 * 1024) {
+    violations.push(`Total 3D AVIF icon size (${iconBytes} bytes) exceeds 2 MB cap`);
+  }
+
+  return {
+    ok: violations.length === 0,
+    presentIcons,
+    iconBytes,
+    violations
+  };
+}
+
+function checkJsonSchemasAndNative(rootDir = REPO_ROOT) {
+  const violations = [];
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+
+  // advisories/update-advisories.json
+  const advPath = path.join(rootDir, 'advisories', 'update-advisories.json');
+  let advisoryCount = 0;
+  if (!fs.existsSync(advPath)) {
+    violations.push('Missing advisories/update-advisories.json');
+  } else {
+    try {
+      const adv = JSON.parse(fs.readFileSync(advPath, 'utf8'));
+      if (adv.schemaVersion !== 1) violations.push('update-advisories.json schemaVersion must equal 1');
+      if (typeof adv.updatedAt !== 'string' || Number.isNaN(Date.parse(adv.updatedAt))) {
+        violations.push('update-advisories.json updatedAt must be a valid ISO timestamp');
+      }
+      if (!Array.isArray(adv.advisories) || adv.advisories.length === 0) {
+        violations.push('update-advisories.json advisories must be a non-empty array');
+      } else {
+        advisoryCount = adv.advisories.length;
+        adv.advisories.forEach((entry, idx) => {
+          if (!entry || typeof entry.packageId !== 'string' || !entry.packageId.trim()) {
+            violations.push(`update-advisories.json advisories[${idx}] missing packageId`);
+          }
+          if (typeof entry.affectedVersionPattern !== 'string' || !entry.affectedVersionPattern) {
+            violations.push(`update-advisories.json advisories[${idx}] missing affectedVersionPattern`);
+          } else {
+            try { new RegExp(entry.affectedVersionPattern); } catch {
+              violations.push(`update-advisories.json advisories[${idx}] invalid regex pattern`);
+            }
+          }
+          if (entry.severity !== 'hold_off' && entry.severity !== 'caution') {
+            violations.push(`update-advisories.json advisories[${idx}] invalid severity "${entry.severity}"`);
+          }
+          for (const field of ['issueType', 'summary', 'recommendation']) {
+            if (typeof entry[field] !== 'string' || !entry[field].trim()) {
+              violations.push(`update-advisories.json advisories[${idx}] missing ${field}`);
+            }
+          }
+        });
+      }
+    } catch (err) {
+      violations.push(`update-advisories.json invalid JSON: ${err.message}`);
+    }
+  }
+
+  // CHANGELOG.json
+  const changelogPath = path.join(rootDir, 'CHANGELOG.json');
+  let releaseCount = 0;
+  if (!fs.existsSync(changelogPath)) {
+    violations.push('Missing CHANGELOG.json');
+  } else {
+    try {
+      const cl = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+      if (cl.schemaVersion !== 1) violations.push('CHANGELOG.json schemaVersion must equal 1');
+      if (!Array.isArray(cl.releases) || cl.releases.length === 0) {
+        violations.push('CHANGELOG.json releases must be a non-empty array');
+      } else {
+        releaseCount = cl.releases.length;
+        const hasCurrent = cl.releases.some(r => r && r.version === pkg.version);
+        if (!hasCurrent) {
+          violations.push(`CHANGELOG.json missing entry for current package.json version ${pkg.version}`);
+        }
+        cl.releases.forEach((rel, idx) => {
+          if (!rel || typeof rel.version !== 'string' || !/^\d+\.\d+\.\d+/.test(rel.version)) {
+            violations.push(`CHANGELOG.json releases[${idx}] invalid version`);
+          }
+          if (typeof rel.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rel.date)) {
+            violations.push(`CHANGELOG.json releases[${idx}] date must be YYYY-MM-DD`);
+          }
+          if (typeof rel.title !== 'string' || !rel.title.trim()) {
+            violations.push(`CHANGELOG.json releases[${idx}] missing title`);
+          }
+          if (!Array.isArray(rel.changes) || !Array.isArray(rel.fixes)) {
+            violations.push(`CHANGELOG.json releases[${idx}] must define changes[] and fixes[] arrays`);
+          }
+        });
+      }
+    } catch (err) {
+      violations.push(`CHANGELOG.json invalid JSON: ${err.message}`);
+    }
+  }
+
+  // sn_telemetry.exe + 64-char SHA-256 + source SHA-256 + PE Assembly metadata
+  const exePath = path.join(rootDir, 'electron', 'native', 'sn_telemetry.exe');
+  const shaPath = path.join(rootDir, 'electron', 'native', 'sn_telemetry.sha256');
+  const srcShaPath = path.join(rootDir, 'electron', 'native', 'sn_telemetry.src.sha256');
+  const csPath = path.join(rootDir, 'electron', 'engines', 'telemetry_native.cs');
+
+  let binarySha256 = '';
+  if (!fs.existsSync(exePath)) {
+    violations.push('Missing electron/native/sn_telemetry.exe');
+  } else {
+    binarySha256 = crypto.createHash('sha256').update(fs.readFileSync(exePath)).digest('hex');
+  }
+
+  if (!fs.existsSync(shaPath)) {
+    violations.push('Missing electron/native/sn_telemetry.sha256');
+  } else {
+    const recorded = fs.readFileSync(shaPath, 'utf8').trim();
+    if (!/^[0-9a-f]{64}$/.test(recorded)) {
+      violations.push(`sn_telemetry.sha256 must be full 64-char lowercase hex, got "${recorded}"`);
+    } else if (binarySha256 && recorded !== binarySha256) {
+      violations.push(`sn_telemetry.sha256 mismatch: recorded=${recorded} actual=${binarySha256}`);
+    }
+  }
+
+  if (!fs.existsSync(csPath)) {
+    violations.push('Missing electron/engines/telemetry_native.cs');
+  } else {
+    const csBuf = fs.readFileSync(csPath);
+    const csText = csBuf.toString('utf8');
+    const icoFile = path.join(rootDir, 'public', 'favicon.ico');
+    const iconDigest = fs.existsSync(icoFile)
+      ? crypto.createHash('sha256').update(fs.readFileSync(icoFile)).digest('hex')
+      : 'no-icon';
+    const actualSrcSha = crypto
+      .createHash('sha256')
+      .update(`${csText}|driverfree|${process.arch}|icon:${iconDigest}`)
+      .digest('hex');
+    if (fs.existsSync(srcShaPath)) {
+      const recordedSrc = fs.readFileSync(srcShaPath, 'utf8').trim();
+      if (!/^[0-9a-f]{64}$/.test(recordedSrc) || recordedSrc !== actualSrcSha) {
+        violations.push(`sn_telemetry.src.sha256 mismatch with telemetry_native.cs source+icon hash`);
+      }
+    } else {
+      violations.push('Missing electron/native/sn_telemetry.src.sha256');
+    }
+
+    for (const attr of [
+      'AssemblyTitle',
+      'AssemblyDescription',
+      'AssemblyCompany',
+      'AssemblyProduct',
+      'AssemblyVersion',
+      'AssemblyFileVersion'
+    ]) {
+      const attrRe = new RegExp(`\\[assembly:\\s*${attr}\\(\\s*"[^"]+"\\s*\\)\\]`);
+      if (!attrRe.test(csText)) {
+        violations.push(`telemetry_native.cs missing PE metadata attribute: [assembly: ${attr}(...)]`);
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    advisoryCount,
+    releaseCount,
+    binarySha256,
+    violations
+  };
+}
+
+function checkSecretsAndPersonalPaths(rootDir = REPO_ROOT) {
+  const files = walkRepoFiles(rootDir, rootDir, (_full, _rel, name) => {
+    const ext = path.extname(name).toLowerCase();
+    return !BINARY_EXTS.has(ext);
+  });
+
+  const violations = [];
+  const SAFE_WIN_PROFILES = new Set(['default', 'public', 'default user', 'all users']);
+  let currentUsername = '';
+  try {
+    currentUsername = String(os.userInfo().username || '').trim().toLowerCase();
+  } catch {}
+
+  const userPathRe = /(?:[A-Za-z]:\\+Users\\+([A-Za-z0-9._][A-Za-z0-9._ -]*)|\/Users\/([A-Za-z0-9._][A-Za-z0-9._-]*))/gi;
+
+  for (const file of files) {
+    const text = fs.readFileSync(file.full, 'utf8');
+    const lines = text.split(/\r?\n/);
+    const isTestFile = file.rel.startsWith('tests/');
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      for (const rule of SECRET_RULES) {
+        if (rule.regex.test(line)) {
+          violations.push(`${file.rel}:${i + 1} [${rule.id}] potential secret/token leaked`);
+        }
+      }
+
+      userPathRe.lastIndex = 0;
+      let m;
+      while ((m = userPathRe.exec(line)) !== null) {
+        const rawUser = (m[1] || m[2] || '').trim();
+        const lowerUser = rawUser.toLowerCase();
+        if (!lowerUser || SAFE_WIN_PROFILES.has(lowerUser) || lowerUser === '..') continue;
+        if (lowerUser.startsWith('<') || lowerUser.startsWith('$')) continue;
+
+        if (currentUsername && currentUsername.length >= 3 && lowerUser === currentUsername) {
+          violations.push(`${file.rel}:${i + 1} leaks local OS username path (${m[0]})`);
+        } else if (!isTestFile) {
+          violations.push(`${file.rel}:${i + 1} hardcoded personal user profile path (${m[0]})`);
+        }
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    scannedFiles: files.length,
+    violations
+  };
+}
+
+function runAllAudits(rootDir = REPO_ROOT) {
+  const jsSyntax = checkJsSyntax(rootDir);
+  const psAst = checkPowerShellAst(rootDir);
+  const browserSecurity = checkBrowserWindowSecurity(rootDir);
+  const ipcParity = checkIpcParityAndValidators(rootDir);
+  const cspAssets = checkCspAndAssets(rootDir);
+  const schemasNative = checkJsonSchemasAndNative(rootDir);
+  const privacySecrets = checkSecretsAndPersonalPaths(rootDir);
+
+  const sections = {
+    jsSyntax,
+    psAst,
+    browserSecurity,
+    ipcParity,
+    cspAssets,
+    schemasNative,
+    privacySecrets
+  };
+
+  const allViolations = [
+    ...jsSyntax.failures.map(f => `[jsSyntax] ${f.file}: ${f.error}`),
+    ...psAst.failures.map(f => `[psAst] ${f.file}: ${f.errors.join('; ')}`),
+    ...browserSecurity.violations.map(v => `[browserSecurity] ${v}`),
+    ...ipcParity.violations.map(v => `[ipcParity] ${v}`),
+    ...cspAssets.violations.map(v => `[cspAssets] ${v}`),
+    ...schemasNative.violations.map(v => `[schemasNative] ${v}`),
+    ...privacySecrets.violations.map(v => `[privacySecrets] ${v}`)
+  ];
+
+  return {
+    ok: Object.values(sections).every(s => s.ok),
+    sections,
+    violations: allViolations
+  };
+}
+
+if (require.main === module) {
+  const report = runAllAudits(REPO_ROOT);
+  const { sections } = report;
+  console.log(`[audit:all] JS/MJS Syntax: ${sections.jsSyntax.checkedCount} files checked -> ${sections.jsSyntax.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] PowerShell AST: ${sections.psAst.checkedCount} files parsed -> ${sections.psAst.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] BrowserWindow Posture: ${sections.browserSecurity.windowCount} windows (contextIsolation/!nodeIntegration/sandbox) -> ${sections.browserSecurity.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] IPC Parity & Validators: ${sections.ipcParity.invokeCount} invoke, ${sections.ipcParity.sendCount} send, ${sections.ipcParity.eventCount} events, ${sections.ipcParity.guardedCount} guarded -> ${sections.ipcParity.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/17 AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Schemas & Native PE/SHA-256: ${sections.schemasNative.advisoryCount} advisories, ${sections.schemasNative.releaseCount} releases, sha256=${sections.schemasNative.binarySha256.slice(0, 16)}... -> ${sections.schemasNative.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Secrets & Personal Path Scan: ${sections.privacySecrets.scannedFiles} text files scanned -> ${sections.privacySecrets.ok ? 'PASS' : 'FAIL'}`);
+
+  if (!report.ok) {
+    console.error(`\n[audit:all] FAILED with ${report.violations.length} violation(s):`);
+    for (const v of report.violations) {
+      console.error(`  - ${v}`);
+    }
+    process.exit(1);
+  }
+
+  console.log('\n[audit:all] PASSED: All static, AST, sandbox, IPC, CSP, asset, schema, native, and privacy checks passed.');
+  process.exit(0);
+}
+
+module.exports = {
+  EXPECTED_17_ICONS,
+  REQUIRED_PRIVILEGED_VALIDATED_CHANNELS,
+  checkJsSyntax,
+  checkPowerShellAst,
+  checkBrowserWindowSecurity,
+  checkIpcParityAndValidators,
+  checkCspAndAssets,
+  checkJsonSchemasAndNative,
+  checkSecretsAndPersonalPaths,
+  runAllAudits
+};

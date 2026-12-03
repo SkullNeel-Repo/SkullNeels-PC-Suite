@@ -1,4 +1,4 @@
-const { runPowerShell, createTtlCache, safeStr } = require('./system-info');
+const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
 const anticheatGuard = require('./anticheat-guard');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -714,11 +714,19 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
   // 1. Handle Microsoft Store / MSIX packages
   if (app?.sourceType === 'appx' || (app?.uninstallString || '').startsWith('APPX:')) {
     const pkg = app.packageFullName || (app.uninstallString || '').slice(5).trim();
+    if (!/^[A-Za-z0-9._~+-]{3,256}$/.test(pkg)) {
+      return {
+        success: false,
+        exitCode: 1,
+        skippedNative: false,
+        error: 'Invalid Microsoft Store package identifier.'
+      };
+    }
     emit('native', 'info', `Executing Remove-AppxPackage for Microsoft Store package: ${pkg}`);
     const script = `
       $ErrorActionPreference = 'Stop'
       try {
-        Remove-AppxPackage -Package "${pkg.replace(/"/g, '`"')}" -ErrorAction Stop
+        Remove-AppxPackage -Package '${escapePsSingle(pkg)}' -ErrorAction Stop
         "REMOVED_OK"
       } catch {
         Write-Error $_.Exception.Message

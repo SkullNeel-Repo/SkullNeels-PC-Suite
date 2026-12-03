@@ -241,16 +241,24 @@ export default React.memo(function Header({
     : 1.0;
   const activeStatsMetrics = { ...DEFAULT_STATS_METRICS, ...(traySettings.statsHudMetrics || {}) };
   const activeNetMetrics = { ...DEFAULT_NET_METRICS, ...(traySettings.netHudMetrics || {}) };
+  const statsMetricsRef = useRef(activeStatsMetrics);
+  const netMetricsRef = useRef(activeNetMetrics);
+  statsMetricsRef.current = activeStatsMetrics;
+  netMetricsRef.current = activeNetMetrics;
   const anyStatsMetricTicked = Object.values(activeStatsMetrics).some(Boolean);
   const anyNetMetricTicked = Object.values(activeNetMetrics).some(Boolean);
   const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : 'Alt+Shift+O';
 
   const handleToggleStatsMetric = (key, checked) => {
-    onUpdateTraySetting?.({ statsHudMetrics: { ...activeStatsMetrics, [key]: checked } });
+    const nextStats = { ...statsMetricsRef.current, [key]: checked };
+    statsMetricsRef.current = nextStats;
+    onUpdateTraySetting?.({ statsHudMetrics: nextStats });
   };
 
   const handleToggleNetMetric = (key, checked) => {
-    onUpdateTraySetting?.({ netHudMetrics: { ...activeNetMetrics, [key]: checked } });
+    const nextNet = { ...netMetricsRef.current, [key]: checked };
+    netMetricsRef.current = nextNet;
+    onUpdateTraySetting?.({ netHudMetrics: nextNet });
   };
 
   const handleApplyHotkey = async (nextKey) => {

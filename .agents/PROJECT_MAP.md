@@ -5,8 +5,8 @@
 
 ## Key Directories & Modules
 - **`electron/`** — Main process, preload bridges, tray, HUD overlay, Windows branding:
-  - `main.js` **[>35 KB | 40.7 KB]**: Window lifecycle, single-instance lock, IPC setup (`ipcValidator.guard`), `globalShortcut`, monitor/ETW demand, `app:visualSleep` + 60s tray hibernation, diagnostics & stable updater IPC.
-  - `ipc-validator.js` (24.4 KB): Strict IPC schema, PID, IP, Windows path, array & string validators (`guard`, `validateChannelArgs`) for privileged channels.
+  - `main.js` **[>35 KB | 43.1 KB]**: Window lifecycle, single-instance lock, IPC setup (`ipcValidator.guard`), `globalShortcut`, monitor/ETW demand, `app:visualSleep` + 60s tray hibernation, diagnostics, stable updater IPC & dev `--smoke-test` hook (`smoke-hook.js`, 9.6 KB).
+  - `ipc-validator.js` (27.6 KB): Strict IPC schema, PID, IP, Windows path, array & string validators (`guard`, `validateChannelArgs`) across 30 privileged channels.
   - `preload.js` (13.5 KB): `contextBridge` exposing `window.electronAPI`.
   - `tray.js` **[>35 KB | 39.3 KB]**: System tray menu, net HUD widget, granular HUD/ETW/`visualMode`/`hibernateWindowInTray`/update settings persistence, AUMID-safe `notifyUser`.
   - `overlay.js` (8.1 KB) + `overlay.html` (14.7 KB) + `tray-widget.html` (7.9 KB): HUD windows (metrics/corners/shrink fix).
@@ -34,7 +34,7 @@
   - `sn_telemetry.exe` (225.5 KB, icon + PE metadata), `sn_telemetry.sha256` (64-char binary SHA-256), `sn_telemetry.src.sha256` (64-char source cache SHA-256).
 - **`src/`** — React 19 + Tailwind v4 renderer (offline `@fontsource/*` bundled in `main.jsx`):
   - `index.css` **[>35 KB | 57.7 KB, 1358 L]**: Global styles, semantic design tokens, `<dialog>` containment, safety tier styles, Icon3D hover/sheen & `visualSleep` rules, & 18-theme overrides.
-  - `App.jsx` **[>=35 KB | 35.0 KB]**: Shell, ErrorBoundary, ref-guarded startup init, `Ctrl+K` DOM listener, lazy tab router (`navigateTo`), top update banner & post-update changelog card.
+  - `App.jsx` **[>35 KB | 36.6 KB]**: Shell, ErrorBoundary, ref-guarded startup init & optimistic HUD metric sequencing, `Ctrl+K` DOM listener, lazy tab router (`navigateTo`), top update banner & post-update changelog card.
   - `themes/themes.js` (14.2 KB, 451 L): `APP_THEMES` (18 themes, light/glass/dark metadata).
   - `context/`: `ActionModalContext.jsx` (9.3 KB), `ThemeContext.jsx` (5.0 KB: theme, `visualMode`, `prefersReducedMotion`, `visualSleep`).
   - `utils/`: `actionDiagnostics.js` (7.5 KB), `actionHelpers.js` (5.7 KB), `actionStageRegistry.mjs` (4.9 KB: `ACTION_STAGE_SCENES`, `resolveActionStageType`, `normalizeVisualMode`), `commandPalette.mjs` (11.5 KB), `networkHelpers.js` (5.5 KB), `tabDataCache.js` (0.7 KB).
@@ -57,12 +57,14 @@
   - `scripts/verify-anticheat-policy.js` (`npm run verify:ac`): Static policy gate across `electron/`, `src/`, `build/`.
   - `scripts/sign-windows.js` & `scripts/verify-signatures.ps1`: `afterPack` + `signtoolOptions.sign` multi-binary SHA-256/RFC 3161 signing, post-sign `sn_telemetry.sha256` sync, and Authenticode verification.
   - `scripts/bake-3d-icons.mjs` (`npm run bake:icons3d`): Headless Electron/Three.js + Sharp 512x512 10-bit 4:4:4 AVIF studio icon baker.
-  - `tests/stage0-anticheat.test.js` .. `tests/stage8_5-3d-visuals.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3 network, Stage 4 ledger/Winget, Stage 5 telemetry/HUD, Stage 6 release-hardening, Stage 7 rig/DISM/Winget/clarity, Stage 8 UX/diagnostics/updater, and Stage 8.5 3D visual system tests.
+  - `scripts/audit-suite.js` (`npm run audit:all`): Static JS/MJS/PS1 AST, BrowserWindow posture, 1:1 IPC/validator parity, offline CSP/asset, JSON schema, native PE/SHA-256 & secret/path audit.
+  - `scripts/smoke-test.js` (`npm run test:smoke`): Isolated temp-AppData Electron runtime QA walking all 9 tabs/15 subtabs, Ctrl+K, themes, Update modal/changelog, HUD ticks/shrink, ActionStage3D & orphan checks.
+  - `tests/stage0-anticheat.test.js` .. `tests/stage9-qa-audit.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3–8.5 suites, and Stage 9 QA/IPC/HUD regression tests.
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
-- `verify:ac` — `node scripts/verify-anticheat-policy.js`
-- `test` — `node --test tests/*.test.js`
+- `verify:ac` / `audit:all` — `node scripts/verify-anticheat-policy.js` / `node scripts/audit-suite.js`
+- `test` / `test:smoke` — `node --test tests/*.test.js` / `node scripts/smoke-test.js`
 - `build` — `vite build && npm run build:native`
 - `build:native` — `node electron/engines/telemetry-service.js --precompile`
 - `dist:installer` / `dist:portable` / `dist` — Windows x64 NSIS/portable packaging
@@ -79,3 +81,4 @@
 - **Stage 7 (Rig Profile, DISM Breakdown, Stable-Only Winget v2 & Universal Clarity UI)**: Added 100% user-mode WMI/CIM `rig-profile.js` (zero cooler/fan RPM fields) and `safety-metadata.js` enforcing strict default-false invariant for non-`safe_recommended` entries; upgraded `winget-updater.js` + `advisories/update-advisories.json` (permanently excluding alpha/beta/rc/preview/canary/nightly/dev/insiders/ptb/pre, 4-category classification w/ rig `vendorMatch` & `--interactive` driver default, `hold_off` batch/silent blocks w/ 2.5s HTTPS fallback, `isRunning`/pin/`<2 GB` C:\ guards, `getPackageReleaseNotesUrl`); added locale-resilient 7-field `parseDismAnalyzeOutput`/`analyzeDismComponentStore`, `dism_reset_base` (`special_dism_reset_base`), `checkWindowsUpdateLock` & symlink/lock accounting in `cleaner.js`; added real `measureHiberfilSize`, HDD `SysMain` caution, laptop/battery warnings, & `getRamTrimGuidance` in `optimizer.js`; wired `SafetyTierBadge.jsx`, `useSafetyAndRig.js`, WinSxS card (`SystemCleanTab.jsx`), `WingetUpdatesPanel.jsx`, IPC bridges & `tests/stage7-rig-dism-winget-clarity.test.js`.
 - **Stage 8 (Ctrl+K Command Palette, Rig Diagnostics Export, Dual-Notify Verified Self-Updater & Changelogs)**: Added `diagnostics-export.js` (`generateDiagnosticReport`, `sanitizeDiagnosticText` redacting Wi-Fi keys, NextDNS IDs/Linked-IP secrets, `C:\Users\` usernames, MAC suffixes, & opt-in public IP), `getLastDnsLeakAudit` persistence in `dns-verifier.js`, and Verified Rig Specs + export UI in `SystemOverviewTab.jsx`. Added `commandPalette.mjs` (`PALETTE_STATIC_ENTRIES`, `rankPaletteItems`) & native `<dialog>` `CommandPaletteModal.jsx` triggered via in-window `Ctrl+K` (`App.jsx`) and `Header.jsx`. Added strictly stable-only `updater.js` (GitHub `releases/latest` rejecting draft/prerelease, HTTPS allowlist across redirects, `SHA256SUMS.txt` `timingSafeEqual` verify + immediate tamper deletion, `createUpdateNotifier` w/ `lastNotifiedVersion` dedupe & `d3dFullscreen` deferral), `UpdateModal.jsx`, bundled `CHANGELOG.json`, `README.md` overhaul, & `tests/stage8-ux-updater.test.js`.
 - **Stage 8.5 (Forged Mechanical 4K OLED PBR 3D Visual System & Zero-VRAM Teardown)**: Added `three` + `sharp`, isolated `vendor-3d` lazy chunk in `vite.config.mjs`, created `scripts/bake-3d-icons.mjs` (`bake:icons3d`) and baked 17 studio 512×512 10-bit 4:4:4 transparent `.avif` icons (`src/assets/icons-3d/`, ~623 KB total). Built `Icon3D.jsx` (GPU-composited hover tilt/sheen + `--th-accent` glow + `ForgedIcon` fallback) wired across Navigation/Header/SubTabBar/Tabs, and lazy `ActionStage3D.jsx` (`WebGPURenderer` w/ WebGL2 + CSS `ActionStageLiteFallback`, `AgXToneMapping`, `RoomEnvironment`, live `--th-accent`/`--th-secondary`, 10 bespoke scenes, 1.2s settle, animated count-up, full `.dispose()` + `WEBGL_lose_context`) via `ActionStageHost.jsx` across modals/Speedtest/RAM/Overview/DNS/Revo. Added `app:visualSleep` (hidden/minimized/`d3dFullscreen`), `visualMode` (`full_3d`/`lite`/`reduced_motion` + `prefers-reduced-motion`), 60s `hibernateWindowInTray`, Settings UI in `Header.jsx`, & `tests/stage8_5-3d-visuals.test.js`.
+- **Stage 9 (Final Release Sign-Off & Automated QA Harness)**: Added `scripts/audit-suite.js` (`audit:all`), `scripts/smoke-test.js` (`test:smoke`), and dev/token-gated `electron/smoke-hook.js` (`--smoke-test`); expanded `ipc-validator.js` + `main.js` to 30 guarded channels and hardened Appx `Remove-AppxPackage` quoting in `uninstaller.js`. Fixed rapid HUD metric toggle stale-closure races in `Header.jsx`/`App.jsx`, verified all 6 `/qa-audit` layers incl. Windows NSIS `release/` packaging, and added `tests/stage9-qa-audit.test.js`.

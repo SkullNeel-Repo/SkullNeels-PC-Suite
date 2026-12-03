@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clipboard, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -9,12 +9,20 @@ const ipcValidator = require('./ipc-validator');
 try { process.stdout?.on?.('error', () => {}); } catch {}
 try { process.stderr?.on?.('error', () => {}); } catch {}
 
+const smokeToken = typeof process.env.SN_SMOKE_TOKEN === 'string' ? process.env.SN_SMOKE_TOKEN.trim() : '';
+const isSmokeTest = !app.isPackaged &&
+  process.argv.includes('--smoke-test') &&
+  /^[0-9a-f]{64}$/i.test(smokeToken);
+let smokeController = null;
+
 app.setName("SkullNeel's PC Suite");
 app.setAppUserModelId(app.isPackaged ? 'com.skullneel.pcsuite' : 'com.skullneel.pcsuite.dev');
 
 // Ensure UserData is always in a single canonical user-writable directory even when launched elevated
 const userDataDir = appPaths.getCanonicalUserDataDir();
-appPaths.migrateLegacyUserData({ canonicalDir: userDataDir });
+if (!isSmokeTest) {
+  appPaths.migrateLegacyUserData({ canonicalDir: userDataDir });
+}
 app.setPath('userData', userDataDir);
 
 // Isolate HTTP cache by elevation token and disable on-disk GPU shader cache locks
@@ -68,6 +76,21 @@ let updatePeriodicTimer = null;
 let trayHibernateTimer = null;
 let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
+
+if (isSmokeTest) {
+  const { createSmokeController } = require('./smoke-hook');
+  smokeController = createSmokeController({
+    app,
+    BrowserWindow,
+    session,
+    smokeToken,
+    getMainWindow: () => mainWindow,
+    onRequestQuit: () => {
+      shutdownApp();
+      app.quit();
+    }
+  });
+}
 
 const gotInstanceLock = app.requestSingleInstanceLock();
 if (!gotInstanceLock) {
@@ -212,7 +235,11 @@ function createWindow({ forceShow = false } = {}) {
   applyMainWindowBranding(mainWindow);
 
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const devServerUrl = isSmokeTest ? '' : process.env.VITE_DEV_SERVER_URL;
+
+  if (smokeController) {
+    smokeController.markMainWindowReady(mainWindow);
+  }
 
   if (devServerUrl) {
     mainWindow.loadURL(devServerUrl);
@@ -229,8 +256,10 @@ function createWindow({ forceShow = false } = {}) {
   mainWindow.once('ready-to-show', () => {
     applyMainWindowBranding(mainWindow);
     const traySettings = trayModule.loadSettings();
-    const openedAsTray = process.argv.includes('--tray') ||
-      (traySettings.startMinimized && !process.argv.includes('--as-admin'));
+    const openedAsTray = !isSmokeTest && (
+      process.argv.includes('--tray') ||
+      (traySettings.startMinimized && !process.argv.includes('--as-admin'))
+    );
     if (forceShow || !openedAsTray) {
       mainWindow.show();
     } else {
@@ -293,7 +322,10 @@ function shutdownApp({ releaseLock = false } = {}) {
   hardware.stop();
   overlay.destroyOverlay();
   trayManager?.destroy();
-  cleanupDevElectronShortcut();
+  if (!isSmokeTest) {
+    cleanupDevElectronShortcut();
+  }
+  smokeController?.close?.();
   systemInfo.shutdownPowerShellWorker?.();
   if (releaseLock) {
     try {
@@ -425,7 +457,13 @@ function syncGuardTimer() {
 
 app.whenReady().then(() => {
   if (!gotInstanceLock) return;
-  ensureWindowsAppBrandingAndShortcuts().catch(() => {});
+  if (smokeController) {
+    smokeController.attachAppTraps();
+    smokeController.startControlServer();
+  }
+  if (!isSmokeTest) {
+    ensureWindowsAppBrandingAndShortcuts().catch(() => {});
+  }
   setupIpc();
   createWindow();
   bandwidth.on('traffic', (bw) => {
@@ -497,23 +535,25 @@ app.whenReady().then(() => {
     await runStableUpdateCheck({ manual: false });
   };
 
-  updateStartupTimer = setTimeout(() => {
-    triggerAutoWeeklyUpdateCheck().catch(() => {});
-  }, 6000);
-  updateStartupTimer.unref?.();
+  if (!isSmokeTest) {
+    updateStartupTimer = setTimeout(() => {
+      triggerAutoWeeklyUpdateCheck().catch(() => {});
+    }, 6000);
+    updateStartupTimer.unref?.();
 
-  updatePeriodicTimer = setInterval(() => {
-    triggerAutoWeeklyUpdateCheck().catch(() => {});
-  }, 12 * 60 * 60 * 1000);
-  updatePeriodicTimer.unref?.();
+    updatePeriodicTimer = setInterval(() => {
+      triggerAutoWeeklyUpdateCheck().catch(() => {});
+    }, 12 * 60 * 60 * 1000);
+    updatePeriodicTimer.unref?.();
 
-  // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
-  // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
-  systemInfo.checkIsAdmin().then((admin) => {
-    if (admin && !isQuitting) {
-      hardware.ensureStandalonePrerequisites().catch(() => {});
-    }
-  }).catch(() => {});
+    // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
+    // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
+    systemInfo.checkIsAdmin().then((admin) => {
+      if (admin && !isQuitting) {
+        hardware.ensureStandalonePrerequisites().catch(() => {});
+      }
+    }).catch(() => {});
+  }
 
   app.on('activate', () => {
     showMainWindow();
@@ -674,7 +714,7 @@ function setupIpc() {
   ipcMain.handle('cleaner:abortActiveClean', () => cleaner.abortActiveClean());
   ipcMain.handle('cleaner:isProcessRunning', async (e, procName) => await cleaner.isProcessRunning(procName));
   ipcMain.handle('cleaner:getConflictingApps', async () => await cleaner.getRunningConflictingApps());
-  ipcMain.handle('cleaner:closeConflictingApps', async (e, names) => await cleaner.closeConflictingApps(names));
+  ipcMain.handle('cleaner:closeConflictingApps', ipcValidator.guard('cleaner:closeConflictingApps', async (e, names) => await cleaner.closeConflictingApps(names)));
   ipcMain.handle('cleaner:quickCleanCache', async () => await cleaner.quickCleanCache());
   ipcMain.handle('cleaner:analyzeDismStore', async () => await cleaner.analyzeDismComponentStore());
 
@@ -685,7 +725,7 @@ function setupIpc() {
   ipcMain.handle('network:resetTcpIp', async () => await network.resetTcpIp());
   ipcMain.handle('network:clearArp', async () => await network.clearArpCache());
   ipcMain.handle('network:resetFirewall', async () => await network.resetFirewall());
-  ipcMain.handle('network:restartAdapter', async (e, name) => await network.restartAdapter(name));
+  ipcMain.handle('network:restartAdapter', ipcValidator.guard('network:restartAdapter', async (e, name) => await network.restartAdapter(name)));
   ipcMain.handle('network:getAdapters', async () => await network.getNetworkAdapters());
   ipcMain.handle('network:getPublicIp', async () => await network.getPublicIp());
   ipcMain.handle('network:runPing', async (e, host) => await network.runPing(host));
@@ -738,13 +778,13 @@ function setupIpc() {
   ipcMain.handle('dns:saveCustomProfiles', (e, profiles) => dns.saveCustomProfiles(profiles, app.getPath('userData')));
   ipcMain.handle('dns:syncNextDnsLinkedIp', async (e, url) => await dns.syncNextDnsLinkedIp(url));
   ipcMain.handle('dns:setDns', ipcValidator.guard('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, { ...(options && typeof options === 'object' ? options : {}), userDataPath: app.getPath('userData') })));
-  ipcMain.handle('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('dns:revertToDefaultDns', ipcValidator.guard('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('dns:getCurrentDns', async (e, adapterName) => await dns.getCurrentDns(adapterName, app.getPath('userData')));
   ipcMain.handle('dns:runLeakTest', async (e, adapterName) => await dnsVerifier.runDnsLeakTest(adapterName, app.getPath('userData')));
 
   // System Restore, Checkpoint History & Atomic Config Ledger
   ipcMain.handle('system:getRestorePoints', async () => await restorePoint.getRestorePoints());
-  ipcMain.handle('system:createRestorePoint', async (e, desc) => await restorePoint.createRestorePoint(desc));
+  ipcMain.handle('system:createRestorePoint', ipcValidator.guard('system:createRestorePoint', async (e, desc) => await restorePoint.createRestorePoint(desc)));
   ipcMain.handle('system:openSystemRestoreWizard', async () => await restorePoint.openSystemRestoreWizard());
   ipcMain.handle('system:getActionHistory', () => restorePoint.getActionHistory(app.getPath('userData')));
   ipcMain.handle('system:recordActionCheckpoint', (e, entry) => restorePoint.recordActionCheckpoint(entry, app.getPath('userData')));
@@ -769,7 +809,7 @@ function setupIpc() {
   ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
   ipcMain.handle('optimizer:setDebloaterTweak', ipcValidator.guard('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:getGamingUltraModeStatus', async () => await optimizer.getGamingUltraModeStatus());
-  ipcMain.handle('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('optimizer:setGamingUltraMode', ipcValidator.guard('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') })));
 
   // Scheduler (Automated Silent Maintenance Task)
   ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus());
@@ -787,14 +827,14 @@ function setupIpc() {
   ipcMain.handle('tools:getApplicationIcons', async (e, apps) => await tools.getApplicationIcons(apps));
   ipcMain.handle('tools:uninstallApplication', ipcValidator.guard('tools:uninstallApplication', async (e, name, str) => await tools.uninstallApplication(name, str)));
   ipcMain.handle('tools:inspectApplicationPreUninstall', async (e, appObj) => await tools.inspectApplicationPreUninstall(appObj));
-  ipcMain.handle('tools:closeApplicationProcesses', async (e, pids) => await tools.closeApplicationProcesses(pids));
-  ipcMain.handle('tools:runNativeUninstaller', async (e, appObj, opts) => await tools.runNativeUninstaller(appObj, opts, sendUninstallProgress));
+  ipcMain.handle('tools:closeApplicationProcesses', ipcValidator.guard('tools:closeApplicationProcesses', async (e, pids) => await tools.closeApplicationProcesses(pids)));
+  ipcMain.handle('tools:runNativeUninstaller', ipcValidator.guard('tools:runNativeUninstaller', async (e, appObj, opts) => await tools.runNativeUninstaller(appObj, opts, sendUninstallProgress)));
   ipcMain.handle('tools:skipWaitingNativeUninstaller', () => tools.skipWaitingNativeUninstaller());
   ipcMain.handle('tools:scanApplicationLeftovers', async (e, appObj, mode) => await tools.scanApplicationLeftovers(appObj, mode, sendUninstallProgress));
   ipcMain.handle('tools:deleteApplicationLeftovers', ipcValidator.guard('tools:deleteApplicationLeftovers', async (e, payload) => await tools.deleteApplicationLeftovers(payload, sendUninstallProgress)));
   ipcMain.handle('tools:verifyApplicationRemoved', async (e, appObj) => await tools.verifyApplicationRemoved(appObj));
   ipcMain.handle('tools:scanEmptyDirsAndBrokenShortcuts', async () => await tools.scanEmptyDirsAndBrokenShortcuts());
-  ipcMain.handle('tools:cleanEmptyDirsAndBrokenShortcuts', async (e, paths) => await tools.cleanEmptyDirsAndBrokenShortcuts(paths));
+  ipcMain.handle('tools:cleanEmptyDirsAndBrokenShortcuts', ipcValidator.guard('tools:cleanEmptyDirsAndBrokenShortcuts', async (e, paths) => await tools.cleanEmptyDirsAndBrokenShortcuts(paths)));
   ipcMain.handle('tools:getLargeFiles', async (e, minSize) => await tools.getLargeFiles(minSize));
   ipcMain.handle('tools:deleteFilePermanently', ipcValidator.guard('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath)));
   ipcMain.handle('tools:showItemInFolder', (e, filePath) => {
