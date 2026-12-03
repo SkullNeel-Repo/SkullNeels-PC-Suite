@@ -108,6 +108,7 @@ function mapKeyEventToAccelerator(e) {
 }
 
 export default React.memo(function Header({
+  appVersion = '',
   isAdmin,
   onRestartAdmin,
   sysStats,
@@ -152,9 +153,21 @@ export default React.memo(function Header({
   const [freedNotice, setFreedNotice] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [hotkeyError, setHotkeyError] = useState('');
+  const [fetchedVersion, setFetchedVersion] = useState('');
   const settingsRef = useRef(null);
 
   const [hwStats, setHwStats] = useState(null);
+
+  useEffect(() => {
+    if (appVersion) return;
+    let active = true;
+    window.electronAPI?.getAppVersion?.().then((v) => {
+      if (active && typeof v === 'string' && v.trim()) {
+        setFetchedVersion(v.trim());
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [appVersion]);
 
   // Only inspect ETW FPS advisory while Settings popover is open (zero idle Header re-renders)
   useEffect(() => {
@@ -281,6 +294,11 @@ export default React.memo(function Header({
     handleApplyHotkey(mapped.accelerator);
   };
 
+  const rawVersion = String(appVersion || fetchedVersion || '').trim();
+  const versionBadgeText = rawVersion
+    ? `v${rawVersion.replace(/^v/i, '')}`
+    : '';
+
   return (
     <header
       className="h-14 bg-[#090c12]/88 backdrop-blur-md border-b border-white/[0.1] flex items-center justify-between px-4 select-none z-50 shadow-[0_8px_32px_rgba(0,0,0,0.8)] relative shrink-0"
@@ -302,9 +320,11 @@ export default React.memo(function Header({
           <span className="font-extrabold text-white text-sm tracking-[0.16em] uppercase font-sans">
             SKULLNEEL'S PC SUITE
           </span>
-          <span className="chrono-badge bg-[#ff5500]/15 text-[#ff6e26] border border-[#ff5500]/45 rounded-full px-2.5">
-            REV 2.0
-          </span>
+          {versionBadgeText && (
+            <span className="chrono-badge bg-[#ff5500]/15 text-[#ff6e26] border border-[#ff5500]/45 rounded-full px-2.5">
+              {versionBadgeText}
+            </span>
+          )}
         </div>
       </div>
 

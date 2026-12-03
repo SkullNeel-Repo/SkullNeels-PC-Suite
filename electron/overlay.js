@@ -154,6 +154,7 @@ function createOverlayController(deps = {}) {
 
     const win = hudWinCtrl.createOrShow();
     if (win && hudWinCtrl.isDomReady()) {
+      hudWinCtrl.reanchor({ remeasure: true });
       pushOverlayData(true, { remeasure: true });
     }
     return win;
@@ -248,6 +249,8 @@ function createOverlayController(deps = {}) {
     updateOverlayMetrics,
     bumpTopmostIfVisible,
     isOverlayVisible,
+    getWindow: () => hudWinCtrl.getWindow(),
+    getCoordinator: () => hudWinCtrl.getCoordinator(),
     getState: () => ({
       overlayWanted,
       activeTheme,

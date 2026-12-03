@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // System & Real-Time Overlay / Theme
+  getAppVersion: () => ipcRenderer.invoke('system:getAppVersion'),
   checkIsAdmin: () => ipcRenderer.invoke('system:checkIsAdmin'),
   restartAsAdmin: () => ipcRenderer.invoke('system:restartAsAdmin'),
   enableStandaloneTelemetry: () => ipcRenderer.invoke('system:enableStandaloneTelemetry'),

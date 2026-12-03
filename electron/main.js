@@ -693,6 +693,18 @@ function setupIpc() {
   });
 
   // System Info & Real-Time Hardware / Overlay / Theme
+  const getLiveAppVersionLabel = () => {
+    let ver = '';
+    try {
+      if (app && typeof app.getVersion === 'function') {
+        ver = String(app.getVersion() || '').trim();
+      }
+    } catch {}
+    if (!ver) ver = updater.getCurrentAppVersion();
+    const clean = String(ver || '').replace(/^v/i, '');
+    return clean ? `v${clean}` : '';
+  };
+  ipcMain.handle('system:getAppVersion', () => getLiveAppVersionLabel());
   ipcMain.handle('system:checkIsAdmin', async () => await systemInfo.checkIsAdmin());
   ipcMain.handle('system:restartAsAdmin', () => systemInfo.restartAsAdmin());
   ipcMain.handle('system:enableStandaloneTelemetry', async () => {

@@ -11,9 +11,11 @@
         "Added Strictly Stable-Only GitHub Self-Updater with Before/After changelogs, SHA256SUMS.txt verification, and fullscreen game quiet guard for desktop notifications.",
         "Added User-Mode WMI/CIM Rig Profile, 4-tier Universal Safety & Clarity UI badges, DISM WinSxS component breakdown, and Stable-Only Winget Updater with advisory hold-offs.",
         "Added Atomic Config Ledger & Instant Rollback for debloaters, services, Gaming Ultra Mode, startup entries, and DNS adapters.",
-        "Added User-Mode ETW Frame-Time Ring Buffer (1% / 0.1% Lows), Opt-In Per-App Bandwidth Watcher, 4-corner HUD controls, and 18 bundled offline themes."
+        "Added User-Mode ETW Frame-Time Ring Buffer (1% / 0.1% Lows), Opt-In Per-App Bandwidth Watcher, 4-corner HUD controls, collision-aware dual-HUD smart stacking, and 18 bundled offline themes.",
+        "Added single-source-of-truth SemVer release pipeline (scripts/release.mjs), dynamic live app.getVersion() UI/tray badges, automatic sn_telemetry.exe version stamping, and CI/audit tag-consistency guards."
       ],
       "fixes": [
+        "Prevented Stats HUD and Net HUD bounding-box overlap when sharing the same corner via an 8px vertical stack coordinator that snaps back cleanly on hide.",
         "Mandatory privacy redaction strips Wi-Fi keys, NextDNS profile IDs & Linked-IP secrets, Windows usernames, last 3 MAC octets, and public IP (opt-in only) from diagnostic reports.",
         "Fixed PersistentPsWorker crash queue deadlock, NIC-switch bandwidth spikes, NTFS 8.3/LastAccess baseline restore, and OS-stub DNS leak detection.",
         "Eliminated runtime PowerShell Add-Type P/Invoke and enforced 64-char SHA-256 verification on sn_telemetry.exe with strict Electron sandbox & offline CSP."

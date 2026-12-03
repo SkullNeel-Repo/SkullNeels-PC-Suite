@@ -92,3 +92,23 @@ npm run dist:portable
 One-click launchers:
 - **Standard Launch:** Double-click `Launch-App.bat`.
 - **Administrator Launch:** Right-click `Launch-As-Admin.bat` -> **Run as Administrator**.
+
+### Cutting a New Release (Single-Source SemVer Pipeline)
+
+Version numbers across `package.json`, `package-lock.json`, `sn_telemetry.exe` PE metadata, UI badges, system tray, `CHANGELOG.json`, and GitHub Release installers stay synchronized automatically:
+
+```powershell
+# Preview next release without modifying files
+npm run release:minor -- --dry-run
+
+# Cut a patch, minor, or major release (auto-scaffolds notes from recent commits with --notes)
+npm run release:patch -- --notes
+npm run release:minor
+npm run release:major
+```
+
+What the release pipeline executes:
+1. Bumps `package.json` and `package-lock.json` to `X.Y.Z`.
+2. Verifies `CHANGELOG.json` contains a non-empty entry for `X.Y.Z` (or scaffolds one from recent commits when `--notes` is passed; refuses empty notes).
+3. Runs `npm run build:native` (injecting `X.Y.Z.0` into `telemetry_native.cs` and updating `sn_telemetry.exe` + `.sha256` stamps), `npm run verify:ac`, `npm test`, and `npm run audit:all`.
+4. Commits `chore(release): vX.Y.Z`, creates annotated tag `vX.Y.Z`, and pushes `HEAD --follow-tags` so `.github/workflows/ci.yml` verifies tag consistency, builds `SkullNeels-PC-Suite-Setup-X.Y.Z-x64.exe` + `SHA256SUMS.txt`, and publishes the stable GitHub Release.

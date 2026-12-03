@@ -8,7 +8,13 @@ const VALID_HUD_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right
 const DEFAULT_HUD_OPACITY = 1.0;
 const MIN_HUD_OPACITY = 0.4;
 const MAX_HUD_OPACITY = 1.0;
+const HUD_STACK_GAP = 8;
 const DEFAULT_HUD_TOGGLE_HOTKEY = 'Alt+Shift+O';
+
+const DEFAULT_HUD_MARGINS = {
+  stats: { marginX: 14, marginY: 12 },
+  net: { marginX: 10, marginY: 4 }
+};
 
 const DEFAULT_STATS_HUD_METRICS = {
   fps: true,
@@ -262,40 +268,346 @@ function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12,
 }
 
 /**
+ * Compute target HUD BrowserWindow width/height from measured DOM content size with
+ * transparent headroom and shrink hysteresis.
+ */
+function computeFittedHudSize(curBounds, size, options = {}) {
+  const minWidth = options.minWidth || 80;
+  const maxWidth = options.maxWidth || 960;
+  const minHeight = options.minHeight || 28;
+  const maxHeight = options.maxHeight || 72;
+  const forceFit = Boolean(options.force || size?.force);
+
+  // Reserve 28px invisible padding + snap upward in 24px steps so digit widths never clip or thrash
+  const paddedW = Math.ceil(size.width) + 28;
+  const bucketW = Math.ceil(paddedW / 24) * 24;
+  const neededW = Math.max(minWidth, Math.min(maxWidth, bucketW));
+
+  let targetW = (curBounds && curBounds.width) || neededW;
+  if (forceFit) {
+    targetW = neededW;
+  } else if (targetW < Math.ceil(size.width) + 14) {
+    targetW = neededW;
+  } else if (neededW > targetW) {
+    targetW = neededW;
+  } else if (targetW - neededW >= 56) {
+    targetW = neededW;
+  }
+
+  const rawH = Math.max(minHeight, Math.min(maxHeight, Math.ceil(size.height) + 4));
+  const curH = (curBounds && curBounds.height) || 0;
+  const effectiveH = (forceFit || rawH > curH || (curH - rawH >= 6)) ? rawH : curH;
+
+  return { width: targetW, height: effectiveH };
+}
+
+/**
+ * Compute collision-free coordinates for both HUD windows (`stats` and `net`).
+ * When both HUDs are visible and share the exact same corner, stacks them with an 8px vertical gap:
+ * - top-left / top-right: stats anchors at marginY; net anchors below at stats.y + stats.height + gap
+ * - bottom-left / bottom-right: net anchors above taskbar (workArea); stats anchors above net at net.y - gap - stats.height
+ */
+function computeDualHudLayout({
+  stats = null,
+  net = null,
+  gap = HUD_STACK_GAP,
+  display = null
+} = {}) {
+  const resolvedGap = Number.isFinite(Number(gap)) ? Math.max(0, Math.round(Number(gap))) : HUD_STACK_GAP;
+  const statsVisible = Boolean(stats && stats.visible);
+  const netVisible = Boolean(net && net.visible);
+
+  const statsCorner = normalizeHudCorner(stats?.corner, 'top-right');
+  const netCorner = normalizeHudCorner(net?.corner, 'bottom-left');
+  const statsMarginX = Number.isFinite(Number(stats?.marginX)) ? Number(stats.marginX) : DEFAULT_HUD_MARGINS.stats.marginX;
+  const statsMarginY = Number.isFinite(Number(stats?.marginY)) ? Number(stats.marginY) : DEFAULT_HUD_MARGINS.stats.marginY;
+  const netMarginX = Number.isFinite(Number(net?.marginX)) ? Number(net.marginX) : DEFAULT_HUD_MARGINS.net.marginX;
+  const netMarginY = Number.isFinite(Number(net?.marginY)) ? Number(net.marginY) : DEFAULT_HUD_MARGINS.net.marginY;
+
+  let statsPos = statsVisible
+    ? computeHudPosition(statsCorner, stats?.width || 260, stats?.height || 39, {
+        marginX: statsMarginX,
+        marginY: statsMarginY,
+        display
+      })
+    : null;
+
+  let netPos = netVisible
+    ? computeHudPosition(netCorner, net?.width || 240, net?.height || 39, {
+        marginX: netMarginX,
+        marginY: netMarginY,
+        display
+      })
+    : null;
+
+  const stacked = Boolean(statsVisible && netVisible && statsCorner === netCorner);
+  if (stacked && statsPos && netPos) {
+    const isBottom = statsCorner === 'bottom-left' || statsCorner === 'bottom-right';
+    if (isBottom) {
+      statsPos = {
+        ...statsPos,
+        y: netPos.y - resolvedGap - statsPos.height
+      };
+    } else {
+      netPos = {
+        ...netPos,
+        y: statsPos.y + statsPos.height + resolvedGap
+      };
+    }
+  }
+
+  return {
+    stacked,
+    corner: stacked ? statsCorner : null,
+    gap: stacked ? resolvedGap : 0,
+    stats: statsPos,
+    net: netPos
+  };
+}
+
+function resolveDisplayForWindow(explicitDisplay, scr, win) {
+  if (explicitDisplay) return explicitDisplay;
+  if (win && typeof win.isDestroyed === 'function' && !win.isDestroyed() && scr && typeof scr.getDisplayMatching === 'function') {
+    try {
+      const b = typeof win.getBounds === 'function' ? win.getBounds() : null;
+      if (b && b.width > 0 && b.height > 0) {
+        const matched = scr.getDisplayMatching(b);
+        if (matched) return matched;
+      }
+    } catch {}
+  }
+  if (scr && typeof scr.getPrimaryDisplay === 'function') {
+    try {
+      const primary = scr.getPrimaryDisplay();
+      if (primary) return primary;
+    } catch {}
+  }
+  return {
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1032 }
+  };
+}
+
+function applyWindowBoundsExact(win, target) {
+  if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed()) || !target) return null;
+  try {
+    const cur = typeof win.getBounds === 'function' ? win.getBounds() : target;
+    if (
+      cur.x !== target.x ||
+      cur.y !== target.y ||
+      cur.width !== target.width ||
+      cur.height !== target.height
+    ) {
+      if (typeof win.setBounds === 'function') {
+        win.setBounds(target);
+      } else if (typeof win.setPosition === 'function') {
+        win.setPosition(target.x, target.y);
+      }
+    }
+    return typeof win.getBounds === 'function' ? win.getBounds() : target;
+  } catch {
+    return target;
+  }
+}
+
+/**
+ * Centralized collision-aware HUD layout coordinator tracking both `stats` and `net` HUDs,
+ * their visibility, measured `{ width, height }`, and configured corners.
+ */
+function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen = null } = {}) {
+  const entries = new Map();
+  const resolvedGap = Number.isFinite(Number(gap)) ? Math.max(0, Math.round(Number(gap))) : HUD_STACK_GAP;
+
+  const isAlive = (entry) => Boolean(entry && entry.win && (typeof entry.win.isDestroyed !== 'function' || !entry.win.isDestroyed()));
+
+  const buildLayoutInput = (key, overrides = null) => {
+    const e = entries.get(key);
+    const merged = overrides ? { ...(e || {}), ...overrides } : e;
+    if (!merged) return null;
+    const defaults = DEFAULT_HUD_MARGINS[key] || { marginX: 14, marginY: 12 };
+    const winBounds = isAlive(merged) && typeof merged.win.getBounds === 'function'
+      ? merged.win.getBounds()
+      : null;
+    return {
+      visible: overrides && typeof overrides.visible === 'boolean'
+        ? overrides.visible
+        : Boolean(isAlive(merged) && merged.visible),
+      corner: normalizeHudCorner(merged.corner, key === 'net' ? 'bottom-left' : 'top-right'),
+      width: Math.max(80, Math.round(merged.width || winBounds?.width || (key === 'net' ? 240 : 260))),
+      height: Math.max(24, Math.round(merged.height || winBounds?.height || 39)),
+      marginX: Number.isFinite(Number(merged.marginX)) ? Number(merged.marginX) : defaults.marginX,
+      marginY: Number.isFinite(Number(merged.marginY)) ? Number(merged.marginY) : defaults.marginY
+    };
+  };
+
+  const getProjectedPosition = (hudKey, opts = {}) => {
+    const otherKey = hudKey === 'stats' ? 'net' : 'stats';
+    const otherEntry = entries.get(otherKey);
+    const scr = opts.screen || entries.get(hudKey)?.getScreen?.() || otherEntry?.getScreen?.() || defaultScreen || screen;
+    const display = resolveDisplayForWindow(opts.display || null, scr, otherEntry?.win || entries.get(hudKey)?.win || null);
+    const input = {
+      [hudKey]: {
+        visible: opts.visible !== false,
+        corner: opts.corner,
+        width: opts.width,
+        height: opts.height,
+        marginX: opts.marginX,
+        marginY: opts.marginY
+      },
+      [otherKey]: buildLayoutInput(otherKey),
+      gap: resolvedGap,
+      display
+    };
+    const layout = computeDualHudLayout(input);
+    return layout[hudKey];
+  };
+
+  const repositionAll = ({ display: explicitDisplay = null } = {}) => {
+    const statsEntry = entries.get('stats');
+    const netEntry = entries.get('net');
+    const statsAlive = isAlive(statsEntry);
+    const netAlive = isAlive(netEntry);
+    const statsVisible = Boolean(statsAlive && statsEntry.visible);
+    const netVisible = Boolean(netAlive && netEntry.visible);
+
+    if (!statsVisible && !netVisible) {
+      return { stacked: false, corner: null, gap: 0, stats: null, net: null };
+    }
+
+    const scr = (statsVisible ? statsEntry.getScreen?.() : null) ||
+      (netVisible ? netEntry.getScreen?.() : null) ||
+      defaultScreen ||
+      screen;
+    const refWin = (statsVisible ? statsEntry.win : null) || (netVisible ? netEntry.win : null);
+    const display = resolveDisplayForWindow(explicitDisplay, scr, refWin);
+
+    const layout = computeDualHudLayout({
+      stats: buildLayoutInput('stats', { visible: statsVisible }),
+      net: buildLayoutInput('net', { visible: netVisible }),
+      gap: resolvedGap,
+      display
+    });
+
+    const adjustBottomSolo = (entry, target, actual) => {
+      if (!actual || !target) return actual;
+      const isBottom = entry.corner === 'bottom-left' || entry.corner === 'bottom-right';
+      if (actual.height !== target.height && isBottom && typeof entry.win.setPosition === 'function') {
+        const adjusted = computeHudPosition(entry.corner, actual.width, actual.height, {
+          marginX: entry.marginX,
+          marginY: entry.marginY,
+          display
+        });
+        entry.win.setPosition(adjusted.x, adjusted.y);
+        return typeof entry.win.getBounds === 'function' ? entry.win.getBounds() : adjusted;
+      }
+      return actual;
+    };
+
+    if (layout.stacked) {
+      const isBottom = layout.corner === 'bottom-left' || layout.corner === 'bottom-right';
+      if (isBottom) {
+        let actualNet = applyWindowBoundsExact(netEntry.win, layout.net);
+        actualNet = adjustBottomSolo(netEntry, layout.net, actualNet);
+        const stackedStats = {
+          ...layout.stats,
+          y: actualNet.y - resolvedGap - layout.stats.height
+        };
+        let actualStats = applyWindowBoundsExact(statsEntry.win, stackedStats);
+        if (actualStats && actualStats.height !== stackedStats.height && typeof statsEntry.win.setPosition === 'function') {
+          const correctedY = actualNet.y - resolvedGap - actualStats.height;
+          statsEntry.win.setPosition(stackedStats.x, correctedY);
+          actualStats = typeof statsEntry.win.getBounds === 'function'
+            ? statsEntry.win.getBounds()
+            : { ...stackedStats, y: correctedY, height: actualStats.height };
+        }
+        return { ...layout, stats: actualStats, net: actualNet };
+      }
+      const actualStats = applyWindowBoundsExact(statsEntry.win, layout.stats);
+      const stackedNet = {
+        ...layout.net,
+        y: actualStats.y + actualStats.height + resolvedGap
+      };
+      const actualNet = applyWindowBoundsExact(netEntry.win, stackedNet);
+      return { ...layout, stats: actualStats, net: actualNet };
+    }
+
+    let finalStats = null;
+    let finalNet = null;
+    if (statsVisible && layout.stats) {
+      finalStats = adjustBottomSolo(statsEntry, layout.stats, applyWindowBoundsExact(statsEntry.win, layout.stats));
+    }
+    if (netVisible && layout.net) {
+      finalNet = adjustBottomSolo(netEntry, layout.net, applyWindowBoundsExact(netEntry.win, layout.net));
+    }
+    return { ...layout, stats: finalStats, net: finalNet };
+  };
+
+  const syncHud = (hudKey, patch = {}, { reposition = false, display = null } = {}) => {
+    if (!hudKey) return null;
+    const prev = entries.get(hudKey);
+    if (prev && patch.ownerToken && prev.ownerToken && prev.ownerToken !== patch.ownerToken && patch.forceOwner !== true) {
+      // Allow new controller instance to take ownership when explicitly supplied on creation
+    }
+    const defaults = DEFAULT_HUD_MARGINS[hudKey] || { marginX: 14, marginY: 12 };
+    const next = {
+      hudKey,
+      ownerToken: patch.ownerToken !== undefined ? patch.ownerToken : prev?.ownerToken,
+      win: patch.win !== undefined ? patch.win : prev?.win || null,
+      visible: typeof patch.visible === 'boolean' ? patch.visible : Boolean(prev?.visible),
+      corner: normalizeHudCorner(patch.corner !== undefined ? patch.corner : prev?.corner, hudKey === 'net' ? 'bottom-left' : 'top-right'),
+      width: Number.isFinite(Number(patch.width)) ? Math.max(80, Math.round(Number(patch.width))) : (prev?.width || (hudKey === 'net' ? 240 : 260)),
+      height: Number.isFinite(Number(patch.height)) ? Math.max(24, Math.round(Number(patch.height))) : (prev?.height || 39),
+      marginX: Number.isFinite(Number(patch.marginX)) ? Number(patch.marginX) : (prev?.marginX ?? defaults.marginX),
+      marginY: Number.isFinite(Number(patch.marginY)) ? Number(patch.marginY) : (prev?.marginY ?? defaults.marginY),
+      getScreen: typeof patch.getScreen === 'function' ? patch.getScreen : (prev?.getScreen || (() => defaultScreen || screen))
+    };
+    entries.set(hudKey, next);
+    if (reposition) {
+      return repositionAll({ display });
+    }
+    return next;
+  };
+
+  const removeHud = (hudKey, ownerToken = null) => {
+    const existing = entries.get(hudKey);
+    if (!existing) return null;
+    if (ownerToken && existing.ownerToken && existing.ownerToken !== ownerToken) {
+      return null;
+    }
+    entries.delete(hudKey);
+    return repositionAll();
+  };
+
+  const getSnapshot = () => ({
+    stats: buildLayoutInput('stats'),
+    net: buildLayoutInput('net')
+  });
+
+  return {
+    gap: resolvedGap,
+    syncHud,
+    removeHud,
+    repositionAll,
+    getProjectedPosition,
+    getSnapshot
+  };
+}
+
+const defaultHudStackCoordinator = createHudStackCoordinator();
+
+/**
  * Resize and re-anchor a HUD BrowserWindow with generous transparent click-through headroom
  * and shrink hysteresis so fractional DPI rounding or digit shifts never clip trailing characters.
  */
 function fitHudWindowToSize(win, size, corner, options = {}) {
   if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed()) || !size || !size.width || !size.height) return;
   const resolvedCorner = normalizeHudCorner(corner, 'top-right');
-  const minWidth = options.minWidth || 80;
-  const maxWidth = options.maxWidth || 960;
-  const minHeight = options.minHeight || 28;
-  const maxHeight = options.maxHeight || 72;
   const forceFit = Boolean(options.force || size.force);
 
   try {
     const cur = win.getBounds();
-    // Reserve 28px invisible padding + snap upward in 24px steps so digit widths never clip or thrash
-    const paddedW = Math.ceil(size.width) + 28;
-    const bucketW = Math.ceil(paddedW / 24) * 24;
-    const neededW = Math.max(minWidth, Math.min(maxWidth, bucketW));
-
-    let targetW = cur.width || neededW;
-    if (forceFit) {
-      targetW = neededW;
-    } else if (targetW < Math.ceil(size.width) + 14) {
-      targetW = neededW;
-    } else if (neededW > targetW) {
-      targetW = neededW;
-    } else if (targetW - neededW >= 56) {
-      targetW = neededW;
-    }
-
-    const rawH = Math.max(minHeight, Math.min(maxHeight, Math.ceil(size.height) + 4));
-    const curH = cur.height || 0;
-    const effectiveH = (forceFit || rawH > curH || (curH - rawH >= 6)) ? rawH : curH;
-    const target = computeHudPosition(resolvedCorner, targetW, effectiveH, options);
+    const fitted = computeFittedHudSize(cur, size, options);
+    const target = computeHudPosition(resolvedCorner, fitted.width, fitted.height, options);
 
     if (
       forceFit ||
@@ -380,12 +692,36 @@ function createHudWindowController({
   const ipc = deps.ipcMain || ipcMain;
   const scr = deps.screen || screen;
   const existsFn = deps.existsSync || fs.existsSync;
+  const coordinator = deps.hudCoordinator || deps.stackCoordinator || defaultHudStackCoordinator;
+  const ownerToken = Symbol(`hud-ctrl-${hudKey || 'unknown'}`);
 
   let win = null;
   let domReady = false;
   let resizeListener = null;
   let displayListener = null;
   let recoverTimer = null;
+
+  const syncCoordinator = (patch = {}, { reposition = false, display = null } = {}) => {
+    if (!coordinator || !hudKey) return null;
+    const corner = normalizeHudCorner(patch.corner !== undefined ? patch.corner : getCorner(), defaultCorner);
+    const margins = getMargins(corner) || DEFAULT_HUD_MARGINS[hudKey] || { marginX: 14, marginY: 12 };
+    const winAlive = Boolean(win && (typeof win.isDestroyed !== 'function' || !win.isDestroyed()));
+    const curBounds = winAlive && typeof win.getBounds === 'function' ? win.getBounds() : null;
+    return coordinator.syncHud(hudKey, {
+      ownerToken,
+      win: winAlive ? win : null,
+      corner,
+      marginX: margins.marginX,
+      marginY: margins.marginY,
+      width: patch.width !== undefined ? patch.width : (curBounds?.width || defaultSize.width || 260),
+      height: patch.height !== undefined ? patch.height : (curBounds?.height || defaultSize.height || 39),
+      visible: typeof patch.visible === 'boolean'
+        ? patch.visible
+        : Boolean(winAlive && typeof win.isVisible === 'function' && win.isVisible()),
+      getScreen: () => scr,
+      ...patch
+    }, { reposition, display });
+  };
 
   const setOpacity = (opacityVal) => {
     if (!win || win.isDestroyed()) return;
@@ -400,16 +736,49 @@ function createHudWindowController({
   const attachListeners = () => {
     if (!resizeListener && ipc) {
       resizeListener = (event, size) => {
-        if (win && !win.isDestroyed() && event.sender === win.webContents) {
+        if (win && !win.isDestroyed() && event.sender === win.webContents && size && size.width && size.height) {
           const corner = normalizeHudCorner(getCorner(), defaultCorner);
           const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
-          fitHudWindowToSize(win, size, corner, {
-            ...margins,
+          const cur = typeof win.getBounds === 'function'
+            ? win.getBounds()
+            : { width: defaultSize.width || 260, height: defaultSize.height || 39 };
+          const fitted = computeFittedHudSize(cur, size, {
             minWidth: 80,
             maxWidth: 960,
             maxHeight: 72,
             force: Boolean(size && size.force)
           });
+          const currentlyVisible = Boolean(typeof win.isVisible === 'function' && win.isVisible());
+          if (coordinator && hudKey) {
+            syncCoordinator({
+              corner,
+              marginX: margins.marginX,
+              marginY: margins.marginY,
+              width: fitted.width,
+              height: fitted.height,
+              visible: currentlyVisible
+            }, { reposition: currentlyVisible });
+            if (!currentlyVisible) {
+              const projected = coordinator.getProjectedPosition(hudKey, {
+                corner,
+                width: fitted.width,
+                height: fitted.height,
+                marginX: margins.marginX,
+                marginY: margins.marginY,
+                visible: true,
+                screen: scr
+              });
+              applyWindowBoundsExact(win, projected);
+            }
+          } else {
+            fitHudWindowToSize(win, size, corner, {
+              ...margins,
+              minWidth: 80,
+              maxWidth: 960,
+              maxHeight: 72,
+              force: Boolean(size && size.force)
+            });
+          }
         }
       };
       ipc.on('hud:resize', resizeListener);
@@ -448,8 +817,32 @@ function createHudWindowController({
       const corner = normalizeHudCorner(getCorner(), defaultCorner);
       const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
       const b = win.getBounds();
-      const anchored = computeHudPosition(corner, b.width, b.height, margins);
-      win.setBounds(anchored);
+      const visibleNow = Boolean(typeof win.isVisible === 'function' && win.isVisible());
+      if (coordinator && hudKey) {
+        syncCoordinator({
+          corner,
+          marginX: margins.marginX,
+          marginY: margins.marginY,
+          width: b.width,
+          height: b.height,
+          visible: visibleNow
+        }, { reposition: visibleNow });
+        if (!visibleNow) {
+          const projected = coordinator.getProjectedPosition(hudKey, {
+            corner,
+            width: b.width,
+            height: b.height,
+            marginX: margins.marginX,
+            marginY: margins.marginY,
+            visible: true,
+            screen: scr
+          });
+          applyWindowBoundsExact(win, projected);
+        }
+      } else {
+        const anchored = computeHudPosition(corner, b.width, b.height, margins);
+        win.setBounds(anchored);
+      }
       applyTopmostOverlayFlags(win);
       setOpacity(getOpacity());
       if (win.isVisible()) {
@@ -470,6 +863,7 @@ function createHudWindowController({
       setOpacity(getOpacity());
       if (domReady && shouldBeVisible()) {
         applyTopmostOverlayFlags(win);
+        syncCoordinator({ visible: true }, { reposition: true });
         if (!win.isVisible()) win.showInactive();
         onHudHwndChange(hudKey, getNativeHwndString(win));
         onVisible();
@@ -481,7 +875,19 @@ function createHudWindowController({
     onResetState();
     const corner = normalizeHudCorner(getCorner(), defaultCorner);
     const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
-    const initialBounds = computeHudPosition(corner, defaultSize.width || 260, defaultSize.height || 39, margins);
+    const initW = defaultSize.width || 260;
+    const initH = defaultSize.height || 39;
+    const initialBounds = (coordinator && hudKey)
+      ? coordinator.getProjectedPosition(hudKey, {
+          corner,
+          width: initW,
+          height: initH,
+          marginX: margins.marginX,
+          marginY: margins.marginY,
+          visible: true,
+          screen: scr
+        })
+      : computeHudPosition(corner, initW, initH, margins);
     const winIcon = (deps.getIcon ? deps.getIcon() : null) || getPreferredWindowIcon() || getAppNativeIcon();
 
     win = new WinCtor({
@@ -502,6 +908,16 @@ function createHudWindowController({
         sandbox: true,
         backgroundThrottling: false
       }
+    });
+
+    syncCoordinator({
+      win,
+      visible: false,
+      corner,
+      marginX: margins.marginX,
+      marginY: margins.marginY,
+      width: initialBounds.width,
+      height: initialBounds.height
     });
 
     setOpacity(getOpacity());
@@ -543,8 +959,11 @@ function createHudWindowController({
       setOpacity(getOpacity());
       applyTopmostOverlayFlags(win);
       if (shouldBeVisible()) {
-        win.showInactive();
+        syncCoordinator({ visible: true }, { reposition: true });
+        if (!win.isVisible()) win.showInactive();
         onHudHwndChange(hudKey, getNativeHwndString(win));
+      } else {
+        syncCoordinator({ visible: false }, { reposition: true });
       }
       onDomReady();
     });
@@ -553,6 +972,7 @@ function createHudWindowController({
       domReady = false;
       onResetState();
       onHudHwndChange(hudKey, '0');
+      coordinator?.removeHud(hudKey, ownerToken);
       try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
       win = null;
       if (recoverTimer) clearTimeout(recoverTimer);
@@ -568,6 +988,7 @@ function createHudWindowController({
       setOpacity(getOpacity());
       applyTopmostOverlayFlags(win);
       if (shouldBeVisible() && !win.isVisible()) {
+        syncCoordinator({ visible: true }, { reposition: true });
         win.showInactive();
         onHudHwndChange(hudKey, getNativeHwndString(win));
       }
@@ -580,6 +1001,7 @@ function createHudWindowController({
       domReady = false;
       onHudHwndChange(hudKey, '0');
       win = null;
+      coordinator?.removeHud(hudKey, ownerToken);
       onResetState();
     });
 
@@ -591,16 +1013,19 @@ function createHudWindowController({
     if (win && !win.isDestroyed() && win.isVisible()) {
       try { win.hide(); } catch {}
     }
+    syncCoordinator({ visible: false }, { reposition: true });
   };
 
   const destroy = () => {
     domReady = false;
     onHudHwndChange(hudKey, '0');
     detachListeners();
-    if (win && !win.isDestroyed()) {
-      try { win.destroy(); } catch {}
-    }
+    const oldWin = win;
     win = null;
+    if (oldWin && !oldWin.isDestroyed()) {
+      try { oldWin.destroy(); } catch {}
+    }
+    coordinator?.removeHud(hudKey, ownerToken);
     onResetState();
   };
 
@@ -613,6 +1038,7 @@ function createHudWindowController({
     setOpacity(getOpacity());
     if (!win.isVisible()) {
       applyTopmostOverlayFlags(win);
+      syncCoordinator({ visible: true }, { reposition: true });
       win.showInactive();
       onHudHwndChange(hudKey, getNativeHwndString(win));
       return true;
@@ -628,6 +1054,7 @@ function createHudWindowController({
     if (!win || win.isDestroyed() || !domReady) return;
     if (!win.isVisible()) {
       applyTopmostOverlayFlags(win);
+      syncCoordinator({ visible: true }, { reposition: true });
       win.showInactive();
       onHudHwndChange(hudKey, getNativeHwndString(win));
     } else {
@@ -656,7 +1083,8 @@ function createHudWindowController({
     sendPayload,
     isDomReady: () => domReady,
     isVisible: () => Boolean(win && !win.isDestroyed() && win.isVisible()),
-    getWindow: () => win
+    getWindow: () => win,
+    getCoordinator: () => coordinator
   };
 }
 
@@ -665,6 +1093,7 @@ module.exports = {
   DEFAULT_HUD_OPACITY,
   MIN_HUD_OPACITY,
   MAX_HUD_OPACITY,
+  HUD_STACK_GAP,
   DEFAULT_HUD_TOGGLE_HOTKEY,
   DEFAULT_STATS_HUD_METRICS,
   DEFAULT_NET_HUD_METRICS,
@@ -677,6 +1106,10 @@ module.exports = {
   validateHudHotkey,
   normalizeHudHotkey,
   computeHudPosition,
+  computeFittedHudSize,
+  computeDualHudLayout,
+  createHudStackCoordinator,
+  defaultHudStackCoordinator,
   fitHudWindowToSize,
   applyTopmostOverlayFlags,
   bumpOverlayTopmost,

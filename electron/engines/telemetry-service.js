@@ -8,6 +8,7 @@ const { runPowerShell, checkIsAdmin } = require('./system-info');
 const appPaths = require('./app-paths');
 
 const CS_SOURCE_PATH = path.join(__dirname, 'telemetry_native.cs');
+const PKG_JSON_PATH = path.join(__dirname, '..', '..', 'package.json');
 const APP_ICON_PATH = unpackAsarPath(path.join(__dirname, '..', '..', 'public', 'favicon.ico'));
 const WIN_DIR = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
 const CSC_CANDIDATES = [
@@ -15,6 +16,30 @@ const CSC_CANDIDATES = [
   path.join(WIN_DIR, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
 ];
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function formatAssemblyVersion(version) {
+  const match = String(version || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return `${match[1]}.${match[2]}.${match[3]}.0`;
+}
+
+function readPackageVersion(pkgPath = PKG_JSON_PATH) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {}
+  return '';
+}
+
+function injectAssemblyVersion(csSource, version) {
+  const ver4 = formatAssemblyVersion(version);
+  if (!ver4 || typeof csSource !== 'string') return csSource;
+  return csSource
+    .replace(/\[assembly:\s*AssemblyVersion\(\s*"[^"]*"\s*\)\]/g, `[assembly: AssemblyVersion("${ver4}")]`)
+    .replace(/\[assembly:\s*AssemblyFileVersion\(\s*"[^"]*"\s*\)\]/g, `[assembly: AssemblyFileVersion("${ver4}")]`);
+}
 
 function resolveAppIconPath() {
   try {
@@ -315,7 +340,15 @@ class NativeTelemetryService extends EventEmitter {
 
     const compileTask = (async () => {
       try {
-        const src = fs.readFileSync(CS_SOURCE_PATH, 'utf8');
+        const csSourcePath = options.csSourcePath || CS_SOURCE_PATH;
+        const pkgJsonPath = options.pkgJsonPath || PKG_JSON_PATH;
+        const appVersion = options.appVersion || readPackageVersion(pkgJsonPath);
+        const origSrc = fs.readFileSync(csSourcePath, 'utf8');
+        const src = appVersion ? injectAssemblyVersion(origSrc, appVersion) : origSrc;
+        if (writePrebuilt && src !== origSrc) {
+          fs.writeFileSync(csSourcePath, src, 'utf8');
+        }
+
         const iconPath = resolveAppIconPath();
         const iconDigest = iconPath ? computeFileSha256(iconPath) : 'no-icon';
         const srcHash = crypto
@@ -340,7 +373,7 @@ class NativeTelemetryService extends EventEmitter {
 
           const nativeDir = path.dirname(prebuiltExe);
           if (!fs.existsSync(nativeDir)) fs.mkdirSync(nativeDir, { recursive: true });
-          const args = buildCscArgs(prebuiltExe, CS_SOURCE_PATH);
+          const args = buildCscArgs(prebuiltExe, csSourcePath);
           const compiled = await new Promise((resolve) => {
             execFile(
               cscPath,
@@ -714,5 +747,8 @@ if (require.main === module && process.argv.includes('--precompile')) {
 serviceInstance.verifyBinaryIntegrity = verifyBinaryIntegrity;
 serviceInstance.computeFileSha256 = computeFileSha256;
 serviceInstance.isInLocalAppData = isInLocalAppData;
+serviceInstance.formatAssemblyVersion = formatAssemblyVersion;
+serviceInstance.readPackageVersion = readPackageVersion;
+serviceInstance.injectAssemblyVersion = injectAssemblyVersion;
 serviceInstance.NativeTelemetryService = NativeTelemetryService;
 module.exports = serviceInstance;

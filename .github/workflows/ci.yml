@@ -31,6 +31,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Release consistency guard (tag vs package.json vs CHANGELOG.json)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "$env:GITHUB_REF_NAME"
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $expectedTag = "v$($pkg.version)"
+          if ($tag -ne $expectedTag) {
+            throw "Release consistency failure: GITHUB_REF_NAME '$tag' does not match package.json version '$($pkg.version)' (expected '$expectedTag')."
+          }
+          $changelog = Get-Content -LiteralPath 'CHANGELOG.json' -Raw | ConvertFrom-Json
+          $entry = $changelog.releases | Where-Object { $_.version -eq $pkg.version } | Select-Object -First 1
+          if (-not $entry) {
+            throw "Release consistency failure: CHANGELOG.json is missing an entry for version '$($pkg.version)'."
+          }
+          $hasNotes = (@($entry.changes).Count -gt 0) -or (@($entry.fixes).Count -gt 0)
+          if (-not $hasNotes) {
+            throw "Release consistency failure: CHANGELOG.json entry for '$($pkg.version)' has empty changes[] and fixes[]."
+          }
+          Write-Host "Release consistency verified: tag=$tag, package.json=$($pkg.version), CHANGELOG.json entry present."
+
       - name: Verify anti-cheat & user-mode policy
         run: npm run verify:ac
 
@@ -74,11 +96,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $releaseDir = Join-Path $PWD 'release'
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $expectedSetupName = "SkullNeels-PC-Suite-Setup-$($pkg.version)-x64.exe"
           $setupExe = Get-ChildItem -Path $releaseDir -Filter '*Setup*.exe' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           $telemetryExe = Join-Path $releaseDir 'win-unpacked\resources\app.asar.unpacked\electron\native\sn_telemetry.exe'
 
           if (-not $setupExe) {
             throw "NSIS Setup .exe not found in $releaseDir"
+          }
+          if ($setupExe.Name -ne $expectedSetupName) {
+            throw "NSIS Setup filename mismatch: expected '$expectedSetupName', found '$($setupExe.Name)'"
           }
           if (-not (Test-Path -LiteralPath $telemetryExe)) {
             throw "sn_telemetry.exe not found at $telemetryExe"

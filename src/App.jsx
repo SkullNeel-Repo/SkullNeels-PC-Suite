@@ -149,8 +149,9 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [isUpdateBannerDismissed, setIsUpdateBannerDismissed] = useState(false);
   const [postUpdateChangelog, setPostUpdateChangelog] = useState(null);
+  const [appVersion, setAppVersion] = useState('');
   const [updaterState, setUpdaterState] = useState({
-    currentVersion: '1.2.0',
+    currentVersion: '',
     checking: false,
     downloading: false,
     downloadProgress: null,
@@ -279,16 +280,27 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     await checkAdminStatus();
     await fetchStats();
     try {
-      const [ts, ov, upStatus, postUpd] = await Promise.all([
+      const [ts, ov, upStatus, postUpd, liveVer] = await Promise.all([
         window.electronAPI?.getTraySettings?.(),
         window.electronAPI?.getOverlayState?.(),
         window.electronAPI?.getUpdaterStatus?.(),
-        window.electronAPI?.getPostUpdateChangelog?.()
+        window.electronAPI?.getPostUpdateChangelog?.(),
+        window.electronAPI?.getAppVersion?.()
       ]);
       if (ts) setTraySettings(ts);
       if (typeof ov === 'boolean') setIsOverlayEnabled(ov);
+      const resolvedLabel = (typeof liveVer === 'string' && liveVer.trim())
+        ? liveVer.trim()
+        : (upStatus?.currentVersion ? `v${String(upStatus.currentVersion).replace(/^v/i, '')}` : '');
+      if (resolvedLabel) setAppVersion(resolvedLabel);
       if (upStatus && typeof upStatus === 'object') {
-        setUpdaterState((prev) => ({ ...prev, ...upStatus }));
+        setUpdaterState((prev) => ({
+          ...prev,
+          ...upStatus,
+          ...(resolvedLabel ? { currentVersion: resolvedLabel.replace(/^v/i, '') } : {})
+        }));
+      } else if (resolvedLabel) {
+        setUpdaterState((prev) => ({ ...prev, currentVersion: resolvedLabel.replace(/^v/i, '') }));
       }
       if (postUpd?.shouldShow) {
         setPostUpdateChangelog(postUpd);
@@ -623,6 +635,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       <ForgedIconDefs />
       {/* Top Header & Window Controls */}
       <Header
+        appVersion={appVersion || (updaterState.currentVersion ? `v${String(updaterState.currentVersion).replace(/^v/i, '')}` : '')}
         isAdmin={isAdmin}
         onRestartAdmin={handleRestartAdmin}
         sysStats={sysStats}

@@ -277,6 +277,22 @@ function resolveTrayIconPath() {
   return resolveAppIconPaths().best || '';
 }
 
+function getLiveAppVersion() {
+  try {
+    if (app && typeof app.getVersion === 'function') {
+      const v = String(app.getVersion() || '').trim().replace(/^v/i, '');
+      if (v) return v;
+    }
+  } catch {}
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim().replace(/^v/i, '');
+    }
+  } catch {}
+  return '0.0.0';
+}
+
 function createNetHudController(deps = {}) {
   const telSvc = deps.telemetryService || telemetryService;
   let activeTheme = 'forged-carbon';
@@ -454,8 +470,10 @@ function createNetHudController(deps = {}) {
     },
     bumpTopmost: () => hudWinCtrl.bumpTopmostIfVisible(),
     isVisible: () => hudWinCtrl.isVisible(),
+    hide: () => hudWinCtrl.hide(),
     destroy: () => hudWinCtrl.destroy(),
-    getWindow: () => hudWinCtrl.getWindow()
+    getWindow: () => hudWinCtrl.getWindow(),
+    getCoordinator: () => hudWinCtrl.getCoordinator()
   };
 }
 
@@ -466,7 +484,9 @@ function createTrayManager({
   onSyncBackgroundMonitors,
   onToggleStatsOverlay,
   onUpdateStatsOverlay,
-  onUpdateHudHotkey
+  onUpdateHudHotkey,
+  getAppVersion,
+  hudCoordinator
 } = {}) {
   let trayInstance = null;
   let trafficListener = null;
@@ -479,7 +499,10 @@ function createTrayManager({
 
   const iconPath = resolveTrayIconPath();
   const iconImg = getAppNativeIcon() || (iconPath && nativeImage ? nativeImage.createFromPath(iconPath) : undefined);
-  const netHud = createNetHudController({ getIcon: () => iconImg });
+  const netHud = createNetHudController({
+    getIcon: () => iconImg,
+    ...(hudCoordinator ? { hudCoordinator } : {})
+  });
 
   if (Tray) {
     trayInstance = new Tray(iconImg || nativeImage.createEmpty());
@@ -636,9 +659,13 @@ function createTrayManager({
 
     updateTrayTooltipOnly();
 
+    const resolvedVer = String(
+      (typeof getAppVersion === 'function' ? getAppVersion() : '') || getLiveAppVersion()
+    ).trim().replace(/^v/i, '') || '0.0.0';
+
     const template = [
       {
-        label: `SkullNeel's PC Suite • REV 2.0 (${cachedIsAdmin ? 'Admin' : 'Standard'})`,
+        label: `SkullNeel's PC Suite • v${resolvedVer} (${cachedIsAdmin ? 'Admin' : 'Standard'})`,
         enabled: false
       },
       {
@@ -1061,6 +1088,7 @@ module.exports = {
   DEFAULT_SETTINGS,
   VALID_VISUAL_MODES,
   normalizeVisualMode,
+  getLiveAppVersion,
   createNetHudController,
   createTrayManager,
   hasSettingsFile,

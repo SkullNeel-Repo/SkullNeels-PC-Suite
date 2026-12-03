@@ -816,7 +816,119 @@ function checkSecretsAndPersonalPaths(rootDir = REPO_ROOT) {
   };
 }
 
-function runAllAudits(rootDir = REPO_ROOT) {
+function checkReleaseConsistency(rootDir = REPO_ROOT, options = {}) {
+  const violations = [];
+  const pkgPath = path.join(rootDir, 'package.json');
+  const lockPath = path.join(rootDir, 'package-lock.json');
+  const changelogPath = path.join(rootDir, 'CHANGELOG.json');
+  const csPath = path.join(rootDir, 'electron', 'engines', 'telemetry_native.cs');
+
+  let pkgVersion = '';
+  if (!fs.existsSync(pkgPath)) {
+    violations.push('Missing package.json');
+  } else {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      pkgVersion = typeof pkg.version === 'string' ? pkg.version.trim() : '';
+      if (!/^\d+\.\d+\.\d+$/.test(pkgVersion)) {
+        violations.push(`package.json version "${pkgVersion}" must be strict SemVer X.Y.Z`);
+      }
+    } catch (err) {
+      violations.push(`package.json invalid JSON: ${err.message}`);
+    }
+  }
+
+  if (pkgVersion && fs.existsSync(lockPath)) {
+    try {
+      const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (lock.version !== pkgVersion) {
+        violations.push(`package-lock.json version "${lock.version}" does not match package.json "${pkgVersion}"`);
+      }
+      if (lock.packages && lock.packages[''] && lock.packages[''].version !== pkgVersion) {
+        violations.push(`package-lock.json packages[""].version "${lock.packages[''].version}" does not match package.json "${pkgVersion}"`);
+      }
+    } catch (err) {
+      violations.push(`package-lock.json invalid JSON: ${err.message}`);
+    }
+  }
+
+  let changelogReleases = [];
+  if (!fs.existsSync(changelogPath)) {
+    violations.push('Missing CHANGELOG.json');
+  } else {
+    try {
+      const cl = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+      changelogReleases = Array.isArray(cl.releases) ? cl.releases : [];
+      if (pkgVersion) {
+        const pkgEntry = changelogReleases.find(r => r && r.version === pkgVersion);
+        if (!pkgEntry) {
+          violations.push(`CHANGELOG.json missing entry for package.json version "${pkgVersion}"`);
+        } else {
+          const hasNotes = (Array.isArray(pkgEntry.changes) && pkgEntry.changes.some(s => String(s || '').trim())) ||
+            (Array.isArray(pkgEntry.fixes) && pkgEntry.fixes.some(s => String(s || '').trim()));
+          if (!hasNotes) {
+            violations.push(`CHANGELOG.json entry for "${pkgVersion}" has empty changes[] and fixes[]`);
+          }
+        }
+      }
+    } catch (err) {
+      violations.push(`CHANGELOG.json invalid JSON: ${err.message}`);
+    }
+  }
+
+  if (pkgVersion && /^\d+\.\d+\.\d+$/.test(pkgVersion) && fs.existsSync(csPath)) {
+    const csText = fs.readFileSync(csPath, 'utf8');
+    const expectedCsVer = `${pkgVersion}.0`;
+    const asmVerMatch = csText.match(/\[assembly:\s*AssemblyVersion\(\s*"([^"]*)"\s*\)\]/);
+    const fileVerMatch = csText.match(/\[assembly:\s*AssemblyFileVersion\(\s*"([^"]*)"\s*\)\]/);
+    if (!asmVerMatch || asmVerMatch[1] !== expectedCsVer) {
+      violations.push(`telemetry_native.cs AssemblyVersion "${asmVerMatch ? asmVerMatch[1] : 'missing'}" does not match package.json "${expectedCsVer}"`);
+    }
+    if (!fileVerMatch || fileVerMatch[1] !== expectedCsVer) {
+      violations.push(`telemetry_native.cs AssemblyFileVersion "${fileVerMatch ? fileVerMatch[1] : 'missing'}" does not match package.json "${expectedCsVer}"`);
+    }
+  }
+
+  const rawRef = String(options.ref !== undefined ? options.ref : (process.env.GITHUB_REF || '')).trim();
+  const rawRefType = String(options.refType !== undefined ? options.refType : (process.env.GITHUB_REF_TYPE || '')).trim();
+  const rawRefName = String(
+    options.refName !== undefined
+      ? options.refName
+      : (process.env.GITHUB_REF_NAME || (rawRef.startsWith('refs/tags/') ? rawRef.slice('refs/tags/'.length) : ''))
+  ).trim();
+
+  const isTagRun = Boolean(
+    rawRef.startsWith('refs/tags/') ||
+    rawRefType === 'tag' ||
+    (rawRefName && /^v\d+/i.test(rawRefName)) ||
+    options.enforceTag === true
+  );
+
+  let tagName = '';
+  if (isTagRun && rawRefName) {
+    tagName = rawRefName;
+    if (pkgVersion) {
+      const expectedTag = `v${pkgVersion}`;
+      if (tagName !== expectedTag) {
+        violations.push(`Release tag mismatch: GITHUB_REF_NAME "${tagName}" does not match package.json version "${pkgVersion}" (expected "${expectedTag}")`);
+      }
+    }
+    const tagVer = tagName.replace(/^v/i, '');
+    if (changelogReleases.length > 0 && !changelogReleases.some(r => r && r.version === tagVer)) {
+      violations.push(`CHANGELOG.json missing release entry for tag "${tagName}" (version "${tagVer}")`);
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    pkgVersion,
+    tagName,
+    isTagRun,
+    violations
+  };
+}
+
+function runAllAudits(rootDir = REPO_ROOT, options = {}) {
   const jsSyntax = checkJsSyntax(rootDir);
   const psAst = checkPowerShellAst(rootDir);
   const browserSecurity = checkBrowserWindowSecurity(rootDir);
@@ -824,6 +936,7 @@ function runAllAudits(rootDir = REPO_ROOT) {
   const cspAssets = checkCspAndAssets(rootDir);
   const schemasNative = checkJsonSchemasAndNative(rootDir);
   const privacySecrets = checkSecretsAndPersonalPaths(rootDir);
+  const releaseConsistency = checkReleaseConsistency(rootDir, options);
 
   const sections = {
     jsSyntax,
@@ -832,7 +945,8 @@ function runAllAudits(rootDir = REPO_ROOT) {
     ipcParity,
     cspAssets,
     schemasNative,
-    privacySecrets
+    privacySecrets,
+    releaseConsistency
   };
 
   const allViolations = [
@@ -842,7 +956,8 @@ function runAllAudits(rootDir = REPO_ROOT) {
     ...ipcParity.violations.map(v => `[ipcParity] ${v}`),
     ...cspAssets.violations.map(v => `[cspAssets] ${v}`),
     ...schemasNative.violations.map(v => `[schemasNative] ${v}`),
-    ...privacySecrets.violations.map(v => `[privacySecrets] ${v}`)
+    ...privacySecrets.violations.map(v => `[privacySecrets] ${v}`),
+    ...releaseConsistency.violations.map(v => `[releaseConsistency] ${v}`)
   ];
 
   return {
@@ -862,6 +977,7 @@ if (require.main === module) {
   console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/17 AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Schemas & Native PE/SHA-256: ${sections.schemasNative.advisoryCount} advisories, ${sections.schemasNative.releaseCount} releases, sha256=${sections.schemasNative.binarySha256.slice(0, 16)}... -> ${sections.schemasNative.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Secrets & Personal Path Scan: ${sections.privacySecrets.scannedFiles} text files scanned -> ${sections.privacySecrets.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Release Consistency: v${sections.releaseConsistency.pkgVersion} (tag=${sections.releaseConsistency.tagName || 'branch'}) -> ${sections.releaseConsistency.ok ? 'PASS' : 'FAIL'}`);
 
   if (!report.ok) {
     console.error(`\n[audit:all] FAILED with ${report.violations.length} violation(s):`);
@@ -871,7 +987,7 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  console.log('\n[audit:all] PASSED: All static, AST, sandbox, IPC, CSP, asset, schema, native, and privacy checks passed.');
+  console.log('\n[audit:all] PASSED: All static, AST, sandbox, IPC, CSP, asset, schema, native, privacy, and release consistency checks passed.');
   process.exit(0);
 }
 
@@ -885,5 +1001,6 @@ module.exports = {
   checkCspAndAssets,
   checkJsonSchemasAndNative,
   checkSecretsAndPersonalPaths,
+  checkReleaseConsistency,
   runAllAudits
 };

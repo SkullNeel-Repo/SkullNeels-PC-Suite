@@ -23,7 +23,7 @@ function formatBytesShort(bytes) {
 export default function UpdateModal({
   isOpen,
   onClose,
-  currentVersion = '1.2.0',
+  currentVersion = '',
   updateState = {},
   autoCheckUpdatesWeekly = true,
   onToggleWeeklyCheck,
@@ -111,6 +111,8 @@ export default function UpdateModal({
     error = ''
   } = updateState;
 
+  const cleanCurrentVersion = String(currentVersion || '').trim().replace(/^v/i, '');
+  const versionLabel = cleanCurrentVersion ? `v${cleanCurrentVersion}` : 'v—';
   const parsedNotes = availableUpdate?.parsedNotes || { changes: [], fixes: [], notes: [] };
   const hasStructuredNotes =
     parsedNotes.changes.length > 0 || parsedNotes.fixes.length > 0 || parsedNotes.notes.length > 0;
@@ -145,7 +147,7 @@ export default function UpdateModal({
                 </span>
               </div>
               <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-                Installed: v{currentVersion}
+                Installed: {versionLabel}
                 {lastCheckedAt ? ` • Last Checked: ${new Date(lastCheckedAt).toLocaleString()}` : ''}
               </p>
             </div>
@@ -206,7 +208,7 @@ export default function UpdateModal({
             <div className="chrono-well rounded-2xl p-6 text-center space-y-2.5">
               <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" aria-hidden="true" />
               <div className="text-sm font-bold text-white">
-                {checking ? 'Checking GitHub stable releases...' : `You are on the latest checked build (v${currentVersion})`}
+                {checking ? 'Checking GitHub stable releases...' : `You are on the latest checked build (${versionLabel})`}
               </div>
               <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
                 SkullNeel&apos;s PC Suite strictly queries stable GitHub releases (rejecting drafts and pre-releases) and verifies every installer against <code className="font-mono text-cyan-300">SHA256SUMS.txt</code> before launch.
