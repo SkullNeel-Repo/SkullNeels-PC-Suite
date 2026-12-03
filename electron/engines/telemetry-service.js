@@ -95,9 +95,31 @@ function readStampFile(stampPath) {
   }
 }
 
+function normalizeLineEndings(text) {
+  return typeof text === 'string' ? text.replace(/\r\n/g, '\n') : '';
+}
+
 function computeFileSha256(filePath) {
   const buf = fs.readFileSync(path.resolve(filePath));
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/**
+ * Computes the canonical SHA-256 digest of the C# telemetry source + app icon,
+ * normalizing CRLF to LF so git checkout line-ending conversions stay invariant.
+ */
+function computeSourceSha256(csSource, iconPath, arch = process.arch) {
+  const normalizedSrc = normalizeLineEndings(csSource);
+  let iconDigest = 'no-icon';
+  try {
+    if (iconPath && fs.existsSync(iconPath)) {
+      iconDigest = computeFileSha256(iconPath);
+    }
+  } catch {}
+  return crypto
+    .createHash('sha256')
+    .update(`${normalizedSrc}|driverfree|${arch}|icon:${iconDigest}`)
+    .digest('hex');
 }
 
 /**
@@ -349,12 +371,8 @@ class NativeTelemetryService extends EventEmitter {
           fs.writeFileSync(csSourcePath, src, 'utf8');
         }
 
-        const iconPath = resolveAppIconPath();
-        const iconDigest = iconPath ? computeFileSha256(iconPath) : 'no-icon';
-        const srcHash = crypto
-          .createHash('sha256')
-          .update(`${src}|driverfree|${process.arch}|icon:${iconDigest}`)
-          .digest('hex');
+        const iconPath = options.iconPath !== undefined ? options.iconPath : resolveAppIconPath();
+        const srcHash = computeSourceSha256(src, iconPath, process.arch);
         const shortSrcHash = srcHash.slice(0, 12);
 
         const prebuiltExe = this.resolvePrebuiltBinary();
@@ -746,6 +764,7 @@ if (require.main === module && process.argv.includes('--precompile')) {
 }
 serviceInstance.verifyBinaryIntegrity = verifyBinaryIntegrity;
 serviceInstance.computeFileSha256 = computeFileSha256;
+serviceInstance.computeSourceSha256 = computeSourceSha256;
 serviceInstance.isInLocalAppData = isInLocalAppData;
 serviceInstance.formatAssemblyVersion = formatAssemblyVersion;
 serviceInstance.readPackageVersion = readPackageVersion;

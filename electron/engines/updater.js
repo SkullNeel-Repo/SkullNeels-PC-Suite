@@ -250,6 +250,7 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
     };
 
     const visit = (currentUrl, hopsLeft) => {
+      if (settled) return;
       if (!isAllowedReleaseUrl(currentUrl)) {
         return fail(new Error(`Blocked non-allowlisted release URL: ${currentUrl}`));
       }
@@ -268,11 +269,11 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
         (res) => {
           const resetTimer = () => {
             clearTimer();
+            if (settled) return;
             activeTimer = setTimeout(() => {
               try { req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`)); } catch {}
               fail(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
             }, timeoutMs);
-            activeTimer.unref?.();
           };
           resetTimer();
           const status = Number(res.statusCode) || 0;
@@ -347,7 +348,6 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
         try { req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`)); } catch {}
         fail(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));
       }, timeoutMs);
-      activeTimer.unref?.();
 
       req.on('timeout', () => {
         req.destroy(new Error(`Release request timed out after ${Math.round(timeoutMs / 1000)}s.`));

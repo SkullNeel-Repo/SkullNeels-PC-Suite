@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -380,6 +381,27 @@ test('Stage 8: updater.js compareSemver, draft/prerelease rejection, URL allowli
   });
   assert.equal(timeoutCheck.success, false);
   assert.match(timeoutCheck.error, /timed out/i);
+
+  // Regression: timeout timer must stay ref'd so Node event loop cannot exit before timeout settles
+  const childOut = execFileSync(
+    process.execPath,
+    [
+      '-e',
+      [
+        "const { EventEmitter } = require('node:events');",
+        "const updater = require('./electron/engines/updater.js');",
+        'let settled = false;',
+        'const hangReq = () => { const r = new EventEmitter(); r.destroy = () => {}; r.end = () => {}; return r; };',
+        'updater.checkForStableUpdate({ currentVersion: "1.2.0", timeoutMs: 40, requestImpl: hangReq }).then((res) => {',
+        '  settled = true;',
+        '  if (res.success || !/timed out/i.test(res.error || "")) process.exit(2);',
+        '});',
+        'process.on("exit", (code) => { if (!settled && code === 0) process.exitCode = 3; console.log("SETTLED:" + settled); });'
+      ].join('\n')
+    ],
+    { cwd: ROOT, encoding: 'utf8' }
+  );
+  assert.match(childOut, /SETTLED:true/);
 });
 
 test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte tamper immediate deletion, and verified launch guard', async () => {

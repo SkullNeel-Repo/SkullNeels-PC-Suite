@@ -1,0 +1,2 @@
+# Keep C# telemetry source LF-normalized across Windows/Linux checkouts
+electron/engines/telemetry_native.cs text eol=lf

@@ -8,6 +8,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 const ipcValidator = require(path.join(ROOT, 'electron', 'ipc-validator.js'));
 const uninstaller = require(path.join(ROOT, 'electron', 'engines', 'uninstaller.js'));
+const telemetryService = require(path.join(ROOT, 'electron', 'engines', 'telemetry-service.js'));
 const auditSuite = require(path.join(ROOT, 'scripts', 'audit-suite.js'));
 
 function readText(relPath) {
@@ -182,6 +183,39 @@ test('Stage 9: scripts/audit-suite.js passes on repo and catches synthetic Brows
     assert.ok(secRes.violations.some(v => v.includes('JanePrivate')));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Regression: CRLF checkout of telemetry_native.cs must yield identical source+icon SHA-256 as LF
+  const crlfTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-crlf-sha-'));
+  try {
+    for (const rel of [
+      'package.json',
+      'advisories/update-advisories.json',
+      'CHANGELOG.json',
+      'public/favicon.ico',
+      'electron/native/sn_telemetry.exe',
+      'electron/native/sn_telemetry.sha256',
+      'electron/native/sn_telemetry.src.sha256'
+    ]) {
+      const dst = path.join(crlfTmpDir, rel);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, rel), dst);
+    }
+    const lfCs = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'telemetry_native.cs'), 'utf8').replace(/\r\n/g, '\n');
+    const crlfCs = lfCs.replace(/\n/g, '\r\n');
+    const dstCs = path.join(crlfTmpDir, 'electron', 'engines', 'telemetry_native.cs');
+    fs.mkdirSync(path.dirname(dstCs), { recursive: true });
+    fs.writeFileSync(dstCs, crlfCs, 'utf8');
+
+    const icoPath = path.join(crlfTmpDir, 'public', 'favicon.ico');
+    assert.equal(
+      telemetryService.computeSourceSha256(crlfCs, icoPath),
+      telemetryService.computeSourceSha256(lfCs, icoPath)
+    );
+    const crlfCheck = auditSuite.checkJsonSchemasAndNative(crlfTmpDir);
+    assert.equal(crlfCheck.ok, true, `CRLF telemetry_native.cs should pass audit:all: ${crlfCheck.violations.join('; ')}`);
+  } finally {
+    fs.rmSync(crlfTmpDir, { recursive: true, force: true });
   }
 });
 

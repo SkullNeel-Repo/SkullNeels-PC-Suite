@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
+const telemetryService = require(path.join(REPO_ROOT, 'electron', 'engines', 'telemetry-service.js'));
 
 const IGNORED_DIRS = new Set(['node_modules', 'dist', 'release', '.git']);
 const BINARY_EXTS = new Set([
@@ -720,16 +721,9 @@ function checkJsonSchemasAndNative(rootDir = REPO_ROOT) {
   if (!fs.existsSync(csPath)) {
     violations.push('Missing electron/engines/telemetry_native.cs');
   } else {
-    const csBuf = fs.readFileSync(csPath);
-    const csText = csBuf.toString('utf8');
+    const csText = fs.readFileSync(csPath, 'utf8');
     const icoFile = path.join(rootDir, 'public', 'favicon.ico');
-    const iconDigest = fs.existsSync(icoFile)
-      ? crypto.createHash('sha256').update(fs.readFileSync(icoFile)).digest('hex')
-      : 'no-icon';
-    const actualSrcSha = crypto
-      .createHash('sha256')
-      .update(`${csText}|driverfree|${process.arch}|icon:${iconDigest}`)
-      .digest('hex');
+    const actualSrcSha = telemetryService.computeSourceSha256(csText, icoFile, process.arch);
     if (fs.existsSync(srcShaPath)) {
       const recordedSrc = fs.readFileSync(srcShaPath, 'utf8').trim();
       if (!/^[0-9a-f]{64}$/.test(recordedSrc) || recordedSrc !== actualSrcSha) {
