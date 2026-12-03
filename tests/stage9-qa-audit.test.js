@@ -184,3 +184,123 @@ test('Stage 9: scripts/audit-suite.js passes on repo and catches synthetic Brows
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Stage 9 QA Audit Fix: HUD overlay surfaces enforce strict CSP with zero inline scripts', () => {
+  for (const [htmlRel, jsRel] of [
+    ['electron/overlay.html', 'electron/overlay-renderer.js'],
+    ['electron/tray-widget.html', 'electron/tray-widget-renderer.js']
+  ]) {
+    const html = readText(htmlRel);
+    const cspMatch = html.match(/http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]+)"/i);
+    assert.ok(cspMatch, `${htmlRel} must define Content-Security-Policy meta tag`);
+    const csp = cspMatch[1];
+    assert.match(csp, /script-src\s+[^;]*'self'/i);
+    assert.doesNotMatch(csp, /script-src\s+[^;]*'unsafe-inline'/i);
+    assert.doesNotMatch(csp, /script-src\s+[^;]*'unsafe-eval'/i);
+    assert.doesNotMatch(csp, /<script(?![^>]*\bsrc\s*=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i, `${htmlRel} must not embed inline <script> blocks`);
+    assert.ok(fs.existsSync(path.join(ROOT, jsRel)), `External HUD script ${jsRel} must exist`);
+    assert.ok(html.includes(path.basename(jsRel)), `${htmlRel} must reference ${path.basename(jsRel)}`);
+  }
+
+  // Synthetic fixture check: catch inline script & missing CSP in overlay.html
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-hud-csp-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'electron'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'src', 'assets', 'icons-3d'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'public'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'index.html'), readText('index.html'), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'src', 'main.jsx'), readText('src/main.jsx'), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'electron', 'overlay.html'), '<html><body><script>alert(1)</script></body></html>', 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'electron', 'tray-widget.html'), readText('electron/tray-widget.html'), 'utf8');
+
+    const cspRes = auditSuite.checkCspAndAssets(tmpDir);
+    assert.equal(cspRes.ok, false);
+    assert.ok(cspRes.violations.some(v => v.includes('electron/overlay.html') && v.includes('missing Content-Security-Policy')));
+    assert.ok(cspRes.violations.some(v => v.includes('electron/overlay.html') && v.includes('inline <script>')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Stage 9 QA Audit Fix: BrowserWindows deny popups & untrusted navigation, tools:showItemInFolder is guarded, and CI runs audit:all', async () => {
+  const mainJs = readText('electron/main.js');
+  const hudLayoutJs = readText('electron/hud-layout.js');
+  assert.match(mainJs, /setWindowOpenHandler\(\s*\(\)\s*=>\s*\(\{\s*action:\s*'deny'\s*\}\)\s*\)/);
+  assert.match(mainJs, /will-navigate/);
+  assert.match(hudLayoutJs, /setWindowOpenHandler\(\s*\(\)\s*=>\s*\(\{\s*action:\s*'deny'\s*\}\)\s*\)/);
+  assert.match(hudLayoutJs, /will-navigate/);
+
+  // Runtime check on createHudWindowController navigation & popup denial
+  const { EventEmitter } = require('node:events');
+  const { createHudWindowController } = require(path.join(ROOT, 'electron', 'hud-layout.js'));
+  const htmlFile = path.join(ROOT, 'electron', 'overlay.html');
+  let openHandler = null;
+  class NavMockWin extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = new EventEmitter();
+      this.webContents.setWindowOpenHandler = (fn) => { openHandler = fn; };
+    }
+    isDestroyed() { return false; }
+    isVisible() { return false; }
+    setOpacity() {}
+    setIgnoreMouseEvents() {}
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    moveTop() {}
+    loadFile() {}
+    destroy() {}
+    getBounds() { return { x: 0, y: 0, width: 200, height: 30 }; }
+    setBounds() {}
+  }
+  const ctrl = createHudWindowController({
+    hudKey: 'stats',
+    channel: 'hud:payload',
+    htmlPath: htmlFile,
+    deps: {
+      BrowserWindow: NavMockWin,
+      ipcMain: { on() {}, removeListener() {} },
+      screen: { on() {}, removeListener() {}, getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1032 } }) },
+      existsSync: () => true
+    }
+  });
+  const win = ctrl.createOrShow();
+  assert.equal(typeof openHandler, 'function');
+  assert.deepEqual(openHandler({ url: 'https://evil.example' }), { action: 'deny' });
+
+  let blockedExt = false;
+  win.webContents.emit('will-navigate', { preventDefault: () => { blockedExt = true; } }, 'https://evil.example');
+  assert.equal(blockedExt, true, 'HUD window must block external https navigation');
+
+  let blockedOtherFile = false;
+  win.webContents.emit('will-navigate', { preventDefault: () => { blockedOtherFile = true; } }, 'file:///C:/Windows/System32/notepad.exe');
+  assert.equal(blockedOtherFile, true, 'HUD window must block navigation to arbitrary local files');
+
+  let blockedSelf = false;
+  const selfFileUrl = require('node:url').pathToFileURL(htmlFile).toString();
+  win.webContents.emit('will-navigate', { preventDefault: () => { blockedSelf = true; } }, selfFileUrl);
+  assert.equal(blockedSelf, false, 'HUD window must allow loading its own HTML surface');
+  ctrl.destroy();
+
+  // tools:showItemInFolder validator blocks non-strings, traversal, null bytes, and UNC SMB leaks
+  assert.equal(typeof ipcValidator.CHANNEL_VALIDATORS['tools:showItemInFolder'], 'function');
+  assert.match(mainJs, /ipcMain\.handle\(\s*'tools:showItemInFolder'\s*,\s*ipcValidator\.guard\(\s*'tools:showItemInFolder'/);
+  let calls = 0;
+  const wrapped = ipcValidator.guard('tools:showItemInFolder', async () => { calls++; return { success: true }; });
+  assert.equal((await wrapped({}, 'C:\\Users\\Test\\Downloads\\sample.zip')).success, true);
+  assert.equal(calls, 1);
+  for (const bad of [[null], [123], ['\\\\evil-smb\\share\\loot.txt'], ['C:\\Temp\\..\\Windows\\win.ini'], ['C:\\bad\0path.txt']]) {
+    const res = await wrapped({}, ...bad);
+    assert.equal(res.success, false);
+    assert.match(res.error, /^Invalid IPC arguments:/);
+    assert.equal(calls, 1);
+  }
+
+  // CI workflow runs audit:all and audit:all checks src/ ESM JS files too
+  const ciYml = readText('.github/workflows/ci.yml');
+  assert.match(ciYml, /npm run audit:all/);
+  const fullReport = auditSuite.runAllAudits(ROOT);
+  assert.equal(fullReport.ok, true, `audit:all failed: ${fullReport.violations.join('; ')}`);
+  assert.ok(fullReport.sections.jsSyntax.checkedCount >= 62, 'audit:all must syntax-check both CommonJS and src/ ESM JS/MJS files');
+  assert.ok(fullReport.sections.ipcParity.guardedCount >= 31);
+});

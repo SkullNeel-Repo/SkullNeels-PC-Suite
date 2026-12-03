@@ -135,7 +135,7 @@ function validateIpAddress(val, version = 0, label = 'IP address') {
 }
 
 function validateWindowsPath(val, opts = {}) {
-  const { maxLength = 4096, label = 'path' } = opts;
+  const { maxLength = 4096, allowUnc = true, label = 'path' } = opts;
   const strRes = validateString(val, { maxLength, label });
   if (!strRes.valid) return strRes;
 
@@ -146,8 +146,12 @@ function validateWindowsPath(val, opts = {}) {
 
   const isDrive = WIN_DRIVE_PATH_RE.test(p);
   const isUnc = WIN_UNC_PATH_RE.test(p);
-  if (!isDrive && !isUnc) {
-    return fail(`${label} must be an absolute Windows drive or UNC path.`);
+  if (!isDrive && (!allowUnc || !isUnc)) {
+    return fail(
+      allowUnc
+        ? `${label} must be an absolute Windows drive or UNC path.`
+        : `${label} must be a local Windows drive path.`
+    );
   }
 
   const body = p.slice(2);
@@ -773,6 +777,10 @@ const CHANNEL_VALIDATORS = {
       (p) => validateWindowsPath(p, { label: 'path' }),
       { maxLength: 2000, label: 'paths' }
     );
+  },
+
+  'tools:showItemInFolder': (args) => {
+    return validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
   }
 };
 

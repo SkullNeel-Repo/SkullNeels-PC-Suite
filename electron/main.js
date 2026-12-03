@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clip
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { fileURLToPath } = require('url');
 
 const appPaths = require('./engines/app-paths');
 const ipcValidator = require('./ipc-validator');
@@ -236,6 +237,31 @@ function createWindow({ forceShow = false } = {}) {
 
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
   const devServerUrl = isSmokeTest ? '' : process.env.VITE_DEV_SERVER_URL;
+
+  const isAllowedNavigationUrl = (rawUrl) => {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (parsed.protocol === 'file:') {
+        return path.resolve(fileURLToPath(parsed)).toLowerCase() === path.resolve(distIndex).toLowerCase();
+      }
+      if (devServerUrl) {
+        return parsed.origin === new URL(devServerUrl).origin;
+      }
+      if (!isSmokeTest && !fs.existsSync(distIndex)) {
+        return parsed.origin === 'http://localhost:5173';
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl)) {
+      event.preventDefault();
+    }
+  });
 
   if (smokeController) {
     smokeController.markMainWindowReady(mainWindow);
@@ -837,13 +863,13 @@ function setupIpc() {
   ipcMain.handle('tools:cleanEmptyDirsAndBrokenShortcuts', ipcValidator.guard('tools:cleanEmptyDirsAndBrokenShortcuts', async (e, paths) => await tools.cleanEmptyDirsAndBrokenShortcuts(paths)));
   ipcMain.handle('tools:getLargeFiles', async (e, minSize) => await tools.getLargeFiles(minSize));
   ipcMain.handle('tools:deleteFilePermanently', ipcValidator.guard('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath)));
-  ipcMain.handle('tools:showItemInFolder', (e, filePath) => {
+  ipcMain.handle('tools:showItemInFolder', ipcValidator.guard('tools:showItemInFolder', (e, filePath) => {
     if (filePath && fs.existsSync(filePath)) {
       shell.showItemInFolder(path.resolve(filePath));
       return { success: true };
     }
     return { success: false };
-  });
+  }));
   ipcMain.handle('tools:findDuplicateFiles', async (e, folder) => await tools.findDuplicateFiles(folder));
   ipcMain.handle('tools:getWifiProfilesAndKey', async (_e, forceRefresh) => await tools.getWifiProfilesAndKey(Boolean(forceRefresh)));
   ipcMain.handle('tools:revealWifiKey', ipcValidator.guard('tools:revealWifiKey', async (_e, ssid) => await tools.revealWifiKey(ssid)));

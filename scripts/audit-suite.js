@@ -61,10 +61,11 @@ const REQUIRED_PRIVILEGED_VALIDATED_CHANNELS = [
   'diagnostics:exportReport',
   'updater:check',
   'updater:download',
-  'updater:launchVerifiedInstaller'
+  'updater:launchVerifiedInstaller',
+  'tools:showItemInFolder'
 ];
 
-const PRIVILEGED_CHANNEL_NAME_RE = /(delete|cleanTarget|closeConflicting|uninstallApplication|runNativeUninstaller|closeApplication|killProcess|blockProcess|unblockProcess|restartAdapter|setDns|revertToDefaultDns|createRestorePoint|removeStartup|setServiceMode|setDebloater|setGamingUltraMode|scheduler:create|revertLedgerEntry|updateWingetPackage|revealWifiKey|openExternalUrl|getPackageReleaseNotesUrl|launchVerifiedInstaller|diagnostics:|updater:(?:check|download))/i;
+const PRIVILEGED_CHANNEL_NAME_RE = /(delete|cleanTarget|closeConflicting|uninstallApplication|runNativeUninstaller|closeApplication|killProcess|blockProcess|unblockProcess|restartAdapter|setDns|revertToDefaultDns|createRestorePoint|removeStartup|setServiceMode|setDebloater|setGamingUltraMode|scheduler:create|revertLedgerEntry|updateWingetPackage|revealWifiKey|showItemInFolder|openExternalUrl|getPackageReleaseNotesUrl|launchVerifiedInstaller|diagnostics:|updater:(?:check|download))/i;
 
 const SECRET_RULES = [
   { id: 'github-classic-pat', regex: new RegExp('gh' + '[pousr]_[A-Za-z0-9]{20,}') },
@@ -109,6 +110,12 @@ function checkJsSyntax(rootDir = REPO_ROOT) {
       targets
     );
   }
+  const srcTargets = walkRepoFiles(
+    path.join(rootDir, 'src'),
+    rootDir,
+    (_full, _rel, name) => name.endsWith('.js') || name.endsWith('.mjs')
+  ).map(t => ({ ...t, isEsmJs: t.name.endsWith('.js') }));
+
   // Also include root .js/.mjs files such as vite.config.mjs
   for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
     if (ent.isFile() && (ent.name.endsWith('.js') || ent.name.endsWith('.mjs'))) {
@@ -116,13 +123,22 @@ function checkJsSyntax(rootDir = REPO_ROOT) {
     }
   }
 
+  const allTargets = [...targets, ...srcTargets];
   const failures = [];
-  for (const file of targets) {
+  for (const file of allTargets) {
     try {
-      execFileSync(process.execPath, ['--check', file.full], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 15000
-      });
+      if (file.isEsmJs) {
+        execFileSync(process.execPath, ['--input-type=module', '--check'], {
+          input: fs.readFileSync(file.full, 'utf8'),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          timeout: 15000
+        });
+      } else {
+        execFileSync(process.execPath, ['--check', file.full], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 15000
+        });
+      }
     } catch (err) {
       failures.push({
         file: file.rel,
@@ -132,8 +148,8 @@ function checkJsSyntax(rootDir = REPO_ROOT) {
   }
 
   return {
-    ok: failures.length === 0 && targets.length > 0,
-    checkedCount: targets.length,
+    ok: failures.length === 0 && allTargets.length > 0,
+    checkedCount: allTargets.length,
     failures
   };
 }
@@ -311,6 +327,18 @@ function checkBrowserWindowSecurity(rootDir = REPO_ROOT) {
     violations.push('No BrowserWindow instantiations found in electron/');
   }
 
+  for (const rel of ['electron/main.js', 'electron/hud-layout.js']) {
+    const full = path.join(rootDir, rel);
+    if (!fs.existsSync(full)) continue;
+    const text = fs.readFileSync(full, 'utf8');
+    if (!/setWindowOpenHandler\s*\(/.test(text)) {
+      violations.push(`${rel} must enforce webContents.setWindowOpenHandler deny policy`);
+    }
+    if (!/will-navigate/.test(text)) {
+      violations.push(`${rel} must enforce webContents will-navigate origin containment`);
+    }
+  }
+
   return {
     ok: violations.length === 0,
     windowCount,
@@ -453,18 +481,20 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
   };
 }
 
-function checkCspAndAssets(rootDir = REPO_ROOT) {
-  const violations = [];
-  const indexHtmlPath = path.join(rootDir, 'index.html');
-  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+function validateHtmlSurfaceCsp(filePath, relName, violations) {
+  if (!fs.existsSync(filePath)) {
+    violations.push(`Missing HTML surface: ${relName}`);
+    return;
+  }
+  const html = fs.readFileSync(filePath, 'utf8');
 
   if (/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html)) {
-    violations.push('index.html references external Google Fonts CDN');
+    violations.push(`${relName} references external Google Fonts CDN`);
   }
 
   const cspMatch = html.match(/http-equiv=["']Content-Security-Policy["'][^>]*content="([^"]+)"/i);
   if (!cspMatch) {
-    violations.push('index.html is missing Content-Security-Policy meta tag');
+    violations.push(`${relName} is missing Content-Security-Policy meta tag`);
   } else {
     const csp = cspMatch[1];
     const getDir = (name) => {
@@ -475,15 +505,36 @@ function checkCspAndAssets(rootDir = REPO_ROOT) {
     const styleSrc = getDir('style-src');
     const fontSrc = getDir('font-src');
 
-    if (!scriptSrc) violations.push('CSP missing script-src directive');
-    if (/'unsafe-inline'/i.test(scriptSrc)) violations.push("CSP script-src must not contain 'unsafe-inline'");
-    if (/'unsafe-eval'/i.test(scriptSrc)) violations.push("CSP script-src must not contain 'unsafe-eval'");
-    if (/\bhttps?:/i.test(scriptSrc)) violations.push('CSP script-src must not allow http:/https:');
-    if (!styleSrc) violations.push('CSP missing style-src directive');
-    if (/\bhttps?:/i.test(styleSrc)) violations.push('CSP style-src must not allow external http:/https:');
-    if (!fontSrc) violations.push('CSP missing font-src directive');
-    if (/\bhttps?:/i.test(fontSrc)) violations.push('CSP font-src must not allow external http:/https:');
+    if (!scriptSrc) violations.push(`${relName} CSP missing script-src directive`);
+    if (/'unsafe-inline'/i.test(scriptSrc)) violations.push(`${relName} CSP script-src must not contain 'unsafe-inline'`);
+    if (/'unsafe-eval'/i.test(scriptSrc)) violations.push(`${relName} CSP script-src must not contain 'unsafe-eval'`);
+    if (/\bhttps?:/i.test(scriptSrc)) violations.push(`${relName} CSP script-src must not allow http:/https:`);
+    if (!styleSrc) violations.push(`${relName} CSP missing style-src directive`);
+    if (/\bhttps?:/i.test(styleSrc)) violations.push(`${relName} CSP style-src must not allow external http:/https:`);
+    if (!fontSrc) violations.push(`${relName} CSP missing font-src directive`);
+    if (/\bhttps?:/i.test(fontSrc)) violations.push(`${relName} CSP font-src must not allow external http:/https:`);
   }
+
+  const scriptTagRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  let sm;
+  while ((sm = scriptTagRe.exec(html)) !== null) {
+    const attrs = sm[1] || '';
+    const body = (sm[2] || '').trim();
+    if (!/\bsrc\s*=/i.test(attrs) && body.length > 0) {
+      violations.push(`${relName} contains inline <script> block (must use external script under strict CSP)`);
+    }
+  }
+
+  if (/<[a-z][a-z0-9-]*\b[^>]*\s+on[a-z]+\s*=\s*["']/i.test(html)) {
+    violations.push(`${relName} contains inline DOM event handler attribute`);
+  }
+}
+
+function checkCspAndAssets(rootDir = REPO_ROOT) {
+  const violations = [];
+  validateHtmlSurfaceCsp(path.join(rootDir, 'index.html'), 'index.html', violations);
+  validateHtmlSurfaceCsp(path.join(rootDir, 'electron', 'overlay.html'), 'electron/overlay.html', violations);
+  validateHtmlSurfaceCsp(path.join(rootDir, 'electron', 'tray-widget.html'), 'electron/tray-widget.html', violations);
 
   // Verify offline @fontsource imports in src/main.jsx
   const mainJsx = fs.readFileSync(path.join(rootDir, 'src', 'main.jsx'), 'utf8');

@@ -34,6 +34,9 @@ jobs:
       - name: Verify anti-cheat & user-mode policy
         run: npm run verify:ac
 
+      - name: Run static security, IPC, CSP, asset & native audit
+        run: npm run audit:all
+
       - name: Run unit & security tests
         run: npm test
 

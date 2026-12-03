@@ -506,6 +506,27 @@ function createHudWindowController({
 
     setOpacity(getOpacity());
     applyTopmostOverlayFlags(win);
+    if (win.webContents && typeof win.webContents.setWindowOpenHandler === 'function') {
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    }
+    if (win.webContents && typeof win.webContents.on === 'function') {
+      win.webContents.on('will-navigate', (event, targetUrl) => {
+        try {
+          const parsed = new URL(String(targetUrl || ''));
+          if (parsed.protocol !== 'file:' || !htmlPath) {
+            event.preventDefault?.();
+            return;
+          }
+          const expected = path.resolve(htmlPath).replace(/\\/g, '/').toLowerCase();
+          const actual = decodeURIComponent(parsed.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\\/g, '/').toLowerCase();
+          if (actual !== expected) {
+            event.preventDefault?.();
+          }
+        } catch {
+          event.preventDefault?.();
+        }
+      });
+    }
     attachListeners();
 
     if (htmlPath && existsFn(htmlPath)) {
