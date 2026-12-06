@@ -171,6 +171,7 @@ async function runSmokeTest() {
 
   const getStatus = () => requestSmoke(smokePort, smokeToken, 'GET', '/status');
   const getHudBounds = () => requestSmoke(smokePort, smokeToken, 'GET', '/hud-bounds');
+  const getHudInspect = () => requestSmoke(smokePort, smokeToken, 'GET', '/hud-inspect');
   const sendCtrlK = () => requestSmoke(smokePort, smokeToken, 'POST', '/ctrl-k');
   const requestQuit = () => requestSmoke(smokePort, smokeToken, 'POST', '/quit');
 
@@ -649,6 +650,106 @@ async function runSmokeTest() {
       `Dual HUD overlap detected on top-right: ${JSON.stringify(stackedHud)}`
     );
 
+    // Assign BOTH HUDs to bottom-right -> verify zero overlap on bottom corner too
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      pop?.querySelector('button[aria-label="Stats HUD Bottom-Right"]')?.click();
+      pop?.querySelector('button[aria-label="Net HUD Bottom-Right"]')?.click();
+    });
+    const stackedBottomHud = await waitFor(async () => {
+      const b = await getHudBounds();
+      const s = b.statsHud?.bounds;
+      const n = b.netHud?.bounds;
+      if (
+        b.statsHud?.visible === true &&
+        b.netHud?.visible === true &&
+        s && n &&
+        s.width >= 80 && s.height >= 20 &&
+        n.width >= 80 && n.height >= 20 &&
+        (s.y + s.height <= n.y)
+      ) {
+        return b;
+      }
+      return null;
+    }, { timeoutMs: 5000, label: 'Dual-HUD same-corner (bottom-right) zero-overlap stacking' });
+    assertOk(
+      stackedBottomHud.statsHud.bounds.y + stackedBottomHud.statsHud.bounds.height <= stackedBottomHud.netHud.bounds.y,
+      `Dual HUD overlap detected on bottom-right: ${JSON.stringify(stackedBottomHud)}`
+    );
+
+    // Restore default corners (top-right / bottom-left) and full metrics, then run capturePage() pixel + DOM proof
+    await evalRenderer(async () => {
+      await window.electronAPI?.updateTraySettings?.({
+        statsHudCorner: 'top-right',
+        netHudCorner: 'bottom-left',
+        hudOpacity: 1.0,
+        statsHudMetrics: { fps: true, fps1Low: true, fps01Low: false, frameTimeMs: true, cpuUsage: true, cpuTemp: true, gpuUsage: true, gpuTemp: true },
+        netHudMetrics: { download: true, upload: true, sessionTotal: true }
+      });
+    });
+
+    const isWithinBounds = (winB, dispB) => (
+      winB && dispB &&
+      Number.isFinite(winB.x) && Number.isFinite(winB.y) &&
+      Number.isFinite(winB.width) && Number.isFinite(winB.height) &&
+      winB.width >= 80 && winB.height >= 20 &&
+      winB.x >= dispB.x && winB.y >= dispB.y &&
+      (winB.x + winB.width) <= (dispB.x + dispB.width) &&
+      (winB.y + winB.height) <= (dispB.y + dispB.height)
+    );
+
+    let lastHudInspect = null;
+    const pixelProof = await waitFor(async () => {
+      const insp = await getHudInspect();
+      lastHudInspect = insp;
+      const disp = insp.primaryDisplay?.bounds;
+      const checkOne = (h) => Boolean(
+        h && h.exists && h.visible &&
+        isWithinBounds(h.bounds, disp) &&
+        h.dom && h.dom.hasBridge && h.dom.hasRoot &&
+        typeof h.dom.text === 'string' && h.dom.text.length > 0 &&
+        h.dom.rect && h.dom.rect.width >= 80 && h.dom.rect.height >= 20 &&
+        h.dom.style && h.dom.style.display !== 'none' && h.dom.style.visibility !== 'hidden' && parseFloat(h.dom.style.opacity) >= 0.4 &&
+        h.pixels && h.pixels.empty === false && h.pixels.nonTransparentPixels >= 200 && h.pixels.coloredPixels >= 200
+      );
+      return (checkOne(insp.statsHud) && checkOne(insp.netHud)) ? insp : null;
+    }, { timeoutMs: 6000, label: 'capturePage() non-transparent pixel + DOM proof for both HUDs' }).catch((e) => {
+      throw new Error(`${e.message}; latest=${JSON.stringify(lastHudInspect)}`);
+    });
+
+    // Toggle both OFF via IPC path and verify they hide/close cleanly
+    await evalRenderer(async () => {
+      await window.electronAPI?.toggleStatsOverlay?.(false);
+      await window.electronAPI?.updateTraySettings?.({ showTraySpeedWidget: false });
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return !b.statsHud?.visible && !b.netHud?.visible;
+    }, { timeoutMs: 4000, label: 'both HUDs hidden/closed after toggling OFF' });
+
+    // Toggle both back ON via IPC path and verify both visibly render again
+    await evalRenderer(async () => {
+      await window.electronAPI?.toggleStatsOverlay?.(true);
+      await window.electronAPI?.updateTraySettings?.({ showTraySpeedWidget: true });
+    });
+    await waitFor(async () => {
+      const insp = await getHudInspect();
+      return Boolean(
+        insp.statsHud?.visible && insp.statsHud?.pixels?.nonTransparentPixels >= 200 &&
+        insp.netHud?.visible && insp.netHud?.pixels?.nonTransparentPixels >= 200
+      );
+    }, { timeoutMs: 5000, label: 'both HUDs re-rendered with pixels after toggling ON' });
+
+    // Cleanly toggle both OFF again
+    await evalRenderer(async () => {
+      await window.electronAPI?.toggleStatsOverlay?.(false);
+      await window.electronAPI?.updateTraySettings?.({ showTraySpeedWidget: false });
+    });
+    await waitFor(async () => {
+      const b = await getHudBounds();
+      return !b.statsHud?.visible && !b.netHud?.visible;
+    }, { timeoutMs: 4000, label: 'both HUDs hidden/closed at end of HUD test' });
+
     await ensureSettingsOpen(false);
 
     // Exercise ActionStage3D mount + dispose cycle via safe user-mode RAM TRIM on Overview
@@ -742,6 +843,8 @@ async function runSmokeTest() {
     console.log(`  - Walked all 9 tabs & 15 subtabs + per-app bandwidth ETW toggle (0 ErrorBoundary, 0 broken AVIF/assets)`);
     console.log(`  - Exercised Ctrl+K Command Palette, Theme Picker (white-ruby -> glass-clear-milk -> forged-carbon), Update Modal & post-update CHANGELOG.json card`);
     console.log(`  - Verified HUD granular ticks + xlarge (${xlargeHud.statsHud.bounds.width}x${xlargeHud.statsHud.bounds.height}) -> medium (${mediumHud.statsHud.bounds.width}x${mediumHud.statsHud.bounds.height}) shrink`);
+    console.log(`  - Verified Top (Stats) HUD capturePage(): bounds=${JSON.stringify(pixelProof.statsHud.bounds)}, domTextLen=${pixelProof.statsHud.dom.text.length}, nonTransparentPixels=${pixelProof.statsHud.pixels.nonTransparentPixels}, coloredPixels=${pixelProof.statsHud.pixels.coloredPixels}`);
+    console.log(`  - Verified Bottom (Net) HUD capturePage(): bounds=${JSON.stringify(pixelProof.netHud.bounds)}, domTextLen=${pixelProof.netHud.dom.text.length}, nonTransparentPixels=${pixelProof.netHud.pixels.nonTransparentPixels}, coloredPixels=${pixelProof.netHud.pixels.coloredPixels}`);
     console.log(`  - Verified ActionStage3D mount (${mountedStageBackend}) + full settle dispose teardown`);
     console.log(`  - Verified 0 console/CSP/load/render/main errors and 0 orphaned sn_telemetry.exe/powershell.exe processes`);
   } finally {

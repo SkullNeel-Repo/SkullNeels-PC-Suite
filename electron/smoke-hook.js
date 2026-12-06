@@ -13,6 +13,7 @@ function createSmokeController({
   app,
   BrowserWindow,
   session,
+  screen,
   smokeToken,
   getMainWindow,
   onRequestQuit
@@ -165,6 +166,92 @@ function createSmokeController({
     return result;
   };
 
+  const inspectHudWindow = async (win) => {
+    if (!win || win.isDestroyed()) {
+      return { exists: false, visible: false, bounds: null, dom: null, pixels: null };
+    }
+    const bounds = win.getBounds();
+    const visible = win.isVisible();
+    let dom = null;
+    try {
+      dom = await win.webContents.executeJavaScript(`(() => {
+        const root = document.getElementById('hudRoot');
+        if (!root) {
+          return {
+            hasBridge: Boolean(window.hudBridge),
+            hasRoot: false,
+            text: '',
+            rect: null,
+            style: null
+          };
+        }
+        const r = root.getBoundingClientRect();
+        const cs = window.getComputedStyle(root);
+        return {
+          hasBridge: Boolean(window.hudBridge),
+          hasRoot: true,
+          text: (root.innerText || root.textContent || '').replace(/\\s+/g, ' ').trim(),
+          rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+          style: { display: cs.display, visibility: cs.visibility, opacity: cs.opacity }
+        };
+      })()`, true);
+    } catch (err) {
+      dom = { error: err?.message || String(err) };
+    }
+
+    let pixels = null;
+    try {
+      const img = await win.capturePage();
+      const empty = img.isEmpty();
+      const size = img.getSize();
+      const buf = img.toBitmap();
+      let nonTransparentPixels = 0;
+      let coloredPixels = 0;
+      for (let i = 0; i + 3 < buf.length; i += 4) {
+        const b = buf[i];
+        const g = buf[i + 1];
+        const r = buf[i + 2];
+        const a = buf[i + 3];
+        if (a > 0) {
+          nonTransparentPixels += 1;
+          if (r > 0 || g > 0 || b > 0) {
+            coloredPixels += 1;
+          }
+        }
+      }
+      pixels = {
+        empty,
+        width: size.width,
+        height: size.height,
+        totalPixels: Math.floor(buf.length / 4),
+        nonTransparentPixels,
+        coloredPixels
+      };
+    } catch (err) {
+      pixels = { error: err?.message || String(err) };
+    }
+
+    return { exists: true, visible, bounds, dom, pixels };
+  };
+
+  const inspectAllHuds = async () => {
+    const wins = BrowserWindow.getAllWindows();
+    let statsWin = null;
+    let netWin = null;
+    for (const win of wins) {
+      if (!win || win.isDestroyed()) continue;
+      let url = '';
+      try { url = win.webContents.getURL(); } catch {}
+      if (url.includes('overlay.html')) statsWin = win;
+      else if (url.includes('tray-widget.html')) netWin = win;
+    }
+    const [statsHud, netHud] = await Promise.all([
+      inspectHudWindow(statsWin),
+      inspectHudWindow(netWin)
+    ]);
+    return { statsHud, netHud };
+  };
+
   const emitReadyIfPossible = () => {
     if (readyPrinted || !mainReady || !server) return;
     const addr = server.address();
@@ -210,6 +297,19 @@ function createSmokeController({
 
         if (req.method === 'GET' && urlPath === '/hud-bounds') {
           sendJson(200, { ok: true, ...getHudBoundsSnapshot() });
+          return;
+        }
+
+        if (req.method === 'GET' && urlPath === '/hud-inspect') {
+          const huds = await inspectAllHuds();
+          const primaryDisplay = screen && typeof screen.getPrimaryDisplay === 'function'
+            ? screen.getPrimaryDisplay()
+            : null;
+          sendJson(200, {
+            ok: true,
+            primaryDisplay: primaryDisplay ? { bounds: primaryDisplay.bounds, workArea: primaryDisplay.workArea, scaleFactor: primaryDisplay.scaleFactor } : null,
+            ...huds
+          });
           return;
         }
 

@@ -398,7 +398,7 @@ function createNetHudController(deps = {}) {
     channel: 'hud:netPayload',
     htmlPath: path.join(__dirname, 'tray-widget.html'),
     defaultCorner: 'bottom-left',
-    defaultSize: { width: 240, height: 39 },
+    defaultSize: { width: 240, height: 34 },
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
     getMargins: () => ({ marginX: 10, marginY: 4 }),
@@ -1052,6 +1052,7 @@ function createTrayManager({
     syncWidgetVisibility();
   });
   rebuildTrayMenu();
+  syncWidgetVisibility();
 
   return {
     rebuildMenu: async ({ refresh = false } = {}) => {

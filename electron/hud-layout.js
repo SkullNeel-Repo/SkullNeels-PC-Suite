@@ -405,7 +405,7 @@ function applyWindowBoundsExact(win, target) {
     x: Number.isFinite(Number(target.x)) ? Math.round(Number(target.x)) : 0,
     y: Number.isFinite(Number(target.y)) ? Math.round(Number(target.y)) : 0,
     width: Number.isFinite(Number(target.width)) ? Math.max(80, Math.round(Number(target.width))) : 260,
-    height: Number.isFinite(Number(target.height)) ? Math.max(24, Math.round(Number(target.height))) : 39
+    height: Number.isFinite(Number(target.height)) ? Math.max(24, Math.round(Number(target.height))) : 38
   };
   try {
     const cur = typeof win.getBounds === 'function' ? win.getBounds() : safeTarget;
@@ -415,10 +415,20 @@ function applyWindowBoundsExact(win, target) {
       cur.width !== safeTarget.width ||
       cur.height !== safeTarget.height
     ) {
-      if (typeof win.setBounds === 'function') {
-        win.setBounds(safeTarget);
-      } else if (typeof win.setPosition === 'function') {
-        win.setPosition(safeTarget.x, safeTarget.y);
+      const wasResizable = typeof win.isResizable === 'function' ? win.isResizable() : true;
+      if (!wasResizable && typeof win.setResizable === 'function') {
+        try { win.setResizable(true); } catch {}
+      }
+      try {
+        if (typeof win.setBounds === 'function') {
+          win.setBounds(safeTarget);
+        } else if (typeof win.setPosition === 'function') {
+          win.setPosition(safeTarget.x, safeTarget.y);
+        }
+      } finally {
+        if (!wasResizable && typeof win.setResizable === 'function') {
+          try { win.setResizable(false); } catch {}
+        }
       }
     }
     return typeof win.getBounds === 'function' ? win.getBounds() : safeTarget;
@@ -633,8 +643,7 @@ function fitHudWindowToSize(win, size, corner, options = {}) {
       Math.abs(cur.x - target.x) > 1 ||
       Math.abs(cur.y - target.y) > 1
     ) {
-      win.setBounds(target);
-      const after = win.getBounds();
+      const after = applyWindowBoundsExact(win, target) || target;
       const isBottom = resolvedCorner === 'bottom-left' || resolvedCorner === 'bottom-right';
       if (after.height !== target.height && isBottom) {
         const adjusted = computeHudPosition(resolvedCorner, after.width, after.height, options);
@@ -868,7 +877,7 @@ function createHudWindowController({
         }
       } else {
         const anchored = computeHudPosition(corner, b.width, b.height, margins);
-        win.setBounds(anchored);
+        applyWindowBoundsExact(win, anchored);
       }
       applyTopmostOverlayFlags(win);
       setOpacity(getOpacity());

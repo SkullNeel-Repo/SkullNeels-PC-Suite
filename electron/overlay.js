@@ -118,7 +118,7 @@ function createOverlayController(deps = {}) {
     channel: 'hud:payload',
     htmlPath: path.join(__dirname, 'overlay.html'),
     defaultCorner: 'top-right',
-    defaultSize: { width: 260, height: 39 },
+    defaultSize: { width: 340, height: 38 },
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
     getMargins: getMarginsForCorner,

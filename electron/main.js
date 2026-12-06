@@ -84,6 +84,7 @@ if (isSmokeTest) {
     app,
     BrowserWindow,
     session,
+    screen,
     smokeToken,
     getMainWindow: () => mainWindow,
     onRequestQuit: () => {
