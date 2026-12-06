@@ -338,13 +338,14 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
 
     const ovWin = ov.createOrShowOverlay({ themeId: 'forged-carbon', fontSize: 'xlarge', opacity: 0.85 });
     assert.ok(ovWin);
-    assert.equal(ovWin.opacity, 0.85);
+    assert.equal(ovWin.opacity, 1.0, 'Native win.setOpacity must NOT be called on transparent Windows HUDs');
     assert.equal(ovWin.opts.webPreferences.sandbox, true);
     assert.equal(ovWin.opts.focusable, false);
     assert.deepEqual(ovWin.ignoreMouseArgs, [true]);
 
     ovWin.webContents.emit('did-finish-load');
     assert.equal(ov.isOverlayVisible(), true);
+    assert.equal(ovWin.sentMessages.some((m) => m.payload?.opacity === 0.85), true);
 
     // Untick all 8 stats metrics -> auto-hide cleanly
     ov.updateOverlayMetrics({
@@ -383,7 +384,8 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
     const netWin = netHud.getWindow();
     netWin.webContents.emit('did-finish-load');
     assert.equal(netHud.isVisible(), true);
-    assert.equal(netWin.opacity, 0.75);
+    assert.equal(netWin.opacity, 1.0, 'Native win.setOpacity must NOT be called on transparent Windows HUDs');
+    assert.equal(netWin.sentMessages.some((m) => m.payload?.opacity === 0.75), true);
 
     netHud.updateMetrics({ download: false, upload: false, sessionTotal: false });
     assert.equal(netHud.isVisible(), false, 'Net HUD must auto-hide when all metrics are unticked');

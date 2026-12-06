@@ -1,5 +1,5 @@
 (function () {
-  var _lastNetState = { dl: '', dlUnit: '', ul: '', ulUnit: '', total: '', theme: '', font: '', corner: '', metricsSig: '', w: 0, h: 0 };
+  var _lastNetState = { dl: '', dlUnit: '', ul: '', ulUnit: '', total: '', theme: '', font: '', corner: '', opacity: '', metricsSig: '', w: 0, h: 0 };
   var _activeNetMetrics = { download: true, upload: true, sessionTotal: true };
 
   function applyNetVisibility() {
@@ -86,6 +86,15 @@
         window.setOverlayCorner && window.setOverlayCorner(payload.corner);
         layoutDirty = true;
         forceMeasure = true;
+      }
+      if (payload.opacity !== undefined && payload.opacity !== null) {
+        var nextOpacity = Math.min(1, Math.max(0.4, Number(payload.opacity) || 1));
+        var nextOpStr = String(nextOpacity);
+        if (nextOpStr !== _lastNetState.opacity) {
+          _lastNetState.opacity = nextOpStr;
+          var hudRootEl = document.getElementById('hudRoot');
+          if (hudRootEl) hudRootEl.style.opacity = nextOpStr;
+        }
       }
       if (payload.metrics && typeof payload.metrics === 'object') {
         var nextSig = JSON.stringify(payload.metrics);

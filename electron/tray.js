@@ -311,6 +311,7 @@ function createNetHudController(deps = {}) {
   let lastSentTheme = null;
   let lastSentFont = null;
   let lastSentCorner = null;
+  let lastSentOpacity = null;
   let lastSentMetricsSig = '';
   let lastNetHudSig = '';
   let lastNetBumpAt = 0;
@@ -319,6 +320,7 @@ function createNetHudController(deps = {}) {
     lastSentTheme = null;
     lastSentFont = null;
     lastSentCorner = null;
+    lastSentOpacity = null;
     lastSentMetricsSig = '';
     lastNetHudSig = '';
   };
@@ -330,6 +332,7 @@ function createNetHudController(deps = {}) {
     themeId: activeTheme || 'forged-carbon',
     fontSize: activeFontSize || 'medium',
     corner: activeCorner || 'bottom-left',
+    opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
     metrics: { ...activeMetrics },
     dl: String(latestTraffic.downValue ?? '0'),
     dlUnit: String(latestTraffic.downUnit || 'B/s'),
@@ -356,10 +359,11 @@ function createNetHudController(deps = {}) {
     const resolvedTheme = activeTheme || 'forged-carbon';
     const resolvedFont = activeFontSize || 'medium';
     const resolvedCorner = activeCorner || 'bottom-left';
+    const resolvedOpacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
     const resolvedMetrics = normalizeNetHudMetrics(activeMetrics);
     const metricsSig = JSON.stringify(resolvedMetrics);
     const mKey = `${resolvedMetrics.download ? 1 : 0}${resolvedMetrics.upload ? 1 : 0}${resolvedMetrics.sessionTotal ? 1 : 0}`;
-    const sig = `${resolvedTheme}|${resolvedFont}|${resolvedCorner}|${mKey}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}`;
+    const sig = `${resolvedTheme}|${resolvedFont}|${resolvedCorner}|${resolvedOpacity}|${mKey}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}`;
 
     if (!forceMeta && !remeasure && !becameVisible && sig === lastNetHudSig) {
       return;
@@ -378,6 +382,10 @@ function createNetHudController(deps = {}) {
     if (forceMeta || becameVisible || resolvedCorner !== lastSentCorner) {
       payload.corner = resolvedCorner;
       lastSentCorner = resolvedCorner;
+    }
+    if (forceMeta || becameVisible || resolvedOpacity !== lastSentOpacity) {
+      payload.opacity = resolvedOpacity;
+      lastSentOpacity = resolvedOpacity;
     }
     if (forceMeta || becameVisible || metricsSig !== lastSentMetricsSig) {
       payload.metrics = { ...resolvedMetrics };
@@ -429,7 +437,6 @@ function createNetHudController(deps = {}) {
         hudWinCtrl.createOrShow();
         return;
       }
-      hudWinCtrl.setOpacity(activeOpacity);
       hudWinCtrl.reanchor({ remeasure: true });
       pushTraffic(true, { remeasure: true });
     },
@@ -454,7 +461,7 @@ function createNetHudController(deps = {}) {
     },
     updateOpacity: (opacity) => {
       activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
-      hudWinCtrl.setOpacity(activeOpacity);
+      pushTraffic();
     },
     updateMetrics: (metrics) => {
       activeMetrics = normalizeNetHudMetrics(metrics);

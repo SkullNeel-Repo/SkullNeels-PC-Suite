@@ -41,6 +41,7 @@ function createOverlayController(deps = {}) {
   let lastSentTheme = null;
   let lastSentFont = null;
   let lastSentCorner = null;
+  let lastSentOpacity = null;
   let lastSentMetricsSig = '';
   let wasD3dFullscreen = false;
   let overlayWanted = false;
@@ -54,6 +55,7 @@ function createOverlayController(deps = {}) {
     themeId: activeTheme || 'forged-carbon',
     fontSize: activeFontSize || 'medium',
     corner: activeCorner || 'top-right',
+    opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
     metrics: { ...activeMetrics },
     ...(latestStats ? { stats: latestStats } : {})
   });
@@ -62,6 +64,7 @@ function createOverlayController(deps = {}) {
     lastSentTheme = null;
     lastSentFont = null;
     lastSentCorner = null;
+    lastSentOpacity = null;
     lastSentMetricsSig = '';
     lastPushedSig = '';
   };
@@ -78,9 +81,10 @@ function createOverlayController(deps = {}) {
     const resolvedTheme = activeTheme || 'forged-carbon';
     const resolvedFont = activeFontSize || 'medium';
     const resolvedCorner = activeCorner || 'top-right';
+    const resolvedOpacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
     const resolvedMetrics = normalizeStatsHudMetrics(activeMetrics);
     const metricsSig = JSON.stringify(resolvedMetrics);
-    const nextSig = buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics);
+    const nextSig = `${buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics)}|${resolvedOpacity}`;
 
     if (!forceMeta && !remeasure && nextSig === lastPushedSig) {
       return;
@@ -100,6 +104,10 @@ function createOverlayController(deps = {}) {
     if (forceMeta || resolvedCorner !== lastSentCorner) {
       payload.corner = resolvedCorner;
       lastSentCorner = resolvedCorner;
+    }
+    if (forceMeta || resolvedOpacity !== lastSentOpacity) {
+      payload.opacity = resolvedOpacity;
+      lastSentOpacity = resolvedOpacity;
     }
     if (forceMeta || metricsSig !== lastSentMetricsSig) {
       payload.metrics = { ...resolvedMetrics };
@@ -217,7 +225,9 @@ function createOverlayController(deps = {}) {
 
   const updateOverlayOpacity = (opacity) => {
     activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
-    hudWinCtrl.setOpacity(activeOpacity);
+    if (hudWinCtrl.getWindow()) {
+      pushOverlayData(false);
+    }
   };
 
   const updateOverlayMetrics = (metrics) => {

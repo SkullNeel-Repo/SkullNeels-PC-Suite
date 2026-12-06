@@ -2,7 +2,7 @@
   var _lastHudState = {
     fps: '', ft: '', fps1: '', fps01: '', warn: '',
     cpuU: '', cpuT: '', gpuU: '', gpuT: '',
-    theme: '', font: '', corner: '', metricsSig: '',
+    theme: '', font: '', corner: '', opacity: '', metricsSig: '',
     w: 0, h: 0
   };
   var _activeMetrics = {
@@ -233,6 +233,15 @@
         window.setOverlayCorner && window.setOverlayCorner(payload.corner);
         layoutDirty = true;
         forceMeasure = true;
+      }
+      if (payload.opacity !== undefined && payload.opacity !== null) {
+        var nextOpacity = Math.min(1, Math.max(0.4, Number(payload.opacity) || 1));
+        var nextOpStr = String(nextOpacity);
+        if (nextOpStr !== _lastHudState.opacity) {
+          _lastHudState.opacity = nextOpStr;
+          var hudRootEl = document.getElementById('hudRoot');
+          if (hudRootEl) hudRootEl.style.opacity = nextOpStr;
+        }
       }
       var metricsChanged = false;
       if (payload.metrics && typeof payload.metrics === 'object') {

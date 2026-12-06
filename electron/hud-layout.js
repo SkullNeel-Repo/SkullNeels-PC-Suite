@@ -749,16 +749,6 @@ function createHudWindowController({
     }, { reposition, display });
   };
 
-  const setOpacity = (opacityVal) => {
-    if (!win || win.isDestroyed()) return;
-    try {
-      const clamped = normalizeHudOpacity(opacityVal, DEFAULT_HUD_OPACITY);
-      if (typeof win.setOpacity === 'function') {
-        win.setOpacity(clamped);
-      }
-    } catch {}
-  };
-
   const attachListeners = () => {
     if (!resizeListener && ipc) {
       resizeListener = (event, size) => {
@@ -880,7 +870,6 @@ function createHudWindowController({
         applyWindowBoundsExact(win, anchored);
       }
       applyTopmostOverlayFlags(win);
-      setOpacity(getOpacity());
       if (win.isVisible()) {
         onHudHwndChange(hudKey, getNativeHwndString(win));
       }
@@ -896,11 +885,10 @@ function createHudWindowController({
   const createOrShow = () => {
     if (!WinCtor) return null;
     if (win && !win.isDestroyed()) {
-      setOpacity(getOpacity());
       if (domReady && shouldBeVisible()) {
-        applyTopmostOverlayFlags(win);
         syncCoordinator({ visible: true }, { reposition: true });
         if (!win.isVisible()) win.showInactive();
+        applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
         onVisible();
       }
@@ -930,9 +918,12 @@ function createHudWindowController({
       ...initialBounds,
       frame: false,
       transparent: true,
+      backgroundColor: '#00000000',
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
+      thickFrame: false,
+      useContentSize: false,
       focusable: false,
       hasShadow: false,
       show: false,
@@ -956,7 +947,6 @@ function createHudWindowController({
       height: initialBounds.height
     });
 
-    setOpacity(getOpacity());
     applyTopmostOverlayFlags(win);
     if (win.webContents && typeof win.webContents.setWindowOpenHandler === 'function') {
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -992,13 +982,13 @@ function createHudWindowController({
     win.webContents.on('did-finish-load', () => {
       if (!win || win.isDestroyed()) return;
       domReady = true;
-      setOpacity(getOpacity());
-      applyTopmostOverlayFlags(win);
       if (shouldBeVisible()) {
         syncCoordinator({ visible: true }, { reposition: true });
         if (!win.isVisible()) win.showInactive();
+        applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
       } else {
+        applyTopmostOverlayFlags(win);
         syncCoordinator({ visible: false }, { reposition: true });
       }
       onDomReady();
@@ -1021,12 +1011,13 @@ function createHudWindowController({
 
     win.once('ready-to-show', () => {
       if (!win || win.isDestroyed()) return;
-      setOpacity(getOpacity());
-      applyTopmostOverlayFlags(win);
       if (shouldBeVisible() && !win.isVisible()) {
         syncCoordinator({ visible: true }, { reposition: true });
         win.showInactive();
+        applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
+      } else {
+        applyTopmostOverlayFlags(win);
       }
       if (domReady) {
         onVisible();
@@ -1071,11 +1062,10 @@ function createHudWindowController({
       hide();
       return false;
     }
-    setOpacity(getOpacity());
     if (!win.isVisible()) {
-      applyTopmostOverlayFlags(win);
       syncCoordinator({ visible: true }, { reposition: true });
       win.showInactive();
+      applyTopmostOverlayFlags(win);
       onHudHwndChange(hudKey, getNativeHwndString(win));
       return true;
     }
@@ -1089,9 +1079,9 @@ function createHudWindowController({
     }
     if (!win || win.isDestroyed() || !domReady) return;
     if (!win.isVisible()) {
-      applyTopmostOverlayFlags(win);
       syncCoordinator({ visible: true }, { reposition: true });
       win.showInactive();
+      applyTopmostOverlayFlags(win);
       onHudHwndChange(hudKey, getNativeHwndString(win));
     } else {
       bumpOverlayTopmost(win);
@@ -1113,7 +1103,6 @@ function createHudWindowController({
     hide,
     destroy,
     reanchor,
-    setOpacity,
     showInactiveAndTrack,
     bumpTopmostIfVisible,
     sendPayload,

@@ -201,3 +201,36 @@ test('legacy/corrupted tray_settings.json recovers to visible HUD defaults', () 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('HUD controllers never call native win.setOpacity() and use Windows-safe BrowserWindow flags', () => {
+  const hudFiles = [
+    path.join(__dirname, '..', 'electron', 'hud-layout.js'),
+    path.join(__dirname, '..', 'electron', 'overlay.js'),
+    path.join(__dirname, '..', 'electron', 'tray.js')
+  ];
+
+  for (const filePath of hudFiles) {
+    const src = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /\.setOpacity\s*\(/.test(src),
+      false,
+      `${path.basename(filePath)} must NOT call .setOpacity() on transparent Windows HUDs`
+    );
+  }
+
+  const hudLayoutSrc = fs.readFileSync(hudFiles[0], 'utf8');
+  assert.match(hudLayoutSrc, /transparent:\s*true/);
+  assert.match(hudLayoutSrc, /frame:\s*false/);
+  assert.match(hudLayoutSrc, /thickFrame:\s*false/);
+  assert.match(hudLayoutSrc, /backgroundColor:\s*'#00000000'/);
+  assert.match(hudLayoutSrc, /useContentSize:\s*false/);
+  assert.match(hudLayoutSrc, /sandbox:\s*true/);
+  assert.match(hudLayoutSrc, /focusable:\s*false/);
+  assert.equal(/\bparent\s*:/.test(hudLayoutSrc), false, 'HUD BrowserWindow must never bind parent:');
+  assert.equal(/setIgnoreMouseEvents\([^)]*forward\s*:\s*true/.test(hudLayoutSrc), false, 'HUD must never use setIgnoreMouseEvents(..., { forward: true })');
+
+  const ovRendererSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'overlay-renderer.js'), 'utf8');
+  const netRendererSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'tray-widget-renderer.js'), 'utf8');
+  assert.match(ovRendererSrc, /hudRootEl\.style\.opacity/);
+  assert.match(netRendererSrc, /hudRootEl\.style\.opacity/);
+});
