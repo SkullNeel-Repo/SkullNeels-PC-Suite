@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.4.4",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.4.4 — Maintenance & Feature Release",
+      "changes": [
+        "Selective IPv4/IPv6 DNS Revert: Added family-targeted DHCP revert (ipv4, ipv6, or all) with per-family Windows DoH interface settings cleanup in DNS Changer.",
+        "DNS Changer Status & Profile UI: Updated DnsStatusBanner, DnsPresetsAndBenchmark, and DnsProfilesSection to surface per-family revert controls and cleaner status reporting."
+      ],
+      "fixes": [
+        "Enforced strict IPC validation on dns:revertToDefaultDns family options ({ family: ipv4 | ipv6 | all }) with regression tests."
+      ]
+    },
+    {
       "version": "1.4.3",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.4.3 — Windows Updater Handoff Fix",
