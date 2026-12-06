@@ -12,6 +12,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Lazy-loaded Three.js (`vendor-3d`) is ~865 kB minified (~240 kB gzip) and never preloaded in index.html
+    chunkSizeWarningLimit: 900,
     rolldownOptions: {
       output: {
         codeSplitting: {
