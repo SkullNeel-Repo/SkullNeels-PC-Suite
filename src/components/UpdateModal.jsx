@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   RefreshCw,
@@ -35,6 +35,13 @@ export default function UpdateModal({
 }) {
   const dialogRef = useRef(null);
   const closeBtnRef = useRef(null);
+  const [optimisticClearing, setOptimisticClearing] = useState(false);
+
+  useEffect(() => {
+    if (!updateState.checking && !updateState.downloading) {
+      setOptimisticClearing(false);
+    }
+  }, [updateState.checking, updateState.downloading, updateState.error, updateState.availableUpdate, updateState.downloadedFilePath]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -115,15 +122,53 @@ export default function UpdateModal({
 
   const cleanCurrentVersion = String(currentVersion || '').trim().replace(/^v/i, '');
   const versionLabel = cleanCurrentVersion ? `v${cleanCurrentVersion}` : 'v—';
-  const parsedNotes = availableUpdate?.parsedNotes || { changes: [], fixes: [], notes: [] };
+  const rawParsedNotes = availableUpdate?.parsedNotes || { changes: [], fixes: [], notes: [], compareUrl: '' };
+  const isCompareOnlyLine = (line) =>
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?Full Changelog(?:\*\*)?\s*:\s*https?:\/\/\S+\s*$/i.test(String(line || ''));
+  const filteredNotes = (Array.isArray(rawParsedNotes.notes) ? rawParsedNotes.notes : []).filter(
+    (n) => n && !isCompareOnlyLine(n)
+  );
+  const parsedNotes = {
+    changes: Array.isArray(rawParsedNotes.changes) ? rawParsedNotes.changes : [],
+    fixes: Array.isArray(rawParsedNotes.fixes) ? rawParsedNotes.fixes : [],
+    notes: filteredNotes,
+    compareUrl: typeof rawParsedNotes.compareUrl === 'string' ? rawParsedNotes.compareUrl : ''
+  };
   const hasStructuredNotes =
     parsedNotes.changes.length > 0 || parsedNotes.fixes.length > 0 || parsedNotes.notes.length > 0;
+  const fallbackBody = String(availableUpdate?.body || '')
+    .split(/\r?\n/)
+    .filter((line) => !isCompareOnlyLine(line))
+    .join('\n')
+    .trim();
   const isVerifiedReady = Boolean(
     availableUpdate &&
       downloadedFilePath &&
       verifiedSha256 &&
       /^[0-9a-f]{64}$/.test(verifiedSha256)
   );
+  const activeError = !checking && !downloading && !optimisticClearing && error ? String(error) : '';
+  const isRefreshWarning = Boolean(
+    activeError &&
+      availableUpdate &&
+      !isVerifiedReady &&
+      !/sha-256|tamper|download|installer|launch/i.test(activeError)
+  );
+
+  const handleCheckClick = () => {
+    setOptimisticClearing(true);
+    onCheckUpdates?.();
+  };
+
+  const handleDownloadClick = () => {
+    setOptimisticClearing(true);
+    onDownloadUpdate?.();
+  };
+
+  const handleLaunchClick = () => {
+    setOptimisticClearing(true);
+    onLaunchVerifiedInstaller?.(downloadedFilePath);
+  };
 
   return (
     <dialog
@@ -187,7 +232,7 @@ export default function UpdateModal({
 
             <button
               type="button"
-              onClick={onCheckUpdates}
+              onClick={handleCheckClick}
               disabled={checking || downloading}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-200 hover:text-white transition cursor-pointer disabled:opacity-50"
             >
@@ -196,12 +241,36 @@ export default function UpdateModal({
             </button>
           </div>
 
-          {error && (
+          {activeError && isRefreshWarning && (
+            <div role="status" className="rounded-xl p-3.5 bg-amber-950/55 border border-amber-500/45 text-xs text-amber-100 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <div className="font-bold text-amber-300">Refresh Warning (Cached Release Loaded)</div>
+                  <div className="font-mono text-[11px] leading-relaxed">
+                    {/timed out|timeout|ETIMEDOUT/i.test(activeError)
+                      ? `Refresh check timed out — showing previously loaded v${availableUpdate.version} release details. You can retry or download now.`
+                      : `Refresh check failed (${activeError}) — showing previously loaded v${availableUpdate.version} release details. You can retry or download now.`}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCheckClick}
+                disabled={checking || downloading}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-[11px] font-mono font-bold text-amber-200 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {activeError && !isRefreshWarning && (
             <div role="alert" className="rounded-xl p-3.5 bg-rose-950/60 border border-rose-500/45 text-xs text-rose-200 flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
               <div className="space-y-1">
                 <div className="font-bold text-rose-300">Update Verification / Network Notice</div>
-                <div className="font-mono text-[11px] leading-relaxed">{error}</div>
+                <div className="font-mono text-[11px] leading-relaxed">{activeError}</div>
               </div>
             </div>
           )}
@@ -263,7 +332,7 @@ export default function UpdateModal({
 
                 {!hasStructuredNotes ? (
                   <p className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">
-                    {availableUpdate.body?.trim() || 'No detailed release notes provided for this release.'}
+                    {fallbackBody || 'Structured release notes are available on GitHub.'}
                   </p>
                 ) : (
                   <div className="space-y-3 text-xs">
@@ -307,6 +376,19 @@ export default function UpdateModal({
                         </ul>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {parsedNotes.compareUrl && (
+                  <div className="pt-2 border-t border-white/[0.06] flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => window.electronAPI?.openExternalUrl?.(parsedNotes.compareUrl)}
+                      className="inline-flex items-center gap-1 text-[11px] font-mono text-cyan-300 hover:text-white transition cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      <span>View Full Changelog</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -362,7 +444,7 @@ export default function UpdateModal({
             {availableUpdate && !isVerifiedReady && (
               <button
                 type="button"
-                onClick={onDownloadUpdate}
+                onClick={handleDownloadClick}
                 disabled={downloading || !availableUpdate.installerAsset || !availableUpdate.sumsAsset}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
@@ -375,7 +457,7 @@ export default function UpdateModal({
               </button>
             )}
 
-            {isVerifiedReady && error && (
+            {isVerifiedReady && activeError && (
               <button
                 type="button"
                 onClick={() => window.electronAPI?.showItemInFolder?.(downloadedFilePath)}
@@ -389,7 +471,7 @@ export default function UpdateModal({
             {isVerifiedReady && (
               <button
                 type="button"
-                onClick={() => onLaunchVerifiedInstaller?.(downloadedFilePath)}
+                onClick={handleLaunchClick}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-extrabold uppercase tracking-wider cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" aria-hidden="true" />

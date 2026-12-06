@@ -14,8 +14,11 @@ const ALLOWED_RELEASE_HOSTS = new Set([
   'release-assets.githubusercontent.com'
 ]);
 
-const REQUEST_TIMEOUT_MS = 8000;
-const DOWNLOAD_TIMEOUT_MS = 60000;
+const REQUEST_TIMEOUT_MS = 20000;
+const DOWNLOAD_TIMEOUT_MS = 30000;
+const DOWNLOAD_INACTIVITY_TIMEOUT_MS = DOWNLOAD_TIMEOUT_MS;
+const RETRY_BACKOFF_MS = 500;
+const METADATA_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEEKLY_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_REDIRECTS = 8;
 const SETUP_ASSET_REGEX = /^.*Setup.*x64.*\.exe$/i;
@@ -168,19 +171,40 @@ function cleanBulletText(line) {
     .trim();
 }
 
+function extractCompareUrl(line) {
+  const match = String(line || '').match(/^\s*(?:\*\*)?Full Changelog(?:\*\*)?\s*:\s*(https:\/\/[^\s)>\]]+)/i);
+  if (!match) return '';
+  const candidate = match[1].trim();
+  return isAllowedReleaseUrl(candidate) ? candidate : '';
+}
+
+function isBareCompareLine(line) {
+  return /^\s*(?:[-*•]\s*)?(?:\*\*)?Full Changelog(?:\*\*)?\s*:\s*https?:\/\/\S+\s*$/i.test(String(line || ''));
+}
+
 function parseReleaseNotes(markdownBody) {
   const changes = [];
   const fixes = [];
   const notes = [];
+  let compareUrl = '';
   const raw = String(markdownBody || '').trim();
   if (!raw) {
-    return { changes, fixes, notes };
+    return { changes, fixes, notes, compareUrl };
   }
 
   let section = 'notes';
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
+
+    const foundCompare = extractCompareUrl(line);
+    if (foundCompare) {
+      if (!compareUrl) compareUrl = foundCompare;
+      continue;
+    }
+    if (isBareCompareLine(line)) {
+      continue;
+    }
 
     if (/^#{1,6}\s+/.test(line)) {
       const heading = line.replace(/^#{1,6}\s+/, '').toLowerCase();
@@ -196,7 +220,7 @@ function parseReleaseNotes(markdownBody) {
 
     if (/^(?:[-*•]|\d+[.)])\s+/.test(line)) {
       const cleaned = cleanBulletText(line);
-      if (!cleaned) continue;
+      if (!cleaned || isBareCompareLine(cleaned)) continue;
       if (section === 'fixes' || /^(?:fix|fixed|bugfix|patch)\s*[:\-]/i.test(cleaned)) {
         fixes.push(cleaned);
       } else if (section === 'changes' || /^(?:feat|feature|add|added|update|updated|improve|improved)\s*[:\-]/i.test(cleaned)) {
@@ -209,11 +233,13 @@ function parseReleaseNotes(markdownBody) {
 
   if (changes.length === 0 && fixes.length === 0 && notes.length === 0) {
     for (const para of raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
-      if (!/^#{1,6}\s+/.test(para)) notes.push(cleanBulletText(para));
+      if (isBareCompareLine(para) || /^#{1,6}\s+/.test(para)) continue;
+      const cleaned = cleanBulletText(para);
+      if (cleaned) notes.push(cleaned);
     }
   }
 
-  return { changes, fixes, notes };
+  return { changes, fixes, notes, compareUrl };
 }
 
 function performAllowlistedHttpsRequest(initialUrl, options = {}) {
@@ -257,16 +283,20 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
       }
       clearTimer();
       const parsed = new URL(currentUrl);
+      const reqOptions = {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'GET',
+        headers,
+        timeout: timeoutMs
+      };
+      if (options.family === 4 || options.family === 6) {
+        reqOptions.family = options.family;
+      }
       const req = requestImpl(
-        {
-          protocol: parsed.protocol,
-          hostname: parsed.hostname,
-          port: parsed.port || 443,
-          path: `${parsed.pathname}${parsed.search}`,
-          method: 'GET',
-          headers,
-          timeout: timeoutMs
-        },
+        reqOptions,
         (res) => {
           const resetTimer = () => {
             clearTimer();
@@ -312,7 +342,9 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
           }
 
           if (typeof options.onResponseStream === 'function') {
-            res.on('data', resetTimer);
+            res.on('data', (chunk) => {
+              if (chunk && chunk.length > 0) resetTimer();
+            });
             Promise.resolve(options.onResponseStream(res, currentUrl))
               .then(succeed)
               .catch(fail);
@@ -367,6 +399,45 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
       }, { once: true });
     }
   });
+}
+
+function isTransientNetworkError(err) {
+  if (!err) return false;
+  if (Number(err.statusCode) >= 400) return false;
+  const code = String(err.code || '').toUpperCase();
+  if (['ETIMEDOUT', 'ECONNRESET', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN', 'ESOCKETTIMEDOUT'].includes(code)) {
+    return true;
+  }
+  const msg = String(err.message || '');
+  if (/aborted|allowlist|blocked|exceeded safety size/i.test(msg)) return false;
+  return /timed out|ETIMEDOUT|ECONNRESET|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|socket hang up/i.test(msg);
+}
+
+async function performAllowlistedHttpsRequestWithRetry(initialUrl, options = {}) {
+  const maxRetries = Number.isInteger(options.retries) && options.retries >= 0 ? options.retries : 1;
+  const retryDelayMs = Number(options.retryDelayMs) >= 0 ? Number(options.retryDelayMs) : RETRY_BACKOFF_MS;
+
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const attemptOpts = attempt === 0
+        ? options
+        : { ...options, family: options.retryFamily || 4 };
+      return await performAllowlistedHttpsRequest(initialUrl, attemptOpts);
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries || options.signal?.aborted || !isTransientNetworkError(err)) {
+        throw err;
+      }
+      if (typeof options.onBeforeRetry === 'function') {
+        try { options.onBeforeRetry(attempt + 1, err); } catch {}
+      }
+      if (retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 function selectReleaseAssets(assets) {
@@ -449,7 +520,7 @@ function validateStableReleasePayload(releaseData, currentVersion) {
 }
 
 /**
- * Queries GitHub releases/latest (8s timeout), strictly rejecting draft & prerelease builds.
+ * Queries GitHub releases/latest (20s timeout + 1 IPv4 fallback retry), strictly rejecting draft & prerelease builds.
  */
 async function checkForStableUpdate(options = {}) {
   const currentVersion = options.currentVersion || getCurrentAppVersion();
@@ -470,8 +541,10 @@ async function checkForStableUpdate(options = {}) {
   updaterState.checking = true;
   updaterState.error = '';
   try {
-    const res = await performAllowlistedHttpsRequest(endpointUrl, {
+    const res = await performAllowlistedHttpsRequestWithRetry(endpointUrl, {
       timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
+      retries: options.retries,
+      retryDelayMs: options.retryDelayMs,
       requestImpl: options.requestImpl,
       headers: {
         Accept: 'application/vnd.github+json'
@@ -498,6 +571,7 @@ async function checkForStableUpdate(options = {}) {
     const release = checked.release;
     const updateAvailable = checked.isNewer;
     updaterState.availableUpdate = updateAvailable ? release : null;
+    updaterState.error = '';
 
     return {
       success: true,
@@ -512,6 +586,7 @@ async function checkForStableUpdate(options = {}) {
     updaterState.lastCheckedAt = checkedAt;
     if (err && err.statusCode === 404) {
       updaterState.availableUpdate = null;
+      updaterState.error = '';
       return {
         success: true,
         updateAvailable: false,
@@ -667,9 +742,11 @@ async function downloadAndVerifyUpdate(options = {}) {
   try {
     emitProgress({ phase: 'fetching_sums', percent: 0, receivedBytes: 0, totalBytes: release.installerAsset.size || 0, fileName });
 
-    // 1. Fetch & parse SHA256SUMS.txt
-    const sumsRes = await performAllowlistedHttpsRequest(release.sumsAsset.url, {
+    // 1. Fetch & parse SHA256SUMS.txt (20s timeout + 1 IPv4 fallback retry)
+    const sumsRes = await performAllowlistedHttpsRequestWithRetry(release.sumsAsset.url, {
       timeoutMs: options.timeoutMs || REQUEST_TIMEOUT_MS,
+      retries: options.retries,
+      retryDelayMs: options.retryDelayMs,
       requestImpl: options.requestImpl
     });
     const expectedSha256 = parseSha256Sums(sumsRes.body, fileName);
@@ -682,11 +759,14 @@ async function downloadAndVerifyUpdate(options = {}) {
       return { success: false, deleted: true, error: errMsg };
     }
 
-    // 2. Stream installer .exe over allowlisted HTTPS (across all redirects)
+    // 2. Stream installer .exe over allowlisted HTTPS with 30s data-inactivity timeout (never total-request timeout)
     emitProgress({ phase: 'downloading', percent: 0, receivedBytes: 0, totalBytes: release.installerAsset.size || 0, fileName });
 
-    await performAllowlistedHttpsRequest(release.installerAsset.url, {
-      timeoutMs: options.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS,
+    await performAllowlistedHttpsRequestWithRetry(release.installerAsset.url, {
+      timeoutMs: options.downloadTimeoutMs || DOWNLOAD_INACTIVITY_TIMEOUT_MS,
+      retries: options.retries,
+      retryDelayMs: options.retryDelayMs,
+      onBeforeRetry: () => safeUnlinkIfExists(partPath),
       requestImpl: options.requestImpl,
       onResponseStream: (res) => new Promise((resolve, reject) => {
         const headerTotal = Number(res.headers?.['content-length']) || Number(release.installerAsset.size) || 0;
@@ -749,6 +829,7 @@ async function downloadAndVerifyUpdate(options = {}) {
     updaterState.downloadedFilePath = finalPath;
     updaterState.verifiedSha256 = expectedSha256;
     updaterState.verifiedVersion = release.version;
+    updaterState.error = '';
     emitProgress({
       phase: 'verified',
       percent: 100,
@@ -936,46 +1017,76 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   });
 }
 
+function isCachedReleaseFresh(options = {}) {
+  const cached = updaterState.availableUpdate;
+  if (!cached || cached.draft === true || cached.prerelease === true || !cached.version) {
+    return false;
+  }
+  const currentVersion = options.currentVersion || getCurrentAppVersion();
+  if (compareSemver(cached.version, currentVersion) <= 0) {
+    return false;
+  }
+  const checkedAtMs = Date.parse(updaterState.lastCheckedAt || '');
+  if (!Number.isFinite(checkedAtMs)) {
+    return false;
+  }
+  const maxAgeMs = Number(options.maxCacheAgeMs) > 0 ? Number(options.maxCacheAgeMs) : METADATA_CACHE_TTL_MS;
+  const nowMs = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now();
+  return (nowMs - checkedAtMs) >= 0 && (nowMs - checkedAtMs) <= maxAgeMs;
+}
+
 /**
  * 1-Click Automated Pipeline:
- * 1. Re-verifies latest Stable GitHub release (rejecting drafts/prereleases)
- * 2. Downloads *Setup*x64*.exe into <canonicalUserData>/updates/ with progress
+ * 1. Reuses fresh cached Stable GitHub release metadata (within 10 minutes) or queries releases/latest
+ * 2. Downloads *Setup*x64*.exe into <canonicalUserData>/updates/ with progress (30s data-inactivity timeout)
  * 3. Fetches SHA256SUMS.txt and verifies 64-char SHA-256 via timingSafeEqual
  * 4. Launches detached silent (/S) elevated installer + windowed relaunch (--show-window --post-update)
  */
 async function performOneClickUpdate(options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  const currentVersion = options.currentVersion || getCurrentAppVersion();
 
-  try { onProgress({ phase: 'checking', percent: 0 }); } catch {}
-  const checkRes = await checkForStableUpdate({
-    currentVersion: options.currentVersion,
-    releaseUrl: options.releaseUrl,
-    timeoutMs: options.timeoutMs,
-    requestImpl: options.requestImpl
-  });
+  let targetRelease = null;
+  if (!options.forceRefresh && !options.releaseUrl && isCachedReleaseFresh({ ...options, currentVersion })) {
+    targetRelease = updaterState.availableUpdate;
+    updaterState.error = '';
+  } else {
+    try { onProgress({ phase: 'checking', percent: 0 }); } catch {}
+    const checkRes = await checkForStableUpdate({
+      currentVersion,
+      releaseUrl: options.releaseUrl,
+      timeoutMs: options.timeoutMs,
+      retries: options.retries,
+      retryDelayMs: options.retryDelayMs,
+      requestImpl: options.requestImpl
+    });
 
-  if (!checkRes || !checkRes.success) {
-    return {
-      success: false,
-      error: checkRes?.error || 'Failed to verify latest stable release metadata.'
-    };
-  }
-  if (!checkRes.updateAvailable || !checkRes.release) {
-    return {
-      success: false,
-      updateAvailable: false,
-      currentVersion: checkRes.currentVersion,
-      latestVersion: checkRes.latestVersion,
-      error: 'No newer stable release is currently available.'
-    };
+    if (!checkRes || !checkRes.success) {
+      return {
+        success: false,
+        error: checkRes?.error || 'Failed to verify latest stable release metadata.'
+      };
+    }
+    if (!checkRes.updateAvailable || !checkRes.release) {
+      return {
+        success: false,
+        updateAvailable: false,
+        currentVersion: checkRes.currentVersion,
+        latestVersion: checkRes.latestVersion,
+        error: 'No newer stable release is currently available.'
+      };
+    }
+    targetRelease = checkRes.release;
   }
 
   const dlRes = await downloadAndVerifyUpdate({
-    release: checkRes.release,
+    release: targetRelease,
     userDataPath: options.userDataPath,
     destDir: options.destDir,
     timeoutMs: options.timeoutMs,
     downloadTimeoutMs: options.downloadTimeoutMs,
+    retries: options.retries,
+    retryDelayMs: options.retryDelayMs,
     requestImpl: options.requestImpl,
     onProgress
   });
@@ -1008,14 +1119,14 @@ async function performOneClickUpdate(options = {}) {
       success: false,
       filePath: dlRes.filePath,
       sha256: dlRes.sha256,
-      version: checkRes.release.version,
+      version: targetRelease.version,
       error: launchRes?.error || 'Failed to launch verified silent installer.'
     };
   }
 
   return {
     ...launchRes,
-    version: checkRes.release.version,
+    version: targetRelease.version,
     fileName: dlRes.fileName
   };
 }
@@ -1185,6 +1296,10 @@ module.exports = {
   RELEASES_LATEST_URL,
   ALLOWED_RELEASE_HOSTS,
   REQUEST_TIMEOUT_MS,
+  DOWNLOAD_TIMEOUT_MS,
+  DOWNLOAD_INACTIVITY_TIMEOUT_MS,
+  RETRY_BACKOFF_MS,
+  METADATA_CACHE_TTL_MS,
   WEEKLY_CHECK_INTERVAL_MS,
   SETUP_ASSET_REGEX,
   getCurrentAppVersion,
@@ -1192,6 +1307,9 @@ module.exports = {
   normalizeVersionString,
   compareSemver,
   isAllowedReleaseUrl,
+  isTransientNetworkError,
+  isCachedReleaseFresh,
+  performAllowlistedHttpsRequestWithRetry,
   parseSha256Sums,
   parseReleaseNotes,
   selectReleaseAssets,

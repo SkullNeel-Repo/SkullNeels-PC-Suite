@@ -279,3 +279,147 @@ test('launchVerifiedInstaller keeps event loop refd until settleTimer resolves i
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('updater.js uses >=20s metadata timeout, IPv4 retry fallback, data-inactivity download timer, and 10m metadata cache', async () => {
+  updater.resetUpdaterStateForTests();
+  assert.ok(updater.REQUEST_TIMEOUT_MS >= 20000, `Expected REQUEST_TIMEOUT_MS >= 20000, got ${updater.REQUEST_TIMEOUT_MS}`);
+  assert.equal(updater.DOWNLOAD_INACTIVITY_TIMEOUT_MS, 30000);
+
+  const seenReqOpts = [];
+  let attempt = 0;
+  const mockReleasePayload = {
+    tag_name: 'v9.9.9',
+    name: 'v9.9.9',
+    draft: false,
+    prerelease: false,
+    html_url: 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/tag/v9.9.9',
+    published_at: '2026-12-06T00:00:00Z',
+    body: '### What\'s New\n- Resilient updater\n### Fixes\n- IPv4 retry',
+    assets: [
+      {
+        name: 'SkullNeels-PC-Suite-Setup-9.9.9-x64.exe',
+        browser_download_url: 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/download/v9.9.9/SkullNeels-PC-Suite-Setup-9.9.9-x64.exe',
+        size: 16
+      },
+      {
+        name: 'SHA256SUMS.txt',
+        browser_download_url: 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/download/v9.9.9/SHA256SUMS.txt',
+        size: 80
+      }
+    ]
+  };
+
+  const exePayload = Buffer.from('MZ-STREAM-DATA-OK');
+  const exeSha = crypto.createHash('sha256').update(exePayload).digest('hex');
+
+  const retryRequester = (reqOpts, cb) => {
+    seenReqOpts.push({ path: reqOpts.path, family: reqOpts.family });
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () => {
+      if (reqOpts.path.endsWith('/releases/latest')) {
+        attempt++;
+        if (attempt === 1) {
+          const err = new Error('connect ETIMEDOUT');
+          err.code = 'ETIMEDOUT';
+          setImmediate(() => req.emit('error', err));
+          return;
+        }
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = {};
+        setImmediate(() => {
+          cb(res);
+          res.emit('data', Buffer.from(JSON.stringify(mockReleasePayload)));
+          res.emit('end');
+        });
+        return;
+      }
+      if (reqOpts.path.endsWith('/SHA256SUMS.txt')) {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = {};
+        setImmediate(() => {
+          cb(res);
+          res.emit('data', Buffer.from(`${exeSha}  SkullNeels-PC-Suite-Setup-9.9.9-x64.exe\n`));
+          res.emit('end');
+        });
+        return;
+      }
+      if (reqOpts.path.endsWith('.exe')) {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = { 'content-length': String(exePayload.length) };
+        res.pause = () => {};
+        res.resume = () => {};
+        setImmediate(() => {
+          cb(res);
+          // Emit chunks spaced at 35ms with downloadTimeoutMs=60ms (total > 60ms, but each gap < 60ms)
+          // Proves data-inactivity timer resets per chunk and does NOT abort on total elapsed time
+          setTimeout(() => res.emit('data', exePayload.subarray(0, 6)), 35);
+          setTimeout(() => res.emit('data', exePayload.subarray(6)), 70);
+          setTimeout(() => res.emit('end'), 85);
+        });
+      }
+    };
+    return req;
+  };
+
+  const checkRes = await updater.checkForStableUpdate({
+    currentVersion: '1.4.1',
+    retryDelayMs: 10,
+    requestImpl: retryRequester
+  });
+  assert.equal(checkRes.success, true);
+  assert.equal(checkRes.updateAvailable, true);
+  assert.equal(attempt, 2, 'Should retry once after ETIMEDOUT');
+  assert.equal(seenReqOpts[0].family, undefined);
+  assert.equal(seenReqOpts[1].family, 4, 'Retry must fall back to IPv4 (family: 4)');
+
+  // Now performOneClickUpdate should reuse fresh cached metadata (<10m) without hitting /releases/latest again
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-updater-cache-'));
+  try {
+    const callsBefore = seenReqOpts.length;
+    const oneClickRes = await updater.performOneClickUpdate({
+      currentVersion: '1.4.1',
+      destDir: tmpDir,
+      downloadTimeoutMs: 60,
+      retryDelayMs: 10,
+      requestImpl: retryRequester,
+      openInstallerFn: async () => ({ success: true })
+    });
+    assert.equal(oneClickRes.success, true);
+    const newReleasesCalls = seenReqOpts.slice(callsBefore).filter(c => c.path.endsWith('/releases/latest'));
+    assert.equal(newReleasesCalls.length, 0, 'performOneClickUpdate must reuse fresh cached release metadata');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    updater.resetUpdaterStateForTests();
+  }
+});
+
+test('sync-version.mjs formatReleaseNotesMarkdown & updater.parseReleaseNotes strip bare Full Changelog URLs', async () => {
+  const { formatReleaseNotesMarkdown } = await import(pathToFileURL(path.join(REPO_ROOT, 'scripts', 'sync-version.mjs')).href);
+  const md = formatReleaseNotesMarkdown({ rootDir: REPO_ROOT, version: '1.4.1' });
+  assert.match(md, /### What's New/);
+  assert.match(md, /### Fixes/);
+  assert.match(md, /\*\*Full Changelog\*\*: https:\/\/github\.com\/SkullNeel-Repo\/SkullNeels-PC-Suite\/compare\/v1\.4\.0\.\.\.v1\.4\.1/);
+
+  const bareNotes = updater.parseReleaseNotes('Full Changelog: https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/compare/v1.4.0...v1.4.1');
+  assert.deepEqual(bareNotes.notes, []);
+  assert.deepEqual(bareNotes.changes, []);
+  assert.deepEqual(bareNotes.fixes, []);
+  assert.equal(bareNotes.compareUrl, 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/compare/v1.4.0...v1.4.1');
+
+  const structuredNotes = updater.parseReleaseNotes(md);
+  assert.ok(structuredNotes.changes.length >= 1);
+  assert.ok(structuredNotes.fixes.length >= 1);
+  assert.deepEqual(structuredNotes.notes, []);
+  assert.equal(structuredNotes.compareUrl, 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/compare/v1.4.0...v1.4.1');
+});
+
+test('UpdateModal.jsx clears stale errors during check/download and renders non-blocking refresh warning when cached release exists', () => {
+  const modalSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'UpdateModal.jsx'), 'utf8');
+  assert.match(modalSrc, /const activeError = !checking && !downloading && !optimisticClearing && error \? String\(error\) : '';/);
+  assert.match(modalSrc, /Refresh check timed out — showing previously loaded v\$\{availableUpdate\.version\} release details\. You can retry or download now\./);
+  assert.match(modalSrc, /View Full Changelog/);
+});

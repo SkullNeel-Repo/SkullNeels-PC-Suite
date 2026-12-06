@@ -396,8 +396,66 @@ export function syncVersion({
   };
 }
 
+export function formatReleaseNotesMarkdown({
+  rootDir = REPO_ROOT,
+  version,
+  repoUrl = 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite'
+} = {}) {
+  const target = parseSemverCore(version).raw;
+  const changelogPath = path.join(rootDir, 'CHANGELOG.json');
+  if (!fs.existsSync(changelogPath)) {
+    throw new Error(`Missing CHANGELOG.json at ${changelogPath}`);
+  }
+  const changelogData = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+  const releases = Array.isArray(changelogData?.releases) ? changelogData.releases : [];
+  const entry = releases.find(r => r && tryParseSemverCore(r.version)?.raw === target);
+  if (!entry) {
+    throw new Error(`CHANGELOG.json does not contain an entry for v${target}`);
+  }
+
+  const changes = Array.isArray(entry.changes) ? entry.changes.map(s => String(s || '').trim()).filter(Boolean) : [];
+  const fixes = Array.isArray(entry.fixes) ? entry.fixes.map(s => String(s || '').trim()).filter(Boolean) : [];
+  if (changes.length === 0 && fixes.length === 0) {
+    throw new Error(`CHANGELOG.json entry for v${target} has no changes or fixes.`);
+  }
+
+  const prevVersions = releases
+    .map(r => tryParseSemverCore(r?.version)?.raw)
+    .filter(v => v && compareSemverCore(v, target) < 0)
+    .sort((a, b) => compareSemverCore(b, a));
+  const prevVersion = prevVersions[0] || '';
+
+  const lines = [];
+  const title = String(entry.title || `SkullNeel's PC Suite v${target}`).trim();
+  lines.push(`## ${title}`);
+
+  if (changes.length > 0) {
+    lines.push('', "### What's New");
+    for (const item of changes) {
+      lines.push(`- ${item}`);
+    }
+  }
+
+  if (fixes.length > 0) {
+    lines.push('', '### Fixes');
+    for (const item of fixes) {
+      lines.push(`- ${item}`);
+    }
+  }
+
+  const cleanRepoUrl = String(repoUrl || '').replace(/\/+$/, '');
+  if (prevVersion) {
+    lines.push('', `**Full Changelog**: ${cleanRepoUrl}/compare/v${prevVersion}...v${target}`);
+  } else {
+    lines.push('', `**Release**: ${cleanRepoUrl}/releases/tag/v${target}`);
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
 export function parseArgs(argv = []) {
   let targetVersion = '';
+  let releaseNotesVersion = '';
   let auto = false;
   let check = false;
   let ci = false;
@@ -417,6 +475,10 @@ export function parseArgs(argv = []) {
       targetVersion = String(argv[++i]).trim();
     } else if (arg.startsWith('--target=')) {
       targetVersion = arg.slice('--target='.length).trim();
+    } else if (arg === '--release-notes' && argv[i + 1]) {
+      releaseNotesVersion = String(argv[++i]).trim();
+    } else if (arg.startsWith('--release-notes=')) {
+      releaseNotesVersion = arg.slice('--release-notes='.length).trim();
     } else if (arg === '--notes' && argv[i + 1]) {
       notesText = String(argv[++i]).trim();
     } else if (arg.startsWith('--notes=')) {
@@ -426,14 +488,19 @@ export function parseArgs(argv = []) {
     }
   }
 
-  return { targetVersion, auto, check, ci, dryRun, notesText, help };
+  return { targetVersion, releaseNotesVersion, auto, check, ci, dryRun, notesText, help };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {
-      console.log('Usage: node scripts/sync-version.mjs [--target <X.Y.Z> | --auto] [--check] [--ci] [--dry-run] [--notes="..."]');
+      console.log('Usage: node scripts/sync-version.mjs [--target <X.Y.Z> | --auto | --release-notes <X.Y.Z>] [--check] [--ci] [--dry-run] [--notes="..."]');
+      process.exit(0);
+    }
+    if (opts.releaseNotesVersion) {
+      const md = formatReleaseNotesMarkdown({ rootDir: REPO_ROOT, version: opts.releaseNotesVersion });
+      process.stdout.write(md);
       process.exit(0);
     }
     const res = syncVersion({ rootDir: REPO_ROOT, ...opts });
