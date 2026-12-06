@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.4.1",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.4.1 — Maintenance & Feature Release",
+      "changes": [
+        "Dynamic Display & Rotation HUD Adaptation: Added live display, DPI, taskbar edge (top/left/right/bottom), and screen rotation listeners so HUD overlays reposition cleanly without clipping.",
+        "Vite 8 Lazy Bundle Tuning: Adjusted chunkSizeWarningLimit for the lazy-loaded vendor-3d WebGPU chunk."
+      ],
+      "fixes": [
+        "Fixed invisible Top (Stats) and Bottom (Net) HUD overlays under strict Electron sandbox/CSP, Windows DWM transparency, and DPI scaling by replacing native win.setOpacity() with CSS opacity and deferring topmost flags until after showInactive().",
+        "Added capturePage() pixel verification in smoke tests and non-resizable setBounds clamping across 1080p/1440p/4K and 125%/150% DPI."
+      ]
+    },
+    {
       "version": "1.4.0",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.4.0 — Maintenance & Feature Release",
