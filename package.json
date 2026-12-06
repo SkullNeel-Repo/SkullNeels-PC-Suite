@@ -15,9 +15,9 @@
     "test:smoke": "node scripts/smoke-test.js",
     "start": "vite build && npm run build:native && electron .",
     "launch": "electron .",
-    "dist:portable": "vite build && npm run build:native && electron-builder --win portable --x64",
-    "dist:installer": "vite build && npm run build:native && electron-builder --win nsis --x64",
-    "dist": "vite build && npm run build:native && electron-builder --win --x64",
+    "dist:portable": "vite build && npm run build:native && electron-builder --win portable --x64 --publish never",
+    "dist:installer": "vite build && npm run build:native && electron-builder --win nsis --x64 --publish never",
+    "dist": "vite build && npm run build:native && electron-builder --win --x64 --publish never",
     "release:patch": "node scripts/release.mjs patch",
     "release:minor": "node scripts/release.mjs minor",
     "release:major": "node scripts/release.mjs major"
