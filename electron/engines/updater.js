@@ -873,6 +873,7 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   const candidateExprs = [
     ...(escapedRelaunch ? [`'${escapedRelaunch}'`] : []),
     '(Join-Path $env:ProgramFiles "SkullNeel\'s PC Suite\\SkullNeel\'s PC Suite.exe")',
+    '(Join-Path $env:ProgramFiles "skullneels-pc-suite\\SkullNeel\'s PC Suite.exe")',
     '(Join-Path $env:LOCALAPPDATA "Programs\\SkullNeel\'s PC Suite\\SkullNeel\'s PC Suite.exe")',
     '(Join-Path $env:LOCALAPPDATA "Programs\\skullneels-pc-suite\\SkullNeel\'s PC Suite.exe")'
   ];
@@ -890,17 +891,22 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
   const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
   const fullPsPath = path.join(winDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const executable = fs.existsSync(fullPsPath) ? fullPsPath : 'powershell.exe';
+  const psExecutable = fs.existsSync(fullPsPath) ? fullPsPath : 'powershell.exe';
+  const fullCmdPath = path.join(winDir, 'System32', 'cmd.exe');
+  const cmdExecutable = fs.existsSync(fullCmdPath) ? fullCmdPath : 'cmd.exe';
+  const quotedPs = /\s/.test(psExecutable) ? `"${psExecutable}"` : psExecutable;
+  const cmdLine = `${quotedPs} -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodedCommand}`;
 
   return {
-    executable,
-    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encodedCommand],
+    executable: cmdExecutable,
+    args: ['/d', '/s', '/c', cmdLine],
     spawnOptions: {
       detached: true,
       stdio: 'ignore',
       windowsHide: true
     },
-    psScript
+    psScript,
+    encodedCommand
   };
 }
 
@@ -987,22 +993,38 @@ async function launchVerifiedInstaller(filePath, options = {}) {
       return finish({ success: false, error: msg });
     }
 
+    const cleanupListeners = () => {
+      if (typeof child?.removeListener === 'function') {
+        child.removeListener('error', onError);
+        child.removeListener('exit', onEarlyExit);
+      }
+    };
+
     const onError = (err) => {
+      cleanupListeners();
       const msg = `Failed to launch installer handoff: ${err?.message || String(err)}`;
+      updaterState.error = msg;
+      finish({ success: false, error: msg });
+    };
+
+    const onEarlyExit = (code, signal) => {
+      cleanupListeners();
+      const detail = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
+      const msg = `Installer handoff exited prematurely (${detail}).`;
       updaterState.error = msg;
       finish({ success: false, error: msg });
     };
 
     if (typeof child.once === 'function') {
       child.once('error', onError);
+      child.once('exit', onEarlyExit);
     }
 
     // Keep settleTimer ref'd until settled so Node's event loop does not exit
     // prematurely when launchVerifiedInstaller is awaited without other handles.
+    // Wait >=600ms so ~200ms PowerShell startup failures are caught before app.exit(0).
     settleTimer = setTimeout(() => {
-      if (typeof child.removeListener === 'function') {
-        child.removeListener('error', onError);
-      }
+      cleanupListeners();
       try { child.unref?.(); } catch {}
       updaterState.error = '';
       finish({
@@ -1013,7 +1035,7 @@ async function launchVerifiedInstaller(filePath, options = {}) {
         sha256: expectedSha256,
         pid: child.pid
       });
-    }, 60);
+    }, 600);
   });
 }
 

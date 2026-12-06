@@ -29,10 +29,9 @@ test('Stage 9.4: updater.js builds detached silent /S -Verb RunAs -Wait handoff 
     assert.equal(cmd.spawnOptions.detached, true);
     assert.equal(cmd.spawnOptions.stdio, 'ignore');
     assert.equal(cmd.spawnOptions.windowsHide, true);
-    assert.ok(cmd.args.includes('-EncodedCommand'));
-
-    const encodedIdx = cmd.args.indexOf('-EncodedCommand');
-    const decodedScript = Buffer.from(cmd.args[encodedIdx + 1], 'base64').toString('utf16le');
+    const encMatch = /-EncodedCommand\s+([A-Za-z0-9+/=]+)/.exec(cmd.args.join(' '));
+    assert.ok(encMatch, 'Command must pass -EncodedCommand to PowerShell');
+    const decodedScript = Buffer.from(encMatch[1], 'base64').toString('utf16le');
     assert.match(decodedScript, /Wait-Process -Id 51515 -Timeout 12/i);
     assert.match(decodedScript, /Start-Sleep -Milliseconds 600/i);
     assert.match(decodedScript, /-ArgumentList '\/S' -Verb RunAs -PassThru -Wait/i);
