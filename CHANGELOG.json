@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.3.0",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.3.0 — 3D Visuals, Dual-HUD, Rig Clarity & Verified Release",
+      "changes": [
+        "Stage 0-2 Security & Signing: Enforced ANTI_CHEAT_POLICY.md via centralized anticheat-guard.js and verify:ac, enabled Electron sandbox + strict offline CSP, enforced 64-char SHA-256 verification on sn_telemetry.exe, and wired Windows Authenticode signing.",
+        "Stage 3-4 Network, Speedtest & Rollback: Added OS-stub DNS leak audit (bash.ws/NextDNS/Akamai), multi-endpoint Speedtest with LibreSpeed fallback and custom HTTPS endpoints, atomic Config Ledger & Instant Rollback, and Stable-Only Winget Updater.",
+        "Stage 5-7 Telemetry, HUD & Clarity: Added user-mode ETW 1%/0.1% frame-time lows, opt-in per-app bandwidth tracking, 4-corner HUD controls with collision-aware dual-HUD stacking, offline bundled fonts, 31-channel IPC validation, WMI/CIM Rig Profile, 4-tier Safety Clarity UI, and 7-field DISM WinSxS breakdown.",
+        "Stage 8-8.5 UX, Self-Updater & 3D Visuals: Added Ctrl+K Command Palette, sanitized Rig Diagnostic Export, strictly stable-only GitHub Self-Updater with SHA256SUMS.txt verification, 18-theme Concept A 2-layer 512px AVIF 3D icons, and 30 1:1 WebGPU/AgX ActionStage3D animations with zero-VRAM tray hibernation.",
+        "Stage 9-9.2 QA & Release Pipeline: Added automated audit:all and isolated Electron test:smoke harness, live app.getVersion() UI/tray badges, automatic sn_telemetry.exe version stamping, and single-source SemVer release automation."
+      ],
+      "fixes": [
+        "Eliminated scheduler/telemetry LPE vectors, runtime PowerShell Add-Type P/Invoke heuristics, and bulk Wi-Fi key dumping (replaced with explicit per-SSID opt-in reveal).",
+        "Fixed PersistentPsWorker crash queue deadlock, NIC-switch bandwidth spikes, NTFS 8.3/LastAccess baseline restore, and rapid HUD metric toggle stale-closure races.",
+        "Hardened HUD strict CSP (extracted overlay-renderer.js and tray-widget-renderer.js), BrowserWindow navigation containment, CRLF-normalized sn_telemetry.src.sha256 hashing, and Node 22 updater request timeout refs.",
+        "Stage 9.2 runtime fixes: Clamped HUD bounds across workAreas and added overlay:toggle/tray:updateSettings IPC guards, raised DISM timeout to 300s with Error 740/CBS/TiWorker lock detection, and added Winget HRESULT error decoding, ViGEmBus driver classification, exact process-running checks, and Retry Interactive UI."
+      ]
+    },
+    {
       "version": "1.2.0",
       "date": "2026-12-03",
       "title": "SkullNeel's PC Suite v1.2.0 — Command Palette, Rig Diagnostics & Verified Self-Updater",
