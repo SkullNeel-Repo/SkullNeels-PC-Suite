@@ -80,7 +80,8 @@ export function detectHighestVersion({
   rootDir = REPO_ROOT,
   runGitFn = defaultRunGit,
   runGhReleasesFn = null,
-  includeRemoteTags = false
+  includeRemoteTags = false,
+  includeChangelog = true
 } = {}) {
   const candidates = [];
   const sources = {
@@ -104,7 +105,7 @@ export function detectHighestVersion({
   }
 
   const changelogPath = path.join(rootDir, 'CHANGELOG.json');
-  if (fs.existsSync(changelogPath)) {
+  if (includeChangelog && fs.existsSync(changelogPath)) {
     try {
       const cl = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
       const releases = Array.isArray(cl?.releases) ? cl.releases : [];

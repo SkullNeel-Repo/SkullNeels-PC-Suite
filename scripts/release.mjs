@@ -250,12 +250,14 @@ export function runRelease({
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const pkgVersion = parseSemverCore(pkg.version).raw;
 
-  // Self-correcting base version: max(package.json, local/remote git tags, gh releases)
+  // Self-correcting base version: max(package.json, local git tags, gh releases)
+  // Exclude CHANGELOG.json because upcoming release notes are added there prior to bumping.
   const detected = detectHighestVersion({
     rootDir,
     runGitFn,
     runGhReleasesFn,
-    includeRemoteTags: false
+    includeRemoteTags: false,
+    includeChangelog: false
   });
   const highestExistingVersion = detected.highestVersion || pkgVersion;
   const currentVersion = compareSemverCore(highestExistingVersion, pkgVersion) > 0
