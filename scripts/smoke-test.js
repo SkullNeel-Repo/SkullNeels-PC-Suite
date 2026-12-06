@@ -618,6 +618,37 @@ async function runSmokeTest() {
       return b.netHud?.visible === true;
     }, { timeoutMs: 4000, label: 'Net HUD restore when Download ticked' });
 
+    // Assign BOTH HUDs to top-right -> verify both visible, valid bounds, and ZERO vertical overlap
+    await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const netTopRightBtn = pop?.querySelector('button[aria-label="Net HUD Top-Right"]');
+      netTopRightBtn?.click();
+    });
+    let lastStackedCheck = null;
+    const stackedHud = await waitFor(async () => {
+      const b = await getHudBounds();
+      lastStackedCheck = b;
+      const s = b.statsHud?.bounds;
+      const n = b.netHud?.bounds;
+      if (
+        b.statsHud?.visible === true &&
+        b.netHud?.visible === true &&
+        s && n &&
+        s.width >= 80 && s.height >= 20 &&
+        n.width >= 80 && n.height >= 20 &&
+        (s.y + s.height <= n.y)
+      ) {
+        return b;
+      }
+      return null;
+    }, { timeoutMs: 5000, label: 'Dual-HUD same-corner (top-right) zero-overlap stacking' }).catch((e) => {
+      throw new Error(`${e.message}; latest=${JSON.stringify(lastStackedCheck)}`);
+    });
+    assertOk(
+      stackedHud.statsHud.bounds.y + stackedHud.statsHud.bounds.height <= stackedHud.netHud.bounds.y,
+      `Dual HUD overlap detected on top-right: ${JSON.stringify(stackedHud)}`
+    );
+
     await ensureSettingsOpen(false);
 
     // Exercise ActionStage3D mount + dispose cycle via safe user-mode RAM TRIM on Overview

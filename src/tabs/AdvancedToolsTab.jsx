@@ -91,6 +91,7 @@ export default function AdvancedToolsTab({
   const [wingetSearch, setWingetSearch] = useState('');
   const [isScanningWinget, setIsScanningWinget] = useState(false);
   const [wingetError, setWingetError] = useState(null);
+  const [wingetFailedMap, setWingetFailedMap] = useState({});
   const [updatingWingetId, setUpdatingWingetId] = useState(null);
   const [wingetProgress, setWingetProgress] = useState(null);
   const [loadingChangelogId, setLoadingChangelogId] = useState(null);
@@ -323,6 +324,7 @@ export default function AdvancedToolsTab({
     if (isScanningWinget) return;
     setIsScanningWinget(true);
     setWingetError(null);
+    setWingetFailedMap({});
     onLog?.({
       title: 'Scanning Outdated Applications (Winget)',
       type: 'info',
@@ -464,34 +466,45 @@ export default function AdvancedToolsTab({
         name: pkg.name,
         version: pkg.version || '',
         available: pkg.available || '',
+        source: pkg.source || 'winget',
         confirmHoldOff: Boolean(extraOptions?.confirmHoldOff)
       });
       if (res?.success) {
+        setWingetFailedMap(prev => {
+          const next = { ...prev };
+          delete next[pkg.id];
+          return next;
+        });
         setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
         setSelectedWingetIds(prev => {
           const next = new Set(prev);
           next.delete(pkg.id);
           return next;
         });
-        const msg = `Updated "${pkg.name}" (${pkg.id}) to v${pkg.available}.`;
-        showToast?.({ title: 'Package Updated', statusLabel: 'UPDATED', type: 'success', message: msg });
+        const msg = res.rebootRequired
+          ? `"${pkg.name}" (${pkg.id}) updated — Windows reboot required to finish.`
+          : `Updated "${pkg.name}" (${pkg.id}) to v${pkg.available}.`;
+        showToast?.({ title: res.rebootRequired ? 'Reboot Required' : 'Package Updated', statusLabel: res.rebootRequired ? 'REBOOT' : 'UPDATED', type: res.rebootRequired ? 'warning' : 'success', message: msg });
         onLog?.({ title: `Updated: ${pkg.name}`, type: 'success', message: msg });
       } else if (res?.aborted) {
         showToast?.({ title: 'Update Aborted', statusLabel: 'ABORTED', type: 'info', message: `Aborted update for "${pkg.name}".` });
         onLog?.({ title: `Update Aborted: ${pkg.name}`, type: 'info', message: res.error || 'Aborted by user.' });
       } else {
         const errMsg = res?.error || `Failed to update "${pkg.name}".`;
+        setWingetFailedMap(prev => ({ ...prev, [pkg.id]: errMsg }));
         showToast?.({
           title: 'Package Update Failed',
           statusLabel: 'FAILED',
           type: 'error',
           message: errMsg,
-          requiresAdmin: !isAdmin && /admin|elevat|access|permission/i.test(errMsg)
+          requiresAdmin: !isAdmin && (Boolean(res?.requiresAdmin) || /admin|elevat|access|permission/i.test(errMsg))
         });
         onLog?.({ title: `Update Failed: ${pkg.name}`, type: 'error', message: errMsg });
       }
     } catch (e) {
-      showToast?.({ title: 'Update Error', statusLabel: 'ERROR', type: 'error', message: e?.message || 'Winget update error.' });
+      const errMsg = e?.message || 'Winget update error.';
+      setWingetFailedMap(prev => ({ ...prev, [pkg.id]: errMsg }));
+      showToast?.({ title: 'Update Error', statusLabel: 'ERROR', type: 'error', message: errMsg });
       onLog?.({ title: 'Winget Error', type: 'error', message: e?.message });
     } finally {
       setUpdatingWingetId(null);
@@ -548,7 +561,8 @@ export default function AdvancedToolsTab({
                 isBatch: true,
                 name: pkg.name,
                 version: pkg.version || '',
-                available: pkg.available || ''
+                available: pkg.available || '',
+                source: pkg.source || 'winget'
               });
               if (res?.success) {
                 setOutdatedApps(prev => prev.filter(a => a.id !== pkg.id));
@@ -763,6 +777,7 @@ export default function AdvancedToolsTab({
           setWingetSearch={setWingetSearch}
           isScanningWinget={isScanningWinget}
           wingetError={wingetError}
+          wingetFailedMap={wingetFailedMap}
           updatingWingetId={updatingWingetId}
           wingetProgress={wingetProgress}
           safeUpdatableCount={safeUpdatableCount}

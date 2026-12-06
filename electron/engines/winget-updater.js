@@ -26,7 +26,7 @@ const LOW_DISK_THRESHOLD_GB = 2;
 let remoteAdvisoryCache = null;
 
 const GAMES_LAUNCHERS_REGEX = /(steam|epicgames|epic\s*games|riot|valorant|league\s*of\s*legends|battle\.?net|blizzard|electronic\s*arts|eadesktop|origin|ubisoft|uplay|gog\.com|gog\s*galaxy|galaxyclient|playnite|rockstar|wargaming|minecraft|roblox|hoyoverse|curseforge|heroic|xbox|gamingservices|gamingapp|vanguard|easyanticheat|battleye|faceit|anticheat)/i;
-const DRIVERS_HARDWARE_REGEX = /\b(nvidia|geforce|cuda|physx|amd|radeon|ryzen|intel|realtek|razer|logitech|logi|corsair|icue|steelseries|asus|armoury|aura|msi|dragon\s*center|afterburner|gigabyte|aorus|nzxt|elgato|hyperx|wacom|creative|synaptics|displaylink|killer|samsung\.magician)\b/i;
+const DRIVERS_HARDWARE_REGEX = /\b(driver|vigembus|bus\s+driver|hidhide|winfsp|npcap|vb-cable|chipset|nvidia|geforce|cuda|physx|amd|radeon|ryzen|intel|realtek|razer|logitech|logi|corsair|icue|steelseries|asus|armoury|aura|msi|dragon\s*center|afterburner|gigabyte|aorus|nzxt|elgato|hyperx|wacom|creative|synaptics|displaylink|killer|samsung\.magician)\b/i;
 const SYSTEM_RUNTIME_REGEX = /^Microsoft\./i;
 const SYSTEM_RUNTIME_KEYWORDS_REGEX = /\b(vc\+\+|visual\s*c\+\+|redistributable|\.net|dotnet|webview2|powershell|windows\s*terminal|directx|openal|vulkan\s*runtime|windows\s*app\s*runtime|desktop\s*runtime)\b/i;
 
@@ -565,6 +565,7 @@ function classifyWingetPackage(pkg, rigProfile = null, advisories = null) {
     tier,
     defaultSelected,
     interactiveRecommended,
+    recommendedMode: interactiveRecommended ? 'interactive' : 'silent',
     vendorMatch,
     driverVendor,
     holdOff,
@@ -681,24 +682,40 @@ function isPackageRunning(pkg, runningProcSet) {
     }
   }
 
-  const candidateTokens = new Set();
+  // Exact/normalized executable-name matching only (avoid loose single-word substring false positives)
+  const candidates = new Set();
   const idParts = idLower.split('.').filter(Boolean);
-  for (const part of idParts) {
-    for (const tok of part.split(/[-_\s]+/)) {
-      if (tok.length >= 3 && !GENERIC_PROCESS_TOKENS.has(tok) && !/^\d+$/.test(tok)) {
-        candidateTokens.add(tok);
+  if (idParts.length > 0) {
+    const productSeg = idParts[idParts.length - 1];
+    if (productSeg && productSeg.length >= 3 && !GENERIC_PROCESS_TOKENS.has(productSeg) && !/^\d+$/.test(productSeg)) {
+      candidates.add(productSeg);
+    }
+    if (idParts.length >= 2) {
+      const compactId = idParts.slice(1).join('');
+      if (compactId.length >= 4 && !GENERIC_PROCESS_TOKENS.has(compactId)) {
+        candidates.add(compactId);
       }
     }
   }
-  const nameLower = String(pkg.name || '').trim().toLowerCase();
-  for (const tok of nameLower.split(/[\s._\-()]+/)) {
-    if (tok.length >= 4 && !GENERIC_PROCESS_TOKENS.has(tok) && !/^\d+$/.test(tok)) {
-      candidateTokens.add(tok);
+
+  const nameClean = String(pkg.name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\((?:x64|x86|arm64|64-bit|32-bit)\)/gi, '')
+    .replace(/\b(?:v?\d+(?:\.\d+)+)\b/g, '')
+    .trim();
+  if (nameClean) {
+    const compactName = nameClean.replace(/[^a-z0-9+]+/g, '');
+    if (compactName.length >= 4 && !GENERIC_PROCESS_TOKENS.has(compactName)) {
+      candidates.add(compactName);
+    }
+    if (!/\s/.test(nameClean) && nameClean.length >= 3 && !GENERIC_PROCESS_TOKENS.has(nameClean)) {
+      candidates.add(nameClean);
     }
   }
 
-  for (const tok of candidateTokens) {
-    if (runningProcSet.has(tok)) return true;
+  for (const cand of candidates) {
+    if (runningProcSet.has(cand)) return true;
   }
   return false;
 }
@@ -1029,10 +1046,164 @@ function abortWingetUpdate() {
   return { aborted: false };
 }
 
+const WINGET_HRESULT_MAP = {
+  '0x8A150019': {
+    summary: 'Administrator privileges required — click Elevate Admin or use Interactive mode.',
+    requiresAdmin: true
+  },
+  '0x8A150010': {
+    summary: 'No applicable installer found for this system/architecture — try Interactive mode or vendor installer.'
+  },
+  '0x8A15002B': {
+    summary: 'No applicable update found (already up to date or silent upgrade unsupported) — try Interactive mode.'
+  },
+  '0x8A150006': {
+    summary: 'Installer launch or execution failed — try Interactive mode to see vendor prompt.'
+  },
+  '0x8A150003': {
+    summary: 'Installer launch or execution failed — try Interactive mode to see vendor prompt.'
+  },
+  '0x8A150008': {
+    summary: 'Installer download failed — check network/DNS and retry.'
+  },
+  '0x8A150011': {
+    summary: 'Installer SHA-256 hash mismatch — skipped for safety; retry later when vendor updates manifest.'
+  },
+  '0x8A150109': {
+    summary: 'Update succeeded — Windows reboot required to finish.',
+    rebootRequired: true,
+    treatAsSuccess: true
+  },
+  '0x8A15010D': {
+    summary: 'Another version is already installed — use Interactive mode or uninstall old version first.'
+  },
+  '0x8A150005': {
+    summary: 'Update cancelled.'
+  }
+};
+
+function toUnsignedHexCode(code) {
+  const num = Number(code);
+  if (!Number.isFinite(num)) return null;
+  return `0x${(num >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+}
+
+function extractMeaningfulWingetLines(stdout = '', stderr = '') {
+  const combined = `${String(stdout || '')}\n${String(stderr || '')}`;
+  const rawLines = combined.split(/\r?\n/);
+  const cleaned = [];
+  for (const raw of rawLines) {
+    const line = normalizeWingetLine(raw);
+    if (!line) continue;
+    if (SPINNER_OR_BAR_REGEX.test(line)) continue;
+    if (SEPARATOR_LINE_REGEX.test(line)) continue;
+    if (/^\d+\s*(?:KB|MB|GB|B)\s*\/\s*\d+/i.test(line)) continue;
+    cleaned.push(line);
+  }
+  return cleaned.slice(-3);
+}
+
+function decodeWingetError(code, stdout = '', stderr = '', err = null) {
+  const outText = String(stdout || '');
+  const errText = String(stderr || '');
+  const combined = `${outText}\n${errText}\n${String(err?.message || '')}`;
+
+  const hexFromOutputMatch = combined.match(/0x(?:8A15[0-9A-F]{4}|8007[0-9A-F]{4})/i);
+  const numericCode = typeof code === 'number' && Number.isFinite(code) ? code : null;
+  const hexFromCode = numericCode !== null ? toUnsignedHexCode(numericCode) : null;
+  const hexCode = (hexFromCode && WINGET_HRESULT_MAP[hexFromCode])
+    ? hexFromCode
+    : (hexFromOutputMatch ? `0x${hexFromOutputMatch[0].slice(2).toUpperCase()}` : hexFromCode);
+
+  const tailLines = extractMeaningfulWingetLines(outText, errText);
+  const tailText = tailLines.length > 0 ? ` (${tailLines.join(' | ')})` : '';
+
+  if (numericCode === 3010 || hexCode === '0x00000BC2' || hexCode === '0x8A150109') {
+    const entry = WINGET_HRESULT_MAP['0x8A150109'];
+    return {
+      hexCode: hexCode || '0x00000BC2',
+      code: numericCode,
+      rebootRequired: true,
+      treatAsSuccess: true,
+      requiresAdmin: false,
+      summary: entry.summary,
+      message: entry.summary
+    };
+  }
+
+  if (hexCode && WINGET_HRESULT_MAP[hexCode]) {
+    const entry = WINGET_HRESULT_MAP[hexCode];
+    return {
+      hexCode,
+      code: numericCode,
+      rebootRequired: Boolean(entry.rebootRequired),
+      treatAsSuccess: Boolean(entry.treatAsSuccess),
+      requiresAdmin: Boolean(entry.requiresAdmin),
+      summary: entry.summary,
+      message: `${entry.summary} [${hexCode}]${tailText}`
+    };
+  }
+
+  if (
+    numericCode === 1603 ||
+    numericCode === 1618 ||
+    numericCode === 5 ||
+    /in use|being used by another process|file is locked|close.*application|another installation is already in progress/i.test(combined)
+  ) {
+    const summary = 'Installer failed, another install is running, or app files are locked — close the app and retry Interactive.';
+    return {
+      hexCode,
+      code: numericCode,
+      rebootRequired: false,
+      treatAsSuccess: false,
+      requiresAdmin: numericCode === 5,
+      summary,
+      message: `${summary}${numericCode !== null ? ` [Code ${numericCode}]` : ''}${tailText}`
+    };
+  }
+
+  const codeTag = hexCode && /^0x8A15/i.test(hexCode)
+    ? ` [${hexCode}]`
+    : (numericCode !== null ? ` [Code ${numericCode}]` : '');
+  const summary = tailLines.length > 0
+    ? tailLines.join(' | ')
+    : (String(err?.message || '').replace(/^Command failed:\s*winget(?:\.exe)?[^\r\n]*/i, '').trim() || 'Winget upgrade failed.');
+
+  return {
+    hexCode,
+    code: numericCode,
+    rebootRequired: false,
+    treatAsSuccess: false,
+    requiresAdmin: /access is denied|administrator|elevation/i.test(combined),
+    summary,
+    message: `${summary}${codeTag}`
+  };
+}
+
+async function lookupWingetErrorCodeText(hexCode, execFileFn = defaultExecFile) {
+  if (!hexCode || !/^0x8A15[0-9A-F]{4}$/i.test(hexCode)) return '';
+  return await new Promise((resolve) => {
+    try {
+      execFileFn(
+        'winget.exe',
+        ['error', hexCode],
+        { windowsHide: true, timeout: 2000, maxBuffer: 64 * 1024 },
+        (err, stdout) => {
+          if (err) return resolve('');
+          const lines = extractMeaningfulWingetLines(stdout, '');
+          resolve(lines.join(' '));
+        }
+      );
+    } catch {
+      resolve('');
+    }
+  });
+}
+
 /**
  * Updates a single Winget package by strict exact ID, enforcing anti-cheat protection,
  * unstable-build exclusion, advisory hold-off blocks, low-disk guard, driver interactive defaults,
- * streaming progress callbacks, and cooperative abort.
+ * streaming progress callbacks, cooperative abort, and official HRESULT decoding.
  */
 async function updateWingetPackage(id, options = {}, onProgress) {
   if (!isValidWingetId(id)) {
@@ -1046,6 +1217,8 @@ async function updateWingetPackage(id, options = {}, onProgress) {
   const pkgName = typeof options?.name === 'string' ? options.name : '';
   const pkgVersion = typeof options?.version === 'string' ? options.version : '';
   const pkgAvailable = typeof options?.available === 'string' ? options.available : '';
+  const rawSource = typeof options?.source === 'string' ? options.source.trim() : '';
+  const safeSource = /^[a-zA-Z0-9._-]{2,32}$/.test(rawSource) ? rawSource : '';
 
   if (isProtectedWingetPackage(id, pkgName)) {
     return {
@@ -1083,7 +1256,7 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     ? options.advisoriesData
     : loadBundledAdvisories(options.bundledPath || BUNDLED_ADVISORIES_PATH);
   const classified = classifyWingetPackage(
-    { id, name: pkgName, version: pkgVersion, available: pkgAvailable },
+    { id, name: pkgName, version: pkgVersion, available: pkgAvailable, source: safeSource || 'winget' },
     options.rigProfile || null,
     advisoriesData
   );
@@ -1130,7 +1303,9 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     '--id',
     id,
     '--exact',
+    ...(safeSource ? ['--source', safeSource] : []),
     interactive ? '--interactive' : '--silent',
+    ...(!interactive ? ['--disable-interactivity'] : []),
     '--accept-package-agreements',
     '--accept-source-agreements'
   ];
@@ -1194,7 +1369,7 @@ async function updateWingetPackage(id, options = {}, onProgress) {
           maxBuffer: 10 * 1024 * 1024,
           signal: controller.signal
         },
-        (err, stdout, stderr) => {
+        async (err, stdout, stderr) => {
           const outText = String(stdout || '');
           const errText = String(stderr || '');
           if (controller.signal.aborted || err?.name === 'AbortError' || err?.killed) {
@@ -1207,12 +1382,35 @@ async function updateWingetPackage(id, options = {}, onProgress) {
             });
           }
           if (err) {
-            const msg = errText.trim() || normalizeWingetLine(outText.split('\n').pop()) || err.message || `Winget upgrade failed for ${id}.`;
+            const numericCode = typeof err.code === 'number' ? err.code : 1;
+            const decoded = decodeWingetError(numericCode, outText, errText, err);
+            if (decoded.treatAsSuccess) {
+              emitProgress({ id, stage: 'completed', percent: 100, line: decoded.message });
+              return finish({
+                success: true,
+                rebootRequired: Boolean(decoded.rebootRequired),
+                id,
+                code: numericCode,
+                hexCode: decoded.hexCode,
+                interactive,
+                message: decoded.message,
+                stdout: outText
+              });
+            }
+            let msg = decoded.message;
+            if (decoded.hexCode && /^0x8A15/i.test(decoded.hexCode) && !WINGET_HRESULT_MAP[decoded.hexCode] && options?.lookupUnknownError !== false) {
+              const extraText = await lookupWingetErrorCodeText(decoded.hexCode, execFileFn);
+              if (extraText) {
+                msg = `${extraText} [${decoded.hexCode}]`;
+              }
+            }
             emitProgress({ id, stage: 'failed', percent: null, line: msg });
             return finish({
               success: false,
               id,
-              code: typeof err.code === 'number' ? err.code : 1,
+              code: numericCode,
+              hexCode: decoded.hexCode,
+              requiresAdmin: decoded.requiresAdmin,
               error: msg,
               stdout: outText,
               stderr: errText
@@ -1287,5 +1485,8 @@ module.exports = {
   checkSystemDriveFreeSpace,
   scanOutdatedApps,
   updateWingetPackage,
-  abortWingetUpdate
+  abortWingetUpdate,
+  decodeWingetError,
+  toUnsignedHexCode,
+  isPackageRunning
 };

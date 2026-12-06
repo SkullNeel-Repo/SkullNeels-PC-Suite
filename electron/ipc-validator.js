@@ -600,6 +600,14 @@ const CHANNEL_VALIDATORS = {
         const pkgNameRes = validateString(options.name, { maxLength: 256, label: 'options.name' });
         if (!pkgNameRes.valid) return pkgNameRes;
       }
+      if (options.source !== undefined && options.source !== '') {
+        const srcRes = validateString(options.source, {
+          maxLength: 32,
+          pattern: /^[a-zA-Z0-9._-]{2,32}$/,
+          label: 'options.source'
+        });
+        if (!srcRes.valid) return srcRes;
+      }
       if (options.version !== undefined && options.version !== '') {
         const verRes = validateString(options.version, { maxLength: 128, label: 'options.version' });
         if (!verRes.valid) return verRes;
@@ -781,6 +789,71 @@ const CHANNEL_VALIDATORS = {
 
   'tools:showItemInFolder': (args) => {
     return validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
+  },
+
+  'overlay:toggle': (args) => {
+    const [enabled] = args;
+    if (enabled !== undefined && enabled !== null && typeof enabled !== 'boolean') {
+      return fail('enabled must be a boolean when provided.');
+    }
+    return ok(args);
+  },
+
+  'tray:updateSettings': (args) => {
+    const [partial] = args;
+    if (!isPlainObject(partial)) {
+      return fail('settings partial must be a plain object.');
+    }
+    const boolKeys = [
+      'showStatsOverlay', 'showTraySpeedWidget', 'closeToTray', 'runAtStartup',
+      'startMinimized', 'enablePerAppBandwidth', 'hibernateWindowInTray',
+      'autoCheckUpdatesWeekly', '_skipStartupSync'
+    ];
+    for (const k of boolKeys) {
+      if (partial[k] !== undefined && typeof partial[k] !== 'boolean') {
+        return fail(`${k} must be a boolean.`);
+      }
+    }
+    const validCorners = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+    for (const ck of ['statsHudCorner', 'netHudCorner']) {
+      if (partial[ck] !== undefined) {
+        if (typeof partial[ck] !== 'string' || !validCorners.has(partial[ck])) {
+          return fail(`${ck} must be one of top-left, top-right, bottom-left, bottom-right.`);
+        }
+      }
+    }
+    if (partial.hudFontSize !== undefined) {
+      if (typeof partial.hudFontSize !== 'string' || !['small', 'medium', 'large', 'xlarge'].includes(partial.hudFontSize)) {
+        return fail('hudFontSize must be medium, large, or xlarge.');
+      }
+    }
+    if (partial.hudOpacity !== undefined) {
+      const op = Number(partial.hudOpacity);
+      if (!Number.isFinite(op)) {
+        return fail('hudOpacity must be a finite number.');
+      }
+    }
+    if (partial.hudToggleHotkey !== undefined && typeof partial.hudToggleHotkey !== 'string') {
+      return fail('hudToggleHotkey must be a string.');
+    }
+    for (const sk of ['theme', 'visualMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion']) {
+      if (partial[sk] !== undefined && typeof partial[sk] !== 'string') {
+        return fail(`${sk} must be a string.`);
+      }
+    }
+    for (const mk of ['statsHudMetrics', 'netHudMetrics']) {
+      if (partial[mk] !== undefined) {
+        if (!isPlainObject(partial[mk])) {
+          return fail(`${mk} must be a plain object.`);
+        }
+        for (const [mName, mVal] of Object.entries(partial[mk])) {
+          if (typeof mVal !== 'boolean') {
+            return fail(`${mk}.${mName} must be a boolean.`);
+          }
+        }
+      }
+    }
+    return ok(args);
   }
 };
 

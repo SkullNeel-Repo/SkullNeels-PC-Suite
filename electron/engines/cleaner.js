@@ -985,6 +985,64 @@ function parseDismAnalyzeOutput(stdout) {
   };
 }
 
+const DEFAULT_DISM_TIMEOUT_MS = 300000;
+
+/**
+ * Parses DISM stdout/stderr/err into a clear human-readable error without raw "Command failed: dism.exe ..." strings.
+ */
+function parseDismError(err, stdout = '', stderr = '') {
+  const out = String(stdout || '');
+  const errOut = String(stderr || '');
+  const errMsg = String(err?.message || '');
+  const combined = `${out}\n${errOut}\n${errMsg}`;
+
+  if (/\bError:\s*740\b/i.test(combined) || /elevated permissions|requires elevation|run as administrator/i.test(combined)) {
+    return {
+      requiresAdmin: true,
+      code: 740,
+      message: 'DISM Error 740: Elevated Administrator privileges are required. Click Elevate Admin and retry.'
+    };
+  }
+
+  if (err?.killed && /timed?\s*out/i.test(errMsg) || /ETIMEDOUT|timed?\s*out/i.test(combined)) {
+    return {
+      requiresAdmin: false,
+      code: typeof err?.code === 'number' ? err.code : null,
+      message: 'DISM WinSxS servicing timed out after 5 minutes while Windows servicing was busy. Wait a moment and retry.'
+    };
+  }
+
+  if (/(0x800f081f|0x80070020|0x800f0906|0x800f0831|another servicing|servicing stack|trustedinstaller|pending reboot|restart is required|in use by another process)/i.test(combined)) {
+    return {
+      requiresAdmin: false,
+      code: typeof err?.code === 'number' ? err.code : null,
+      message: 'Windows Component Store (CBS/TrustedInstaller) is busy or locked by a pending update. Wait for Windows Update to finish or reboot, then retry.'
+    };
+  }
+
+  // Extract meaningful DISM error lines from stdout/stderr, stripping Node's "Command failed: dism.exe ..." wrapper
+  const lines = `${out}\n${errOut}`
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !/^Deployment Image Servicing/i.test(l) && !/^Version:/i.test(l) && !/^Image Version:/i.test(l) && !/^\[=+\s*[\d.]+%?\s*=*\]$/i.test(l));
+
+  const explicitErrLine = lines.find(l => /^(Error:|0x[0-9a-f]+)/i.test(l)) || lines[lines.length - 1];
+  if (explicitErrLine) {
+    return {
+      requiresAdmin: false,
+      code: typeof err?.code === 'number' ? err.code : null,
+      message: `DISM WinSxS analysis failed: ${explicitErrLine}`
+    };
+  }
+
+  const cleanedErrMsg = errMsg.replace(/^Command failed:\s*dism(?:\.exe)?[^\r\n]*/i, '').trim();
+  return {
+    requiresAdmin: false,
+    code: typeof err?.code === 'number' ? err.code : null,
+    message: cleanedErrMsg || 'DISM WinSxS analysis failed. Wait for Windows servicing to settle or retry as Administrator.'
+  };
+}
+
 /**
  * Analyzes the Windows WinSxS Component Store via `dism.exe /online /Cleanup-Image /AnalyzeComponentStore`.
  */
@@ -1000,6 +1058,9 @@ async function analyzeDismComponentStore(options = {}) {
   }
 
   const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : execFile;
+  const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+    ? Number(options.timeoutMs)
+    : DEFAULT_DISM_TIMEOUT_MS;
   return await new Promise((resolve) => {
     try {
       execFileFn(
@@ -1007,34 +1068,36 @@ async function analyzeDismComponentStore(options = {}) {
         ['/online', '/Cleanup-Image', '/AnalyzeComponentStore'],
         {
           windowsHide: true,
-          timeout: options.timeoutMs || 90000,
+          timeout: timeoutMs,
           maxBuffer: 4 * 1024 * 1024
         },
         (err, stdout, stderr) => {
           const parsed = parseDismAnalyzeOutput(stdout);
           const hasData = parsed.actualSize !== null || parsed.explorerReportedSize !== null;
           if (err && !hasData) {
+            const parsedErr = parseDismError(err, stdout, stderr);
             return resolve({
               success: false,
-              requiresAdmin: false,
+              requiresAdmin: parsedErr.requiresAdmin,
               ...parsed,
-              error: String(stderr || err.message || 'Failed to analyze WinSxS Component Store.').trim()
+              error: parsedErr.message
             });
           }
           resolve({
             success: !err || hasData,
             requiresAdmin: false,
             ...parsed,
-            error: err && !hasData ? String(stderr || err.message).trim() : null
+            error: err && !hasData ? parseDismError(err, stdout, stderr).message : null
           });
         }
       );
     } catch (err) {
+      const parsedErr = parseDismError(err, '', '');
       resolve({
         success: false,
-        requiresAdmin: false,
+        requiresAdmin: parsedErr.requiresAdmin,
         ...parseDismAnalyzeOutput(''),
-        error: err?.message || 'Failed to run dism.exe.'
+        error: parsedErr.message
       });
     }
   });
@@ -1044,13 +1107,13 @@ async function checkWindowsUpdateLock(options = {}) {
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    $active = @(Get-Service -Name @('wuauserv', 'UsoSvc', 'TrustedInstaller') -ErrorAction SilentlyContinue |
-      Where-Object { $_.Status -eq 'Running' } |
-      Select-Object -ExpandProperty Name)
+    $activeProcs = @(Get-Process -Name @('TiWorker', 'TrustedInstaller', 'MoUsoCoreWorker') -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty ProcessName -Unique)
     $wuReboot = Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired'
     $cbsReboot = Test-Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Component Based Servicing\\RebootPending'
     [PSCustomObject]@{
-      ActiveServices = $active
+      ActiveServices = @()
+      ActiveProcesses = $activeProcs
       RebootPending = [bool]($wuReboot -or $cbsReboot)
     } | ConvertTo-Json -Compress
   `;
@@ -1063,21 +1126,26 @@ async function checkWindowsUpdateLock(options = {}) {
         const activeServices = Array.isArray(parsed.ActiveServices)
           ? parsed.ActiveServices.filter(Boolean)
           : (parsed.ActiveServices ? [String(parsed.ActiveServices)] : []);
+        const activeProcesses = Array.isArray(parsed.ActiveProcesses)
+          ? parsed.ActiveProcesses.filter(Boolean)
+          : (parsed.ActiveProcesses ? [String(parsed.ActiveProcesses)] : []);
         const rebootPending = Boolean(parsed.RebootPending);
-        const locked = activeServices.length > 0 || rebootPending;
+        const locked = activeProcesses.length > 0 || activeServices.length > 0 || rebootPending;
         const reasons = [];
+        if (activeProcesses.length > 0) reasons.push(`active Windows Update installer process(es): ${activeProcesses.join(', ')}`);
         if (activeServices.length > 0) reasons.push(`active Windows Update service(s): ${activeServices.join(', ')}`);
         if (rebootPending) reasons.push('pending Windows Update reboot');
         return {
           locked,
           activeServices,
+          activeProcesses,
           rebootPending,
           reason: reasons.join(' and ')
         };
       }
     }
   } catch {}
-  return { locked: false, activeServices: [], rebootPending: false, reason: '' };
+  return { locked: false, activeServices: [], activeProcesses: [], rebootPending: false, reason: '' };
 }
 
 function unlinkBrowserFileSafe(filePath) {
@@ -1639,8 +1707,8 @@ async function cleanTarget(target, options = {}) {
         ? ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/ResetBase', '/Quiet']
         : ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/Quiet'];
       const dismOutcome = typeof options.runDismFn === 'function'
-        ? await options.runDismFn(dismArgs, isResetBase ? 180000 : 120000)
-        : await runDismCommand(dismArgs, isResetBase ? 180000 : 120000);
+        ? await options.runDismFn(dismArgs, DEFAULT_DISM_TIMEOUT_MS)
+        : await runDismCommand(dismArgs, DEFAULT_DISM_TIMEOUT_MS);
 
       if (dismOutcome.aborted) {
         status = 'info';
@@ -1811,7 +1879,9 @@ module.exports = {
   getSystemTargets,
   getBrowserTargets,
   analyzeTarget,
+  DEFAULT_DISM_TIMEOUT_MS,
   parseDismAnalyzeOutput,
+  parseDismError,
   analyzeDismComponentStore,
   checkWindowsUpdateLock,
   cleanDirectoryContentsAsync,

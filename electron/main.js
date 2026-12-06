@@ -626,7 +626,7 @@ function setupIpc() {
   ipcMain.on('window:close', () => mainWindow?.close());
   ipcMain.handle('tray:getSettings', () => trayModule.loadSettings());
   ipcMain.handle('app:getVisualSleepState', () => computeVisualSleepState());
-  ipcMain.handle('tray:updateSettings', async (e, partial) => {
+  ipcMain.handle('tray:updateSettings', ipcValidator.guard('tray:updateSettings', async (e, partial) => {
     const safePartial = (partial && typeof partial === 'object' && !Array.isArray(partial)) ? { ...partial } : {};
     let hotkeyError = '';
     if (safePartial.hudToggleHotkey !== undefined) {
@@ -682,7 +682,7 @@ function setupIpc() {
     };
     try { mainWindow?.webContents?.send('app:traySettingsChanged', payload); } catch {}
     return payload;
-  });
+  }));
   ipcMain.on('tray:hideToTray', () => {
     mainWindow?.hide();
     trayManager?.notifyHideToTrayFirstTime();
@@ -726,10 +726,10 @@ function setupIpc() {
     return safetyMetadata.getAllSafetyMetadata(profile);
   });
   ipcMain.handle('system:getHardwareStats', () => hardware.getLatest());
-  ipcMain.handle('overlay:toggle', (_e, enabled) => {
+  ipcMain.handle('overlay:toggle', ipcValidator.guard('overlay:toggle', (_e, enabled) => {
     const next = typeof enabled === 'boolean' ? enabled : !overlay.isOverlayVisible();
     return setStatsOverlayEnabled(next);
-  });
+  }));
   ipcMain.handle('overlay:getState', () => Boolean(trayModule.loadSettings().showStatsOverlay || overlay.isOverlayVisible()));
   ipcMain.handle('theme:get', () => trayModule.loadSettings().theme || 'forged-carbon');
   ipcMain.handle('theme:set', (_e, themeId) => {
@@ -916,6 +916,7 @@ function setupIpc() {
           name: typeof options.name === 'string' ? options.name : '',
           version: typeof options.version === 'string' ? options.version : '',
           available: typeof options.available === 'string' ? options.available : '',
+          ...(typeof options.source === 'string' && options.source.trim() ? { source: options.source.trim() } : {}),
           isBatch: Boolean(options.isBatch),
           confirmHoldOff: Boolean(options.confirmHoldOff)
         }

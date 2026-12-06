@@ -35,6 +35,7 @@ export default function WingetUpdatesPanel({
   setWingetSearch,
   isScanningWinget,
   wingetError,
+  wingetFailedMap = {},
   updatingWingetId,
   wingetProgress,
   safeUpdatableCount = 0,
@@ -476,27 +477,45 @@ export default function WingetUpdatesPanel({
                             </button>
                           </div>
                         ) : (
-                          <div className="inline-flex items-center space-x-1.5">
-                            <button
-                              type="button"
-                              aria-label={`Update ${pkg.name} ${recommendInteractive ? 'interactively' : 'silently'}`}
-                              onClick={() => onUpdateWingetPackage(pkg, recommendInteractive)}
-                              disabled={Boolean(updatingWingetId)}
-                              className="px-3 py-1.5 rounded-xl chrono-btn text-[11px] font-mono font-bold transition inline-flex items-center space-x-1 cursor-pointer disabled:opacity-50"
-                            >
-                              {isUpdatingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowUpCircle className="w-3 h-3" />}
-                              <span>{recommendInteractive ? 'INTERACTIVE' : 'UPDATE'}</span>
-                            </button>
-                            {!recommendInteractive && (
+                          <div className="inline-flex flex-col items-end gap-1.5">
+                            <div className="inline-flex items-center space-x-1.5">
                               <button
                                 type="button"
-                                aria-label={`Update ${pkg.name} interactively`}
-                                onClick={() => onUpdateWingetPackage(pkg, true)}
+                                aria-label={`Update ${pkg.name} ${recommendInteractive ? 'interactively' : 'silently'}`}
+                                onClick={() => onUpdateWingetPackage(pkg, recommendInteractive)}
                                 disabled={Boolean(updatingWingetId)}
-                                className="px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                                className="px-3 py-1.5 rounded-xl chrono-btn text-[11px] font-mono font-bold transition inline-flex items-center space-x-1 cursor-pointer disabled:opacity-50"
                               >
-                                INTERACTIVE
+                                {isUpdatingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowUpCircle className="w-3 h-3" />}
+                                <span>{recommendInteractive ? 'INTERACTIVE' : 'UPDATE'}</span>
                               </button>
+                              {!recommendInteractive && (
+                                <button
+                                  type="button"
+                                  aria-label={`Update ${pkg.name} interactively`}
+                                  onClick={() => onUpdateWingetPackage(pkg, true)}
+                                  disabled={Boolean(updatingWingetId)}
+                                  className="px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                                >
+                                  INTERACTIVE
+                                </button>
+                              )}
+                            </div>
+                            {wingetFailedMap[pkg.id] && (
+                              <div className="flex flex-col items-end gap-1 max-w-[260px] text-right">
+                                <span className="text-[10px] font-mono text-rose-300 leading-snug break-words">
+                                  {wingetFailedMap[pkg.id]}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Retry ${pkg.name} interactively`}
+                                  onClick={() => onUpdateWingetPackage(pkg, true, { confirmHoldOff: Boolean(isHoldOff) })}
+                                  disabled={Boolean(updatingWingetId)}
+                                  className="px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-500/35 text-[10px] font-mono font-bold text-rose-200 hover:bg-rose-500/25 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  Retry Interactive
+                                </button>
+                              </div>
                             )}
                           </div>
                         )}

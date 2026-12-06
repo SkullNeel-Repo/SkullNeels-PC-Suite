@@ -104,6 +104,10 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
             message: res.error || 'Administrator rights required to run DISM /AnalyzeComponentStore.'
           });
         }
+      } else {
+        const fallbackMsg = 'DISM Component Store analyzer returned an empty response. Try running as Administrator.';
+        setDismStore({ success: false, requiresAdmin: !isAdmin, error: fallbackMsg });
+        onLog?.({ title: 'DISM Store Notice', type: 'warning', message: fallbackMsg });
       }
     } catch (e) {
       const msg = e?.message || 'Failed to analyze DISM component store.';

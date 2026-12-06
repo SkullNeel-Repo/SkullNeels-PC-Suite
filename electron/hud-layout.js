@@ -256,12 +256,20 @@ function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12,
     ? (display.workArea || display.bounds)
     : (display.bounds || display.workArea);
 
-  const w = Math.max(80, Math.round(width));
-  const h = Math.max(24, Math.round(height));
+  const areaX = Number.isFinite(Number(area?.x)) ? Math.round(Number(area.x)) : 0;
+  const areaY = Number.isFinite(Number(area?.y)) ? Math.round(Number(area.y)) : 0;
+  const areaW = Number.isFinite(Number(area?.width)) && Number(area.width) > 0 ? Math.round(Number(area.width)) : 1920;
+  const areaH = Number.isFinite(Number(area?.height)) && Number(area.height) > 0 ? Math.round(Number(area.height)) : 1080;
+
+  const w = Number.isFinite(Number(width)) && Number(width) > 0 ? Math.max(80, Math.round(Number(width))) : 260;
+  const h = Number.isFinite(Number(height)) && Number(height) > 0 ? Math.max(24, Math.round(Number(height))) : 39;
+
+  const rawX = isRight ? Math.round(areaX + areaW - w - marginX) : Math.round(areaX + marginX);
+  const rawY = isBottom ? Math.round(areaY + areaH - h - marginY) : Math.round(areaY + marginY);
 
   return {
-    x: isRight ? Math.round(area.x + area.width - w - marginX) : Math.round(area.x + marginX),
-    y: isBottom ? Math.round(area.y + area.height - h - marginY) : Math.round(area.y + marginY),
+    x: Math.max(areaX, Math.min(areaX + Math.max(0, areaW - w), rawX)),
+    y: Math.max(areaY, Math.min(areaY + Math.max(0, areaH - h), rawY)),
     width: w,
     height: h
   };
@@ -343,15 +351,18 @@ function computeDualHudLayout({
   const stacked = Boolean(statsVisible && netVisible && statsCorner === netCorner);
   if (stacked && statsPos && netPos) {
     const isBottom = statsCorner === 'bottom-left' || statsCorner === 'bottom-right';
+    const dBounds = (display && (display.workArea || display.bounds)) || { x: 0, y: 0, width: 1920, height: 1080 };
+    const minAreaY = Number.isFinite(Number(dBounds.y)) ? Math.round(Number(dBounds.y)) : 0;
+    const maxAreaH = Number.isFinite(Number(dBounds.height)) ? Math.round(Number(dBounds.height)) : 1080;
     if (isBottom) {
       statsPos = {
         ...statsPos,
-        y: netPos.y - resolvedGap - statsPos.height
+        y: Math.max(minAreaY, netPos.y - resolvedGap - statsPos.height)
       };
     } else {
       netPos = {
         ...netPos,
-        y: statsPos.y + statsPos.height + resolvedGap
+        y: Math.min(minAreaY + Math.max(0, maxAreaH - netPos.height), statsPos.y + statsPos.height + resolvedGap)
       };
     }
   }
@@ -390,23 +401,29 @@ function resolveDisplayForWindow(explicitDisplay, scr, win) {
 
 function applyWindowBoundsExact(win, target) {
   if (!win || (typeof win.isDestroyed === 'function' && win.isDestroyed()) || !target) return null;
+  const safeTarget = {
+    x: Number.isFinite(Number(target.x)) ? Math.round(Number(target.x)) : 0,
+    y: Number.isFinite(Number(target.y)) ? Math.round(Number(target.y)) : 0,
+    width: Number.isFinite(Number(target.width)) ? Math.max(80, Math.round(Number(target.width))) : 260,
+    height: Number.isFinite(Number(target.height)) ? Math.max(24, Math.round(Number(target.height))) : 39
+  };
   try {
-    const cur = typeof win.getBounds === 'function' ? win.getBounds() : target;
+    const cur = typeof win.getBounds === 'function' ? win.getBounds() : safeTarget;
     if (
-      cur.x !== target.x ||
-      cur.y !== target.y ||
-      cur.width !== target.width ||
-      cur.height !== target.height
+      cur.x !== safeTarget.x ||
+      cur.y !== safeTarget.y ||
+      cur.width !== safeTarget.width ||
+      cur.height !== safeTarget.height
     ) {
       if (typeof win.setBounds === 'function') {
-        win.setBounds(target);
+        win.setBounds(safeTarget);
       } else if (typeof win.setPosition === 'function') {
-        win.setPosition(target.x, target.y);
+        win.setPosition(safeTarget.x, safeTarget.y);
       }
     }
-    return typeof win.getBounds === 'function' ? win.getBounds() : target;
+    return typeof win.getBounds === 'function' ? win.getBounds() : safeTarget;
   } catch {
-    return target;
+    return safeTarget;
   }
 }
 
@@ -736,7 +753,17 @@ function createHudWindowController({
   const attachListeners = () => {
     if (!resizeListener && ipc) {
       resizeListener = (event, size) => {
-        if (win && !win.isDestroyed() && event.sender === win.webContents && size && size.width && size.height) {
+        const w = Number(size?.width);
+        const h = Number(size?.height);
+        if (
+          win &&
+          !win.isDestroyed() &&
+          event.sender === win.webContents &&
+          Number.isFinite(w) &&
+          Number.isFinite(h) &&
+          w > 0 &&
+          h > 0
+        ) {
           const corner = normalizeHudCorner(getCorner(), defaultCorner);
           const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
           const cur = typeof win.getBounds === 'function'
