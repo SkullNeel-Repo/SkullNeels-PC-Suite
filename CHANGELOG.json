@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.4.3",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.4.3 — Windows Updater Handoff Fix",
+      "changes": [],
+      "fixes": [
+        "Fixed Windows 1-click auto-updater handoff silently exiting without launching the Setup installer (DETACHED_PROCESS PowerShell bug) and added early-exit detection so failed handoffs never close the app silently."
+      ]
+    },
+    {
       "version": "1.4.2",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.4.2 — Updater Resilience & Structured Release Notes",
