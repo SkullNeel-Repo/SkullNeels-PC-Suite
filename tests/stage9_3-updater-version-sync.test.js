@@ -244,3 +244,38 @@ test('scripts/sync-version.mjs --check passes on current repository state', asyn
   assert.equal(res.ok, true);
   assert.equal(res.inSync, true, `Out of sync: ${res.violations.join('; ')}`);
 });
+
+test('launchVerifiedInstaller keeps event loop refd until settleTimer resolves in isolated Node process', () => {
+  const { execFileSync } = require('node:child_process');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-updater-ref-'));
+  try {
+    const stagingDir = updater.getUpdatesStagingDir(tmpRoot);
+    const installerPath = path.join(stagingDir, 'SkullNeels-PC-Suite-Setup-1.3.1-x64.exe');
+    const payload = Buffer.from('MZ-ref-test');
+    fs.writeFileSync(installerPath, payload);
+    const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
+
+    const script = `
+      const { EventEmitter } = require('node:events');
+      const updater = require(${JSON.stringify(path.join(REPO_ROOT, 'electron', 'engines', 'updater.js'))});
+      updater.launchVerifiedInstaller(${JSON.stringify(installerPath)}, {
+        expectedPath: ${JSON.stringify(installerPath)},
+        expectedSha256: ${JSON.stringify(sha256)},
+        pid: 42424,
+        spawnFn: () => {
+          const child = new EventEmitter();
+          child.pid = 77777;
+          child.unref = () => {};
+          return child;
+        }
+      }).then((res) => {
+        process.stdout.write('RESOLVED:' + res.success + ':' + res.pid);
+      });
+    `;
+
+    const stdout = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(stdout.trim(), 'RESOLVED:true:77777');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

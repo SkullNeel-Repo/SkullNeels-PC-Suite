@@ -880,10 +880,15 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   return await new Promise((resolve) => {
     let settled = false;
     let child = null;
+    let settleTimer = null;
 
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
       resolve(result);
     };
 
@@ -911,7 +916,9 @@ async function launchVerifiedInstaller(filePath, options = {}) {
       child.once('error', onError);
     }
 
-    const settleTimer = setTimeout(() => {
+    // Keep settleTimer ref'd until settled so Node's event loop does not exit
+    // prematurely when launchVerifiedInstaller is awaited without other handles.
+    settleTimer = setTimeout(() => {
       if (typeof child.removeListener === 'function') {
         child.removeListener('error', onError);
       }
@@ -926,7 +933,6 @@ async function launchVerifiedInstaller(filePath, options = {}) {
         pid: child.pid
       });
     }, 60);
-    settleTimer.unref?.();
   });
 }
 
