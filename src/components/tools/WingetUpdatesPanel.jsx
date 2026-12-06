@@ -16,6 +16,7 @@ import {
   HardDrive
 } from 'lucide-react';
 import SafetyTierBadge from '../SafetyTierBadge';
+import StickyActionBar from '../StickyActionBar';
 import { classifyWingetFallback } from '../../hooks/useSafetyAndRig';
 
 const WINGET_CATEGORY_TABS = [
@@ -68,8 +69,8 @@ export default function WingetUpdatesPanel({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-cyan-500/40">
+    <div data-search-target="apps-winget" className="space-y-4">
+      <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-cyan-500/40">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -528,6 +529,30 @@ export default function WingetUpdatesPanel({
           </div>
         )}
       </div>
+
+      {wingetHasScanned && outdatedApps.length > 0 && (
+        <StickyActionBar
+          selectedCount={selectedWingetIds.size}
+          totalCount={outdatedApps.length}
+          selectionLabel="packages selected"
+          detailText={checkedSafeUpdatableCount > 0 ? `${checkedSafeUpdatableCount} ready for batch update` : ''}
+          onSafeRecommended={onSelectSafeStableWinget}
+          safeRecommendedLabel="Safe & Stable Only"
+          onClear={onClearWingetSelection}
+          secondaryAction={{
+            label: isScanningWinget ? 'SCANNING...' : 'RESCAN',
+            onClick: onScanWinget,
+            disabled: isScanningWinget || Boolean(updatingWingetId),
+            icon: <RefreshCw className={`w-3.5 h-3.5 ${isScanningWinget ? 'animate-spin' : ''}`} />
+          }}
+          primaryAction={{
+            label: updatingWingetId ? 'UPDATING...' : `UPDATE SELECTED (${checkedSafeUpdatableCount})`,
+            onClick: onUpdateAllSafeWinget,
+            disabled: Boolean(updatingWingetId) || checkedSafeUpdatableCount === 0,
+            icon: updatingWingetId ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUpCircle className="w-3.5 h-3.5" />
+          }}
+        />
+      )}
     </div>
   );
 }

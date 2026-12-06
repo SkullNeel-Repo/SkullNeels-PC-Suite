@@ -77,10 +77,11 @@ const REQUIRED_PRIVILEGED_VALIDATED_CHANNELS = [
   'updater:check',
   'updater:download',
   'updater:launchVerifiedInstaller',
+  'updater:oneClickUpdate',
   'tools:showItemInFolder'
 ];
 
-const PRIVILEGED_CHANNEL_NAME_RE = /(delete|cleanTarget|closeConflicting|uninstallApplication|runNativeUninstaller|closeApplication|killProcess|blockProcess|unblockProcess|restartAdapter|setDns|revertToDefaultDns|createRestorePoint|removeStartup|setServiceMode|setDebloater|setGamingUltraMode|scheduler:create|revertLedgerEntry|updateWingetPackage|revealWifiKey|showItemInFolder|openExternalUrl|getPackageReleaseNotesUrl|launchVerifiedInstaller|diagnostics:|updater:(?:check|download))/i;
+const PRIVILEGED_CHANNEL_NAME_RE = /(delete|cleanTarget|closeConflicting|uninstallApplication|runNativeUninstaller|closeApplication|killProcess|blockProcess|unblockProcess|restartAdapter|setDns|revertToDefaultDns|createRestorePoint|removeStartup|setServiceMode|setDebloater|setGamingUltraMode|scheduler:create|revertLedgerEntry|updateWingetPackage|revealWifiKey|showItemInFolder|openExternalUrl|getPackageReleaseNotesUrl|launchVerifiedInstaller|diagnostics:|updater:(?:check|download|oneClickUpdate))/i;
 
 const SECRET_RULES = [
   { id: 'github-classic-pat', regex: new RegExp('gh' + '[pousr]_[A-Za-z0-9]{20,}') },

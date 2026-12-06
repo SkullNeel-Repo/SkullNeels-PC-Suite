@@ -13,6 +13,7 @@ import ConflictModal from '../components/ConflictModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
+import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
@@ -386,7 +387,7 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
           No supported browsers detected on this Windows environment.
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div data-search-target="cleaner-browser-targets" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {Object.entries(groupedBrowsers).map(([bId, browser]) => {
             const isRunning = runningBrowsers[browser.processName];
 
@@ -498,6 +499,26 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
           })}
         </div>
       )}
+
+      <StickyActionBar
+        selectedCount={selectedIds.size}
+        totalCount={targets.length}
+        detailText={totalCalculatedBytes > 0 ? `Scanned: ${formatBytes(totalCalculatedBytes)}` : ''}
+        onSafeRecommended={selectSafeCachesOnly}
+        onClear={deselectAll}
+        secondaryAction={{
+          label: isScanning ? 'SCANNING...' : 'ANALYZE',
+          onClick: () => handleAnalyze(),
+          disabled: isScanning || isCleaning || selectedIds.size === 0,
+          icon: isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: isCleaning ? 'CLEANING...' : 'CLEAN SELECTED',
+          onClick: handleInitiateClean,
+          disabled: isCleaning || isScanning || selectedIds.size === 0,
+          icon: isCleaning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Loader2, Search, Trash2 } from 'lucide-react';
 import SafetyTierBadge from '../SafetyTierBadge';
+import StickyActionBar from '../StickyActionBar';
 
 export default function OrphanShortcutsPanel({
   emptyDirs,
@@ -16,8 +17,8 @@ export default function OrphanShortcutsPanel({
   onDeleteSingleOrphan
 }) {
   return (
-    <div className="space-y-4">
-      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-amber-500/40">
+    <div data-search-target="storage-shortcuts" className="space-y-4">
+      <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-amber-500/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
@@ -126,6 +127,24 @@ export default function OrphanShortcutsPanel({
           </div>
         </div>
       </div>
+
+      <StickyActionBar
+        selectedCount={emptyDirs.length + brokenShortcuts.length}
+        selectionLabel="orphans found"
+        detailText={`${brokenShortcuts.length} broken shortcuts · ${emptyDirs.length} empty dirs`}
+        secondaryAction={{
+          label: isScanningShortcuts ? 'SCANNING...' : 'SCAN ORPHANS',
+          onClick: onScanShortcuts,
+          disabled: isScanningShortcuts,
+          icon: isScanningShortcuts ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: isCleaningShortcuts ? 'CLEANING...' : `CLEAN ALL (${emptyDirs.length + brokenShortcuts.length})`,
+          onClick: onCleanShortcuts,
+          disabled: isCleaningShortcuts || (emptyDirs.length + brokenShortcuts.length) === 0,
+          icon: isCleaningShortcuts ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }

@@ -712,6 +712,14 @@ const CHANNEL_VALIDATORS = {
     return validateWindowsPath(args[0], { label: 'filePath' });
   },
 
+  'updater:oneClickUpdate': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+    }
+    return ok(args);
+  },
+
   'cleaner:closeConflictingApps': (args) => {
     return validateArray(
       args[0],

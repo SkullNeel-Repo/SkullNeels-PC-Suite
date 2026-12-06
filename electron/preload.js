@@ -200,6 +200,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getUpdaterStatus: () => ipcRenderer.invoke('updater:getStatus'),
   downloadUpdate: (options) => ipcRenderer.invoke('updater:download', options),
   launchVerifiedInstaller: (filePath) => ipcRenderer.invoke('updater:launchVerifiedInstaller', filePath),
+  oneClickUpdate: (options) => ipcRenderer.invoke('updater:oneClickUpdate', options),
   getPostUpdateChangelog: () => ipcRenderer.invoke('updater:getPostUpdateChangelog'),
   dismissPostUpdateChangelog: () => ipcRenderer.invoke('updater:dismissPostUpdate'),
   onUpdaterAvailable: (callback) => {

@@ -1,6 +1,7 @@
-import React from 'react';
-import { Loader2, HardDrive, ExternalLink, Trash2, AlertTriangle, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Loader2, HardDrive, ExternalLink, Trash2, AlertTriangle, X, CheckSquare, Square } from 'lucide-react';
 import SafetyTierBadge from '../SafetyTierBadge';
+import StickyActionBar from '../StickyActionBar';
 
 export default function LargeFilesPanel({
   largeFiles,
@@ -14,9 +15,35 @@ export default function LargeFilesPanel({
   onScanLargeFiles,
   onPermanentDeleteFile
 }) {
+  const [selectedPaths, setSelectedPaths] = useState(() => new Set());
+
+  const toggleSelect = (p) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  };
+
+  const selectAll = () => setSelectedPaths(new Set(largeFiles.map((f) => f.path)));
+  const clearAll = () => setSelectedPaths(new Set());
+
+  const handleBatchDelete = async () => {
+    const targets = largeFiles.filter((f) => selectedPaths.has(f.path));
+    for (const f of targets) {
+      await onPermanentDeleteFile?.(f.path, f.name);
+    }
+    setSelectedPaths(new Set());
+  };
+
+  const selectedMB = largeFiles
+    .filter((f) => selectedPaths.has(f.path))
+    .reduce((sum, f) => sum + (f.sizeMB || 0), 0);
+
   return (
-    <div className="space-y-4">
-      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-purple-500/40">
+    <div data-search-target="storage-largefiles" className="space-y-4">
+      <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-purple-500/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center space-x-2">
@@ -68,18 +95,29 @@ export default function LargeFilesPanel({
             largeFiles.map((file) => {
               const isConfirming = confirmDeletePath === file.path;
               const isDeleting = deletingPath === file.path;
+              const isChecked = selectedPaths.has(file.path);
 
               return (
                 <div
                   key={file.path}
                   className={`chrono-well p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
-                    isConfirming ? 'border-rose-500/70 bg-rose-950/20' : 'hover:border-white/20'
+                    isConfirming ? 'border-rose-500/70 bg-rose-950/20' : isChecked ? 'border-[#ff5500]/55' : 'hover:border-white/20'
                   }`}
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="text-xs font-bold text-white truncate">{file.name}</div>
-                    <div className="text-[10px] text-slate-400 font-mono truncate select-all" title={file.path}>
-                      {file.path}
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSelect(file.path)}
+                      aria-label={`Select ${file.name}`}
+                      className="mt-0.5 text-[#ff5500] shrink-0 cursor-pointer"
+                    >
+                      {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
+                    </button>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs font-bold text-white truncate">{file.name}</div>
+                      <div className="text-[10px] text-slate-400 font-mono truncate select-all" title={file.path}>
+                        {file.path}
+                      </div>
                     </div>
                   </div>
 
@@ -135,6 +173,26 @@ export default function LargeFilesPanel({
           )}
         </div>
       </div>
+
+      <StickyActionBar
+        selectedCount={selectedPaths.size}
+        totalCount={largeFiles.length}
+        detailText={selectedMB > 0 ? `Selected: ${selectedMB >= 1024 ? `${(selectedMB / 1024).toFixed(2)} GB` : `${selectedMB} MB`}` : ''}
+        onSelectAll={largeFiles.length > 0 ? selectAll : undefined}
+        onClear={clearAll}
+        secondaryAction={{
+          label: isScanningFiles ? 'SCANNING...' : 'SCAN LARGE FILES',
+          onClick: onScanLargeFiles,
+          disabled: isScanningFiles,
+          icon: isScanningFiles ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: deletingPath ? 'DELETING...' : 'DELETE SELECTED',
+          onClick: handleBatchDelete,
+          disabled: Boolean(deletingPath) || selectedPaths.size === 0,
+          icon: <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }

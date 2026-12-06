@@ -10,6 +10,7 @@ import {
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
+import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
@@ -162,10 +163,10 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
   const totalCalculatedBytes = Object.values(analyzedData).reduce((acc, cur) => acc + (cur.size || 0), 0);
 
   return (
-    <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
+    <div className="w-full max-w-[104rem] mx-auto space-y-4 font-sans">
 
       {/* Header Bar */}
-      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${embedded ? '' : 'border-b border-[#1b2230] pb-4'}`}>
+      <div data-search-target="cleaner-general-header" className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${embedded ? '' : 'border-b border-[#1b2230] pb-3'}`}>
         {embedded ? (
           <div className="text-xs text-slate-400">
             Temporary files, Recycle Bin, minidumps, thumbnail cache, and prefetch junk cleaner.
@@ -270,7 +271,7 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
       </div>
 
       {/* Targets Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <div data-search-target="cleaner-general-targets" className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         {targets.map((target) => {
           const isSelected = selectedIds.has(target.id);
           const data = analyzedData[target.id];
@@ -349,6 +350,27 @@ export default function GeneralCleanTab({ onLog, isAdmin, embedded = false }) {
           );
         })}
       </div>
+
+      <StickyActionBar
+        selectedCount={selectedIds.size}
+        totalCount={targets.length}
+        detailText={totalCalculatedBytes > 0 ? `Recoverable: ${formatBytes(totalCalculatedBytes)}` : ''}
+        onSafeRecommended={selectSafeOnly}
+        onSelectAll={selectAll}
+        onClear={deselectAll}
+        secondaryAction={{
+          label: isScanning ? 'SCANNING...' : 'ANALYZE',
+          onClick: () => handleAnalyze(),
+          disabled: isScanning || isCleaning || selectedIds.size === 0,
+          icon: isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: isCleaning ? 'CLEANING...' : 'CLEAN SELECTED',
+          onClick: handleInitiateClean,
+          disabled: isCleaning || isScanning || selectedIds.size === 0,
+          icon: isCleaning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }

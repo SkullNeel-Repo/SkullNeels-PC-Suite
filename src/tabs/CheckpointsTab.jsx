@@ -548,7 +548,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
       </div>
 
       {/* Suite Config Ledger & Instant Rollback Banner */}
-      <div className="chrono-plate rounded-2xl p-4 shadow-xl border-t border-t-cyan-500/40 space-y-3">
+      <div data-search-target="security-config-ledger" className="chrono-plate rounded-2xl p-4 shadow-xl border-t border-t-cyan-500/40 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start space-x-3">
             <div className="w-10 h-10 rounded-xl bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center shrink-0">

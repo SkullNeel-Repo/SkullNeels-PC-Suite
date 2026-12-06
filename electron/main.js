@@ -282,12 +282,16 @@ function createWindow({ forceShow = false } = {}) {
   mainWindow.once('ready-to-show', () => {
     applyMainWindowBranding(mainWindow);
     const traySettings = trayModule.loadSettings();
-    const openedAsTray = !isSmokeTest && (
+    const hasShowWindowArg = process.argv.includes('--show-window') || process.argv.includes('--post-update');
+    const openedAsTray = !isSmokeTest && !hasShowWindowArg && (
       process.argv.includes('--tray') ||
       (traySettings.startMinimized && !process.argv.includes('--as-admin'))
     );
-    if (forceShow || !openedAsTray) {
+    if (forceShow || hasShowWindowArg || !openedAsTray) {
       mainWindow.show();
+      if (hasShowWindowArg) {
+        mainWindow.focus();
+      }
     } else {
       trayManager?.notifyHideToTrayFirstTime();
     }
@@ -562,21 +566,23 @@ app.whenReady().then(() => {
   syncBackgroundMonitors();
   syncGuardTimer();
 
-  const triggerAutoWeeklyUpdateCheck = async () => {
-    if (isQuitting) return;
-    const curSettings = trayModule.loadSettings();
-    if (!updater.shouldRunWeeklyCheck(curSettings)) return;
+  let sessionUpdateCheckCached = false;
+  const triggerStartupUpdateCheck = async () => {
+    if (isQuitting || sessionUpdateCheckCached) return;
+    sessionUpdateCheckCached = true;
     await runStableUpdateCheck({ manual: false });
   };
 
   if (!isSmokeTest) {
     updateStartupTimer = setTimeout(() => {
-      triggerAutoWeeklyUpdateCheck().catch(() => {});
-    }, 6000);
+      triggerStartupUpdateCheck().catch(() => {});
+    }, 3000);
     updateStartupTimer.unref?.();
 
     updatePeriodicTimer = setInterval(() => {
-      triggerAutoWeeklyUpdateCheck().catch(() => {});
+      const curSettings = trayModule.loadSettings();
+      if (!updater.shouldRunWeeklyCheck(curSettings)) return;
+      runStableUpdateCheck({ manual: false }).catch(() => {});
     }, 12 * 60 * 60 * 1000);
     updatePeriodicTimer.unref?.();
 
@@ -616,7 +622,10 @@ async function runStableUpdateCheck({ manual = false } = {}) {
     try {
       mainWindow?.webContents?.send('updater:available', res.release);
     } catch {}
-    updateNotifier?.notifyIfEligible?.(res.release);
+    const curSettings = trayModule.loadSettings();
+    if (manual || curSettings.autoCheckUpdatesWeekly !== false) {
+      updateNotifier?.notifyIfEligible?.(res.release);
+    }
   }
   return { ...res, manual };
 }
@@ -1032,7 +1041,28 @@ function setupIpc() {
   }));
 
   ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath) => {
-    const res = await updater.launchVerifiedInstaller(filePath);
+    const res = await updater.launchVerifiedInstaller(filePath, { relaunchExePath: process.execPath });
+    if (res && res.success) {
+      const exitTimer = setTimeout(() => {
+        shutdownApp({ releaseLock: true });
+        app.exit(0);
+      }, 250);
+      exitTimer.unref?.();
+    }
+    return res;
+  }));
+
+  ipcMain.handle('updater:oneClickUpdate', ipcValidator.guard('updater:oneClickUpdate', async () => {
+    const sendProgress = (payload) => {
+      try {
+        mainWindow?.webContents?.send('updater:progress', payload);
+      } catch {}
+    };
+    const res = await updater.performOneClickUpdate({
+      userDataPath: app.getPath('userData'),
+      relaunchExePath: process.execPath,
+      onProgress: sendProgress
+    });
     if (res && res.success) {
       const exitTimer = setTimeout(() => {
         shutdownApp({ releaseLock: true });
@@ -1048,7 +1078,8 @@ function setupIpc() {
     return updater.getPostUpdateChangelog({
       currentVersion: updater.getCurrentAppVersion(),
       lastSeenAppVersion: s.lastSeenAppVersion || '',
-      settingsExisted: settingsExistedBeforeLaunch
+      settingsExisted: settingsExistedBeforeLaunch,
+      forcePostUpdate: process.argv.includes('--post-update')
     });
   });
 

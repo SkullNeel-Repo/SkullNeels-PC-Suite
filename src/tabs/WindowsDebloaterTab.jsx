@@ -8,12 +8,15 @@ import {
   Gamepad2, 
   Check,
   RotateCcw,
-  BatteryWarning
+  BatteryWarning,
+  CheckSquare,
+  Square
 } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
+import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isLaptopRig, isOnBatteryRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
@@ -28,6 +31,7 @@ const safeText = (v, fallback = '') => {
 export default function WindowsDebloaterTab({ onLog, isAdmin }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
   const { safetyMetadata, rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
+  const [selectedDebloatIds, setSelectedDebloatIds] = useState(() => new Set());
   const isLaptop = isLaptopRig(rigProfile);
   const onBattery = isOnBatteryRig(rigProfile);
   const [debloaters, setDebloaters] = useState(() => getTabCache('debloaters')?.debloaters || []);
@@ -578,19 +582,38 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
             return (
               <div
                 key={tweak.id}
+                data-search-target={tweak.id === 'hibernation' ? 'debloater-hibernation' : undefined}
                 className={`chrono-list-row p-4 rounded-2xl border transition-all flex flex-col justify-between space-y-3.5 ${
                   tweak.isApplied
                     ? 'chrono-plate border-emerald-500/50 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
                     : isLaptopHibernationWarning
                     ? 'chrono-well border-amber-500/50'
+                    : selectedDebloatIds.has(tweak.id)
+                    ? 'chrono-well border-[#ff5500]/60'
                     : 'chrono-well border-white/[0.08]'
                 }`}
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-bold text-white leading-tight block">
-                      {tweak.name}
-                    </span>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <button
+                        type="button"
+                        disabled={tweak.isApplied}
+                        onClick={() => setSelectedDebloatIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(tweak.id)) next.delete(tweak.id);
+                          else next.add(tweak.id);
+                          return next;
+                        })}
+                        aria-label={`Select ${tweak.name}`}
+                        className={`mt-0.5 shrink-0 ${tweak.isApplied ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer text-[#ff5500]'}`}
+                      >
+                        {selectedDebloatIds.has(tweak.id) ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
+                      </button>
+                      <span className="text-xs font-bold text-white leading-tight block">
+                        {tweak.name}
+                      </span>
+                    </div>
                     <span className="text-[9px] font-mono font-bold text-slate-400 bg-black/60 px-2 py-0.5 rounded border border-white/10 shrink-0">
                       {tweak.category}
                     </span>
@@ -689,6 +712,40 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
           })}
         </div>
       </div>
+
+      <StickyActionBar
+        selectedCount={selectedDebloatIds.size}
+        totalCount={debloaters.length}
+        selectionLabel="tweaks selected"
+        onSafeRecommended={() => {
+          const safeIds = new Set(
+            debloaters
+              .filter((t) => !t.isApplied && resolveTweakSafety(t).tier === 'safe_recommended')
+              .map((t) => t.id)
+          );
+          setSelectedDebloatIds(safeIds);
+        }}
+        onSelectAll={() => setSelectedDebloatIds(new Set(debloaters.filter((t) => !t.isApplied).map((t) => t.id)))}
+        onClear={() => setSelectedDebloatIds(new Set())}
+        primaryAction={{
+          label: tweakInProgress ? 'APPLYING...' : 'APPLY SELECTED',
+          onClick: () => {
+            const selectedTargets = debloaters.filter((t) => selectedDebloatIds.has(t.id) && !t.isApplied);
+            if (selectedTargets.length === 0) return;
+            setPendingTweakAction({
+              type: 'batch',
+              enable: true,
+              tweaks: selectedTargets,
+              title: `Apply ${selectedTargets.length} Selected Debloater Tweaks`,
+              desc: `Applying ${selectedTargets.length} selected Windows debloater tweak(s).`
+            });
+            setIsCheckpointModalOpen(true);
+            setSelectedDebloatIds(new Set());
+          },
+          disabled: Boolean(tweakInProgress) || selectedDebloatIds.size === 0,
+          icon: <Zap className="w-3.5 h-3.5" />
+        }}
+      />
 
       {/* Safety Checkpoint Modal */}
       {isCheckpointModalOpen && (

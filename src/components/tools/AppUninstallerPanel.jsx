@@ -1,6 +1,7 @@
 import React from 'react';
 import { Search, RefreshCw, Trash2 } from 'lucide-react';
 import SafetyTierBadge from '../SafetyTierBadge';
+import StickyActionBar from '../StickyActionBar';
 
 export default function AppUninstallerPanel({
   apps,
@@ -18,8 +19,8 @@ export default function AppUninstallerPanel({
   onUninstall
 }) {
   return (
-    <div className="space-y-4">
-      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-[#ff5500]/40">
+    <div data-search-target="apps-uninstaller" className="space-y-4">
+      <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-[#ff5500]/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
@@ -145,6 +146,21 @@ export default function AppUninstallerPanel({
           )}
         </div>
       </div>
+
+      <StickyActionBar
+        selectedCount={filteredApps.length}
+        totalCount={apps.length}
+        selectionLabel="apps listed"
+        detailText={appSearch ? `Filter: "${appSearch}"` : 'Select any app above to uninstall & sweep leftovers'}
+        onClear={appSearch ? () => setAppSearch('') : undefined}
+        clearLabel="Clear Search"
+        primaryAction={{
+          label: isAppsLoading ? 'REFRESHING...' : 'REFRESH APPS',
+          onClick: onRefresh,
+          disabled: isAppsLoading,
+          icon: <RefreshCw className={`w-3.5 h-3.5 ${isAppsLoading ? 'animate-spin' : ''}`} />
+        }}
+      />
     </div>
   );
 }

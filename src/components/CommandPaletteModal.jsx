@@ -12,14 +12,15 @@ import {
   RotateCcw,
   ShieldCheck
 } from 'lucide-react';
-import { PALETTE_STATIC_ENTRIES, rankPaletteItems } from '../utils/commandPalette.mjs';
+import { SEARCH_CATALOG, searchCatalog } from '../utils/searchCatalog';
 import Icon3D from './Icon3D';
 
 function resolvePaletteIcon3D(item) {
+  if (item.icon) return item.icon;
   if (item.kind === 'navigate') {
     const sub = String(item.subTab || '').toLowerCase();
     if (sub === 'memory') return 'ram';
-    if (sub === 'updates') return 'winget';
+    if (sub === 'updates' || sub === 'winget') return 'winget';
     return sub || item.tab || 'overview';
   }
   switch (item.actionId) {
@@ -82,11 +83,11 @@ export default function CommandPaletteModal({
   const [activeIndex, setActiveIndex] = useState(0);
 
   const allEntries = useMemo(() => {
-    return PALETTE_STATIC_ENTRIES.map((entry) => {
+    return SEARCH_CATALOG.map((entry) => {
       if (entry.actionId === 'checkUpdates' && availableUpdate?.version) {
         return {
           ...entry,
-          subtitle: `Update v${availableUpdate.version} available — inspect changes & verify installer`,
+          subtitle: `Update v${availableUpdate.version} available — Click top-left pill or inspect changes`,
           shortcutHint: `v${availableUpdate.version}`
         };
       }
@@ -94,9 +95,11 @@ export default function CommandPaletteModal({
     });
   }, [availableUpdate]);
 
+  const hasQuery = query.trim().length > 0;
   const filteredItems = useMemo(() => {
-    return rankPaletteItems(allEntries, query);
-  }, [allEntries, query]);
+    if (!hasQuery) return [];
+    return searchCatalog(query, allEntries);
+  }, [allEntries, query, hasQuery]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -236,14 +239,14 @@ export default function CommandPaletteModal({
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-expanded="true"
+            aria-expanded={hasQuery}
             aria-controls="command-palette-listbox"
             aria-activedescendant={activeDescendantId}
             aria-autocomplete="list"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Jump to any tab, subtab, or run an action (e.g. Flush RAM, WinSxS, Export, Updates)..."
+            placeholder="Search any tab, cleaner, tweak, tool, or setting..."
             autoFocus
             className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
           />
@@ -260,95 +263,101 @@ export default function CommandPaletteModal({
           </button>
         </div>
 
-        {/* Results List */}
-        <div
-          id="command-palette-listbox"
-          ref={listRef}
-          role="listbox"
-          aria-label="Command Palette results"
-          className="flex-1 overflow-y-auto p-2.5 space-y-1 min-h-[12rem]"
-        >
-          {filteredItems.length === 0 ? (
-            <div className="py-12 px-4 text-center space-y-2">
-              <Sparkles className="w-6 h-6 text-slate-500 mx-auto" aria-hidden="true" />
-              <p className="text-xs font-mono text-slate-400">
-                No commands or tabs matched &ldquo;{query}&rdquo;.
-              </p>
-            </div>
-          ) : (
-            filteredItems.map((item, idx) => {
-              const Icon = getItemIcon(item);
-              const icon3dName = resolvePaletteIcon3D(item);
-              const isSelected = idx === activeIndex;
-              return (
-                <div
-                  key={item.id}
-                  id={`palette-opt-${item.id}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  data-palette-idx={idx}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => handleSelectItem(item)}
-                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl cursor-pointer transition border ${
-                    isSelected
-                      ? 'bg-[#ff5500]/18 border-[#ff5500]/65 shadow-[0_0_16px_rgba(var(--th-accent-rgb),0.18)]'
-                      : 'border-transparent hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
+        {/* Results List (Blank when query is empty) */}
+        {hasQuery && (
+          <>
+            <div
+              id="command-palette-listbox"
+              ref={listRef}
+              role="listbox"
+              aria-label="Command Palette results"
+              className="flex-1 overflow-y-auto p-2.5 space-y-1 max-h-[26rem]"
+            >
+              {filteredItems.length === 0 ? (
+                <div className="py-10 px-4 text-center space-y-2">
+                  <Sparkles className="w-6 h-6 text-slate-500 mx-auto" aria-hidden="true" />
+                  <p className="text-xs font-mono text-slate-400">
+                    No tabs, tools, or settings matched &ldquo;{query}&rdquo;.
+                  </p>
+                </div>
+              ) : (
+                filteredItems.map((item, idx) => {
+                  const Icon = getItemIcon(item);
+                  const icon3dName = resolvePaletteIcon3D(item);
+                  const isSelected = idx === activeIndex;
+                  return (
                     <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
-                        item.kind === 'action'
-                          ? 'bg-[#ff5500]/15 border-[#ff5500]/40 text-[#ff7029]'
-                          : 'bg-cyan-500/12 border-cyan-500/35 text-cyan-300'
+                      key={item.id}
+                      id={`palette-opt-${item.id}`}
+                      role="option"
+                      aria-selected={isSelected}
+                      data-palette-idx={idx}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => handleSelectItem(item)}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl cursor-pointer transition border ${
+                        isSelected
+                          ? 'bg-[#ff5500]/18 border-[#ff5500]/65 shadow-[0_0_16px_rgba(var(--th-accent-rgb),0.18)]'
+                          : 'border-transparent hover:bg-white/[0.05]'
                       }`}
                     >
-                      {icon3dName ? (
-                        <Icon3D name={icon3dName} size={20} active={isSelected} />
-                      ) : (
-                        <Icon className="w-4 h-4" aria-hidden="true" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-white truncate">
-                          {item.title}
-                        </span>
-                        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-slate-400 shrink-0">
-                          {item.category}
-                        </span>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                            item.kind === 'action'
+                              ? 'bg-[#ff5500]/15 border-[#ff5500]/40 text-[#ff7029]'
+                              : 'bg-cyan-500/12 border-cyan-500/35 text-cyan-300'
+                          }`}
+                        >
+                          {icon3dName ? (
+                            <Icon3D name={icon3dName} size={20} active={isSelected} />
+                          ) : (
+                            <Icon className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-white truncate">
+                              {item.title}
+                            </span>
+                            {item.breadcrumb && (
+                              <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-cyan-300 shrink-0">
+                                {item.breadcrumb}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {item.subtitle}
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {item.subtitle}
-                      </p>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.shortcutHint && (
+                          <span className="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-slate-300">
+                            {item.shortcutHint}
+                          </span>
+                        )}
+                        {isSelected && (
+                          <CornerDownLeft className="w-3.5 h-3.5 text-[#ff7029]" aria-hidden="true" />
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  );
+                })
+              )}
+            </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {item.shortcutHint && (
-                      <span className="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-slate-300">
-                        {item.shortcutHint}
-                      </span>
-                    )}
-                    {isSelected && (
-                      <CornerDownLeft className="w-3.5 h-3.5 text-[#ff7029]" aria-hidden="true" />
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Footer Hints */}
-        <div className="px-4 py-2.5 border-t border-white/[0.08] bg-black/40 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 shrink-0">
-          <div className="flex items-center gap-3">
-            <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">↑↓</kbd> Navigate</span>
-            <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">Enter</kbd> Execute</span>
-            <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">Esc</kbd> Close</span>
-          </div>
-          <span>{filteredItems.length} command{filteredItems.length === 1 ? '' : 's'}</span>
-        </div>
+            {/* Footer Hints */}
+            <div className="px-4 py-2.5 border-t border-white/[0.08] bg-black/40 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 shrink-0">
+              <div className="flex items-center gap-3">
+                <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">↑↓</kbd> Navigate</span>
+                <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">Enter</kbd> Jump</span>
+                <span><kbd className="px-1.5 py-0.5 rounded bg-black/60 border border-white/15 text-slate-200">Esc</kbd> Close</span>
+              </div>
+              <span>{filteredItems.length} match{filteredItems.length === 1 ? '' : 'es'}</span>
+            </div>
+          </>
+        )}
       </div>
     </dialog>
   );

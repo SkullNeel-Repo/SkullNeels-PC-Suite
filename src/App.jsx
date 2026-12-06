@@ -101,9 +101,10 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const { showToast } = useActionModal();
   const [activeTab, setActiveTab] = useState('overview'); // default to system overview flight controls
   const [subTabNav, setSubTabNav] = useState({ target: null, seq: 0 });
+  const [searchFocus, setSearchFocus] = useState({ targetId: null, seq: 0 });
   const [autoPromptRevertAllSeq, setAutoPromptRevertAllSeq] = useState(0);
 
-  const navigateTo = useCallback((tabOrAlias, explicitSubTab = null) => {
+  const navigateTo = useCallback((tabOrAlias, explicitSubTab = null, focusTargetId = null) => {
     const routeMap = {
       overview: ['overview', null],
       cleaner: ['cleaner', 'general'],
@@ -140,13 +141,54 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     if (nextSub !== null && nextSub !== undefined) {
       setSubTabNav((prev) => ({ target: nextSub, seq: prev.seq + 1 }));
     }
+    if (focusTargetId) {
+      setSearchFocus((prev) => ({ targetId: focusTargetId, seq: prev.seq + 1 }));
+    }
   }, []);
+
+  useEffect(() => {
+    if (!searchFocus.targetId) return undefined;
+    let attempts = 0;
+    let highlightTimer = null;
+    let pollTimer = null;
+
+    const tryFocus = () => {
+      const el = document.querySelector(`[data-search-target="${searchFocus.targetId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.remove('sn-search-highlight');
+        void el.offsetWidth;
+        el.classList.add('sn-search-highlight');
+        highlightTimer = setTimeout(() => {
+          el.classList.remove('sn-search-highlight');
+        }, 1600);
+        return true;
+      }
+      return false;
+    };
+
+    if (!tryFocus()) {
+      pollTimer = setInterval(() => {
+        attempts += 1;
+        if (tryFocus() || attempts >= 15) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }, 80);
+    }
+
+    return () => {
+      if (pollTimer) clearInterval(pollTimer);
+      if (highlightTimer) clearTimeout(highlightTimer);
+    };
+  }, [searchFocus]);
   const [sysStats, setSysStats] = useState(null);
   const [isLogOpen, setIsLogOpen] = useState(false);
   const [isOverlayEnabled, setIsOverlayEnabled] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [isOneClickUpdating, setIsOneClickUpdating] = useState(false);
   const [isUpdateBannerDismissed, setIsUpdateBannerDismissed] = useState(false);
   const [postUpdateChangelog, setPostUpdateChangelog] = useState(null);
   const [appVersion, setAppVersion] = useState('');
@@ -497,6 +539,43 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     }
   }, [showToast, addLog]);
 
+  const handleOneClickUpdate = useCallback(async () => {
+    if (isOneClickUpdating) return;
+    setIsOneClickUpdating(true);
+    setUpdaterState((prev) => ({ ...prev, downloading: true, error: '' }));
+    try {
+      const res = await window.electronAPI?.oneClickUpdate?.({});
+      if (!res?.success) {
+        const errMsg = res?.error || 'Automated 1-click update could not complete.';
+        const status = await window.electronAPI?.getUpdaterStatus?.();
+        setUpdaterState((prev) => ({
+          ...prev,
+          ...(status || {}),
+          downloading: false,
+          error: errMsg
+        }));
+        showToast?.({
+          title: '1-Click Update Notice',
+          message: errMsg,
+          type: 'warning',
+          statusLabel: 'FALLBACK'
+        });
+        setIsUpdateModalOpen(true);
+      } else {
+        addLog({
+          title: '1-Click Silent Update Started',
+          type: 'success',
+          message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — installing v${res.version} silently and relaunching.`
+        });
+      }
+    } catch (e) {
+      setUpdaterState((prev) => ({ ...prev, downloading: false, error: e.message }));
+      setIsUpdateModalOpen(true);
+    } finally {
+      setIsOneClickUpdating(false);
+    }
+  }, [isOneClickUpdating, showToast, addLog]);
+
   const handleDismissPostUpdate = useCallback(async () => {
     setPostUpdateChangelog(null);
     try {
@@ -507,7 +586,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const handleExecutePaletteCommand = useCallback(async (item) => {
     if (!item) return;
     if (item.kind === 'navigate') {
-      navigateTo(item.tab, item.subTab ?? null);
+      navigateTo(item.tab, item.subTab ?? null, item.focusTargetId ?? null);
       return;
     }
 
@@ -661,7 +740,10 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         availableUpdate={updaterState.availableUpdate}
         onOpenUpdateModal={handleOpenUpdateModal}
         onCheckUpdates={handleCheckUpdates}
+        onOneClickUpdate={handleOneClickUpdate}
         isCheckingUpdates={updaterState.checking}
+        isOneClickUpdating={isOneClickUpdating}
+        updateProgress={updaterState.downloadProgress}
       />
 
       {/* In-App Top Update Banner (Zero Spam, Click to View Changes) */}

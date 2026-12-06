@@ -6,13 +6,16 @@ import {
   CheckCircle2, 
   Loader2, 
   RefreshCw,
-  Power
+  Power,
+  CheckSquare,
+  Square
 } from 'lucide-react';
 import CircularRamInstrument from '../components/CircularRamInstrument';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import SafetyTierBadge from '../components/SafetyTierBadge';
+import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
@@ -21,6 +24,8 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
   const { showToast } = useActionModal();
   const { rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
   const hasHdd = isHddRig(rigProfile);
+  const [selectedStartupKeys, setSelectedStartupKeys] = useState(() => new Set());
+  const [selectedServiceNames, setSelectedServiceNames] = useState(() => new Set());
   const [subTab, setSubTab] = useState(
     ['memory', 'startup', 'services'].includes(initialSubTab) ? initialSubTab : 'memory'
   );
@@ -139,10 +144,26 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
     }
   };
 
+  const handleRemoveSelectedStartup = async () => {
+    const targets = startupItems.filter((item) => selectedStartupKeys.has(item.Path || item.Name));
+    for (const item of targets) {
+      await handleRemoveStartup(item);
+    }
+    setSelectedStartupKeys(new Set());
+  };
+
+  const handleOptimizeSelectedServices = async () => {
+    const targets = services.filter((svc) => selectedServiceNames.has(svc.name) && !svc.isOptimized);
+    for (const svc of targets) {
+      await handleToggleService(svc);
+    }
+    setSelectedServiceNames(new Set());
+  };
+
   return (
-    <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
+    <div className="w-full max-w-[104rem] mx-auto space-y-4 font-sans">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1b2230] pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1b2230] pb-3">
         <div>
           <div className="flex items-center space-x-3">
             <Icon3D name="optimizer" size={34} active />
@@ -184,15 +205,17 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
       />
 
       {subTab === 'memory' && (
-        <div className="space-y-5">
+        <div data-search-target="optimizer-memory" className="space-y-4">
           {/* 1. Circular 3D RAM Working Set Instrument */}
-          <CircularRamInstrument 
-            sysStats={sysStats} 
-            onRefresh={onRefreshStats} 
-            onLog={onLog}
-            rigProfile={rigProfile}
-            safety={resolveSafety('ram_trim')}
-          />
+          <div data-search-target="optimizer-ram-trim">
+            <CircularRamInstrument 
+              sysStats={sysStats} 
+              onRefresh={onRefreshStats} 
+              onLog={onLog}
+              rigProfile={rigProfile}
+              safety={resolveSafety('ram_trim')}
+            />
+          </div>
 
           {/* 2. Storage Drive Space Visualizer */}
           <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
@@ -261,7 +284,7 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
 
       {/* 3. Startup Applications Manager */}
       {subTab === 'startup' && (
-        <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
+        <div data-search-target="optimizer-startup" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
               <Power className="w-4 h-4 text-[#ff5500]" />
@@ -288,33 +311,64 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                 No startup apps registered in standard registry locations.
               </div>
             ) : (
-              startupItems.map((item, idx) => (
-                <div key={idx} className="chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between">
-                  <div className="truncate pr-3 space-y-0.5">
-                    <div className="text-xs font-bold text-white tracking-wide">{item.Name}</div>
-                    <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
-                  </div>
+              startupItems.map((item, idx) => {
+                const key = item.Path || item.Name;
+                const isChecked = selectedStartupKeys.has(key);
+                return (
+                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''}`}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStartupKeys((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(key)) next.delete(key);
+                        else next.add(key);
+                        return next;
+                      })}
+                      aria-label={`Select startup ${item.Name}`}
+                      className="text-[#ff5500] shrink-0 cursor-pointer"
+                    >
+                      {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
+                    </button>
+                    <div className="truncate pr-3 space-y-0.5 flex-1 min-w-0">
+                      <div className="text-xs font-bold text-white tracking-wide truncate">{item.Name}</div>
+                      <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
+                    </div>
 
-                  <button
-                    onClick={() => handleRemoveStartup(item)}
-                    disabled={busyStartup === (item.Path || item.Name)}
-                    className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
-                    title="Remove from Startup"
-                  >
-                    {busyStartup === (item.Path || item.Name)
-                      ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                      : <Trash2 className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              ))
+                    <button
+                      onClick={() => handleRemoveStartup(item)}
+                      disabled={busyStartup === (item.Path || item.Name)}
+                      className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
+                      title="Remove from Startup"
+                    >
+                      {busyStartup === (item.Path || item.Name)
+                        ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                        : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
+
+          <StickyActionBar
+            selectedCount={selectedStartupKeys.size}
+            totalCount={startupItems.length}
+            selectionLabel="startup apps selected"
+            onSelectAll={startupItems.length > 0 ? () => setSelectedStartupKeys(new Set(startupItems.map((i) => i.Path || i.Name))) : undefined}
+            onClear={() => setSelectedStartupKeys(new Set())}
+            primaryAction={{
+              label: busyStartup ? 'REMOVING...' : 'REMOVE SELECTED',
+              onClick: handleRemoveSelectedStartup,
+              disabled: Boolean(busyStartup) || selectedStartupKeys.size === 0,
+              icon: <Trash2 className="w-3.5 h-3.5" />
+            }}
+          />
         </div>
       )}
 
       {/* 4. Windows Services Optimizer */}
       {subTab === 'services' && (
-        <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
+        <div data-search-target="optimizer-services" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
               <Cpu className="w-4 h-4 text-emerald-400" />
@@ -340,14 +394,29 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
               const isSysMainHddWarning =
                 svc.name === 'SysMain' &&
                 (hasHdd || svcSafety.chips.includes('HDD Detected — Keep Enabled'));
+              const isChecked = selectedServiceNames.has(svc.name);
 
               return (
               <div
                 key={svc.name}
                 className={`chrono-list-row chrono-well p-3.5 rounded-xl flex items-start justify-between gap-3 ${
-                  isSysMainHddWarning ? 'border-amber-500/60' : ''
+                  isSysMainHddWarning ? 'border-amber-500/60' : isChecked ? 'border-[#ff5500]/55' : ''
                 }`}
               >
+                <button
+                  type="button"
+                  disabled={svc.isOptimized}
+                  onClick={() => setSelectedServiceNames((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(svc.name)) next.delete(svc.name);
+                    else next.add(svc.name);
+                    return next;
+                  })}
+                  aria-label={`Select service ${svc.displayName}`}
+                  className={`mt-0.5 shrink-0 ${svc.isOptimized ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer text-[#ff5500]'}`}
+                >
+                  {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
+                </button>
                 <div className="space-y-1.5 pr-2 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-white">{svc.displayName}</span>
@@ -394,6 +463,27 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
               );
             })}
           </div>
+
+          <StickyActionBar
+            selectedCount={selectedServiceNames.size}
+            totalCount={services.length}
+            selectionLabel="services selected"
+            onSafeRecommended={() => {
+              const safeSet = new Set(
+                services
+                  .filter((svc) => !svc.isOptimized && resolveSafety(svc.name, svc)?.tier === 'safe_recommended' && !(svc.name === 'SysMain' && hasHdd))
+                  .map((svc) => svc.name)
+              );
+              setSelectedServiceNames(safeSet);
+            }}
+            onClear={() => setSelectedServiceNames(new Set())}
+            primaryAction={{
+              label: busyService ? 'APPLYING...' : 'APPLY SELECTED',
+              onClick: handleOptimizeSelectedServices,
+              disabled: Boolean(busyService) || selectedServiceNames.size === 0,
+              icon: <Cpu className="w-3.5 h-3.5" />
+            }}
+          />
         </div>
       )}
 

@@ -1357,6 +1357,27 @@ dialog.sn-modal-dialog::backdrop {
   display: none;
 }
 
+/* Deep-Search Target Highlight Pulse (1.5s) */
+@keyframes snSearchHighlightPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--th-accent-rgb), 0.72), 0 0 28px rgba(var(--th-accent-rgb), 0.45);
+    outline: 2px solid rgba(var(--th-accent-rgb), 0.9);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(var(--th-accent-rgb), 0), 0 0 20px rgba(var(--th-accent-rgb), 0.2);
+    outline: 2px solid rgba(var(--th-accent-rgb), 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(var(--th-accent-rgb), 0);
+    outline: 2px solid transparent;
+  }
+}
+
+.sn-search-highlight {
+  animation: snSearchHighlightPulse 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  border-radius: 1rem;
+}
+
 :root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle) {
   animation-play-state: paused !important;
 }

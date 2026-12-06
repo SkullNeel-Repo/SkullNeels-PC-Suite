@@ -6,18 +6,17 @@ import {
   Square,
   X,
   Terminal,
-  Cpu,
   RefreshCw,
   Zap,
   Check,
-  ArrowDownToLine,
   Power,
   Palette,
   Monitor,
   Settings,
   Gauge,
   Search,
-  Download
+  ArrowUpCircle,
+  ArrowDownToLine
 } from 'lucide-react';
 
 import { useActionModal } from '../context/ActionModalContext';
@@ -144,7 +143,10 @@ export default React.memo(function Header({
   availableUpdate = null,
   onOpenUpdateModal,
   onCheckUpdates,
-  isCheckingUpdates = false
+  onOneClickUpdate,
+  isCheckingUpdates = false,
+  isOneClickUpdating = false,
+  updateProgress = null
 }) {
   const { showToast } = useActionModal();
   const { theme, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode } = useTheme();
@@ -325,10 +327,33 @@ export default React.memo(function Header({
               {versionBadgeText}
             </span>
           )}
+          {availableUpdate?.version && (
+            <button
+              type="button"
+              onClick={() => onOneClickUpdate?.()}
+              disabled={isOneClickUpdating}
+              aria-label={`Update v${availableUpdate.version} available — Click to download & install`}
+              title={`Update v${availableUpdate.version} available — Click to download & install`}
+              className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-950/80 hover:bg-emerald-900/85 border border-emerald-500/60 text-emerald-300 text-[10.5px] font-mono font-bold transition cursor-pointer disabled:opacity-75 shadow-[0_0_12px_rgba(16,185,129,0.22)]"
+            >
+              <ArrowUpCircle className={`w-3.5 h-3.5 text-emerald-400 ${isOneClickUpdating ? 'animate-pulse' : ''}`} aria-hidden="true" />
+              <span>
+                {isOneClickUpdating
+                  ? (updateProgress?.phase === 'verifying'
+                      ? 'Verifying...'
+                      : updateProgress?.phase === 'installing'
+                      ? 'Installing...'
+                      : updateProgress?.phase === 'checking'
+                      ? 'Checking...'
+                      : `${updateProgress?.percent || 0}%`)
+                  : `↑ v${availableUpdate.version}`}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Uncluttered Right Bar: Command Palette + Update Badge + Telemetry + Quick Trim + Settings Gear + Window Controls */}
+      {/* Uncluttered Right Bar: Command Palette + Telemetry + Quick Trim + Settings Gear + Window Controls */}
       <div className="flex items-center space-x-2 text-xs" style={{ WebkitAppRegion: 'no-drag' }}>
         {onOpenCommandPalette && (
           <button
@@ -346,40 +371,10 @@ export default React.memo(function Header({
           </button>
         )}
 
-        {availableUpdate?.version && (
-          <button
-            type="button"
-            onClick={onOpenUpdateModal}
-            title={`Update v${availableUpdate.version} Available — View Changes`}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-full bg-emerald-950/75 hover:bg-emerald-900/80 border border-emerald-500/55 text-emerald-300 text-[10.5px] font-mono font-bold transition cursor-pointer"
-          >
-            <Download className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-            <span>Update v{availableUpdate.version}</span>
-          </button>
-        )}
-
         {sysStats && (
           <div className="hidden md:flex items-center space-x-2">
             <div className="flex items-center space-x-2 chrono-well px-3 py-1.5 rounded-full">
               <Icon3D name="ram" size={16} />
-              <div className="relative w-5 h-5 flex items-center justify-center shrink-0">
-                <svg className="w-5 h-5 -rotate-90" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="9.5" stroke="#161c28" strokeWidth="2.5" fill="none" />
-                  <circle
-                    cx="12"
-                    cy="12"
-                    r="9.5"
-                    stroke={ramPercent > 85 ? '#ef4444' : ramPercent > 70 ? '#f59e0b' : 'var(--th-accent)'}
-                    strokeWidth="2.5"
-                    strokeDasharray="59.69"
-                    strokeDashoffset={59.69 - (59.69 * (ramPercent / 100))}
-                    strokeLinecap="round"
-                    fill="none"
-                    className="transition-all duration-500"
-                  />
-                </svg>
-                <Cpu className="w-2.5 h-2.5 text-slate-300 absolute" />
-              </div>
 
               <div className="flex items-center space-x-1.5 font-mono leading-none">
                 <span className="text-[10px] text-slate-400 font-bold">RAM</span>
@@ -999,13 +994,6 @@ export default React.memo(function Header({
 
         {/* Minimal Glass Window Controls */}
         <div className="flex items-center space-x-0.5 pl-1 border-l border-white/10">
-          <button
-            onClick={() => onHideToTray?.()}
-            className="w-7 h-7 flex items-center justify-center text-cyan-400/80 hover:text-cyan-300 hover:bg-cyan-500/15 rounded-lg transition cursor-pointer"
-            title="Hide to Windows System Tray"
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-          </button>
           <button
             onClick={handleMinimize}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"

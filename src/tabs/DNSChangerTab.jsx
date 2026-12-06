@@ -89,14 +89,16 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
       />
 
       {/* 2. DNS Leak & DoH Integrity Verification Audit Panel */}
-      <DnsLeakAuditPanel
-        selectedAdapter={dns.selectedAdapter}
-        isAuditing={dns.isAuditing}
-        auditResult={dns.auditResult}
-        safety={resolveSafety('dns_leak_audit')}
-        onLog={onLog}
-        onRunLeakTest={dns.handleRunLeakTest}
-      />
+      <div data-search-target="security-dns-leak">
+        <DnsLeakAuditPanel
+          selectedAdapter={dns.selectedAdapter}
+          isAuditing={dns.isAuditing}
+          auditResult={dns.auditResult}
+          safety={resolveSafety('dns_leak_audit')}
+          onLog={onLog}
+          onRunLeakTest={dns.handleRunLeakTest}
+        />
+      </div>
 
       {/* 3. Private & Custom DNS Profiles Manager */}
       <DnsProfilesSection

@@ -779,15 +779,32 @@ async function downloadAndVerifyUpdate(options = {}) {
   }
 }
 
-function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid) {
+function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = {}) {
   const escapedPath = String(verifiedPath || '').replace(/'/g, "''");
   const numericPid = Number(pid);
   const safePid = Number.isInteger(numericPid) && numericPid > 0 ? numericPid : process.pid;
+  const rawRelaunch = typeof options.relaunchExePath === 'string' && options.relaunchExePath.trim()
+    ? options.relaunchExePath.trim()
+    : '';
+  const isRealSuiteExe = rawRelaunch && !/[\\/]electron\.exe$/i.test(rawRelaunch);
+  const escapedRelaunch = isRealSuiteExe ? rawRelaunch.replace(/'/g, "''") : '';
+
+  const candidateExprs = [
+    ...(escapedRelaunch ? [`'${escapedRelaunch}'`] : []),
+    '(Join-Path $env:ProgramFiles "SkullNeel\'s PC Suite\\SkullNeel\'s PC Suite.exe")',
+    '(Join-Path $env:LOCALAPPDATA "Programs\\SkullNeel\'s PC Suite\\SkullNeel\'s PC Suite.exe")',
+    '(Join-Path $env:LOCALAPPDATA "Programs\\skullneels-pc-suite\\SkullNeel\'s PC Suite.exe")'
+  ];
+
   const psScript = [
     "$ErrorActionPreference = 'SilentlyContinue'",
     `Wait-Process -Id ${safePid} -Timeout 12 -ErrorAction SilentlyContinue`,
     'Start-Sleep -Milliseconds 600',
-    `Start-Process -FilePath '${escapedPath}'`
+    `$p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -Verb RunAs -PassThru -Wait`,
+    'if ($p -and $p.ExitCode -eq 0) {',
+    `  $exe = @(${candidateExprs.join(', ')}) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    "  if ($exe) { Start-Process -FilePath $exe -ArgumentList '--show-window', '--post-update' -WindowStyle Normal }",
+    '}'
   ].join('; ');
   const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
   const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
@@ -856,7 +873,9 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   }
 
   const spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
-  const cmd = buildDecoupledLaunchCommand(target, options.pid || process.pid);
+  const cmd = buildDecoupledLaunchCommand(target, options.pid || process.pid, {
+    relaunchExePath: options.relaunchExePath
+  });
 
   return await new Promise((resolve) => {
     let settled = false;
@@ -909,6 +928,90 @@ async function launchVerifiedInstaller(filePath, options = {}) {
     }, 60);
     settleTimer.unref?.();
   });
+}
+
+/**
+ * 1-Click Automated Pipeline:
+ * 1. Re-verifies latest Stable GitHub release (rejecting drafts/prereleases)
+ * 2. Downloads *Setup*x64*.exe into <canonicalUserData>/updates/ with progress
+ * 3. Fetches SHA256SUMS.txt and verifies 64-char SHA-256 via timingSafeEqual
+ * 4. Launches detached silent (/S) elevated installer + windowed relaunch (--show-window --post-update)
+ */
+async function performOneClickUpdate(options = {}) {
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+
+  try { onProgress({ phase: 'checking', percent: 0 }); } catch {}
+  const checkRes = await checkForStableUpdate({
+    currentVersion: options.currentVersion,
+    releaseUrl: options.releaseUrl,
+    timeoutMs: options.timeoutMs,
+    requestImpl: options.requestImpl
+  });
+
+  if (!checkRes || !checkRes.success) {
+    return {
+      success: false,
+      error: checkRes?.error || 'Failed to verify latest stable release metadata.'
+    };
+  }
+  if (!checkRes.updateAvailable || !checkRes.release) {
+    return {
+      success: false,
+      updateAvailable: false,
+      currentVersion: checkRes.currentVersion,
+      latestVersion: checkRes.latestVersion,
+      error: 'No newer stable release is currently available.'
+    };
+  }
+
+  const dlRes = await downloadAndVerifyUpdate({
+    release: checkRes.release,
+    userDataPath: options.userDataPath,
+    destDir: options.destDir,
+    timeoutMs: options.timeoutMs,
+    downloadTimeoutMs: options.downloadTimeoutMs,
+    requestImpl: options.requestImpl,
+    onProgress
+  });
+
+  if (!dlRes || !dlRes.success) {
+    return dlRes || { success: false, error: 'Update download or SHA-256 verification failed.' };
+  }
+
+  try {
+    onProgress({
+      phase: 'installing',
+      percent: 100,
+      fileName: dlRes.fileName,
+      filePath: dlRes.filePath,
+      sha256: dlRes.sha256
+    });
+  } catch {}
+
+  const launchRes = await launchVerifiedInstaller(dlRes.filePath, {
+    expectedPath: dlRes.filePath,
+    expectedSha256: dlRes.sha256,
+    pid: options.pid || process.pid,
+    relaunchExePath: options.relaunchExePath,
+    spawnFn: options.spawnFn,
+    openInstallerFn: options.openInstallerFn
+  });
+
+  if (!launchRes || !launchRes.success) {
+    return {
+      success: false,
+      filePath: dlRes.filePath,
+      sha256: dlRes.sha256,
+      version: checkRes.release.version,
+      error: launchRes?.error || 'Failed to launch verified silent installer.'
+    };
+  }
+
+  return {
+    ...launchRes,
+    version: checkRes.release.version,
+    fileName: dlRes.fileName
+  };
 }
 
 /**
@@ -983,7 +1086,8 @@ function getPostUpdateChangelog({
   currentVersion = getCurrentAppVersion(),
   lastSeenAppVersion = '',
   settingsExisted = false,
-  changelogData = null
+  changelogData = null,
+  forcePostUpdate = false
 } = {}) {
   const curVer = normalizeVersionString(currentVersion) || String(currentVersion || '1.2.0');
   const prevVer = normalizeVersionString(lastSeenAppVersion);
@@ -1003,8 +1107,8 @@ function getPostUpdateChangelog({
         .sort((a, b) => compareSemver(b.version, a.version));
       shouldShow = true;
     }
-  } else if (settingsExisted) {
-    // Existing pre-Stage-8 installation upgraded without lastSeenAppVersion yet
+  } else if (settingsExisted || forcePostUpdate) {
+    // Existing pre-Stage-8 installation upgraded without lastSeenAppVersion yet, or explicit --post-update launch
     const curEntry = allReleases.find(r => normalizeVersionString(r?.version) === curVer);
     if (curEntry) matchedReleases = [curEntry];
     shouldShow = true;
@@ -1093,6 +1197,7 @@ module.exports = {
   buildDecoupledLaunchCommand,
   downloadAndVerifyUpdate,
   launchVerifiedInstaller,
+  performOneClickUpdate,
   createUpdateNotifier,
   readBundledChangelog,
   getPostUpdateChangelog,

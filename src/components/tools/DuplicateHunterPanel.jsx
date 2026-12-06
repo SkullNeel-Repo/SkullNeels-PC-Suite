@@ -1,6 +1,7 @@
-import React from 'react';
-import { Loader2, Copy, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Loader2, Copy, Trash2, X, CheckSquare, Square } from 'lucide-react';
 import SafetyTierBadge from '../SafetyTierBadge';
+import StickyActionBar from '../StickyActionBar';
 
 export default function DuplicateHunterPanel({
   dupFolder,
@@ -16,9 +17,43 @@ export default function DuplicateHunterPanel({
   onScanDuplicates,
   onPermanentDeleteFile
 }) {
+  const [selectedPaths, setSelectedPaths] = useState(() => new Set());
+
+  const toggleSelect = (p) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  };
+
+  const selectDuplicateCopiesOnly = () => {
+    const next = new Set();
+    for (const g of duplicateGroups) {
+      g.files.forEach((f, idx) => {
+        if (idx > 0) next.add(f.path);
+      });
+    }
+    setSelectedPaths(next);
+  };
+
+  const clearAll = () => setSelectedPaths(new Set());
+
+  const handleBatchDelete = async () => {
+    for (const g of duplicateGroups) {
+      for (const f of g.files) {
+        if (selectedPaths.has(f.path)) {
+          await onPermanentDeleteFile?.(f.path, f.name);
+        }
+      }
+    }
+    setSelectedPaths(new Set());
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-amber-500/40">
+    <div data-search-target="storage-duplicates" className="space-y-4">
+      <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-amber-500/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
@@ -88,8 +123,18 @@ export default function DuplicateHunterPanel({
                   {group.files.map((f, fIdx) => {
                     const isConfirming = confirmDeletePath === f.path;
                     const isDeleting = deletingPath === f.path;
+                    const isChecked = selectedPaths.has(f.path);
                     return (
                       <div key={f.path} className="flex items-center justify-between gap-2 bg-black/40 p-2 rounded-lg border border-white/[0.05]">
+                        <button
+                          type="button"
+                          disabled={fIdx === 0}
+                          onClick={() => toggleSelect(f.path)}
+                          aria-label={`Select duplicate ${f.name}`}
+                          className={`shrink-0 ${fIdx === 0 ? 'opacity-25 cursor-not-allowed' : 'cursor-pointer text-[#ff5500]'}`}
+                        >
+                          {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
+                        </button>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center space-x-2">
                             <span className="text-white font-bold truncate">{f.name}</span>
@@ -138,6 +183,26 @@ export default function DuplicateHunterPanel({
           )}
         </div>
       </div>
+
+      <StickyActionBar
+        selectedCount={selectedPaths.size}
+        selectionLabel="copies selected"
+        onSafeRecommended={duplicateGroups.length > 0 ? selectDuplicateCopiesOnly : undefined}
+        safeRecommendedLabel="Select Extra Copies"
+        onClear={clearAll}
+        secondaryAction={{
+          label: isScanningDups ? 'HASHING...' : 'FIND DUPLICATES',
+          onClick: onScanDuplicates,
+          disabled: isScanningDups,
+          icon: isScanningDups ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: deletingPath ? 'DELETING...' : 'DELETE SELECTED',
+          onClick: handleBatchDelete,
+          disabled: Boolean(deletingPath) || selectedPaths.size === 0,
+          icon: <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }

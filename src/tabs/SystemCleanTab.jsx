@@ -15,6 +15,7 @@ import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
+import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import {
@@ -356,7 +357,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
       />
 
       {/* WinSxS Component Store Breakdown Card */}
-      <div className="dism-store-card chrono-plate rounded-2xl p-4 sm:p-5 border space-y-3.5">
+      <div data-search-target="cleaner-system-dism" className="dism-store-card chrono-plate rounded-2xl p-4 border space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div className="flex items-start space-x-3">
             <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
@@ -497,7 +498,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
       </div>
 
       {/* Targets Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      <div data-search-target="cleaner-system-targets" className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         {targets.map((target) => {
           const isSelected = selectedIds.has(target.id);
           const data = analyzedData[target.id];
@@ -579,6 +580,27 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
           );
         })}
       </div>
+
+      <StickyActionBar
+        selectedCount={selectedIds.size}
+        totalCount={targets.length}
+        detailText={totalCalculatedBytes > 0 ? `Recoverable: ${formatBytes(totalCalculatedBytes)}` : ''}
+        onSafeRecommended={selectSafeOnly}
+        onSelectAll={selectAll}
+        onClear={deselectAll}
+        secondaryAction={{
+          label: isScanning ? 'SCANNING...' : 'ANALYZE',
+          onClick: () => handleAnalyze(),
+          disabled: isScanning || isCleaning || selectedIds.size === 0,
+          icon: isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />
+        }}
+        primaryAction={{
+          label: isCleaning ? 'CLEANING...' : 'CLEAN SELECTED',
+          onClick: handleInitiateClean,
+          disabled: isCleaning || isScanning || selectedIds.size === 0,
+          icon: isCleaning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />
+        }}
+      />
     </div>
   );
 }
