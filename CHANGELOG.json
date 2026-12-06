@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.4.0",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.4.0 — Maintenance & Feature Release",
+      "changes": [
+        "1-Click Silent Self-Updater: Added top-left Update Ready pill next to the version badge for instant elevated silent NSIS upgrades with automatic windowed post-update relaunch.",
+        "Blank Deep-Search Command Palette: Redesigned Ctrl+K Command Palette to open clean on focus and jump directly to specific tabs, subtabs, and highlighted controls.",
+        "Sticky Action Bars & Header Cleanup: Added floating StickyActionBar across all multi-select cleaner, storage, optimizer, debloater, Winget, and uninstaller views, and removed redundant header buttons.",
+        "Auto-Correcting Release Sync: Added unified version synchronization across package metadata, C# telemetry assembly info, and CI release workflows."
+      ],
+      "fixes": [
+        "Decoupled NSIS installer handoff from app exit (removed tree-killing taskkill from installer.nsh and added Wait-Process staging under updates/) to prevent aborted self-updates.",
+        "Kept updater launch settleTimer referenced until completion so Node/Electron event loops never exit prematurely during installer handoff."
+      ]
+    },
+    {
       "version": "1.3.0",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.3.0 — 3D Visuals, Dual-HUD, Rig Clarity & Verified Release",
