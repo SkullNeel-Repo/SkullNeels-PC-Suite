@@ -19,8 +19,8 @@ using System.Threading;
 [assembly: AssemblyDescription("User-mode hardware and ETW telemetry service")]
 [assembly: AssemblyCompany("SkullNeel")]
 [assembly: AssemblyProduct("SkullNeel's PC Suite")]
-[assembly: AssemblyVersion("1.4.1.0")]
-[assembly: AssemblyFileVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyFileVersion("1.4.2.0")]
 
 public static class SkullNeelTelemetry {
   // ── Optional Legacy Shared-Memory Readers (bonus only, zero dependency) ────

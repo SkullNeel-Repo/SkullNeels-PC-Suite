@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.4.2",
+      "date": "2026-12-06",
+      "title": "SkullNeel's PC Suite v1.4.2 — Updater Resilience & Structured Release Notes",
+      "changes": [
+        "Added structured CHANGELOG.json release-note generation (--release-notes) in sync-version.mjs and wired it into GitHub Actions release publishing."
+      ],
+      "fixes": [
+        "Increased GitHub update check timeout to 20s with automatic IPv4 retry (500ms backoff), 30s data-inactivity download timeout, and 10-minute cached metadata reuse.",
+        "Cleared stale timeout banners in Update Modal during active checks/downloads and added a non-blocking Refresh Warning with Retry when cached release details are loaded.",
+        "Fixed GitHub Release notes and Update Modal parser to display structured What's New & Fixes instead of bare compare URLs."
+      ]
+    },
+    {
       "version": "1.4.1",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.4.1 — Maintenance & Feature Release",
