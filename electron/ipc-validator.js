@@ -733,7 +733,18 @@ const CHANNEL_VALIDATORS = {
   },
 
   'dns:revertToDefaultDns': (args) => {
-    return validateString(args[0], { maxLength: 128, label: 'adapterName' });
+    const adapterRes = validateString(args[0], { maxLength: 128, label: 'adapterName' });
+    if (!adapterRes.valid) return adapterRes;
+    const options = args[1];
+    if (options !== undefined && options !== null) {
+      if (!isPlainObject(options)) {
+        return fail('options must be a plain object.');
+      }
+      if (options.family !== undefined && !['all', 'ipv4', 'ipv6'].includes(options.family)) {
+        return fail('options.family must be "all", "ipv4", or "ipv6".');
+      }
+    }
+    return ok(args);
   },
 
   'system:createRestorePoint': (args) => {

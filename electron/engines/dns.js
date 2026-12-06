@@ -399,44 +399,45 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
   };
 }
 
-/**
- * Turns off custom DNS profiles on the selected adapter and reverts it to DHCP Automatic.
- */
-async function revertToDefaultDns(adapterName, options = {}) {
-  if (!adapterName) {
-    return { success: false, error: 'No adapter specified.' };
-  }
-
-  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
-  const getCurrentDnsFn = typeof options.getCurrentDnsFn === 'function' ? options.getCurrentDnsFn : getCurrentDns;
-  const ledgerId = `dns_adapter:${adapterName}`;
-  let preState = null;
-  if (!options.skipLedger && !configLedger.hasLedgerEntry(ledgerId, options.userDataPath)) {
-    try {
-      preState = await getCurrentDnsFn(adapterName, options.userDataPath);
-    } catch {}
-  }
-
+function buildRevertDnsScript(adapterName, family = 'all') {
   const safeAdapter = escapePsSingle(adapterName);
-  const script = `
+  const targetFamily = family === 'ipv4' || family === 'ipv6' ? family : 'all';
+
+  const resetCommands = targetFamily === 'ipv4'
+    ? `& netsh.exe interface ip set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null`
+    : targetFamily === 'ipv6'
+    ? `& netsh.exe interface ipv6 set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null`
+    : `Set-DnsClientServerAddress -InterfaceAlias $adapterName -ResetServerAddresses
+      & netsh.exe interface ip set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null
+      & netsh.exe interface ipv6 set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null`;
+
+  const dohCleanup = targetFamily === 'ipv4'
+    ? `if (Test-Path -LiteralPath "$basePath\\Doh") {
+            Get-ChildItem -LiteralPath "$basePath\\Doh" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }`
+    : targetFamily === 'ipv6'
+    ? `if (Test-Path -LiteralPath "$basePath\\Doh6") {
+            Get-ChildItem -LiteralPath "$basePath\\Doh6" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }`
+    : `if (Test-Path -LiteralPath "$basePath\\Doh") {
+            Get-ChildItem -LiteralPath "$basePath\\Doh" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path -LiteralPath "$basePath\\Doh6") {
+            Get-ChildItem -LiteralPath "$basePath\\Doh6" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }`;
+
+  return `
     $ErrorActionPreference = 'Stop'
     try {
       $adapterName = '${safeAdapter}'
-      Set-DnsClientServerAddress -InterfaceAlias $adapterName -ResetServerAddresses
-      & netsh.exe interface ip set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null
-      & netsh.exe interface ipv6 set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null
+      ${resetCommands}
 
       $adapter = Get-NetAdapter -Name $adapterName -ErrorAction SilentlyContinue
       if ($adapter -and $adapter.InterfaceGuid) {
         $guid = $adapter.InterfaceGuid
         try {
           $basePath = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings"
-          if (Test-Path -LiteralPath "$basePath\\Doh") {
-            Get-ChildItem -LiteralPath "$basePath\\Doh" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          }
-          if (Test-Path -LiteralPath "$basePath\\Doh6") {
-            Get-ChildItem -LiteralPath "$basePath\\Doh6" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          }
+          ${dohCleanup}
         } catch {}
       }
 
@@ -447,12 +448,40 @@ async function revertToDefaultDns(adapterName, options = {}) {
       Write-Error $_.Exception.Message
     }
   `;
+}
 
+/**
+ * Turns off custom DNS profiles on the selected adapter and reverts it to DHCP Automatic.
+ * Supports options.family: 'all' (default), 'ipv4', or 'ipv6'.
+ */
+async function revertToDefaultDns(adapterName, options = {}) {
+  if (!adapterName) {
+    return { success: false, error: 'No adapter specified.' };
+  }
+
+  const family = options.family === 'ipv4' || options.family === 'ipv6' ? options.family : 'all';
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const getCurrentDnsFn = typeof options.getCurrentDnsFn === 'function' ? options.getCurrentDnsFn : getCurrentDns;
+  const ledgerId = `dns_adapter:${adapterName}`;
+  let preState = null;
+  if (!options.skipLedger && !configLedger.hasLedgerEntry(ledgerId, options.userDataPath)) {
+    try {
+      preState = await getCurrentDnsFn(adapterName, options.userDataPath);
+    } catch {}
+  }
+
+  const script = buildRevertDnsScript(adapterName, family);
   const result = await runPs(script);
   const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
 
   if (success && !options.skipLedger) {
+    let postState = { isDhcp: true };
+    if (family !== 'all') {
+      try {
+        postState = await getCurrentDnsFn(adapterName, options.userDataPath);
+      } catch {}
+    }
     await configLedger.recordSuiteChange({
       id: ledgerId,
       kind: 'dns_adapter',
@@ -460,14 +489,16 @@ async function revertToDefaultDns(adapterName, options = {}) {
       label: `DNS Profile (${adapterName})`,
       category: 'Network & DNS',
       originalState: normalizeDnsLedgerState(preState),
-      currentState: normalizeDnsLedgerState({ isDhcp: true }),
+      currentState: normalizeDnsLedgerState(postState),
       reversible: true
     }, options.userDataPath).catch(() => {});
   }
 
+  const familyLabel = family === 'ipv4' ? 'IPv4 DNS' : family === 'ipv6' ? 'IPv6 DNS' : 'DNS';
   return {
     success,
-    command: `Revert DNS to DHCP on "${adapterName}"`,
+    family,
+    command: `Revert ${familyLabel} to DHCP on "${adapterName}"`,
     stdout: result?.stdout || '',
     stderr: result?.stderr || '',
     error: success ? null : (result?.stderr || 'Failed to revert DNS. Please run as Administrator.')
@@ -483,9 +514,13 @@ async function getCurrentDns(adapterName, userDataPath) {
       ipv4: [],
       ipv6: [],
       isDhcp: true,
+      ipv4IsDhcp: true,
+      ipv6IsDhcp: true,
       currentPreset: 'dhcp',
       presetName: 'Automatic (DHCP / Router Default)',
       dohActive: false,
+      doh4Active: false,
+      doh6Active: false,
       dohTemplate: null
     };
   }
@@ -498,6 +533,10 @@ async function getCurrentDns(adapterName, userDataPath) {
     $netshOut = (& netsh.exe interface ip show dns ("name=" + $adapterName) 2>$null | Out-String)
     $isStatic = $netshOut -match "Statically Configured DNS Servers"
     $isDhcpByNetsh = $netshOut -match "DNS servers configured through DHCP"
+
+    $netsh6Out = (& netsh.exe interface ipv6 show dns ("name=" + $adapterName) 2>$null | Out-String)
+    $isStatic6 = $netsh6Out -match "Statically Configured DNS Servers"
+    $isDhcp6ByNetsh = $netsh6Out -match "DNS servers configured through DHCP"
 
     $dns = Get-DnsClientServerAddress -InterfaceAlias $adapterName -ErrorAction SilentlyContinue
     $ipv4 = @()
@@ -522,21 +561,28 @@ async function getCurrentDns(adapterName, userDataPath) {
 
     $adapter = Get-NetAdapter -Name $adapterName -ErrorAction SilentlyContinue
     $guid = if ($adapter) { $adapter.InterfaceGuid } else { "" }
-    $interfaceDohActive = $false
+    $doh4Active = $false
+    $doh6Active = $false
     if ($guid) {
       $doh4Items = Get-ChildItem -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings\\Doh" -ErrorAction SilentlyContinue
       $doh6Items = Get-ChildItem -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings\\Doh6" -ErrorAction SilentlyContinue
-      if ($doh4Items -or $doh6Items) { $interfaceDohActive = $true }
+      if ($doh4Items) { $doh4Active = $true }
+      if ($doh6Items) { $doh6Active = $true }
     }
+    $interfaceDohActive = $doh4Active -or $doh6Active
 
     [PSCustomObject]@{
       IPv4 = $ipv4
       IPv6 = $ipv6
       IsStatic = $isStatic
       IsDhcpByNetsh = $isDhcpByNetsh
+      IsStatic6 = $isStatic6
+      IsDhcp6ByNetsh = $isDhcp6ByNetsh
       DefaultGateway = $gateway
       ActiveDohTemplate = $activeDohTemplate
       InterfaceDohActive = $interfaceDohActive
+      Doh4Active = $doh4Active
+      Doh6Active = $doh6Active
     } | ConvertTo-Json
   `;
 
@@ -546,9 +592,13 @@ async function getCurrentDns(adapterName, userDataPath) {
       ipv4: [],
       ipv6: [],
       isDhcp: true,
+      ipv4IsDhcp: true,
+      ipv6IsDhcp: true,
       currentPreset: 'dhcp',
       presetName: 'Automatic (DHCP / Router Default)',
       dohActive: false,
+      doh4Active: false,
+      doh6Active: false,
       dohTemplate: null
     };
   }
@@ -560,24 +610,52 @@ async function getCurrentDns(adapterName, userDataPath) {
     const gateway = safeStr(data.DefaultGateway);
     const isStatic = Boolean(data.IsStatic);
     const isDhcpByNetsh = Boolean(data.IsDhcpByNetsh);
+    const isStatic6 = Boolean(data.IsStatic6);
+    const isDhcp6ByNetsh = Boolean(data.IsDhcp6ByNetsh);
     const activeDohTemplate = safeStr(data.ActiveDohTemplate) || null;
+    const doh4Active = Boolean(data.Doh4Active);
+    const doh6Active = Boolean(data.Doh6Active);
 
-    const isNextDns = ipv4.some(ip => ip.startsWith('45.90.')) ||
-                      ipv6.some(ip => ip.toLowerCase().startsWith('2a07:a8c'));
-    const isCloudflare = ipv4.includes('1.1.1.1') || ipv4.includes('1.0.0.1') || ipv6.includes('2606:4700:4700::1111');
-    const isCloudflareSec = ipv4.includes('1.1.1.2') || ipv4.includes('1.0.0.2');
-    const isGoogle = ipv4.includes('8.8.8.8') || ipv4.includes('8.8.4.4') || ipv6.includes('2001:4860:4860::8888');
-    const isQuad9 = ipv4.includes('9.9.9.9') || ipv4.includes('149.112.112.112') || ipv6.includes('2620:fe::fe');
-    const isAdGuard = ipv4.includes('94.140.14.14') || ipv4.includes('94.140.15.15');
-    const isOpenDns = ipv4.includes('208.67.222.222') || ipv4.includes('208.67.220.220');
-    const isControlD = ipv4.includes('76.76.2.0') || ipv4.includes('76.76.10.0');
+    const isNextDns4 = ipv4.some(ip => ip.startsWith('45.90.'));
+    const isNextDns6 = ipv6.some(ip => ip.toLowerCase().startsWith('2a07:a8c'));
+    const isNextDns = isNextDns4 || isNextDns6;
+
+    const isCloudflare4 = ipv4.includes('1.1.1.1') || ipv4.includes('1.0.0.1');
+    const isCloudflare6 = ipv6.includes('2606:4700:4700::1111') || ipv6.includes('2606:4700:4700::1001');
+    const isCloudflare = isCloudflare4 || isCloudflare6;
+
+    const isCloudflareSec4 = ipv4.includes('1.1.1.2') || ipv4.includes('1.0.0.2');
+    const isCloudflareSec6 = ipv6.includes('2606:4700:4700::1112') || ipv6.includes('2606:4700:4700::1002');
+    const isCloudflareSec = isCloudflareSec4 || isCloudflareSec6;
+
+    const isGoogle4 = ipv4.includes('8.8.8.8') || ipv4.includes('8.8.4.4');
+    const isGoogle6 = ipv6.includes('2001:4860:4860::8888') || ipv6.includes('2001:4860:4860::8844');
+    const isGoogle = isGoogle4 || isGoogle6;
+
+    const isQuad94 = ipv4.includes('9.9.9.9') || ipv4.includes('149.112.112.112');
+    const isQuad96 = ipv6.includes('2620:fe::fe') || ipv6.includes('2620:fe::9');
+    const isQuad9 = isQuad94 || isQuad96;
+
+    const isAdGuard4 = ipv4.includes('94.140.14.14') || ipv4.includes('94.140.15.15');
+    const isAdGuard6 = ipv6.includes('2a10:50c0::ad1:ff') || ipv6.includes('2a10:50c0::ad2:ff');
+    const isAdGuard = isAdGuard4 || isAdGuard6;
+
+    const isOpenDns4 = ipv4.includes('208.67.222.222') || ipv4.includes('208.67.220.220');
+    const isOpenDns6 = ipv6.includes('2620:119:35::35') || ipv6.includes('2620:119:53::53');
+    const isOpenDns = isOpenDns4 || isOpenDns6;
+
+    const isControlD4 = ipv4.includes('76.76.2.0') || ipv4.includes('76.76.10.0');
+    const isControlD6 = ipv6.includes('2606:1a40::') || ipv6.includes('2606:1a40:1::');
+    const isControlD = isControlD4 || isControlD6;
 
     const isRouterIp = ipv4.some(ip => ip === gateway || ip.startsWith('192.168.') || ip.startsWith('10.') || /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip));
-    const isDhcp = (!isStatic || isDhcpByNetsh || isRouterIp) && !isNextDns && !isCloudflare && !isCloudflareSec && !isGoogle && !isQuad9 && !isAdGuard && !isOpenDns && !isControlD;
+    const isRouterIp6 = ipv6.some(ip => /^fe80:/i.test(ip) || /^f[cd][0-9a-f]{2}:/i.test(ip));
 
     let currentPreset = 'custom';
     let presetName = 'Custom DNS Override';
     let matchedProfile = null;
+    let matchedProfileIpv4 = false;
+    let matchedProfileIpv6 = false;
 
     const customProfiles = loadCustomProfiles(userDataPath);
     for (const cp of customProfiles) {
@@ -588,9 +666,18 @@ async function getCurrentDns(adapterName, userDataPath) {
         currentPreset = cp.id || cp.profileId;
         presetName = cp.name;
         matchedProfile = cp;
+        matchedProfileIpv4 = matchIpv4;
+        matchedProfileIpv6 = matchIpv6;
         break;
       }
     }
+
+    const isKnownPublic4 = isNextDns4 || isCloudflare4 || isCloudflareSec4 || isGoogle4 || isQuad94 || isAdGuard4 || isOpenDns4 || isControlD4 || matchedProfileIpv4;
+    const isKnownPublic6 = isNextDns6 || isCloudflare6 || isCloudflareSec6 || isGoogle6 || isQuad96 || isAdGuard6 || isOpenDns6 || isControlD6 || matchedProfileIpv6;
+
+    const ipv4IsDhcp = (!isStatic || isDhcpByNetsh || isRouterIp) && !isKnownPublic4;
+    const ipv6IsDhcp = (!isStatic6 || isDhcp6ByNetsh || (isRouterIp6 && !isStatic6)) && !isKnownPublic6;
+    const isDhcp = ipv4IsDhcp && ipv6IsDhcp;
 
     if (!matchedProfile) {
       if (isNextDns) {
@@ -629,11 +716,15 @@ async function getCurrentDns(adapterName, userDataPath) {
       ipv4,
       ipv6,
       isDhcp,
+      ipv4IsDhcp,
+      ipv6IsDhcp,
       currentPreset,
       presetName,
       matchedProfileId: matchedProfile ? matchedProfile.id : null,
       defaultGateway: gateway,
       dohActive,
+      doh4Active,
+      doh6Active,
       dohTemplate: activeDohTemplate || (matchedProfile ? matchedProfile.doh : null)
     };
   } catch {
@@ -641,9 +732,13 @@ async function getCurrentDns(adapterName, userDataPath) {
       ipv4: [],
       ipv6: [],
       isDhcp: true,
+      ipv4IsDhcp: true,
+      ipv6IsDhcp: true,
       currentPreset: 'dhcp',
       presetName: 'Automatic (DHCP / Router Default)',
       dohActive: false,
+      doh4Active: false,
+      doh6Active: false,
       dohTemplate: null
     };
   }
@@ -654,6 +749,7 @@ module.exports = {
   BENCHMARK_DNS_SERVERS,
   isValidDohUrl,
   buildSetDnsScript,
+  buildRevertDnsScript,
   loadCustomProfiles,
   saveCustomProfiles,
   syncNextDnsLinkedIp,

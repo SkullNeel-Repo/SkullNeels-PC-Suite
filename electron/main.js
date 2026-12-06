@@ -834,7 +834,10 @@ function setupIpc() {
   ipcMain.handle('dns:saveCustomProfiles', (e, profiles) => dns.saveCustomProfiles(profiles, app.getPath('userData')));
   ipcMain.handle('dns:syncNextDnsLinkedIp', async (e, url) => await dns.syncNextDnsLinkedIp(url));
   ipcMain.handle('dns:setDns', ipcValidator.guard('dns:setDns', async (e, adapterName, ipv4, ipv6, options) => await dns.setDnsServers(adapterName, ipv4, ipv6, { ...(options && typeof options === 'object' ? options : {}), userDataPath: app.getPath('userData') })));
-  ipcMain.handle('dns:revertToDefaultDns', ipcValidator.guard('dns:revertToDefaultDns', async (e, adapterName) => await dns.revertToDefaultDns(adapterName, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('dns:revertToDefaultDns', ipcValidator.guard('dns:revertToDefaultDns', async (e, adapterName, options) => {
+    const safeOptions = options && typeof options === 'object' ? { family: options.family } : {};
+    return await dns.revertToDefaultDns(adapterName, { ...safeOptions, userDataPath: app.getPath('userData') });
+  }));
   ipcMain.handle('dns:getCurrentDns', async (e, adapterName) => await dns.getCurrentDns(adapterName, app.getPath('userData')));
   ipcMain.handle('dns:runLeakTest', async (e, adapterName) => await dnsVerifier.runDnsLeakTest(adapterName, app.getPath('userData')));
 

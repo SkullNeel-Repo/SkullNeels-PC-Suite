@@ -7,6 +7,8 @@ export default function DnsPresetsAndBenchmark({
   benchmarkServers,
   pingResults,
   activeIpv4,
+  activeIpv6 = [],
+  applyIpv6 = true,
   fastestId,
   isApplying,
   isBenchmarking,
@@ -39,7 +41,9 @@ export default function DnsPresetsAndBenchmark({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {Object.values(presets).map((preset) => {
-            const isPresetActive = preset.ipv4?.some(ip => activeIpv4.includes(ip));
+            const ipv4Match = preset.ipv4?.some(ip => activeIpv4.includes(ip));
+            const ipv6Match = !applyIpv6 || !preset.ipv6?.length || preset.ipv6.some(ip => activeIpv6.includes(ip));
+            const isPresetActive = Boolean(ipv4Match && ipv6Match);
             return (
               <div
                 key={preset.id}
@@ -57,8 +61,13 @@ export default function DnsPresetsAndBenchmark({
                     )}
                   </div>
                   <p className="text-[11px] text-slate-400 leading-tight mt-1">{preset.description}</p>
-                  <div className="font-mono text-[10px] text-slate-300 mt-2 bg-black/50 p-1.5 rounded border border-white/5">
-                    {(preset.ipv4 || []).join(', ') || 'DoH Only'}
+                  <div className="font-mono text-[10px] text-slate-300 mt-2 bg-black/50 p-1.5 rounded border border-white/5 space-y-0.5">
+                    <div>IPv4: {(preset.ipv4 || []).join(', ') || 'DoH Only'}</div>
+                    {preset.ipv6?.length > 0 && (
+                      <div className={applyIpv6 ? 'text-cyan-300/90 truncate' : 'text-slate-500 line-through truncate'} title={preset.ipv6.join(', ')}>
+                        IPv6: {preset.ipv6.join(', ')}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -112,7 +121,9 @@ export default function DnsPresetsAndBenchmark({
           {benchmarkServers.map((server) => {
             const result = pingResults[server.id];
             const isFastest = fastestId === server.id;
-            const isServerActive = server.ipv4?.some(ip => activeIpv4.includes(ip));
+            const ipv4Match = server.ipv4?.some(ip => activeIpv4.includes(ip));
+            const ipv6Match = !applyIpv6 || !server.ipv6?.length || server.ipv6.some(ip => activeIpv6.includes(ip));
+            const isServerActive = Boolean(ipv4Match && ipv6Match);
 
             return (
               <div

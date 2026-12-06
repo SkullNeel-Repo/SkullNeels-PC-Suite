@@ -301,6 +301,38 @@ test('dns.js rejects SSRF/loopback/link-local/RFC1918/ULA hosts, aborts on timeo
   assert.match(script, /netsh\.exe interface ipv6 add dns \("name=" \+ \$adapterName\) \$secondary6 index=2/);
 });
 
+test('dns.js supports selective IPv4/IPv6 DHCP revert scripts and IPC validator family options', async () => {
+  const ipcValidator = require('../electron/ipc-validator');
+
+  const ipv6Script = dnsEngine.buildRevertDnsScript('Ethernet', 'ipv6');
+  assert.match(ipv6Script, /netsh\.exe interface ipv6 set dns \("name=" \+ \$adapterName\) dhcp/);
+  assert.doesNotMatch(ipv6Script, /netsh\.exe interface ip set dns/);
+  assert.doesNotMatch(ipv6Script, /-ResetServerAddresses/);
+  assert.match(ipv6Script, /DohInterfaceSettings[\s\S]*\\Doh6/);
+  assert.doesNotMatch(ipv6Script, /\\Doh"/);
+
+  const ipv4Script = dnsEngine.buildRevertDnsScript('Ethernet', 'ipv4');
+  assert.match(ipv4Script, /netsh\.exe interface ip set dns \("name=" \+ \$adapterName\) dhcp/);
+  assert.doesNotMatch(ipv4Script, /netsh\.exe interface ipv6 set dns/);
+  assert.doesNotMatch(ipv4Script, /-ResetServerAddresses/);
+  assert.match(ipv4Script, /\\Doh"/);
+  assert.doesNotMatch(ipv4Script, /\\Doh6/);
+
+  const allScript = dnsEngine.buildRevertDnsScript('Ethernet', 'all');
+  assert.match(allScript, /-ResetServerAddresses/);
+  assert.match(allScript, /netsh\.exe interface ip set dns/);
+  assert.match(allScript, /netsh\.exe interface ipv6 set dns/);
+
+  const validAll = ipcValidator.validateChannelArgs('dns:revertToDefaultDns', ['Ethernet']);
+  const validV6 = ipcValidator.validateChannelArgs('dns:revertToDefaultDns', ['Ethernet', { family: 'ipv6' }]);
+  const validV4 = ipcValidator.validateChannelArgs('dns:revertToDefaultDns', ['Ethernet', { family: 'ipv4' }]);
+  const invalidFamily = ipcValidator.validateChannelArgs('dns:revertToDefaultDns', ['Ethernet', { family: 'ipx' }]);
+  assert.equal(validAll.valid, true);
+  assert.equal(validV6.valid, true);
+  assert.equal(validV4.valid, true);
+  assert.equal(invalidFamily.valid, false);
+});
+
 test('LiveBandwidthMonitor tracks adapterLabel and resets baseline cleanly on NIC switch without spike or session inflation', () => {
   const { LiveBandwidthMonitor } = bandwidth;
   const mon = new LiveBandwidthMonitor({ subscribeTelemetry: false });

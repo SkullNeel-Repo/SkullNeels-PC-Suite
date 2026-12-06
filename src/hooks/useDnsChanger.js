@@ -12,11 +12,26 @@ const DEFAULT_CURRENT_DNS = {
   ipv4: [],
   ipv6: [],
   isDhcp: true,
+  ipv4IsDhcp: true,
+  ipv6IsDhcp: true,
   currentPreset: 'dhcp',
   presetName: 'Automatic (DHCP / Router Default)',
   dohActive: false,
+  doh4Active: false,
+  doh6Active: false,
   dohTemplate: null
 };
+
+const APPLY_IPV6_STORAGE_KEY = 'skullneel_dns_apply_ipv6';
+
+function readStoredApplyIpv6() {
+  try {
+    const raw = window.localStorage?.getItem(APPLY_IPV6_STORAGE_KEY);
+    return raw === null ? true : raw !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 const INITIAL_PROFILE_FORM = {
   name: '',
@@ -44,6 +59,7 @@ export function useDnsChanger({ onLog }) {
   const [isSyncingIp, setIsSyncingIp] = useState(false);
   const [syncMessage, setSyncMessage] = useState(null);
   const [isApplying, setIsApplying] = useState(false);
+  const [applyIpv6, setApplyIpv6] = useState(() => readStoredApplyIpv6());
   const [confirmDeleteProfileId, setConfirmDeleteProfileId] = useState(null);
   const [profileFormError, setProfileFormError] = useState('');
 
@@ -304,6 +320,14 @@ export function useDnsChanger({ onLog }) {
     } catch {}
   };
 
+  const handleToggleApplyIpv6 = (nextValue) => {
+    const enabled = Boolean(nextValue);
+    setApplyIpv6(enabled);
+    try {
+      window.localStorage?.setItem(APPLY_IPV6_STORAGE_KEY, String(enabled));
+    } catch {}
+  };
+
   const applyDns = async (name, ipv4, ipv6, options = {}) => {
     if (!selectedAdapter) {
       const msg = 'No network adapter selected. Connect Ethernet/Wi-Fi and choose an active adapter first.';
@@ -312,18 +336,29 @@ export function useDnsChanger({ onLog }) {
       return;
     }
 
+    const effectiveIpv4 = toArray(ipv4);
+    const includeIpv6 = options.includeIpv6 !== undefined ? Boolean(options.includeIpv6) : applyIpv6;
+    const effectiveIpv6 = includeIpv6 ? toArray(ipv6) : [];
+
+    if (effectiveIpv4.length === 0 && effectiveIpv6.length === 0) {
+      const msg = 'IPv6 DNS activation is disabled and this profile has no IPv4 addresses. Enable "Activate IPv6 DNS" or add IPv4 resolvers.';
+      showToast?.({ title: 'No DNS Servers Selected', message: msg, type: 'warning', statusLabel: 'SKIPPED' });
+      onLog({ title: 'DNS Apply Skipped', type: 'warning', message: msg });
+      return;
+    }
+
     setIsApplying(true);
     onLog({
       title: `Applying DNS: ${name}`,
       command: `Set-DnsClientServerAddress on "${selectedAdapter}"`,
       type: 'info',
-      message: `Configuring IPv4: ${ipv4.join(', ')} | IPv6: ${ipv6.join(', ')}${options.dohTemplate ? ` | Windows 11 DoH: ${options.dohTemplate}` : ''}`
+      message: `Configuring IPv4: ${effectiveIpv4.length ? effectiveIpv4.join(', ') : 'Unchanged'} | IPv6: ${effectiveIpv6.length ? effectiveIpv6.join(', ') : (includeIpv6 ? 'None' : 'Skipped (IPv6 disabled)')}${options.dohTemplate ? ` | Windows 11 DoH: ${options.dohTemplate}` : ''}`
     });
 
     try {
-      const res = await window.electronAPI.setDns(selectedAdapter, ipv4, ipv6, options);
+      const res = await window.electronAPI.setDns(selectedAdapter, effectiveIpv4, effectiveIpv6, options);
       if (res?.success) {
-        const msg = `Applied "${name}" on "${selectedAdapter}".${res.dohConfigured ? ` Native DoH active (${res.dohTemplate}).` : ''} Resolver cache flushed.`;
+        const msg = `Applied "${name}" on "${selectedAdapter}" (${effectiveIpv4.length ? 'IPv4' : ''}${effectiveIpv4.length && effectiveIpv6.length ? ' + ' : ''}${effectiveIpv6.length ? 'IPv6' : ''}).${res.dohConfigured ? ` Native DoH active (${res.dohTemplate}).` : ''} Resolver cache flushed.`;
         showToast?.({ title: `DNS Updated: ${name}`, message: msg, type: 'success', statusLabel: 'APPLIED' });
         onLog({ title: `DNS Updated: ${name}`, type: 'success', message: msg });
         const cur = await window.electronAPI.getCurrentDns(selectedAdapter);
@@ -341,22 +376,26 @@ export function useDnsChanger({ onLog }) {
     }
   };
 
-  const handleRevertToDefault = async () => {
+  const handleRevertToDefault = async (family = 'all') => {
     if (!selectedAdapter) return;
+    const targetFamily = family === 'ipv4' || family === 'ipv6' ? family : 'all';
+    const familyLabel = targetFamily === 'ipv4' ? 'IPv4 DNS' : targetFamily === 'ipv6' ? 'IPv6 DNS' : 'DNS (IPv4 & IPv6)';
     setIsApplying(true);
     onLog({
-      title: 'Reverting DNS to Default',
-      command: `Set-DnsClientServerAddress -ResetServerAddresses on "${selectedAdapter}"`,
+      title: `Reverting ${familyLabel} to DHCP`,
+      command: targetFamily === 'all'
+        ? `Set-DnsClientServerAddress -ResetServerAddresses on "${selectedAdapter}"`
+        : `netsh interface ${targetFamily === 'ipv4' ? 'ip' : 'ipv6'} set dns "${selectedAdapter}" dhcp`,
       type: 'info',
-      message: `Resetting DNS to automatic DHCP assignment...`
+      message: `Resetting ${familyLabel} to automatic DHCP assignment...`
     });
 
     try {
-      const res = await window.electronAPI.revertToDefaultDns(selectedAdapter);
+      const res = await window.electronAPI.revertToDefaultDns(selectedAdapter, { family: targetFamily });
       if (res?.success) {
-        const msg = `Reverted adapter "${selectedAdapter}" back to ISP / Router automatic DHCP DNS & flushed resolver cache.`;
-        showToast?.({ title: 'DNS Reverted to DHCP', message: msg, type: 'success', statusLabel: 'REVERTED' });
-        onLog({ title: 'DNS Restored to Default', type: 'success', message: msg });
+        const msg = `Reverted ${familyLabel} on "${selectedAdapter}" back to automatic DHCP & flushed resolver cache.`;
+        showToast?.({ title: `${familyLabel} Reverted to DHCP`, message: msg, type: 'success', statusLabel: 'REVERTED' });
+        onLog({ title: `${familyLabel} Restored to DHCP`, type: 'success', message: msg });
         const cur = await window.electronAPI.getCurrentDns(selectedAdapter);
         if (cur && typeof cur === 'object') setCurrentDns(cur);
       } else {
@@ -506,7 +545,9 @@ export function useDnsChanger({ onLog }) {
     activeIpv6.some(ip => ip.toLowerCase().startsWith('2a07:a8c'));
 
   const isCloudflareActive = currentDns?.currentPreset === 'cloudflare' || activeIpv4.includes('1.1.1.1');
-  const isDefaultActive = Boolean(currentDns?.isDhcp);
+  const ipv4IsDhcp = currentDns?.ipv4IsDhcp !== undefined ? Boolean(currentDns.ipv4IsDhcp) : Boolean(currentDns?.isDhcp);
+  const ipv6IsDhcp = currentDns?.ipv6IsDhcp !== undefined ? Boolean(currentDns.ipv6IsDhcp) : (activeIpv6.length === 0 || Boolean(currentDns?.isDhcp));
+  const isDefaultActive = ipv4IsDhcp && ipv6IsDhcp;
 
   const validPings = Object.entries(pingResults).filter(([, r]) => r.status === 'success' && r.latency != null);
   const fastestId = validPings.length > 0
@@ -525,6 +566,8 @@ export function useDnsChanger({ onLog }) {
     isSyncingIp,
     syncMessage,
     isApplying,
+    applyIpv6,
+    setApplyIpv6: handleToggleApplyIpv6,
     confirmDeleteProfileId,
     setConfirmDeleteProfileId,
     profileFormError,
@@ -541,6 +584,8 @@ export function useDnsChanger({ onLog }) {
     matchedCustomProfile,
     isNextDnsActive,
     isCloudflareActive,
+    ipv4IsDhcp,
+    ipv6IsDhcp,
     isDefaultActive,
     fastestId,
     handleAdapterChange,

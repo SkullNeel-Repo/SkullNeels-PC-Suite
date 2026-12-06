@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveCustomProfiles: (profiles) => ipcRenderer.invoke('dns:saveCustomProfiles', profiles),
   syncNextDnsLinkedIp: (url) => ipcRenderer.invoke('dns:syncNextDnsLinkedIp', url),
   setDns: (adapterName, ipv4, ipv6, options) => ipcRenderer.invoke('dns:setDns', adapterName, ipv4, ipv6, options),
-  revertToDefaultDns: (adapterName) => ipcRenderer.invoke('dns:revertToDefaultDns', adapterName),
+  revertToDefaultDns: (adapterName, options) => ipcRenderer.invoke('dns:revertToDefaultDns', adapterName, options),
   getCurrentDns: (adapterName) => ipcRenderer.invoke('dns:getCurrentDns', adapterName),
   runDnsLeakTest: (adapterName) => ipcRenderer.invoke('dns:runLeakTest', adapterName),
 

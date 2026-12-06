@@ -16,6 +16,8 @@ import SafetyTierBadge from '../SafetyTierBadge';
 export default function DnsProfilesSection({
   customProfiles,
   activeIpv4,
+  activeIpv6 = [],
+  applyIpv6 = true,
   currentDns,
   isSyncingIp,
   isApplying,
@@ -81,8 +83,10 @@ export default function DnsProfilesSection({
           {customProfiles.map((profile) => {
             const profIpv4 = toArray(profile.ipv4);
             const profIpv6 = toArray(profile.ipv6);
-            const isProfActive = (profIpv4.length > 0 && profIpv4.every(ip => activeIpv4.includes(ip))) ||
-                                (profile.id && currentDns?.matchedProfileId === profile.id);
+            const ipv4Match = profIpv4.length > 0 && profIpv4.every(ip => activeIpv4.includes(ip));
+            const ipv6Match = !applyIpv6 || profIpv6.length === 0 || profIpv6.every(ip => activeIpv6.includes(ip));
+            const isProfActive = (profIpv4.length > 0 ? (ipv4Match && ipv6Match) : (profIpv6.length > 0 && applyIpv6 && profIpv6.every(ip => activeIpv6.includes(ip)))) ||
+                                (profile.id && currentDns?.matchedProfileId === profile.id && ipv6Match);
 
             const isNext = profile.provider === 'NextDNS' || profile.doh?.includes('nextdns');
             const isCtrl = profile.provider === 'Control D' || profile.doh?.includes('controld');
@@ -210,10 +214,17 @@ export default function DnsProfilesSection({
                   </div>
 
                   <div className="chrono-well p-3 rounded-xl space-y-1">
-                    <span className="text-slate-500 text-[10px] uppercase font-sans font-bold block">IPv6 DNS Resolvers</span>
+                    <span className="text-slate-500 text-[10px] uppercase font-sans font-bold flex items-center justify-between">
+                      <span>IPv6 DNS Resolvers</span>
+                      {profIpv6.length > 0 && !applyIpv6 && (
+                        <span className="text-amber-400/90 text-[9px] font-mono">SKIPPED</span>
+                      )}
+                    </span>
                     {profIpv6.length > 0 ? (
                       profIpv6.map((ip, i) => (
-                        <span key={i} className="text-cyan-300 text-[11px] block select-all break-all font-bold">{ip}</span>
+                        <span key={i} className={`text-[11px] block select-all break-all font-bold ${
+                          applyIpv6 ? 'text-cyan-300' : 'text-slate-500 line-through'
+                        }`}>{ip}</span>
                       ))
                     ) : (
                       <span className="text-slate-500 italic">None configured</span>
