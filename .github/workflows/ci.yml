@@ -9,6 +9,17 @@ on:
   pull_request:
     branches:
       - '**'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'SemVer release bump type'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
@@ -21,6 +32,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,42 +44,52 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Release consistency guard (tag vs package.json vs CHANGELOG.json)
+      - name: Release consistency guard & auto-sync version (tag vs package.json vs CHANGELOG.json)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = "$env:GITHUB_REF_NAME"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+            throw "Invalid release tag format '$tag'. Expected vX.Y.Z."
+          }
+          $ver = $Matches[1]
+          node scripts/sync-version.mjs --target "$ver" --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/sync-version.mjs --target "$ver" --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG=$tag"
+
+      - name: Cut auto-corrected release commit & tag (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          $bump = "${{ inputs.bump }}"
+          node scripts/release.mjs "$bump" --notes="Automated $bump release via GitHub Actions workflow_dispatch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
-          $expectedTag = "v$($pkg.version)"
-          if ($tag -ne $expectedTag) {
-            throw "Release consistency failure: GITHUB_REF_NAME '$tag' does not match package.json version '$($pkg.version)' (expected '$expectedTag')."
-          }
-          $changelog = Get-Content -LiteralPath 'CHANGELOG.json' -Raw | ConvertFrom-Json
-          $entry = $changelog.releases | Where-Object { $_.version -eq $pkg.version } | Select-Object -First 1
-          if (-not $entry) {
-            throw "Release consistency failure: CHANGELOG.json is missing an entry for version '$($pkg.version)'."
-          }
-          $hasNotes = (@($entry.changes).Count -gt 0) -or (@($entry.fixes).Count -gt 0)
-          if (-not $hasNotes) {
-            throw "Release consistency failure: CHANGELOG.json entry for '$($pkg.version)' has empty changes[] and fixes[]."
-          }
-          Write-Host "Release consistency verified: tag=$tag, package.json=$($pkg.version), CHANGELOG.json entry present."
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG=v$($pkg.version)"
 
       - name: Verify anti-cheat & user-mode policy
+        if: github.event_name != 'workflow_dispatch'
         run: npm run verify:ac
 
       - name: Run static security, IPC, CSP, asset & native audit
+        if: github.event_name != 'workflow_dispatch'
         run: npm run audit:all
 
       - name: Run unit & security tests
+        if: github.event_name != 'workflow_dispatch'
         run: npm test
 
       - name: Build renderer & native telemetry helper
         run: npm run build
 
       - name: Build NSIS Windows installer
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -76,7 +99,7 @@ jobs:
         run: npm run dist:installer
 
       - name: Verify Authenticode signatures (when signing secret configured)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
@@ -91,7 +114,7 @@ jobs:
           }
 
       - name: Generate SHA256SUMS.txt
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -127,9 +150,10 @@ jobs:
           Get-Content -LiteralPath $sumsPath
 
       - name: Publish GitHub Release artifacts
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG || github.ref_name }}
           generate_release_notes: true
           files: |
             release/*Setup*.exe

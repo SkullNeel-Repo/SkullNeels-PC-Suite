@@ -9,7 +9,8 @@ import {
   X,
   Play,
   Sparkles,
-  Wrench
+  Wrench,
+  FolderOpen
 } from 'lucide-react';
 import Icon3D from './Icon3D';
 
@@ -371,6 +372,17 @@ export default function UpdateModal({
                     ? 'DOWNLOADING & VERIFYING...'
                     : (!availableUpdate.sumsAsset ? 'SHA256SUMS.TXT MISSING' : 'DOWNLOAD & VERIFY')}
                 </span>
+              </button>
+            )}
+
+            {isVerifiedReady && error && (
+              <button
+                type="button"
+                onClick={() => window.electronAPI?.showItemInFolder?.(downloadedFilePath)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-cyan-300 hover:text-white cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>REVEAL IN EXPLORER</span>
               </button>
             )}
 

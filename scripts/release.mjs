@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  compareSemverCore,
+  detectHighestVersion,
+  defaultRunGhReleases,
+  defaultRunNativeBuild,
+  syncVersion
+} from './sync-version.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -227,6 +234,8 @@ export function runRelease({
   explicitEmptyNotes = false,
   runGitFn = defaultRunGit,
   runNpmFn = defaultRunNpm,
+  runGhReleasesFn = defaultRunGhReleases,
+  runNativeBuildFn = defaultRunNativeBuild,
   logger = console
 } = {}) {
   if (explicitEmptyNotes) {
@@ -239,7 +248,24 @@ export function runRelease({
     throw new Error(`Missing package.json at ${pkgPath}`);
   }
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  const currentVersion = parseSemverCore(pkg.version).raw;
+  const pkgVersion = parseSemverCore(pkg.version).raw;
+
+  // Self-correcting base version: max(package.json, local/remote git tags, gh releases)
+  const detected = detectHighestVersion({
+    rootDir,
+    runGitFn,
+    runGhReleasesFn,
+    includeRemoteTags: false
+  });
+  const highestExistingVersion = detected.highestVersion || pkgVersion;
+  const currentVersion = compareSemverCore(highestExistingVersion, pkgVersion) > 0
+    ? highestExistingVersion
+    : pkgVersion;
+  const stalePackageCorrected = currentVersion !== pkgVersion;
+  if (stalePackageCorrected) {
+    logger.log(`[release] Auto-corrected stale package.json base version ${pkgVersion} -> ${currentVersion} (highest existing tag/release).`);
+  }
+
   const nextVersion = bumpSemver(currentVersion, bumpType);
   const tagName = `v${nextVersion}`;
 
@@ -302,7 +328,7 @@ export function runRelease({
   if (dryRun) {
     updateVersionManifests({ rootDir, nextVersion, dryRun: true });
     logger.log(`[release:dry-run] Bump (${bumpType}): ${currentVersion} -> ${nextVersion} (tag: ${tagName})`);
-    logger.log(`[release:dry-run] Would update: package.json, package-lock.json`);
+    logger.log(`[release:dry-run] Would run sync-version.mjs --target ${nextVersion} (package.json, package-lock.json, telemetry_native.cs, sn_telemetry.exe, CHANGELOG.json)`);
     if (changelogStatus === 'scaffolded') {
       logger.log(`[release:dry-run] Would prepend CHANGELOG.json entry:\n${JSON.stringify(resolvedEntry, null, 2)}`);
     } else if (changelogStatus === 'missing_needs_entry_or_notes') {
@@ -316,6 +342,9 @@ export function runRelease({
       ok: true,
       dryRun: true,
       bumpType,
+      pkgVersion,
+      baseVersion: currentVersion,
+      stalePackageCorrected,
       currentVersion,
       nextVersion,
       tagName,
@@ -326,8 +355,7 @@ export function runRelease({
     };
   }
 
-  // Live release mutation + verification
-  updateVersionManifests({ rootDir, nextVersion, dryRun: false });
+  // Live release mutation + verification via sync-version.mjs
   if (changelogStatus === 'scaffolded' && resolvedEntry) {
     const nextChangelog = {
       schemaVersion: changelogData.schemaVersion || 1,
@@ -335,6 +363,15 @@ export function runRelease({
     };
     fs.writeFileSync(changelogPath, `${JSON.stringify(nextChangelog, null, 2)}\n`, 'utf8');
   }
+  syncVersion({
+    rootDir,
+    targetVersion: nextVersion,
+    dryRun: false,
+    notesText,
+    runGitFn,
+    runNativeBuildFn,
+    logger
+  });
 
   for (const scriptName of verificationScripts) {
     logger.log(`[release] Running npm run ${scriptName}...`);

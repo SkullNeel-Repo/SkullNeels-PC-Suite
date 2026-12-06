@@ -20,7 +20,8 @@
     "dist": "vite build && npm run build:native && electron-builder --win --x64 --publish never",
     "release:patch": "node scripts/release.mjs patch",
     "release:minor": "node scripts/release.mjs minor",
-    "release:major": "node scripts/release.mjs major"
+    "release:major": "node scripts/release.mjs major",
+    "version:sync": "node scripts/sync-version.mjs"
   },
   "build": {
     "appId": "com.skullneel.pcsuite",

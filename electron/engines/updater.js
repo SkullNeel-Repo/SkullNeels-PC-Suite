@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 const appPaths = require('./app-paths');
 const { isPrivateOrRestrictedHost } = require('./system-info');
 
@@ -578,6 +579,45 @@ function getUpdatesStagingDir(userDataPath) {
 }
 
 /**
+ * Cleans up old installer .exe / .part files in <canonicalUserData>/updates/
+ * ONLY on the next successful app launch after the installed version has increased.
+ */
+function cleanupStaleUpdateInstallers({
+  userDataPath,
+  currentVersion = getCurrentAppVersion(),
+  lastSeenAppVersion = ''
+} = {}) {
+  const prevVer = normalizeVersionString(lastSeenAppVersion);
+  const curVer = normalizeVersionString(currentVersion);
+  if (!prevVer || !curVer || compareSemver(curVer, prevVer) <= 0) {
+    return { cleaned: false, removed: [] };
+  }
+
+  const updatesDir = path.join(appPaths.getCanonicalUserDataDir(userDataPath), 'updates');
+  if (!fs.existsSync(updatesDir)) {
+    return { cleaned: false, removed: [] };
+  }
+
+  const removed = [];
+  try {
+    const entries = fs.readdirSync(updatesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry || !entry.isFile()) continue;
+      if (!/\.(exe|part)$/i.test(entry.name)) continue;
+      const fullPath = path.join(updatesDir, entry.name);
+      try {
+        const st = fs.lstatSync(fullPath);
+        if (st.isSymbolicLink() || !st.isFile()) continue;
+        fs.unlinkSync(fullPath);
+        removed.push(fullPath);
+      } catch {}
+    }
+  } catch {}
+
+  return { cleaned: removed.length > 0, removed };
+}
+
+/**
  * Downloads a stable setup .exe over allowlisted HTTPS, fetches SHA256SUMS.txt,
  * verifies exact 64-char SHA-256 using crypto.timingSafeEqual, and immediately deletes
  * the downloaded file on missing checksums or mismatch.
@@ -739,9 +779,38 @@ async function downloadAndVerifyUpdate(options = {}) {
   }
 }
 
+function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid) {
+  const escapedPath = String(verifiedPath || '').replace(/'/g, "''");
+  const numericPid = Number(pid);
+  const safePid = Number.isInteger(numericPid) && numericPid > 0 ? numericPid : process.pid;
+  const psScript = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `Wait-Process -Id ${safePid} -Timeout 12 -ErrorAction SilentlyContinue`,
+    'Start-Sleep -Milliseconds 600',
+    `Start-Process -FilePath '${escapedPath}'`
+  ].join('; ');
+  const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
+  const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
+  const fullPsPath = path.join(winDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const executable = fs.existsSync(fullPsPath) ? fullPsPath : 'powershell.exe';
+
+  return {
+    executable,
+    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encodedCommand],
+    spawnOptions: {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    },
+    psScript
+  };
+}
+
 /**
  * Launches ONLY an installer file verified in this session whose on-disk SHA-256
  * still passes crypto.timingSafeEqual immediately before launch.
+ * Uses a detached PowerShell Wait-Process + Start-Process handoff (no .ps1 file on disk)
+ * so Electron's exit never terminates the NSIS installer.
  */
 async function launchVerifiedInstaller(filePath, options = {}) {
   const target = typeof filePath === 'string' && filePath.trim() ? path.resolve(filePath.trim()) : '';
@@ -757,6 +826,11 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
     return { success: false, error: 'Refused: missing verified 64-char SHA-256 digest.' };
   }
+  if (!fs.existsSync(target)) {
+    updaterState.downloadedFilePath = '';
+    updaterState.verifiedSha256 = '';
+    return { success: false, error: 'Refused: verified installer file does not exist on disk.' };
+  }
 
   const verifyRes = verifyFileSha256TimingSafe(target, expectedSha256);
   if (!verifyRes.valid) {
@@ -771,20 +845,70 @@ async function launchVerifiedInstaller(filePath, options = {}) {
     };
   }
 
-  let openInstallerFn = options.openInstallerFn;
-  if (typeof openInstallerFn !== 'function') {
-    const { shell } = require('electron');
-    openInstallerFn = async (p) => {
-      const errStr = await shell.openPath(p);
-      return errStr ? { success: false, error: errStr } : { success: true };
-    };
+  if (typeof options.openInstallerFn === 'function') {
+    const launchRes = await options.openInstallerFn(target);
+    if (launchRes && launchRes.success === false) {
+      updaterState.error = launchRes.error || 'Failed to launch installer.';
+      return { success: false, error: updaterState.error };
+    }
+    updaterState.error = '';
+    return { success: true, launching: true, launched: true, filePath: target, sha256: expectedSha256 };
   }
 
-  const launchRes = await openInstallerFn(target);
-  if (launchRes && launchRes.success === false) {
-    return { success: false, error: launchRes.error || 'Failed to launch installer.' };
-  }
-  return { success: true, launched: true, filePath: target, sha256: expectedSha256 };
+  const spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
+  const cmd = buildDecoupledLaunchCommand(target, options.pid || process.pid);
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    let child = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    try {
+      child = spawnFn(cmd.executable, cmd.args, cmd.spawnOptions);
+    } catch (err) {
+      const msg = `Failed to launch installer handoff: ${err?.message || String(err)}`;
+      updaterState.error = msg;
+      return finish({ success: false, error: msg });
+    }
+
+    if (!child || !(Number(child.pid) > 0)) {
+      const msg = 'Failed to launch installer handoff: detached launcher did not start.';
+      updaterState.error = msg;
+      return finish({ success: false, error: msg });
+    }
+
+    const onError = (err) => {
+      const msg = `Failed to launch installer handoff: ${err?.message || String(err)}`;
+      updaterState.error = msg;
+      finish({ success: false, error: msg });
+    };
+
+    if (typeof child.once === 'function') {
+      child.once('error', onError);
+    }
+
+    const settleTimer = setTimeout(() => {
+      if (typeof child.removeListener === 'function') {
+        child.removeListener('error', onError);
+      }
+      try { child.unref?.(); } catch {}
+      updaterState.error = '';
+      finish({
+        success: true,
+        launching: true,
+        launched: true,
+        filePath: target,
+        sha256: expectedSha256,
+        pid: child.pid
+      });
+    }, 60);
+    settleTimer.unref?.();
+  });
 }
 
 /**
@@ -964,6 +1088,9 @@ module.exports = {
   validateStableReleasePayload,
   checkForStableUpdate,
   verifyFileSha256TimingSafe,
+  getUpdatesStagingDir,
+  cleanupStaleUpdateInstallers,
+  buildDecoupledLaunchCommand,
   downloadAndVerifyUpdate,
   launchVerifiedInstaller,
   createUpdateNotifier,

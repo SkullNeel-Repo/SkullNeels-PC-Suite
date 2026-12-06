@@ -23,9 +23,13 @@
     ${EndIf}
 
     DetailPrint "Auto-closing active ${PRODUCT_NAME} & telemetry services..."
-    nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"`
+    ; Graceful close first, then image-only force kill WITHOUT /T so NSIS never kills its own process tree
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "${APP_EXECUTABLE_FILENAME}"`
     Pop $R3
-    nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM "sn_telemetry.exe"`
+    Sleep 400
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "${APP_EXECUTABLE_FILENAME}" /F`
+    Pop $R3
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "sn_telemetry.exe" /F`
     Pop $R3
     Sleep 600
 
@@ -48,9 +52,12 @@
 
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY +2
     Quit
-    nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"`
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "${APP_EXECUTABLE_FILENAME}"`
     Pop $R3
-    nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM "sn_telemetry.exe"`
+    Sleep 400
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "${APP_EXECUTABLE_FILENAME}" /F`
+    Pop $R3
+    nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "sn_telemetry.exe" /F`
     Pop $R3
     Sleep 700
   ${Loop}

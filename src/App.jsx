@@ -475,19 +475,24 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const handleLaunchVerifiedInstaller = useCallback(async (filePath) => {
     const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath);
     if (!res?.success) {
+      const errMsg = res?.error || 'Installer failed pre-launch SHA-256 verification.';
       showToast?.({
         title: 'Installer Launch Blocked',
-        message: res?.error || 'Installer failed pre-launch SHA-256 verification.',
+        message: errMsg,
         type: 'error',
         statusLabel: 'BLOCKED'
       });
       const status = await window.electronAPI?.getUpdaterStatus?.();
-      if (status) setUpdaterState((prev) => ({ ...prev, ...status }));
+      setUpdaterState((prev) => ({
+        ...prev,
+        ...(status || {}),
+        error: status?.error || errMsg
+      }));
     } else {
       addLog({
         title: 'Launched Verified Suite Installer',
         type: 'success',
-        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) before launching setup wizard.`
+        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — closing app for clean setup handoff.`
       });
     }
   }, [showToast, addLog]);

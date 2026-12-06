@@ -516,6 +516,14 @@ app.whenReady().then(() => {
   const initTraySettings = trayModule.loadSettings();
   if (!settingsExistedBeforeLaunch && !initTraySettings.lastSeenAppVersion) {
     trayModule.saveSettings({ lastSeenAppVersion: updater.getCurrentAppVersion(), _skipStartupSync: true });
+  } else {
+    try {
+      updater.cleanupStaleUpdateInstallers({
+        userDataPath: userDataDir,
+        currentVersion: updater.getCurrentAppVersion(),
+        lastSeenAppVersion: initTraySettings.lastSeenAppVersion || ''
+      });
+    } catch {}
   }
   if (initTraySettings.showStatsOverlay) {
     setStatsOverlayEnabled(true);
@@ -1024,7 +1032,15 @@ function setupIpc() {
   }));
 
   ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath) => {
-    return await updater.launchVerifiedInstaller(filePath);
+    const res = await updater.launchVerifiedInstaller(filePath);
+    if (res && res.success) {
+      const exitTimer = setTimeout(() => {
+        shutdownApp({ releaseLock: true });
+        app.exit(0);
+      }, 250);
+      exitTimer.unref?.();
+    }
+    return res;
   }));
 
   ipcMain.handle('updater:getPostUpdateChangelog', () => {
