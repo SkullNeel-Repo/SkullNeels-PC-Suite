@@ -935,7 +935,7 @@ export default React.memo(function Header({
                     className="flex-1 chrono-well hover:border-[#ff5500]/60 px-3 py-1.5 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
                   >
                     <span className="flex items-center gap-2 text-[11px] font-bold text-white">
-                      <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <Icon3D name="suite_update" size={18} active={Boolean(availableUpdate?.version)} />
                       <span>{isCheckingUpdates ? 'Checking...' : 'Check Updates'}</span>
                     </span>
                     <span className="text-[10px] font-mono text-[#ff7029] font-bold">

@@ -82,8 +82,8 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
 
       <SubTabBar
         tabs={[
-          { id: 'sockets', label: 'Socket Guard & Inspector', icon: 'network', badge: `${net.filteredConnections.length} ACTIVE` },
-          { id: 'repair', label: 'Adapter & IP Repairs', icon: 'network', badge: '5 FIXES' },
+          { id: 'sockets', label: 'Socket Guard & Inspector', icon: 'sockets', badge: `${net.filteredConnections.length} ACTIVE` },
+          { id: 'repair', label: 'Adapter & IP Repairs', icon: 'repair', badge: '5 FIXES' },
           { id: 'wifi', label: 'Wi-Fi Key Viewer', icon: 'wifi' }
         ]}
         activeId={net.subTab}

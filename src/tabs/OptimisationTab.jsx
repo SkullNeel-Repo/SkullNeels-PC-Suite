@@ -175,8 +175,8 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
       <SubTabBar
         tabs={[
           { id: 'memory', label: 'RAM & Storage Drives', icon: 'ram', badge: `${drives.length} DRIVES` },
-          { id: 'startup', label: 'Boot Startup Apps', icon: 'optimizer', badge: startupItems.length },
-          { id: 'services', label: 'Background Services', icon: 'system', badge: services.length }
+          { id: 'startup', label: 'Boot Startup Apps', icon: 'startup', badge: startupItems.length },
+          { id: 'services', label: 'Background Services', icon: 'services', badge: services.length }
         ]}
         activeId={subTab}
         onChange={setSubTab}

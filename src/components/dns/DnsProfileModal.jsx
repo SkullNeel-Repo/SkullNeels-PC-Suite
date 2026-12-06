@@ -1,6 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import ForgedIcon from '../ForgedIcon';
+import Icon3D from '../Icon3D';
 
 export default function DnsProfileModal({
   isOpen,
@@ -21,7 +21,7 @@ export default function DnsProfileModal({
       <div className="chrono-popover max-w-xl w-full p-6 rounded-2xl space-y-5 border-t-2 border-t-[#ff5500] relative max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center space-x-2.5">
-            <ForgedIcon name="dns" size={28} active />
+            <Icon3D name="dns" size={28} active />
             <div>
               <h3 className="text-sm font-extrabold text-white uppercase tracking-wider font-sans">
                 {editingProfileId ? 'Edit Private DNS Profile' : 'Add New Private DNS Profile'}

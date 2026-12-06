@@ -520,7 +520,7 @@ export default function AdvancedToolsTab({
     await runActionModal({
       title: 'Checked Batch Update via Winget',
       subtitle: `Updating ${queue.length} checked safe package(s)`,
-      iconName: 'updates',
+      iconName: 'winget',
       mode: 'actions',
       steps: queue.map(pkg => ({
         id: pkg.id,
@@ -644,7 +644,7 @@ export default function AdvancedToolsTab({
   const allUtilityTabs = [
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
     { id: 'uninstaller', label: 'App Uninstaller', icon: 'uninstaller', badge: `${apps.length} APPS` },
-    { id: 'updates', label: 'App Updates (Winget)', icon: 'updates', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
+    { id: 'updates', label: 'App Updates (Winget)', icon: 'winget', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: storage.largeFiles.length > 0 ? `${storage.largeFiles.length}` : '>500MB' },
     { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: storage.duplicateGroups.length > 0 ? `${storage.duplicateGroups.length} SETS` : 'MD5' },
     { id: 'shortcuts', label: 'Orphans & Links', icon: 'shortcuts', badge: (storage.brokenShortcuts.length + storage.emptyDirs.length) > 0 ? `${storage.brokenShortcuts.length + storage.emptyDirs.length}` : 'READY' },

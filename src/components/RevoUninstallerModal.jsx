@@ -10,6 +10,7 @@ import {
   Layers
 } from 'lucide-react';
 import { useRevoUninstaller } from '../hooks/useRevoUninstaller';
+import Icon3D from './Icon3D';
 import ActionStageHost from './ActionStageHost';
 import RevoPrepareStage from './uninstaller/RevoPrepareStage';
 import RevoReviewStage from './uninstaller/RevoReviewStage';
@@ -89,7 +90,7 @@ export default function RevoUninstallerModal({
               {appIcon ? (
                 <img src={appIcon} alt="" className="w-full h-full object-contain" />
               ) : (
-                <Trash2 className="w-5 h-5" />
+                <Icon3D name="uninstaller" size={26} active />
               )}
             </div>
             <div className="min-w-0">
@@ -164,7 +165,7 @@ export default function RevoUninstallerModal({
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           <ActionStageHost
             active={stage === 'creating_checkpoint' || stage === 'running_native' || stage === 'scanning' || stage === 'deleting'}
-            actionType={stage === 'creating_checkpoint' ? 'checkpoint' : 'apps'}
+            actionType={stage === 'creating_checkpoint' ? 'checkpoint' : 'uninstaller'}
             progressPct={stage === 'deleting' ? 90 : stage === 'scanning' ? 65 : stage === 'running_native' ? 40 : 20}
             metricValue={stage === 'running_native' ? elapsedSeconds : (totalSelectedCount || registryItems.length + fileItems.length || 1)}
             metricUnit={stage === 'running_native' ? 's' : 'items'}

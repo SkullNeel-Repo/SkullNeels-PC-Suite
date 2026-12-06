@@ -240,7 +240,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
       await runActionModal({
         title: 'Revert All Suite Changes',
         subtitle: `Rolling back ${planItems.length} tracked suite modification(s) to original baseline`,
-        iconName: 'checkpoints',
+        iconName: 'ledger_rollback',
         mode: 'actions',
         steps: planItems.map(item => ({
           id: item.id,
@@ -552,7 +552,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start space-x-3">
             <div className="w-10 h-10 rounded-xl bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center shrink-0">
-              <Database className="w-5 h-5 text-cyan-300" />
+              <Icon3D name="ledger_rollback" size={26} active />
             </div>
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">

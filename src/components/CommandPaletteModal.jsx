@@ -13,6 +13,41 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { PALETTE_STATIC_ENTRIES, rankPaletteItems } from '../utils/commandPalette.mjs';
+import Icon3D from './Icon3D';
+
+function resolvePaletteIcon3D(item) {
+  if (item.kind === 'navigate') {
+    const sub = String(item.subTab || '').toLowerCase();
+    if (sub === 'memory') return 'ram';
+    if (sub === 'updates') return 'winget';
+    return sub || item.tab || 'overview';
+  }
+  switch (item.actionId) {
+    case 'flushRam':
+      return 'ram';
+    case 'quickClean':
+      return 'general';
+    case 'toggleGameHud':
+    case 'toggleGamingUltra':
+      return 'gaming';
+    case 'toggleNetHud':
+      return 'sockets';
+    case 'flushDns':
+    case 'runDnsLeakTest':
+      return 'dns';
+    case 'exportDiagnostics':
+    case 'copyDiagnostics':
+      return 'diag_export';
+    case 'checkUpdates':
+      return 'suite_update';
+    case 'revertAllChanges':
+      return 'ledger_rollback';
+    case 'openThemePicker':
+      return 'overview';
+    default:
+      return '';
+  }
+}
 
 function getItemIcon(item) {
   if (item.kind === 'navigate') return Compass;
@@ -243,6 +278,7 @@ export default function CommandPaletteModal({
           ) : (
             filteredItems.map((item, idx) => {
               const Icon = getItemIcon(item);
+              const icon3dName = resolvePaletteIcon3D(item);
               const isSelected = idx === activeIndex;
               return (
                 <div
@@ -267,7 +303,11 @@ export default function CommandPaletteModal({
                           : 'bg-cyan-500/12 border-cyan-500/35 text-cyan-300'
                       }`}
                     >
-                      <Icon className="w-4 h-4" aria-hidden="true" />
+                      {icon3dName ? (
+                        <Icon3D name={icon3dName} size={20} active={isSelected} />
+                      ) : (
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">

@@ -41,7 +41,7 @@ const NAV_SECTIONS = [
     items: [
       { id: 'network', icon: 'network', label: 'Network & Wi-Fi', desc: 'Sockets, Repairs & Wi-Fi Keys' },
       { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Ookla-Grade Bench & Ping' },
-      { id: 'security', icon: 'dns', label: 'DNS & Recovery', desc: 'DoH Shield & Restore Points' }
+      { id: 'security', icon: 'security', label: 'DNS & Recovery', desc: 'DoH Shield & Restore Points' }
     ]
   }
 ];

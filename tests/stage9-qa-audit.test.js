@@ -159,7 +159,7 @@ test('Stage 9: scripts/audit-suite.js passes on repo and catches synthetic Brows
   assert.equal(fullReport.ok, true, `Repo audit:all failed: ${fullReport.violations.join('; ')}`);
   assert.ok(fullReport.sections.ipcParity.invokeCount >= 112);
   assert.ok(fullReport.sections.ipcParity.guardedCount >= 30);
-  assert.equal(fullReport.sections.cspAssets.presentIcons, 17);
+  assert.equal(fullReport.sections.cspAssets.presentIcons, 30);
 
   // Synthetic fixture check: catch weakened BrowserWindow, leaked secret, and personal path
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-audit-fixture-'));

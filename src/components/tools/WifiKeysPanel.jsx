@@ -1,6 +1,6 @@
 import React from 'react';
 import { RefreshCw, Key, Loader2, EyeOff, Eye, Check, Copy } from 'lucide-react';
-import ForgedIcon from '../ForgedIcon';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function WifiKeysPanel({
@@ -24,7 +24,7 @@ export default function WifiKeysPanel({
       <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-cyan-500/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div className="flex items-center space-x-3">
-            <ForgedIcon name="wifi" size={30} active />
+            <Icon3D name="wifi" size={30} active />
             <div>
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
                 Wi-Fi Signal Analyzer &amp; Saved Key Viewer

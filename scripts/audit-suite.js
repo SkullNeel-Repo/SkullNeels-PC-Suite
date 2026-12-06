@@ -12,25 +12,39 @@ const BINARY_EXTS = new Set([
   '.png', '.ico', '.avif', '.exe', '.dll', '.pdb', '.woff', '.woff2', '.ttf', '.eot', '.zip', '.7z', '.bin'
 ]);
 
-const EXPECTED_17_ICONS = [
+const EXPECTED_30_ICONS = [
   'overview',
   'cleaner',
   'general',
   'system',
   'browser',
   'storage',
+  'largefiles',
+  'duplicates',
+  'shortcuts',
   'optimizer',
   'ram',
+  'startup',
+  'services',
   'debloaters',
   'gaming',
   'apps',
+  'uninstaller',
   'winget',
   'scheduler',
   'network',
+  'sockets',
+  'repair',
+  'wifi',
   'speedtest',
+  'security',
   'dns',
-  'checkpoints'
+  'checkpoints',
+  'ledger_rollback',
+  'diag_export',
+  'suite_update'
 ];
+const EXPECTED_17_ICONS = EXPECTED_30_ICONS;
 
 const REQUIRED_PRIVILEGED_VALIDATED_CHANNELS = [
   'tools:deleteFilePermanently',
@@ -576,31 +590,38 @@ function checkCspAndAssets(rootDir = REPO_ROOT) {
     }
   }
 
-  // All 17 .avif 3D icons
+  // All 30 x 2-layer (chassis + core) 512x512 .avif 3D icons
   const iconsDir = path.join(rootDir, 'src', 'assets', 'icons-3d');
   let iconBytes = 0;
   let presentIcons = 0;
-  for (const name of EXPECTED_17_ICONS) {
-    const iconPath = path.join(iconsDir, `${name}.avif`);
-    if (!fs.existsSync(iconPath)) {
-      violations.push(`Missing 3D AVIF icon: src/assets/icons-3d/${name}.avif`);
-      continue;
+  for (const name of EXPECTED_30_ICONS) {
+    let layersOk = true;
+    for (const layer of ['chassis', 'core']) {
+      const fileName = `${name}-${layer}.avif`;
+      const iconPath = path.join(iconsDir, fileName);
+      if (!fs.existsSync(iconPath)) {
+        violations.push(`Missing 3D AVIF icon layer: src/assets/icons-3d/${fileName}`);
+        layersOk = false;
+        continue;
+      }
+      const buf = fs.readFileSync(iconPath);
+      if (buf.length < 256 || buf.subarray(4, 8).toString('ascii') !== 'ftyp') {
+        violations.push(`Invalid AVIF header in src/assets/icons-3d/${fileName}`);
+        layersOk = false;
+        continue;
+      }
+      const brandHeader = buf.subarray(8, Math.min(32, buf.length)).toString('ascii');
+      if (!brandHeader.includes('avif') && !brandHeader.includes('avis')) {
+        violations.push(`Missing avif/avis brand in src/assets/icons-3d/${fileName}`);
+        layersOk = false;
+        continue;
+      }
+      iconBytes += buf.length;
     }
-    const buf = fs.readFileSync(iconPath);
-    if (buf.length < 256 || buf.subarray(4, 8).toString('ascii') !== 'ftyp') {
-      violations.push(`Invalid AVIF header in src/assets/icons-3d/${name}.avif`);
-      continue;
-    }
-    const brandHeader = buf.subarray(8, Math.min(32, buf.length)).toString('ascii');
-    if (!brandHeader.includes('avif') && !brandHeader.includes('avis')) {
-      violations.push(`Missing avif/avis brand in src/assets/icons-3d/${name}.avif`);
-      continue;
-    }
-    iconBytes += buf.length;
-    presentIcons++;
+    if (layersOk) presentIcons++;
   }
-  if (iconBytes >= 2 * 1024 * 1024) {
-    violations.push(`Total 3D AVIF icon size (${iconBytes} bytes) exceeds 2 MB cap`);
+  if (iconBytes >= 3 * 1024 * 1024) {
+    violations.push(`Total 3D AVIF icon size (${iconBytes} bytes) exceeds 3 MB cap`);
   }
 
   return {
@@ -968,7 +989,7 @@ if (require.main === module) {
   console.log(`[audit:all] PowerShell AST: ${sections.psAst.checkedCount} files parsed -> ${sections.psAst.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] BrowserWindow Posture: ${sections.browserSecurity.windowCount} windows (contextIsolation/!nodeIntegration/sandbox) -> ${sections.browserSecurity.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] IPC Parity & Validators: ${sections.ipcParity.invokeCount} invoke, ${sections.ipcParity.sendCount} send, ${sections.ipcParity.eventCount} events, ${sections.ipcParity.guardedCount} guarded -> ${sections.ipcParity.ok ? 'PASS' : 'FAIL'}`);
-  console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/17 AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/30 2-layer AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Schemas & Native PE/SHA-256: ${sections.schemasNative.advisoryCount} advisories, ${sections.schemasNative.releaseCount} releases, sha256=${sections.schemasNative.binarySha256.slice(0, 16)}... -> ${sections.schemasNative.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Secrets & Personal Path Scan: ${sections.privacySecrets.scannedFiles} text files scanned -> ${sections.privacySecrets.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Release Consistency: v${sections.releaseConsistency.pkgVersion} (tag=${sections.releaseConsistency.tagName || 'branch'}) -> ${sections.releaseConsistency.ok ? 'PASS' : 'FAIL'}`);
@@ -986,6 +1007,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  EXPECTED_30_ICONS,
   EXPECTED_17_ICONS,
   REQUIRED_PRIVILEGED_VALIDATED_CHANNELS,
   checkJsSyntax,

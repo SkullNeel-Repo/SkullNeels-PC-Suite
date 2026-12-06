@@ -1310,11 +1310,15 @@ dialog.sn-modal-dialog::backdrop {
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .icon3d-img {
-  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.36));
+  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.44));
+}
+
+:root[data-theme="white-ruby"] .icon3d-img {
+  filter: drop-shadow(0 2px 5px rgba(30, 41, 59, 0.56));
 }
 
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .icon3d-stage[data-active="true"] .icon3d-img {
-  filter: drop-shadow(0 0 8px rgba(var(--th-accent-rgb), 0.45)) drop-shadow(0 2px 5px rgba(15, 23, 42, 0.42));
+  filter: drop-shadow(0 0 8px rgba(var(--th-accent-rgb), 0.55)) drop-shadow(0 2px 6px rgba(15, 23, 42, 0.48));
 }
 
 @keyframes stageLiteSpin {

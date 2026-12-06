@@ -567,7 +567,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
       <div className="chrono-plate rounded-2xl p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div className="flex items-center space-x-2.5">
-            <Server className="w-4 h-4 text-[#ff661a]" />
+            <Icon3D name="diag_export" size={26} active />
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-extrabold text-white uppercase tracking-[0.14em] font-mono">

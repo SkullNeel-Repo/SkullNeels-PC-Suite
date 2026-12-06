@@ -190,7 +190,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       await runActionModal({
         title: `Terminate Socket Process: ${name}`,
         subtitle: `Stopping PID ${numericPid}${localPort ? ` (Port ${localPort})` : ''}`,
-        iconName: 'network',
+        iconName: 'sockets',
         mode: 'actions',
         steps: [{ id: `kill_${pid}`, name: `${name} (PID ${pid})`, pendingMessage: `Terminating PID ${numericPid}...` }],
         executor: async ({ startStep, finishStep }) => {
@@ -233,7 +233,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
     await runActionModal({
       title: `Prevent Harmful / Unwanted Process: ${procName}`,
       subtitle: procPath || `PID ${pid} • Terminate, NTFS Launch Lock & Firewall Block`,
-      iconName: 'network',
+      iconName: 'sockets',
       mode: 'actions',
       steps: [
         { id: 'blk_term', name: `Terminate Active ${procName} Instance(s)`, pendingMessage: 'Stopping running process PIDs...' },
@@ -318,7 +318,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
     await runActionModal({
       title: `Re-Enable False Positive: ${labelName}`,
       subtitle: targetPath || 'Removing launch prevention, firewall block & whitelisting',
-      iconName: 'network',
+      iconName: 'sockets',
       mode: 'actions',
       steps: [
         { id: 'unblk_acl', name: 'Restore NTFS Execute Permission', pendingMessage: 'Removing Execute-Deny ACE...' },
@@ -522,7 +522,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
     await runActionModal({
       title: isBatch ? 'Network Stack Recovery — Full 5-Step Suite' : `Network Recovery: ${actions[0].title}`,
       subtitle: `${actions.length} Windows network stack command(s)`,
-      iconName: 'network',
+      iconName: 'repair',
       mode: 'actions',
       steps: actions.map(a => ({ id: a.id, name: a.title, detailBadge: a.command, pendingMessage: `Queued: ${a.command}` })),
       executor: async ({ startStep, finishStep, setNote, signal }) => {

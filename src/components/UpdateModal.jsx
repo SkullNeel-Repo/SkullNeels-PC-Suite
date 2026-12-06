@@ -11,6 +11,7 @@ import {
   Sparkles,
   Wrench
 } from 'lucide-react';
+import Icon3D from './Icon3D';
 
 function formatBytesShort(bytes) {
   const n = Number(bytes) || 0;
@@ -135,7 +136,7 @@ export default function UpdateModal({
         <div className="px-5 py-4 border-b border-white/[0.08] bg-black/35 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#ff5500]/15 border border-[#ff5500]/45 flex items-center justify-center text-[#ff661a] shrink-0">
-              <Download className="w-4 h-4" aria-hidden="true" />
+              <Icon3D name="suite_update" size={24} active />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
