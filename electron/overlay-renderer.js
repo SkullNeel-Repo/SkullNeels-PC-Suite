@@ -2,7 +2,7 @@
   var _lastHudState = {
     fps: '', ft: '', fps1: '', fps01: '', warn: '',
     cpuU: '', cpuT: '', gpuU: '', gpuT: '',
-    theme: '', font: '', corner: '', opacity: '', metricsSig: '',
+    theme: '', font: '', corner: '', opacity: '', metricsSig: '', displaySig: '',
     w: 0, h: 0
   };
   var _activeMetrics = {
@@ -227,6 +227,15 @@
         window.setOverlayFontSize && window.setOverlayFontSize(payload.fontSize);
         layoutDirty = true;
         forceMeasure = true;
+      }
+      if (payload.displayMeta && typeof payload.displayMeta === 'object') {
+        var nextDispSig = JSON.stringify(payload.displayMeta);
+        if (nextDispSig !== _lastHudState.displaySig) {
+          _lastHudState.displaySig = nextDispSig;
+          window.setOverlayDisplayContext && window.setOverlayDisplayContext(payload.displayMeta);
+          layoutDirty = true;
+          forceMeasure = true;
+        }
       }
       if (payload.corner && payload.corner !== _lastHudState.corner) {
         _lastHudState.corner = payload.corner;

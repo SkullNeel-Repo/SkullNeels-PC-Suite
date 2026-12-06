@@ -26,6 +26,7 @@ const {
   hasAnyHudMetricEnabled,
   validateHudHotkey,
   normalizeHudHotkey,
+  buildDisplayMeta,
   createHudWindowController,
   resolveAppIconPaths,
   getAppNativeIcon
@@ -327,13 +328,14 @@ function createNetHudController(deps = {}) {
 
   const shouldBeVisible = () => Boolean(widgetEnabled && hasAnyHudMetricEnabled(activeMetrics));
 
-  const buildPayload = ({ remeasure = true } = {}) => ({
+  const buildPayload = ({ remeasure = true, display = null } = {}) => ({
     ...(remeasure ? { remeasure: true } : {}),
     themeId: activeTheme || 'forged-carbon',
     fontSize: activeFontSize || 'medium',
     corner: activeCorner || 'bottom-left',
     opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
     metrics: { ...activeMetrics },
+    ...(display ? { displayMeta: buildDisplayMeta(display) } : {}),
     dl: String(latestTraffic.downValue ?? '0'),
     dlUnit: String(latestTraffic.downUnit || 'B/s'),
     ul: String(latestTraffic.upValue ?? '0'),
@@ -415,7 +417,7 @@ function createNetHudController(deps = {}) {
     onVisible: () => pushTraffic(true, { remeasure: true }),
     onResetState: resetSentTracking,
     onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
-    getDisplayPayload: ({ remeasure }) => buildPayload({ remeasure }),
+    getDisplayPayload: ({ remeasure, display }) => buildPayload({ remeasure, display }),
     deps
   });
 

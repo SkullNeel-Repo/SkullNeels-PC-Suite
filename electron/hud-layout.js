@@ -252,17 +252,18 @@ function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12,
   };
   const isBottom = resolvedCorner === 'bottom-left' || resolvedCorner === 'bottom-right';
   const isRight = resolvedCorner === 'top-right' || resolvedCorner === 'bottom-right';
-  const area = isBottom
-    ? (display.workArea || display.bounds)
-    : (display.bounds || display.workArea);
+  // Use workArea for all 4 corners so top/left/right taskbars and rotated portrait displays never overlap the HUD
+  const area = display.workArea || display.bounds;
 
   const areaX = Number.isFinite(Number(area?.x)) ? Math.round(Number(area.x)) : 0;
   const areaY = Number.isFinite(Number(area?.y)) ? Math.round(Number(area.y)) : 0;
   const areaW = Number.isFinite(Number(area?.width)) && Number(area.width) > 0 ? Math.round(Number(area.width)) : 1920;
   const areaH = Number.isFinite(Number(area?.height)) && Number(area.height) > 0 ? Math.round(Number(area.height)) : 1080;
 
-  const w = Number.isFinite(Number(width)) && Number(width) > 0 ? Math.max(80, Math.round(Number(width))) : 260;
-  const h = Number.isFinite(Number(height)) && Number(height) > 0 ? Math.max(24, Math.round(Number(height))) : 39;
+  const rawW = Number.isFinite(Number(width)) && Number(width) > 0 ? Math.max(80, Math.round(Number(width))) : 260;
+  const rawH = Number.isFinite(Number(height)) && Number(height) > 0 ? Math.max(24, Math.round(Number(height))) : 39;
+  const w = Math.min(areaW, rawW);
+  const h = Math.min(areaH, rawH);
 
   const rawX = isRight ? Math.round(areaX + areaW - w - marginX) : Math.round(areaX + marginX);
   const rawY = isBottom ? Math.round(areaY + areaH - h - marginY) : Math.round(areaY + marginY);
@@ -281,7 +282,11 @@ function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12,
  */
 function computeFittedHudSize(curBounds, size, options = {}) {
   const minWidth = options.minWidth || 80;
-  const maxWidth = options.maxWidth || 960;
+  const dispArea = options.display && (options.display.workArea || options.display.bounds);
+  const dispMaxW = (dispArea && Number(dispArea.width) > 0)
+    ? Math.max(minWidth, Math.round(Number(dispArea.width)) - Math.max(0, Number(options.marginX ?? 14)) * 2)
+    : 960;
+  const maxWidth = Math.max(minWidth, Math.min(options.maxWidth || 960, dispMaxW));
   const minHeight = options.minHeight || 28;
   const maxHeight = options.maxHeight || 72;
   const forceFit = Boolean(options.force || size?.force);
@@ -373,6 +378,20 @@ function computeDualHudLayout({
     gap: stacked ? resolvedGap : 0,
     stats: statsPos,
     net: netPos
+  };
+}
+
+function buildDisplayMeta(display) {
+  const area = (display && (display.workArea || display.bounds)) || {};
+  const bounds = (display && display.bounds) || area;
+  return {
+    id: display?.id ?? null,
+    workAreaWidth: Number.isFinite(Number(area.width)) && Number(area.width) > 0 ? Math.round(Number(area.width)) : 1920,
+    workAreaHeight: Number.isFinite(Number(area.height)) && Number(area.height) > 0 ? Math.round(Number(area.height)) : 1032,
+    boundsWidth: Number.isFinite(Number(bounds.width)) && Number(bounds.width) > 0 ? Math.round(Number(bounds.width)) : 1920,
+    boundsHeight: Number.isFinite(Number(bounds.height)) && Number(bounds.height) > 0 ? Math.round(Number(bounds.height)) : 1080,
+    scaleFactor: Number.isFinite(Number(display?.scaleFactor)) && Number(display.scaleFactor) > 0 ? Number(display.scaleFactor) : 1,
+    rotation: Number.isFinite(Number(display?.rotation)) ? Number(display.rotation) : 0
   };
 }
 
@@ -659,6 +678,9 @@ function fitHudWindowToSize(win, size, corner, options = {}) {
  */
 function applyTopmostOverlayFlags(win) {
   if (!win || win.isDestroyed()) return;
+  // Never apply WS_EX_LAYERED / setVisibleOnAllWorkspaces / moveTop on a hidden transparent window:
+  // Windows DWM/DirectComposition drops the swapchain surface (PrintWindow = 0px) if applied pre-show.
+  if (typeof win.isVisible === 'function' && !win.isVisible()) return;
   try {
     win.setIgnoreMouseEvents(true);
     win.setAlwaysOnTop(true, 'screen-saver', 1);
@@ -724,7 +746,8 @@ function createHudWindowController({
   let win = null;
   let domReady = false;
   let resizeListener = null;
-  let displayListener = null;
+  let displayMetricsListener = null;
+  let displayTopologyListener = null;
   let recoverTimer = null;
 
   const syncCoordinator = (patch = {}, { reposition = false, display = null } = {}) => {
@@ -768,10 +791,13 @@ function createHudWindowController({
           const cur = typeof win.getBounds === 'function'
             ? win.getBounds()
             : { width: defaultSize.width || 260, height: defaultSize.height || 39 };
+          const display = resolveDisplayForWindow(null, scr, win);
           const fitted = computeFittedHudSize(cur, size, {
             minWidth: 80,
             maxWidth: 960,
             maxHeight: 72,
+            marginX: margins.marginX,
+            display,
             force: Boolean(size && size.force)
           });
           const currentlyVisible = Boolean(typeof win.isVisible === 'function' && win.isVisible());
@@ -810,13 +836,22 @@ function createHudWindowController({
       ipc.on('hud:resize', resizeListener);
     }
 
-    if (!displayListener && scr) {
-      displayListener = () => {
+    if (!displayMetricsListener && scr) {
+      displayMetricsListener = (_event, display, changedMetrics) => {
+        const relevant = !Array.isArray(changedMetrics) || changedMetrics.length === 0 || changedMetrics.some((m) => (
+          m === 'bounds' || m === 'workArea' || m === 'scaleFactor' || m === 'rotation'
+        ));
+        if (!relevant) return;
+        const targetDisplay = resolveDisplayForWindow(null, scr, win);
+        const matchesCurrent = !display || !targetDisplay || display.id === targetDisplay.id;
+        reanchor({ remeasure: true, display: matchesCurrent ? display : targetDisplay });
+      };
+      displayTopologyListener = () => {
         reanchor({ remeasure: true });
       };
-      scr.on('display-metrics-changed', displayListener);
-      scr.on('display-added', displayListener);
-      scr.on('display-removed', displayListener);
+      scr.on('display-metrics-changed', displayMetricsListener);
+      scr.on('display-added', displayTopologyListener);
+      scr.on('display-removed', displayTopologyListener);
     }
   };
 
@@ -825,11 +860,16 @@ function createHudWindowController({
       ipc.removeListener('hud:resize', resizeListener);
       resizeListener = null;
     }
-    if (displayListener && scr) {
-      scr.removeListener('display-metrics-changed', displayListener);
-      scr.removeListener('display-added', displayListener);
-      scr.removeListener('display-removed', displayListener);
-      displayListener = null;
+    if (scr) {
+      if (displayMetricsListener) {
+        scr.removeListener('display-metrics-changed', displayMetricsListener);
+        displayMetricsListener = null;
+      }
+      if (displayTopologyListener) {
+        scr.removeListener('display-added', displayTopologyListener);
+        scr.removeListener('display-removed', displayTopologyListener);
+        displayTopologyListener = null;
+      }
     }
     if (recoverTimer) {
       clearTimeout(recoverTimer);
@@ -837,12 +877,13 @@ function createHudWindowController({
     }
   };
 
-  const reanchor = ({ remeasure = true } = {}) => {
+  const reanchor = ({ remeasure = true, display: explicitDisplay = null } = {}) => {
     if (!win || win.isDestroyed()) return;
     try {
       const corner = normalizeHudCorner(getCorner(), defaultCorner);
       const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
       const b = win.getBounds();
+      const display = resolveDisplayForWindow(explicitDisplay, scr, win);
       const visibleNow = Boolean(typeof win.isVisible === 'function' && win.isVisible());
       if (coordinator && hudKey) {
         syncCoordinator({
@@ -852,7 +893,7 @@ function createHudWindowController({
           width: b.width,
           height: b.height,
           visible: visibleNow
-        }, { reposition: visibleNow });
+        }, { reposition: visibleNow, display });
         if (!visibleNow) {
           const projected = coordinator.getProjectedPosition(hudKey, {
             corner,
@@ -861,20 +902,21 @@ function createHudWindowController({
             marginX: margins.marginX,
             marginY: margins.marginY,
             visible: true,
+            display,
             screen: scr
           });
           applyWindowBoundsExact(win, projected);
         }
       } else {
-        const anchored = computeHudPosition(corner, b.width, b.height, margins);
+        const anchored = computeHudPosition(corner, b.width, b.height, { ...margins, display });
         applyWindowBoundsExact(win, anchored);
       }
-      applyTopmostOverlayFlags(win);
       if (win.isVisible()) {
+        applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
       }
       if (domReady) {
-        const payload = getDisplayPayload({ corner, remeasure });
+        const payload = getDisplayPayload({ corner, remeasure, display });
         if (payload && typeof payload === 'object') {
           win.webContents.send(channel, payload);
         }
@@ -947,7 +989,10 @@ function createHudWindowController({
       height: initialBounds.height
     });
 
-    applyTopmostOverlayFlags(win);
+    // Click-through mouse pass-through (no { forward: true } hook) can be set safely at creation;
+    // topmost/workspace/moveTop DWM flags are applied only after showInactive() to preserve DirectComposition surface.
+    try { win.setIgnoreMouseEvents(true); } catch {}
+
     if (win.webContents && typeof win.webContents.setWindowOpenHandler === 'function') {
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     }
@@ -988,7 +1033,6 @@ function createHudWindowController({
         applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
       } else {
-        applyTopmostOverlayFlags(win);
         syncCoordinator({ visible: false }, { reposition: true });
       }
       onDomReady();
@@ -1016,7 +1060,7 @@ function createHudWindowController({
         win.showInactive();
         applyTopmostOverlayFlags(win);
         onHudHwndChange(hudKey, getNativeHwndString(win));
-      } else {
+      } else if (win.isVisible()) {
         applyTopmostOverlayFlags(win);
       }
       if (domReady) {
@@ -1139,6 +1183,7 @@ module.exports = {
   applyTopmostOverlayFlags,
   bumpOverlayTopmost,
   getNativeHwndString,
+  buildDisplayMeta,
   createHudWindowController,
   resolveAppIconPaths,
   getAppNativeIcon,

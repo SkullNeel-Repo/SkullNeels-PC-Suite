@@ -7,6 +7,7 @@ const {
   normalizeHudOpacity,
   normalizeStatsHudMetrics,
   hasAnyHudMetricEnabled,
+  buildDisplayMeta,
   createHudWindowController
 } = require('./hud-layout');
 const telemetryService = require('./engines/telemetry-service');
@@ -50,13 +51,14 @@ function createOverlayController(deps = {}) {
 
   const getMarginsForCorner = () => ({ marginX: 14, marginY: 12 });
 
-  const buildFullPayload = ({ remeasure = true } = {}) => ({
+  const buildFullPayload = ({ remeasure = true, display = null } = {}) => ({
     ...(remeasure ? { remeasure: true } : {}),
     themeId: activeTheme || 'forged-carbon',
     fontSize: activeFontSize || 'medium',
     corner: activeCorner || 'top-right',
     opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
     metrics: { ...activeMetrics },
+    ...(display ? { displayMeta: buildDisplayMeta(display) } : {}),
     ...(latestStats ? { stats: latestStats } : {})
   });
 
@@ -135,7 +137,7 @@ function createOverlayController(deps = {}) {
     onVisible: () => pushOverlayData(true, { remeasure: true }),
     onResetState: resetSentTracking,
     onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
-    getDisplayPayload: ({ remeasure }) => buildFullPayload({ remeasure }),
+    getDisplayPayload: ({ remeasure, display }) => buildFullPayload({ remeasure, display }),
     deps
   });
 

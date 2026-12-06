@@ -234,3 +234,143 @@ test('HUD controllers never call native win.setOpacity() and use Windows-safe Br
   assert.match(ovRendererSrc, /hudRootEl\.style\.opacity/);
   assert.match(netRendererSrc, /hudRootEl\.style\.opacity/);
 });
+
+test('Phase 2: applyTopmostOverlayFlags is never applied while HUD window is hidden', () => {
+  const { applyTopmostOverlayFlags } = require('../electron/hud-layout');
+  const calls = [];
+  const hiddenWin = {
+    isDestroyed: () => false,
+    isVisible: () => false,
+    setIgnoreMouseEvents: () => calls.push('setIgnoreMouseEvents'),
+    setAlwaysOnTop: () => calls.push('setAlwaysOnTop'),
+    setVisibleOnAllWorkspaces: () => calls.push('setVisibleOnAllWorkspaces'),
+    moveTop: () => calls.push('moveTop')
+  };
+  applyTopmostOverlayFlags(hiddenWin);
+  assert.deepEqual(calls, [], 'Must not apply topmost/layered flags while hidden (prevents DWM 0px surface)');
+
+  const visibleWin = { ...hiddenWin, isVisible: () => true };
+  applyTopmostOverlayFlags(visibleWin);
+  assert.deepEqual(calls, ['setIgnoreMouseEvents', 'setAlwaysOnTop', 'setVisibleOnAllWorkspaces', 'moveTop']);
+});
+
+test('Phase 3: computeHudPosition & display listeners adapt to top/left/right taskbars, DPI, and rotation', () => {
+  const { createHudWindowController, buildDisplayMeta } = require('../electron/hud-layout');
+
+  // Top-docked taskbar & portrait rotation (270 deg, 1080x1920)
+  const topTaskbarPortrait = {
+    id: 2,
+    bounds: { x: 1920, y: -429, width: 1080, height: 1920 },
+    workArea: { x: 1920, y: -381, width: 1080, height: 1872 },
+    scaleFactor: 1.5,
+    rotation: 270
+  };
+  const tl = computeHudPosition('top-left', 320, 38, { marginX: 14, marginY: 12, display: topTaskbarPortrait });
+  assert.equal(tl.x, 1934);
+  assert.equal(tl.y, -381 + 12, 'top-left must anchor below top-docked taskbar');
+
+  // Left-docked taskbar
+  const leftTaskbar = {
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 64, y: 0, width: 1856, height: 1080 },
+    scaleFactor: 1,
+    rotation: 0
+  };
+  const bl = computeHudPosition('bottom-left', 260, 38, { marginX: 10, marginY: 4, display: leftTaskbar });
+  assert.equal(bl.x, 74, 'bottom-left must clear left-docked taskbar');
+
+  // Very narrow rotated/high-DPI screen clamps width cleanly
+  const narrow = {
+    bounds: { x: 0, y: 0, width: 540, height: 960 },
+    workArea: { x: 0, y: 0, width: 540, height: 920 },
+    scaleFactor: 2,
+    rotation: 90
+  };
+  const clamped = computeHudPosition('top-right', 800, 38, { marginX: 14, marginY: 12, display: narrow });
+  assert.equal(clamped.width, 540);
+  assert.equal(clamped.x, 0);
+
+  const meta = buildDisplayMeta(topTaskbarPortrait);
+  assert.deepEqual(meta, {
+    id: 2,
+    workAreaWidth: 1080,
+    workAreaHeight: 1872,
+    boundsWidth: 1080,
+    boundsHeight: 1920,
+    scaleFactor: 1.5,
+    rotation: 270
+  });
+
+  // Live display-metrics-changed / display-added / display-removed listener lifecycle
+  const screenHandlers = new Map();
+  let curDisplay = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+    scaleFactor: 1,
+    rotation: 0
+  };
+  let winBounds = { x: 1570, y: 12, width: 336, height: 39 };
+  const sentPayloads = [];
+  class FakeWin {
+    constructor(opts) {
+      winBounds = { x: opts.x, y: opts.y, width: opts.width, height: opts.height };
+      this.webContents = {
+        on: () => {},
+        send: (ch, p) => sentPayloads.push({ ch, p }),
+        setWindowOpenHandler: () => {}
+      };
+    }
+    once() {}
+    on() {}
+    loadFile() {}
+    isDestroyed() { return false; }
+    isVisible() { return true; }
+    isResizable() { return false; }
+    setResizable() {}
+    getBounds() { return { ...winBounds }; }
+    setBounds(b) { winBounds = { ...b }; }
+    showInactive() {}
+    setIgnoreMouseEvents() {}
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    moveTop() {}
+    destroy() {}
+    getNativeWindowHandle() { return Buffer.alloc(8); }
+  }
+  const fakeScreen = {
+    getPrimaryDisplay: () => curDisplay,
+    getDisplayMatching: () => curDisplay,
+    on: (ev, fn) => screenHandlers.set(ev, fn),
+    removeListener: (ev, fn) => { if (screenHandlers.get(ev) === fn) screenHandlers.delete(ev); }
+  };
+  const fakeIpc = { on: () => {}, removeListener: () => {} };
+  const ctrl = createHudWindowController({
+    hudKey: 'stats',
+    channel: 'hud:payload',
+    htmlPath: path.join(REPO_ROOT, 'electron', 'overlay.html'),
+    defaultSize: { width: 336, height: 39 },
+    shouldBeVisible: () => true,
+    getDisplayPayload: ({ remeasure, display }) => ({ remeasure, displayMeta: buildDisplayMeta(display) }),
+    deps: { BrowserWindow: FakeWin, ipcMain: fakeIpc, screen: fakeScreen }
+  });
+
+  ctrl.createOrShow();
+  assert.ok(screenHandlers.has('display-metrics-changed'));
+  assert.ok(screenHandlers.has('display-added'));
+  assert.ok(screenHandlers.has('display-removed'));
+
+  // Simulate rotation to 90 deg (1080x1920)
+  curDisplay = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1080, height: 1920 },
+    workArea: { x: 0, y: 0, width: 1080, height: 1872 },
+    scaleFactor: 1,
+    rotation: 90
+  };
+  screenHandlers.get('display-metrics-changed')({}, curDisplay, ['bounds', 'workArea', 'rotation']);
+  assert.equal(winBounds.x, 1080 - 336 - 14, 'HUD must reanchor inside rotated 1080px width');
+
+  ctrl.destroy();
+  assert.equal(screenHandlers.size, 0, 'All screen listeners must be removed on destroy');
+});

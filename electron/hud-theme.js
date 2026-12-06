@@ -47,16 +47,37 @@
     root.setProperty('--hud-div', 'rgba(255, 255, 255, 0.38)');
   };
 
-  global.setOverlayFontSize = function (sizeKey) {
-    var f = HUD_FONT_PRESETS[sizeKey] || HUD_FONT_PRESETS.medium;
+  var _currentFontKey = 'medium';
+  var _currentDisplayMeta = null;
+
+  function applyHudTypography() {
+    var f = HUD_FONT_PRESETS[_currentFontKey] || HUD_FONT_PRESETS.medium;
+    var waW = (_currentDisplayMeta && Number(_currentDisplayMeta.workAreaWidth)) || 1920;
+    var scale = waW < 820 ? 0.78 : (waW < 1150 ? 0.88 : 1);
+    var scalePx = function (pxStr, minPx) {
+      var n = parseFloat(pxStr);
+      if (!Number.isFinite(n)) return pxStr;
+      var scaled = Math.max(minPx, Math.round(n * scale * 10) / 10);
+      return scaled + 'px';
+    };
     var root = document.documentElement.style;
-    root.setProperty('--hud-val-size', f.val);
-    root.setProperty('--hud-lbl-size', f.lbl);
-    root.setProperty('--hud-temp-size', f.temp);
-    root.setProperty('--hud-unit-size', f.unit);
-    root.setProperty('--hud-height', f.height);
-    root.setProperty('--hud-gap', f.gap);
-    root.setProperty('--hud-div-h', f.divH);
+    root.setProperty('--hud-val-size', scale === 1 ? f.val : scalePx(f.val, 11));
+    root.setProperty('--hud-lbl-size', scale === 1 ? f.lbl : scalePx(f.lbl, 9));
+    root.setProperty('--hud-temp-size', scale === 1 ? f.temp : scalePx(f.temp, 10));
+    root.setProperty('--hud-unit-size', scale === 1 ? f.unit : scalePx(f.unit, 8.5));
+    root.setProperty('--hud-height', scale === 1 ? f.height : scalePx(f.height, 22));
+    root.setProperty('--hud-gap', scale === 1 ? f.gap : scalePx(f.gap, 5));
+    root.setProperty('--hud-div-h', scale === 1 ? f.divH : scalePx(f.divH, 10));
+  }
+
+  global.setOverlayFontSize = function (sizeKey) {
+    _currentFontKey = HUD_FONT_PRESETS[sizeKey] ? sizeKey : 'medium';
+    applyHudTypography();
+  };
+
+  global.setOverlayDisplayContext = function (displayMeta) {
+    _currentDisplayMeta = (displayMeta && typeof displayMeta === 'object') ? displayMeta : null;
+    applyHudTypography();
   };
 
   global.setOverlayCorner = function (corner) {
