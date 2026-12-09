@@ -48,7 +48,7 @@ function httpsGet(url, options = {}) {
     const req = https.get(url, {
       timeout: timeoutMs,
       headers: {
-        'User-Agent': 'PCCleanerSuite/1.2 (Windows NT 10.0; Win64; x64)',
+        'User-Agent': `SkullNeelsPCSuite/${require('./engine-utils').readPackageVersionSafe()} (Windows NT 10.0; Win64; x64)`,
         ...(options.headers || {})
       }
     }, (res) => {

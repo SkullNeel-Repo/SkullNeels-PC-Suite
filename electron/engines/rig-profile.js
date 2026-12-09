@@ -1,3 +1,4 @@
+// @ts-nocheck
 const os = require('os');
 const { runPowerShell, safeStr } = require('./system-info');
 

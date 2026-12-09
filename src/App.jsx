@@ -111,7 +111,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       general: ['cleaner', 'general'],
       system: ['cleaner', 'system'],
       browser: ['cleaner', 'browser'],
-      storage: ['storage', 'largefiles'],
+      storage: ['storage', 'visualizer'],
+      visualizer: ['storage', 'visualizer'],
       largefiles: ['storage', 'largefiles'],
       duplicates: ['storage', 'duplicates'],
       shortcuts: ['storage', 'shortcuts'],
@@ -119,8 +120,10 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       memory: ['optimizer', 'memory'],
       startup: ['optimizer', 'startup'],
       services: ['optimizer', 'services'],
+      gaming: ['optimizer', 'gaming'],
       debloaters: ['debloaters', null],
       apps: ['apps', 'uninstaller'],
+      extensions: ['apps', 'extensions'],
       tools: ['apps', 'uninstaller'],
       uninstaller: ['apps', 'uninstaller'],
       updates: ['apps', 'updates'],
@@ -876,7 +879,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                   sectionMode="storage"
                   onLog={addLog}
                   isAdmin={isAdmin}
-                  initialSubTab={subTabNav.target || 'largefiles'}
+                  initialSubTab={subTabNav.target || 'visualizer'}
                   subTabKey={subTabNav.seq}
                 />
               )}

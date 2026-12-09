@@ -12,18 +12,13 @@ const optimizer = require('./optimizer');
 const scheduler = require('./scheduler');
 const configLedger = require('./config-ledger');
 const hardware = require('./hardware');
+const engineUtils = require('./engine-utils');
 
 const PKG_JSON_PATH = path.join(__dirname, '..', '..', 'package.json');
 const TELEMETRY_SHA_PATH = path.join(__dirname, '..', 'native', 'sn_telemetry.sha256');
 
 function readPackageVersion() {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(PKG_JSON_PATH, 'utf8'));
-    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
-      return pkg.version.trim();
-    }
-  } catch {}
-  return '1.2.0';
+  return engineUtils.readPackageVersionSafe(PKG_JSON_PATH);
 }
 
 function readTelemetryShaStatus() {
@@ -453,7 +448,8 @@ async function generateDiagnosticReport(options = {}) {
         activeCount: Number(ledger?.activeCount) || 0,
         reversibleActiveCount: Number(ledger?.reversibleActiveCount) || 0,
         revertedCount: Number(ledger?.revertedCount) || 0
-      }
+      },
+      recentDiagnosticLogs: engineUtils.createSuiteLogger({ userDataPath }).readRecent(40)
     },
     // Optional diagnostic extra text (e.g. from test fixtures) is also sanitized if supplied
     ...(options.extraDiagnosticContext ? { notes: options.extraDiagnosticContext } : {})

@@ -116,8 +116,8 @@ export default function AppUninstallerPanel({
                             : isMsi
                             ? 'bg-sky-950/60 border-sky-500/35 text-sky-300'
                             : 'bg-white/5 border-white/10 text-slate-300'
-                        }`}>
-                          {isStore ? 'STORE' : isMsi ? 'MSI' : 'EXE'}
+                        }`} title={isStore ? 'Reinstallable anytime from Microsoft Store' : 'Classic Win32 desktop installer'}>
+                          {isStore ? 'STORE • REINSTALLABLE' : isMsi ? 'MSI • DESKTOP' : 'EXE • DESKTOP'}
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-400 font-mono truncate">

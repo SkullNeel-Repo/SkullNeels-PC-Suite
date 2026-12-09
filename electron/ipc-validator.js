@@ -523,6 +523,28 @@ const CHANNEL_VALIDATORS = {
     return ok(args);
   },
 
+  'optimizer:setStartupProgramEnabled': (args) => {
+    const nameRes = validateString(args[0], { maxLength: 256, label: 'name' });
+    if (!nameRes.valid) return nameRes;
+
+    const locRes = validateString(args[1], { maxLength: 1024, label: 'location' });
+    if (!locRes.valid) return locRes;
+
+    if (typeof args[2] !== 'boolean') {
+      return fail('enabled must be a boolean.');
+    }
+
+    if (/^(?:HKCU|HKLM|HKCR|HKU|HKCC):/i.test(locRes.value)) {
+      if (!REGISTRY_RUN_PATH_RE.test(locRes.value) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(locRes.value)) {
+        return fail('location registry path is invalid.');
+      }
+      return ok(args);
+    }
+    const pathRes = validateWindowsPath(locRes.value, { label: 'location' });
+    if (!pathRes.valid) return pathRes;
+    return ok(args);
+  },
+
   'optimizer:setServiceMode': (args) => {
     const nameRes = validateString(args[0], {
       maxLength: 128,
@@ -871,6 +893,369 @@ const CHANNEL_VALIDATORS = {
           }
         }
       }
+    }
+    return ok(args);
+  },
+
+  'theme:set': (args) => {
+    return validateString(args[0], { maxLength: 64, pattern: /^[a-z0-9-]+$/i, label: 'themeId' });
+  },
+
+  'system:getRigProfile': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.forceRefresh !== undefined && typeof opts.forceRefresh !== 'boolean') {
+        return fail('options.forceRefresh must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'cleaner:getTargets': (args) => {
+    const cat = args[0];
+    if (typeof cat !== 'string' || !CLEAN_TARGET_CATEGORIES.has(cat)) {
+      return fail('category must be general, system, or browser.');
+    }
+    return ok(args);
+  },
+
+  'cleaner:analyzeTarget': (args) => {
+    return validateCleanTarget(args[0]);
+  },
+
+  'cleaner:isProcessRunning': (args) => {
+    return validateString(args[0], { maxLength: 128, label: 'processName' });
+  },
+
+  'network:runPing': (args) => {
+    const hostRes = validateString(args[0], { maxLength: 253, label: 'host' });
+    if (!hostRes.valid) return hostRes;
+    if (args[1] !== undefined && args[1] !== null) {
+      const c = Number(args[1]);
+      if (!Number.isInteger(c) || c < 1 || c > 10) {
+        return fail('count must be an integer between 1 and 10.');
+      }
+    }
+    return ok(args);
+  },
+
+  'network:getActiveConnections': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.includeAll !== undefined && typeof opts.includeAll !== 'boolean') {
+        return fail('options.includeAll must be a boolean.');
+      }
+      if (opts.forceRefresh !== undefined && typeof opts.forceRefresh !== 'boolean') {
+        return fail('options.forceRefresh must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'network:markFalsePositive': (args) => {
+    const target = args[0];
+    if (!isPlainObject(target)) return fail('target must be a plain object.');
+    const hasName = typeof (target.processName || target.ProcessName) === 'string' && Boolean(String(target.processName || target.ProcessName).trim());
+    const hasPath = typeof (target.processPath || target.ProcessPath) === 'string' && Boolean(String(target.processPath || target.ProcessPath).trim());
+    if (!hasName && !hasPath) return fail('target must include processName or processPath.');
+    if (hasName) {
+      const nRes = validateString(target.processName || target.ProcessName, { maxLength: 260, label: 'processName' });
+      if (!nRes.valid) return nRes;
+    }
+    if (hasPath) {
+      const pRes = validateWindowsPath(target.processPath || target.ProcessPath, { label: 'processPath' });
+      if (!pRes.valid) return pRes;
+    }
+    return ok(args);
+  },
+
+  'network:revokeFalsePositive': (args) => {
+    const val = args[0];
+    if (typeof val === 'string') {
+      return validateString(val, { maxLength: 512, label: 'idOrTarget' });
+    }
+    if (isPlainObject(val)) {
+      return ok(val);
+    }
+    return fail('idOrTarget must be a string or plain object.');
+  },
+
+  'network:setAppBandwidthWatch': (args) => {
+    return validateBoolean(args[0], { label: 'active' });
+  },
+
+  'speedtest:run': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.providerId !== undefined && opts.providerId !== '') {
+        const pRes = validateString(opts.providerId, { maxLength: 64, label: 'options.providerId' });
+        if (!pRes.valid) return pRes;
+      }
+      if (opts.endpointId !== undefined && opts.endpointId !== '') {
+        const eRes = validateString(opts.endpointId, { maxLength: 128, label: 'options.endpointId' });
+        if (!eRes.valid) return eRes;
+      }
+      if (opts.customEndpoint !== undefined && opts.customEndpoint !== '') {
+        const uRes = validateHttpOrHttpsUrl(opts.customEndpoint, 'options.customEndpoint');
+        if (!uRes.valid) return uRes;
+      }
+      if (opts.allowLocalLan !== undefined && typeof opts.allowLocalLan !== 'boolean') {
+        return fail('options.allowLocalLan must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'dns:saveCustomProfiles': (args) => {
+    return validateArray(
+      args[0],
+      (p) => {
+        if (!isPlainObject(p)) return fail('profile must be a plain object.');
+        const nRes = validateString(p.name, { maxLength: 128, label: 'profile.name' });
+        if (!nRes.valid) return nRes;
+        if (p.ipv4 !== undefined) {
+          const v4 = validateArray(p.ipv4, (ip) => validateIpAddress(ip, 4, 'profile.ipv4'), { maxLength: 8, label: 'profile.ipv4' });
+          if (!v4.valid) return v4;
+        }
+        if (p.ipv6 !== undefined) {
+          const v6 = validateArray(p.ipv6, (ip) => validateIpAddress(ip, 6, 'profile.ipv6'), { maxLength: 8, label: 'profile.ipv6' });
+          if (!v6.valid) return v6;
+        }
+        if (p.doh !== undefined && p.doh !== null && p.doh !== '') {
+          const dRes = validateHttpsUrl(p.doh, 'profile.doh');
+          if (!dRes.valid) return dRes;
+        }
+        if (p.linkIpUrl !== undefined && p.linkIpUrl !== null && p.linkIpUrl !== '') {
+          const lRes = validateHttpsUrl(p.linkIpUrl, 'profile.linkIpUrl');
+          if (!lRes.valid) return lRes;
+        }
+        return ok(p);
+      },
+      { maxLength: 64, label: 'profiles' }
+    );
+  },
+
+  'dns:syncNextDnsLinkedIp': (args) => {
+    return validateHttpsUrl(args[0], 'linkedIpUrl');
+  },
+
+  'dns:getCurrentDns': (args) => {
+    const adapter = args[0];
+    if (adapter === undefined || adapter === null || adapter === '') return ok(args);
+    return validateString(adapter, { maxLength: 128, label: 'adapterName' });
+  },
+
+  'dns:runLeakTest': (args) => {
+    const adapter = args[0];
+    if (adapter === undefined || adapter === null || adapter === '') return ok(args);
+    return validateString(adapter, { maxLength: 128, label: 'adapterName' });
+  },
+
+  'system:recordActionCheckpoint': (args) => {
+    const entry = args[0];
+    if (!isPlainObject(entry)) return fail('entry must be a plain object.');
+    if (entry.action !== undefined) {
+      const aRes = validateString(entry.action, { maxLength: 256, label: 'entry.action' });
+      if (!aRes.valid) return aRes;
+    }
+    return ok(entry);
+  },
+
+  'ledger:revertAllSuiteChanges': (args) => {
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.dryRun !== undefined && typeof opts.dryRun !== 'boolean') {
+        return fail('options.dryRun must be a boolean.');
+      }
+    }
+    return ok(args);
+  },
+
+  'tools:getInstalledApplications': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'tools:getApplicationIcons': (args) => {
+    return validateArray(
+      args[0],
+      (item) => {
+        if (!isPlainObject(item)) return fail('app item must be a plain object.');
+        return ok(item);
+      },
+      { maxLength: 500, label: 'apps' }
+    );
+  },
+
+  'tools:inspectApplicationPreUninstall': (args) => {
+    if (!isPlainObject(args[0])) return fail('app must be a plain object.');
+    return validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+  },
+
+  'tools:scanApplicationLeftovers': (args) => {
+    if (!isPlainObject(args[0])) return fail('app must be a plain object.');
+    const nRes = validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+    if (!nRes.valid) return nRes;
+    if (args[1] !== undefined && args[1] !== null) {
+      if (!['safe', 'moderate', 'advanced'].includes(String(args[1]).toLowerCase())) {
+        return fail('mode must be safe, moderate, or advanced.');
+      }
+    }
+    return ok(args);
+  },
+
+  'tools:verifyApplicationRemoved': (args) => {
+    if (!isPlainObject(args[0])) return fail('app must be a plain object.');
+    return validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+  },
+
+  'tools:getLargeFiles': (args) => {
+    if (args[0] !== undefined && args[0] !== null) {
+      const mb = Number(args[0]);
+      if (!Number.isFinite(mb) || mb < 1 || mb > 1000000) {
+        return fail('minSizeMB must be a finite number between 1 and 1000000.');
+      }
+    }
+    if (args[1] !== undefined && args[1] !== null && args[1] !== '') {
+      if (isPlainObject(args[1])) {
+        if (args[1].rootPath) {
+          const pRes = validateWindowsPath(args[1].rootPath, { allowUnc: false, label: 'options.rootPath' });
+          if (!pRes.valid) return pRes;
+        }
+        if (args[1].maxDepth !== undefined) {
+          const d = Number(args[1].maxDepth);
+          if (!Number.isInteger(d) || d < 1 || d > 10) return fail('options.maxDepth must be 1..10.');
+        }
+      } else {
+        const pRes = validateWindowsPath(args[1], { allowUnc: false, label: 'rootPath' });
+        if (!pRes.valid) return pRes;
+      }
+    }
+    return ok(args);
+  },
+
+  'tools:findDuplicateFiles': (args) => {
+    const allowedNamedFolders = new Set(['Downloads', 'Documents', 'Pictures', 'Videos', 'Desktop']);
+    const folder = args[0];
+    if (folder !== undefined && folder !== null && folder !== '') {
+      if (typeof folder !== 'string') return fail('folder must be a string.');
+      if (!allowedNamedFolders.has(folder)) {
+        const pRes = validateWindowsPath(folder, { allowUnc: false, label: 'folder' });
+        if (!pRes.valid) return pRes;
+      }
+    }
+    if (args[1] !== undefined && args[1] !== null) {
+      if (!isPlainObject(args[1])) return fail('options must be a plain object.');
+      if (args[1].rootPath) {
+        const pRes = validateWindowsPath(args[1].rootPath, { allowUnc: false, label: 'options.rootPath' });
+        if (!pRes.valid) return pRes;
+      }
+      if (args[1].maxDepth !== undefined) {
+        const d = Number(args[1].maxDepth);
+        if (!Number.isInteger(d) || d < 1 || d > 10) return fail('options.maxDepth must be 1..10.');
+      }
+      if (args[1].concurrency !== undefined) {
+        const c = Number(args[1].concurrency);
+        if (!Number.isInteger(c) || c < 1 || c > 8) return fail('options.concurrency must be 1..8.');
+      }
+    }
+    return ok(args);
+  },
+
+  'tools:getWifiProfilesAndKey': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'system:getDiskSmartHealth': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'storage:analyzeDiskSpaceTree': (args) => {
+    if (args[0] !== undefined && args[0] !== null && args[0] !== '') {
+      const pRes = validateWindowsPath(args[0], { allowUnc: false, label: 'rootPath' });
+      if (!pRes.valid) return pRes;
+    }
+    if (args[1] !== undefined && args[1] !== null) {
+      if (!isPlainObject(args[1])) return fail('options must be a plain object.');
+      if (args[1].maxDepth !== undefined) {
+        const d = Number(args[1].maxDepth);
+        if (!Number.isInteger(d) || d < 1 || d > 6) return fail('options.maxDepth must be 1..6.');
+      }
+    }
+    return ok(args);
+  },
+
+  'system:getBatteryHealth': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'system:analyzeCrashes': (args) => {
+    if (args[0] !== undefined && args[0] !== null) {
+      if (!isPlainObject(args[0])) return fail('options must be a plain object.');
+      if (args[0].lookbackDays !== undefined) {
+        const days = Number(args[0].lookbackDays);
+        if (!Number.isInteger(days) || days < 1 || days > 90) return fail('lookbackDays must be 1..90.');
+      }
+    }
+    return ok(args);
+  },
+
+  'gaming:saveGameProfiles': (args) => {
+    if (!Array.isArray(args[0]) || args[0].length > 64) {
+      return fail('profiles must be an array of at most 64 items.');
+    }
+    return ok(args);
+  },
+
+  'network:runRouteDiagnostics': (args) => {
+    const host = validateString(args[0] || '1.1.1.1', { maxLength: 253, label: 'targetHost' });
+    if (!host.valid) return host;
+    if (!/^[a-zA-Z0-9.:_-]{1,253}$/.test(host.value) || host.value.startsWith('-')) {
+      return fail('Invalid targetHost for route diagnostics.');
+    }
+    if (args[1] !== undefined && args[1] !== null) {
+      const hops = Number(args[1]);
+      if (!Number.isInteger(hops) || hops < 3 || hops > 20) return fail('maxHops must be 3..20.');
+    }
+    return ok(args);
+  },
+
+  'profile:exportSuiteProfile': (args) => {
+    if (args[0] !== undefined && args[0] !== null && !isPlainObject(args[0])) {
+      return fail('options must be a plain object.');
+    }
+    return ok(args);
+  },
+
+  'profile:importSuiteProfile': (args) => {
+    const payload = args[0];
+    if (typeof payload === 'string') {
+      if (payload.length > 512 * 1024) return fail('Backup payload exceeds 512 KB limit.');
+      return ok(args);
+    }
+    if (!isPlainObject(payload)) return fail('Backup payload must be a JSON string or plain object.');
+    return ok(args);
+  },
+
+  'dns:setLinkedIpAutoRefresh': (args) => {
+    const mins = Number(args[0]);
+    if (!Number.isFinite(mins) || mins < 0 || mins > 1440) {
+      return fail('intervalMinutes must be between 0 and 1440.');
     }
     return ok(args);
   }

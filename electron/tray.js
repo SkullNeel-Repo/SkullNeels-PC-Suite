@@ -783,25 +783,81 @@ function createTrayManager({
             }
           },
           {
-            label: 'Apply Cloudflare Fast DNS (1.1.1.1)',
+            label: 'DNS Profile Quick-Switcher',
+            submenu: [
+              ...['cloudflare', 'quad9', 'google', 'adguard'].map((presetKey) => {
+                const p = dns.PRESETS?.[presetKey];
+                if (!p) return null;
+                return {
+                  label: p.name,
+                  click: async () => {
+                    const adapters = await network.getNetworkAdapters();
+                    const target = adapters?.[0];
+                    if (!target) {
+                      notifyUser('DNS Switch Failed', 'No active network adapter detected.');
+                      return;
+                    }
+                    const res = await dns.setDnsServers(target.Name, p.ipv4 || [], p.ipv6 || [], {
+                      dohTemplate: p.doh || '',
+                      userDataPath: app?.getPath?.('userData')
+                    });
+                    const msg = res?.success ? `Applied ${p.name} to ${target.Name}.` : (res?.error || 'Requires Administrator rights.');
+                    notifyUser(res?.success ? `${p.name} Applied` : 'DNS Switch Failed', msg);
+                    emitToRenderer('app:trayActionResult', {
+                      title: `Tray DNS Switch: ${p.name}`,
+                      type: res?.success ? 'success' : 'error',
+                      message: msg
+                    });
+                  }
+                };
+              }).filter(Boolean),
+              ...(dns.loadCustomProfiles(app?.getPath?.('userData')).length > 0 ? [{ type: 'separator' }] : []),
+              ...dns.loadCustomProfiles(app?.getPath?.('userData')).slice(0, 8).map((cp) => ({
+                label: `Custom: ${cp.name || cp.id}`,
+                click: async () => {
+                  const adapters = await network.getNetworkAdapters();
+                  const target = adapters?.[0];
+                  if (!target) {
+                    notifyUser('DNS Switch Failed', 'No active network adapter detected.');
+                    return;
+                  }
+                  const res = await dns.setDnsServers(target.Name, cp.ipv4 || [], cp.ipv6 || [], {
+                    dohTemplate: cp.doh || cp.dohTemplate || '',
+                    userDataPath: app?.getPath?.('userData')
+                  });
+                  if (res?.success && cp.linkIpUrl) {
+                    dns.syncNextDnsLinkedIp(cp.linkIpUrl).catch(() => {});
+                  }
+                  const msg = res?.success ? `Applied ${cp.name} to ${target.Name}.` : (res?.error || 'Requires Administrator rights.');
+                  notifyUser(res?.success ? `${cp.name} Applied` : 'DNS Switch Failed', msg);
+                  emitToRenderer('app:trayActionResult', {
+                    title: `Tray DNS Switch: ${cp.name}`,
+                    type: res?.success ? 'success' : 'error',
+                    message: msg
+                  });
+                }
+              }))
+            ]
+          },
+          {
+            label: 'Sync NextDNS Linked IP Now',
             click: async () => {
-              const adapters = await network.getNetworkAdapters();
-              const target = adapters?.[0];
-              if (!target) {
-                notifyUser('DNS Switch Failed', 'No active network adapter detected.');
+              const profiles = dns.loadCustomProfiles(app?.getPath?.('userData'));
+              const urls = profiles.map(p => String(p?.linkIpUrl || '').trim()).filter(Boolean);
+              if (urls.length === 0) {
+                notifyUser('NextDNS Sync', 'No custom DNS profile with a Linked-IP URL configured.');
                 return;
               }
-              const res = await dns.setDnsServers(
-                target.Name,
-                ['1.1.1.1', '1.0.0.1'],
-                ['2606:4700:4700::1111', '2606:4700:4700::1001'],
-                { dohTemplate: 'https://cloudflare-dns.com/dns-query' }
-              );
-              const msg = res?.success ? `Applied Cloudflare DNS to ${target.Name}.` : (res?.error || 'Requires Administrator rights.');
-              notifyUser(res?.success ? 'Cloudflare DNS Applied' : 'DNS Switch Failed', msg);
+              let okCount = 0;
+              for (const u of urls) {
+                const r = await dns.syncNextDnsLinkedIp(u).catch(() => ({ success: false }));
+                if (r?.success) okCount++;
+              }
+              const msg = `Synced ${okCount}/${urls.length} Linked-IP profile endpoint(s).`;
+              notifyUser('NextDNS Linked IP', msg);
               emitToRenderer('app:trayActionResult', {
-                title: `Tray Action: Cloudflare DNS (${target.Name})`,
-                type: res?.success ? 'success' : 'error',
+                title: 'Tray Action: Sync NextDNS Linked IP',
+                type: okCount > 0 ? 'success' : 'error',
                 message: msg
               });
             }

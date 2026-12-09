@@ -903,27 +903,58 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
                 </div>
               </div>
 
-              {/* LOADED LATENCY (BUFFERBLOAT) */}
-              <div className="chrono-well p-4 rounded-2xl border border-white/10 space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  <span className="truncate">LOADED LATENCY</span>
-                  <span className="text-slate-400 whitespace-nowrap shrink-0">UNDER LOAD</span>
-                </div>
-                <div className="flex items-center space-x-4 font-mono text-sm pt-1">
-                  <div>
-                    <span className="text-[10px] text-emerald-400 block">DL LOADED</span>
-                    <strong className="text-white text-base">{downloadPingMs !== null ? `${downloadPingMs} ms` : '—'}</strong>
+              {/* LOADED LATENCY (BUFFERBLOAT GRADE) */}
+              {(() => {
+                const bb = lastResult?.bufferbloat || (() => {
+                  if (pingMs === null || (downloadPingMs === null && uploadPingMs === null)) return null;
+                  const dlDelta = downloadPingMs !== null ? Math.max(0, Math.round(downloadPingMs - pingMs)) : 0;
+                  const ulDelta = uploadPingMs !== null ? Math.max(0, Math.round(uploadPingMs - pingMs)) : 0;
+                  const worst = Math.max(dlDelta, ulDelta);
+                  if (worst <= 5) return { grade: 'A+', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'Zero noticeable bufferbloat under saturation.' };
+                  if (worst <= 15) return { grade: 'A', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'Very low latency inflation — responsive under load.' };
+                  if (worst <= 30) return { grade: 'B', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'Mild latency increase during heavy transfers.' };
+                  if (worst <= 60) return { grade: 'C', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'Moderate bufferbloat — gaming ping may spike during downloads.' };
+                  if (worst <= 120) return { grade: 'D', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'High bufferbloat — enable router SQM / QoS.' };
+                  return { grade: 'F', worstDeltaMs: worst, dlDeltaMs: dlDelta, ulDeltaMs: ulDelta, summary: 'Severe bufferbloat — router queue management strongly recommended.' };
+                })();
+                const bbTone = !bb ? 'info' : (bb.grade === 'A+' || bb.grade === 'A') ? 'keep' : (bb.grade === 'B' || bb.grade === 'C') ? 'warning' : 'danger';
+
+                return (
+                  <div className="chrono-well p-4 rounded-2xl border border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
+                      <span className="truncate">BUFFERBLOAT &amp; LOADED PING</span>
+                      {bb ? (
+                        <span
+                          className="safety-chip rounded-full border font-mono font-extrabold text-[10px] px-2 py-0.5 shrink-0"
+                          data-chip-tone={bbTone}
+                        >
+                          GRADE {bb.grade} (+{bb.worstDeltaMs} ms)
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 whitespace-nowrap shrink-0">UNDER LOAD</span>
+                      )}
+                    </div>
+                    <div className="flex items-center space-x-4 font-mono text-sm pt-1">
+                      <div>
+                        <span className="text-[10px] text-emerald-400 block">DL LOADED</span>
+                        <strong className="text-white text-base">
+                          {downloadPingMs !== null ? `${downloadPingMs} ms` : '—'}
+                        </strong>
+                      </div>
+                      <div className="h-7 w-[1px] bg-white/10" />
+                      <div>
+                        <span className="text-[10px] text-[#ff7029] block">UL LOADED</span>
+                        <strong className="text-white text-base">
+                          {uploadPingMs !== null ? `${uploadPingMs} ms` : '—'}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      {bb ? bb.summary : 'Measures ping stability and bufferbloat grade (A+ to F) under saturation'}
+                    </div>
                   </div>
-                  <div className="h-7 w-[1px] bg-white/10" />
-                  <div>
-                    <span className="text-[10px] text-[#ff7029] block">UL LOADED</span>
-                    <strong className="text-white text-base">{uploadPingMs !== null ? `${uploadPingMs} ms` : '—'}</strong>
-                  </div>
-                </div>
-                <div className="text-[11px] font-mono text-slate-500">
-                  Measures ping stability under max line saturation
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Real-Time Throughput Stability Graph */}

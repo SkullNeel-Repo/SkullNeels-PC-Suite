@@ -7,8 +7,8 @@ const PS_PROTECTED_PROCESS_PATTERN =
   '^(?:' +
   // OS Core, Security & Self
   'system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|' +
-  // Anti-Cheats
-  'vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|anticheat.*|anti-cheat.*|' +
+  // Anti-Cheats (including EA Javelin, Nexon BlackCipher, Denuvo, ESEA, Roblox Hyperion/Byfron, and vendor-prefixed *anti-cheat*)
+  'vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|eaanticheat.*|javelin.*|blackcipher.*|nexonguard.*|denuvo.*|esea.*|eseadriver.*|hyperion.*|byfron.*|robloxplayerbeta|.*anti[-_]?cheat.*|' +
   // Game Launchers & Libraries
   'steam.*|riot.*|leagueclient.*|valorant.*|epicgames.*|epicwebhelper.*|battle\\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*' +
   ')$';
@@ -16,7 +16,7 @@ const PS_PROTECTED_PROCESS_PATTERN =
 const PS_PROTECTED_PATH_PATTERN =
   '(?:^|[\\\\/._\\-\\s])(?:' +
   // Anti-Cheat directories & temp/driver artifacts
-  'riot[\\s._-]*vanguard|vanguard[^\\\\/]*|(?:vgc|vgk|vgtray)(?:[\\\\/._\\-\\s]|$)|vgk[a-z0-9._-]*|faceit[^\\\\/]*|easyanticheat[^\\\\/]*|eac(?:[\\\\/._\\-\\s]|$)|battleye[^\\\\/]*|(?:beservice|bedaisy|beclient)[^\\\\/]*|ricochet[^\\\\/]*|randgrid[^\\\\/]*|(?:punkbuster|pnkbstr)[^\\\\/]*|(?:nprotect|gameguard|npgg)[^\\\\/]*|(?:xigncode|wellbia|xhunter)[^\\\\/]*|(?:hoyokprotect|mhyprot)[^\\\\/]*|(?:sguard|tenprotect|anti[-_\\s]?cheat[-_\\s]?expert)[^\\\\/]*|(?:equ8|neac|akros|esportal|challengermode|fairfight)[^\\\\/]*|anti[\\s._-]*cheat[^\\\\/]*|' +
+  'riot[\\s._-]*vanguard|vanguard[^\\\\/]*|(?:vgc|vgk|vgtray)(?:[\\\\/._\\-\\s]|$)|vgk[a-z0-9._-]*|faceit[^\\\\/]*|easyanticheat[^\\\\/]*|eac(?:[\\\\/._\\-\\s]|$)|battleye[^\\\\/]*|(?:beservice|bedaisy|beclient)[^\\\\/]*|ricochet[^\\\\/]*|randgrid[^\\\\/]*|(?:punkbuster|pnkbstr)[^\\\\/]*|(?:nprotect|gameguard|npgg)[^\\\\/]*|(?:xigncode|wellbia|xhunter)[^\\\\/]*|(?:hoyokprotect|mhyprot)[^\\\\/]*|(?:sguard|tenprotect|anti[-_\\s]?cheat[-_\\s]?expert)[^\\\\/]*|(?:equ8|neac|akros|esportal|challengermode|fairfight)[^\\\\/]*|(?:eaanticheat|javelin|blackcipher|nexonguard|denuvo|esea|eseadriver|hyperion|byfron)[^\\\\/]*|[^\\\\/]*anti[\\s._-]*cheat[^\\\\/]*|' +
   // Game Launchers & Libraries
   'riot[\\s._-]*games|riotclient[^\\\\/]*|steam(?:apps|library|client|works|service)?(?:[\\\\/._\\-\\s]|$)|epic[\\s._-]*games|epicgameslauncher|epicwebhelper|battle\\.net|battlenet|blizzard|ea[\\s._-]*(?:desktop|games|app)|electronic[\\s._-]*arts|origin[\\s._-]*games|origin(?:[\\\\/]|$)|ubisoft(?:[\\s._-]*(?:connect|game[\\s._-]*launcher))?|uplay|gog[\\s._-]*galaxy|galaxyclient|gog\\.com|xboxgames|gamingservices|windowsapps|xbox(?:[\\\\/._\\-\\s]|$)|' +
   // Critical Windows Core & Security directories
@@ -26,7 +26,7 @@ const PS_PROTECTED_PATH_PATTERN =
 const PS_PROTECTED_SERVICE_PATTERN =
   '^(?:' +
   // Anti-Cheats
-  'vgc|vgk|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|anticheat.*|anti-cheat.*|' +
+  'vgc|vgk|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|eaanticheat.*|javelin.*|blackcipher.*|nexonguard.*|denuvo.*|esea.*|eseadriver.*|hyperion.*|byfron.*|.*anti[-_]?cheat.*|' +
   // Game Launchers
   'steam.*|riot.*|epic.*|battle\\.net.*|battlenet.*|blizzard.*|eabackgroundservice.*|eadesktop.*|origin.*|ubisoft.*|uplay.*|gog.*|galaxy.*|gamingservices.*|xbox(?!gipsvc$).*|' +
   // OS Core & Security
@@ -36,7 +36,7 @@ const PS_PROTECTED_SERVICE_PATTERN =
 const PS_PROTECTED_REGISTRY_PATTERN =
   '(?:^|[\\\\/])(?:' +
   // Anti-Cheats
-  'riot[\\s._-]*vanguard|vgc|vgk|vgtray|vanguard[^\\\\/]*|faceit[^\\\\/]*|easyanticheat[^\\\\/]*|eac|battleye[^\\\\/]*|beservice[^\\\\/]*|bedaisy[^\\\\/]*|beclient[^\\\\/]*|ricochet[^\\\\/]*|randgrid[^\\\\/]*|punkbuster[^\\\\/]*|pnkbstr[^\\\\/]*|nprotect[^\\\\/]*|gameguard[^\\\\/]*|npgg[^\\\\/]*|xigncode[^\\\\/]*|xhunter[^\\\\/]*|wellbia[^\\\\/]*|hoyokprotect[^\\\\/]*|mhyprot[^\\\\/]*|sguard[^\\\\/]*|tenprotect[^\\\\/]*|equ8[^\\\\/]*|neac[^\\\\/]*|akros[^\\\\/]*|esportal[^\\\\/]*|challengermode[^\\\\/]*|fairfight[^\\\\/]*|anti[\\s._-]*cheat[^\\\\/]*|' +
+  'riot[\\s._-]*vanguard|vgc|vgk|vgtray|vanguard[^\\\\/]*|faceit[^\\\\/]*|easyanticheat[^\\\\/]*|eac|battleye[^\\\\/]*|beservice[^\\\\/]*|bedaisy[^\\\\/]*|beclient[^\\\\/]*|ricochet[^\\\\/]*|randgrid[^\\\\/]*|punkbuster[^\\\\/]*|pnkbstr[^\\\\/]*|nprotect[^\\\\/]*|gameguard[^\\\\/]*|npgg[^\\\\/]*|xigncode[^\\\\/]*|xhunter[^\\\\/]*|wellbia[^\\\\/]*|hoyokprotect[^\\\\/]*|mhyprot[^\\\\/]*|sguard[^\\\\/]*|tenprotect[^\\\\/]*|equ8[^\\\\/]*|neac[^\\\\/]*|akros[^\\\\/]*|esportal[^\\\\/]*|challengermode[^\\\\/]*|fairfight[^\\\\/]*|eaanticheat[^\\\\/]*|javelin[^\\\\/]*|blackcipher[^\\\\/]*|nexonguard[^\\\\/]*|denuvo[^\\\\/]*|esea[^\\\\/]*|eseadriver[^\\\\/]*|hyperion[^\\\\/]*|byfron[^\\\\/]*|[^\\\\/]*anti[\\s._-]*cheat[^\\\\/]*|' +
   // Game Launchers & Libraries
   'riot[\\s._-]*games|valve[\\\\/]steam|steam|epic[\\s._-]*games|epicgames[^\\\\/]*|battle\\.net|battlenet|blizzard|ea[\\s._-]*(?:desktop|games)|electronic[\\s._-]*arts|origin|ubisoft|uplay|gog\\.com|gog[\\s._-]*galaxy|galaxyclient|gamingservices[^\\\\/]*|xbox(?:live|app|pcapp|netapisvc)?|' +
   // OS Security, Boot Integrity & Core Services
@@ -54,7 +54,7 @@ function normalizeProcessToken(name) {
   const trimmed = name.trim();
   if (!trimmed) return '';
   const base = trimmed.split(/[\\/]/).pop() || '';
-  return base.replace(/\.(exe|sys)$/i, '').trim().toLowerCase();
+  return base.replace(/\.(exe|sys|aes)$/i, '').trim().toLowerCase();
 }
 
 function normalizePathInput(targetPath) {

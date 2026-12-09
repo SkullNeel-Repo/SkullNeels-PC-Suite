@@ -47,7 +47,7 @@ function getCurrentAppVersion(pkgPath = PKG_JSON_PATH) {
       return normalizeVersionString(pkg.version) || pkg.version.trim();
     }
   } catch {}
-  return '1.2.0';
+  return '0.0.0';
 }
 
 function parseSemver(input) {

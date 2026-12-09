@@ -1,10 +1,11 @@
-const { exec, execFile } = require('child_process');
+const { execFile } = require('child_process');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { runPowerShell, createTtlCache, checkIsAdmin, safeStr, safeStrArray, escapePsSingle, isValidHostOrIp } = require('./system-info');
+const { resolveSystemBinary, parseLastJsonPayload } = require('./engine-utils');
 const {
   isProtectedProcessName,
   isProtectedPath,
@@ -578,16 +579,18 @@ async function inspectUncachedPaths(paths) {
 }
 
 /**
- * Runs a CLI network command and streams output or returns the result.
+ * Runs a System32 network binary directly via execFile (zero cmd.exe shell invocation).
  */
-function runCommand(command) {
+function runSystemCommand(binary, args = [], timeoutMs = 20000) {
+  const displayCommand = [binary, ...args].join(' ');
+  const resolvedBin = resolveSystemBinary(binary);
   return new Promise((resolve) => {
-    exec(command, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(resolvedBin, args, { maxBuffer: 10 * 1024 * 1024, windowsHide: true, timeout: timeoutMs }, (err, stdout, stderr) => {
       resolve({
-        command,
+        command: displayCommand,
         stdout: stdout ? stdout.trim() : '',
         stderr: stderr ? stderr.trim() : '',
-        code: err ? (err.code || 1) : 0,
+        code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
         success: !err || err.code === 0
       });
     });
@@ -599,7 +602,7 @@ function runCommand(command) {
  * Purges outdated or corrupt DNS lookup records.
  */
 async function flushDnsCache() {
-  const res = await runCommand('ipconfig /flushdns');
+  const res = await runSystemCommand('ipconfig.exe', ['/flushdns']);
   return {
     ...res,
     title: 'Flush DNS Resolver Cache',
@@ -612,13 +615,18 @@ async function flushDnsCache() {
  * Releases current DHCP lease and negotiates fresh IP from the router.
  */
 async function releaseAndRenewIp() {
-  // If not admin, warn or try
-  const res = await runCommand('ipconfig /release && ipconfig /renew');
+  const rel = await runSystemCommand('ipconfig.exe', ['/release']);
+  const ren = await runSystemCommand('ipconfig.exe', ['/renew']);
   invalidateAdaptersCache();
+  const success = rel.success && ren.success;
   return {
-    ...res,
+    command: 'ipconfig /release && ipconfig /renew',
+    stdout: [rel.stdout, ren.stdout].filter(Boolean).join('\n'),
+    stderr: [rel.stderr, ren.stderr].filter(Boolean).join('\n'),
+    code: success ? 0 : (ren.code || rel.code || 1),
+    success,
     title: 'Release & Renew IP Address',
-    details: res.success ? 'IP address released and renewed from DHCP router.' : 'Failed or needs Administrator rights.'
+    details: success ? 'IP address released and renewed from DHCP router.' : 'Failed or needs Administrator rights.'
   };
 }
 
@@ -627,7 +635,7 @@ async function releaseAndRenewIp() {
  * Restores Windows network socket API to clean defaults.
  */
 async function resetWinsock() {
-  const res = await runCommand('netsh winsock reset');
+  const res = await runSystemCommand('netsh.exe', ['winsock', 'reset']);
   return {
     ...res,
     title: 'Reset Winsock Catalog',
@@ -640,7 +648,7 @@ async function resetWinsock() {
  * Re-writes core TCP/IP stack registry keys to resolve Internet failure.
  */
 async function resetTcpIp() {
-  const res = await runCommand('netsh int ip reset');
+  const res = await runSystemCommand('netsh.exe', ['int', 'ip', 'reset']);
   return {
     ...res,
     title: 'Reset TCP/IP Protocol Stack',
@@ -653,8 +661,8 @@ async function resetTcpIp() {
  * Purges local ARP gateway table to eliminate subnet routing conflicts.
  */
 async function clearArpCache() {
-  const res1 = await runCommand('netsh interface ip delete arpcache');
-  const res2 = await runCommand('arp -d *');
+  const res1 = await runSystemCommand('netsh.exe', ['interface', 'ip', 'delete', 'arpcache']);
+  const res2 = await runSystemCommand('arp.exe', ['-d', '*']);
   const combinedOut = [res1.stdout, res2.stdout].filter(Boolean).join('\n');
   const combinedErr = [res1.stderr, res2.stderr].filter(Boolean).join('\n');
   return {
@@ -672,7 +680,7 @@ async function clearArpCache() {
  * Additional Network Troubleshooter: Reset Windows Firewall Rules
  */
 async function resetFirewall() {
-  const res = await runCommand('netsh advfirewall reset');
+  const res = await runSystemCommand('netsh.exe', ['advfirewall', 'reset']);
   return {
     ...res,
     title: 'Reset Windows Firewall',
@@ -857,43 +865,155 @@ async function getPublicIp() {
 }
 
 /**
- * Runs a ping test against a host or gateway to measure latency and packet loss.
+ * Locale-independent parser for ping.exe stdout across English, German, French, Spanish,
+ * Japanese, Chinese, Russian, Portuguese, and other Windows display languages.
+ * Extracts per-reply RTT tokens (`<1ms`, `=14ms`, `=14 ms`, `=14мс`) and percentage loss `(X% ...)`.
  */
-function runPing(targetHost = '1.1.1.1', count = 4) {
-  return new Promise((resolve) => {
-    const cleanHost = String(targetHost ?? '').trim();
-    const safeCount = Math.max(1, Math.min(10, parseInt(count, 10) || 4));
-    if (!isValidHostOrIp(cleanHost)) {
-      return resolve({
-        targetHost: cleanHost,
-        packetLoss: 100,
-        avgLatency: null,
-        minLatency: null,
-        maxLatency: null,
-        rawOutput: 'Invalid hostname or IP address.',
-        success: false
-      });
+function parsePingOutputLocaleAgnostic(output, expectedCount = 4) {
+  const text = String(output || '');
+  const lines = text.split(/\r?\n/);
+  const rtts = [];
+
+  for (const line of lines) {
+    // Reply lines across all Windows locales include TTL=<n> (or ttl=<n>) and a time token ending in ms / мс
+    if (!/\bttl\s*=\s*\d+/i.test(line)) continue;
+    const ltMatch = line.match(/[=<]\s*<\s*1\s*(?:ms|мс)(?=\s|$|[,;.)])/i) || line.match(/<\s*1\s*(?:ms|мс)(?=\s|$|[,;.)])/i);
+    if (ltMatch) {
+      rtts.push(1);
+      continue;
     }
+    const rttMatch = line.match(/[=:]\s*(\d+(?:[.,]\d+)?)\s*(?:ms|мс)(?=\s|$|[,;.)])/i);
+    if (rttMatch) {
+      const val = Math.round(parseFloat(rttMatch[1].replace(',', '.')));
+      if (Number.isFinite(val) && val >= 0) rtts.push(val);
+    }
+  }
 
-    execFile('ping.exe', ['-n', String(safeCount), cleanHost], { windowsHide: true, timeout: 8000 }, (err, stdout, stderr) => {
+  // Fallback: summary line with 3 consecutive numeric `ms` values (Min, Max, Avg in any language)
+  let minLatency = rtts.length > 0 ? Math.min(...rtts) : null;
+  let maxLatency = rtts.length > 0 ? Math.max(...rtts) : null;
+  let avgLatency = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
+
+  if (avgLatency === null) {
+    const msNums = Array.from(text.matchAll(/(\d+)\s*(?:ms|мс)(?=\s|$|[,;.)])/gi)).map(m => parseInt(m[1], 10));
+    if (msNums.length >= 3) {
+      const lastThree = msNums.slice(-3);
+      minLatency = lastThree[0];
+      maxLatency = lastThree[1];
+      avgLatency = lastThree[2];
+    }
+  }
+
+  // Packet loss percentage: `(0% ...)` appears in parentheses on every Windows locale
+  const parenPct = text.match(/\((\d{1,3})\s*%/);
+  let packetLoss;
+  if (parenPct) {
+    packetLoss = Math.max(0, Math.min(100, parseInt(parenPct[1], 10)));
+  } else if (rtts.length > 0 && expectedCount > 0) {
+    packetLoss = Math.max(0, Math.min(100, Math.round(((expectedCount - Math.min(expectedCount, rtts.length)) / expectedCount) * 100)));
+  } else {
+    packetLoss = avgLatency !== null ? 0 : 100;
+  }
+
+  return {
+    rtts,
+    packetLoss,
+    minLatency,
+    maxLatency,
+    avgLatency
+  };
+}
+
+/**
+ * Runs a locale-independent ping test against a host or gateway to measure latency and packet loss.
+ * Uses .NET System.Net.NetworkInformation.Ping first (100% OS-language independent) with
+ * locale-agnostic ping.exe fallback.
+ */
+async function runPing(targetHost = '1.1.1.1', count = 4) {
+  const cleanHost = String(targetHost ?? '').trim();
+  const safeCount = Math.max(1, Math.min(10, parseInt(String(count), 10) || 4));
+  if (!isValidHostOrIp(cleanHost)) {
+    return {
+      targetHost: cleanHost,
+      packetLoss: 100,
+      avgLatency: null,
+      minLatency: null,
+      maxLatency: null,
+      rawOutput: 'Invalid hostname or IP address.',
+      success: false
+    };
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const safeHostPs = escapePsSingle(cleanHost);
+      const psScript = `
+        $p = New-Object System.Net.NetworkInformation.Ping
+        $rtts = @()
+        $lines = @()
+        $sent = ${safeCount}
+        for ($i = 0; $i -lt $sent; $i++) {
+          try {
+            $reply = $p.Send('${safeHostPs}', 1800)
+            if ($reply -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) {
+              $ms = [int]$reply.RoundtripTime
+              $rtts += $ms
+              $lines += "Reply from $($reply.Address): time=$($ms)ms TTL=$(if ($reply.Options) { $reply.Options.Ttl } else { 64 })"
+            } else {
+              $lines += "Request timed out ($(if ($reply) { $reply.Status } else { 'Error' }))"
+            }
+          } catch {
+            $lines += "Ping error: $($_.Exception.Message)"
+          }
+          if ($i -lt ($sent - 1)) { Start-Sleep -Milliseconds 120 }
+        }
+        $p.Dispose()
+        $recv = $rtts.Count
+        $loss = [int][Math]::Round((($sent - $recv) / [double]$sent) * 100)
+        $min = if ($recv -gt 0) { ($rtts | Measure-Object -Minimum).Minimum } else { $null }
+        $max = if ($recv -gt 0) { ($rtts | Measure-Object -Maximum).Maximum } else { $null }
+        $avg = if ($recv -gt 0) { [int][Math]::Round(($rtts | Measure-Object -Average).Average) } else { $null }
+        [PSCustomObject]@{
+          sent = $sent
+          received = $recv
+          packetLoss = $loss
+          minLatency = $min
+          maxLatency = $max
+          avgLatency = $avg
+          rtts = $rtts
+          rawOutput = ($lines -join "\`n")
+        } | ConvertTo-Json -Compress
+      `;
+      const psRes = await runPowerShell(psScript, { timeoutMs: Math.max(8000, safeCount * 2200) });
+      const parsed = parseLastJsonPayload(psRes.stdout, null);
+      if (parsed && typeof parsed === 'object' && typeof parsed.packetLoss === 'number') {
+        return {
+          targetHost: cleanHost,
+          packetLoss: parsed.packetLoss,
+          avgLatency: typeof parsed.avgLatency === 'number' ? parsed.avgLatency : null,
+          minLatency: typeof parsed.minLatency === 'number' ? parsed.minLatency : null,
+          maxLatency: typeof parsed.maxLatency === 'number' ? parsed.maxLatency : null,
+          rtts: Array.isArray(parsed.rtts) ? parsed.rtts : [],
+          rawOutput: safeStr(parsed.rawOutput, '').trim(),
+          success: parsed.packetLoss < 100
+        };
+      }
+    } catch {}
+  }
+
+  return await new Promise((resolve) => {
+    const pingBin = resolveSystemBinary('ping.exe');
+    execFile(pingBin, ['-n', String(safeCount), cleanHost], { windowsHide: true, timeout: 8000 }, (err, stdout, stderr) => {
       const output = stdout || stderr || '';
-
-      const lossMatch = output.match(/(\d+)%\s*loss/i);
-      const packetLoss = lossMatch ? parseInt(lossMatch[1], 10) : (err ? 100 : 0);
-
-      const avgMatch = output.match(/Average = (\d+)ms/i);
-      const avgLatency = avgMatch ? parseInt(avgMatch[1], 10) : null;
-
-      const minMaxMatch = output.match(/Minimum = (\d+)ms, Maximum = (\d+)ms/i);
-      const minLatency = minMaxMatch ? parseInt(minMaxMatch[1], 10) : null;
-      const maxLatency = minMaxMatch ? parseInt(minMaxMatch[2], 10) : null;
-
+      const parsed = parsePingOutputLocaleAgnostic(output, safeCount);
+      const packetLoss = err && parsed.avgLatency === null ? 100 : parsed.packetLoss;
       resolve({
         targetHost: cleanHost,
         packetLoss,
-        avgLatency,
-        minLatency,
-        maxLatency,
+        avgLatency: parsed.avgLatency,
+        minLatency: parsed.minLatency,
+        maxLatency: parsed.maxLatency,
+        rtts: parsed.rtts,
         rawOutput: output.trim(),
         success: packetLoss < 100
       });
@@ -901,9 +1021,99 @@ function runPing(targetHost = '1.1.1.1', count = 4) {
   });
 }
 
+/**
+ * MTR-lite multi-hop route & packet-loss diagnostic using 100% user-mode .NET Ping incremental TTL probes.
+ * Identifies exact hop where latency spikes or packet loss begins (router vs ISP vs backbone).
+ */
+async function runRouteDiagnostics(targetHost = '1.1.1.1', maxHops = 12, options = {}) {
+  const cleanHost = String(targetHost || '').trim();
+  if (!/^[a-zA-Z0-9.:_-]{1,253}$/.test(cleanHost) || cleanHost.startsWith('-')) {
+    return { success: false, error: 'Invalid host format for route diagnostic.', hops: [] };
+  }
+  const safeMaxHops = Math.max(3, Math.min(20, Math.round(Number(maxHops) || 12)));
+  const probesPerHop = Math.max(1, Math.min(4, Math.round(Number(options.probesPerHop) || 2)));
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const safeHostPs = escapePsSingle(cleanHost);
+
+  const script = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $target = '${safeHostPs}'
+    $maxHops = ${safeMaxHops}
+    $probes = ${probesPerHop}
+    $payload = New-Object byte[] 32
+    $pinger = New-Object System.Net.NetworkInformation.Ping
+    $hops = @()
+    $reached = $false
+
+    for ($ttl = 1; $ttl -le $maxHops; $ttl++) {
+      $opts = New-Object System.Net.NetworkInformation.PingOptions($ttl, $true)
+      $rtts = @()
+      $hopIp = "*"
+      $hopStatus = "TimedOut"
+      for ($i = 0; $i -lt $probes; $i++) {
+        try {
+          $reply = $pinger.Send($target, 1200, $payload, $opts)
+          if ($reply) {
+            if ($reply.Address) { $hopIp = $reply.Address.ToString() }
+            if ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success -or $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::TtlExpired) {
+              $rtts += [int]$reply.RoundtripTime
+              $hopStatus = $reply.Status.ToString()
+              if ($reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success) { $reached = $true }
+            }
+          }
+        } catch {}
+      }
+      $recv = $rtts.Count
+      $loss = [int][Math]::Round((($probes - $recv) / [double]$probes) * 100)
+      $avg = if ($recv -gt 0) { [int][Math]::Round(($rtts | Measure-Object -Average).Average) } else { $null }
+      $max = if ($recv -gt 0) { [int]($rtts | Measure-Object -Maximum).Maximum } else { $null }
+      $hops += [PSCustomObject]@{
+        hop = $ttl
+        ip = $hopIp
+        avgMs = $avg
+        maxMs = $max
+        packetLoss = $loss
+        status = $hopStatus
+      }
+      if ($reached) { break }
+    }
+    $pinger.Dispose()
+    [PSCustomObject]@{
+      targetHost = $target
+      reachedTarget = $reached
+      hops = $hops
+    } | ConvertTo-Json -Compress -Depth 4
+  `;
+
+  try {
+    const res = await runPs(script, { timeoutMs: Math.max(15000, safeMaxHops * probesPerHop * 1400) });
+    const parsed = parseLastJsonPayload(res?.stdout || '', null);
+    if (!parsed || typeof parsed !== 'object') {
+      return { success: false, targetHost: cleanHost, reachedTarget: false, hops: [], error: 'Route diagnostic returned no data.' };
+    }
+    const hops = (Array.isArray(parsed.hops) ? parsed.hops : []).map((h, i) => ({
+      hop: Number(h.hop) || (i + 1),
+      ip: safeStr(h.ip, '*'),
+      avgMs: typeof h.avgMs === 'number' ? h.avgMs : null,
+      maxMs: typeof h.maxMs === 'number' ? h.maxMs : null,
+      packetLoss: Number.isFinite(Number(h.packetLoss)) ? Number(h.packetLoss) : 100,
+      status: safeStr(h.status, 'TimedOut')
+    }));
+    return {
+      success: true,
+      targetHost: cleanHost,
+      reachedTarget: Boolean(parsed.reachedTarget),
+      hops,
+      capturedAt: new Date().toISOString()
+    };
+  } catch (err) {
+    return { success: false, targetHost: cleanHost, reachedTarget: false, hops: [], error: err?.message || 'Route trace failed.' };
+  }
+}
+
 function execIcacls(args) {
   return new Promise((resolve) => {
-    execFile('icacls.exe', args, { windowsHide: true, timeout: 15000 }, (err, stdout, stderr) => {
+    execFile(resolveSystemBinary('icacls.exe'), args, { windowsHide: true, timeout: 15000 }, (err, stdout, stderr) => {
       resolve({
         success: !err || err.code === 0,
         code: err ? (err.code || 1) : 0,
@@ -1684,6 +1894,8 @@ module.exports = {
   invalidateAdaptersCache,
   getPublicIp,
   runPing,
+  runRouteDiagnostics,
+  parsePingOutputLocaleAgnostic,
   getActiveConnections,
   killProcess,
   classifySocketProcess,

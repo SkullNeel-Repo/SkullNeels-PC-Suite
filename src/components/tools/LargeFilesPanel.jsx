@@ -5,7 +5,12 @@ import StickyActionBar from '../StickyActionBar';
 
 export default function LargeFilesPanel({
   largeFiles,
+  largeRootPath = '',
+  setLargeRootPath,
+  largeMaxDepth = 6,
+  setLargeMaxDepth,
   isScanningFiles,
+  scanProgress,
   confirmDeletePath,
   setConfirmDeletePath,
   deletingPath,
@@ -13,6 +18,7 @@ export default function LargeFilesPanel({
   onLog,
   showToast,
   onScanLargeFiles,
+  onAbortScan,
   onPermanentDeleteFile
 }) {
   const [selectedPaths, setSelectedPaths] = useState(() => new Set());
@@ -44,11 +50,11 @@ export default function LargeFilesPanel({
   return (
     <div data-search-target="storage-largefiles" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-purple-500/40">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center space-x-2">
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
-                Large File &amp; Drive Space Visualizer
+                Large File &amp; Drive Space Scanner
               </h3>
               {largeFiles.length > 0 && (
                 <span className="chrono-badge bg-[#ff5500]/15 text-[#ff661a] border border-[#ff5500]/40 font-mono">
@@ -57,19 +63,72 @@ export default function LargeFilesPanel({
               )}
             </div>
             <p className="text-xs text-slate-400">
-              Finds large files (&gt; 500 MB) across user profile folders. Permanent deletion bypasses the Recycle Bin.
+              Finds large files (&gt; 500 MB) across user folders or whole drives with mid-walk cancellation.
             </p>
           </div>
 
-          <button
-            onClick={onScanLargeFiles}
-            disabled={isScanningFiles}
-            className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5 shrink-0"
-          >
-            {isScanningFiles ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />}
-            <span>{isScanningFiles ? 'SCANNING STORAGE...' : 'SCAN LARGE FILES'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {setLargeRootPath && (
+              <select
+                value={largeRootPath}
+                onChange={(e) => setLargeRootPath(e.target.value)}
+                disabled={isScanningFiles}
+                aria-label="Large files scan scope"
+                className="bg-[#07090e] border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
+              >
+                <option value="">User Folders</option>
+                <option value="C:\">Drive C:\</option>
+                <option value="D:\">Drive D:\</option>
+                <option value="E:\">Drive E:\</option>
+              </select>
+            )}
+
+            {setLargeMaxDepth && (
+              <select
+                value={largeMaxDepth}
+                onChange={(e) => setLargeMaxDepth(Number(e.target.value))}
+                disabled={isScanningFiles}
+                aria-label="Large files scan depth"
+                className="bg-[#07090e] border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
+              >
+                <option value={4}>Depth 4</option>
+                <option value={6}>Depth 6</option>
+                <option value={8}>Depth 8</option>
+              </select>
+            )}
+
+            {isScanningFiles && onAbortScan ? (
+              <button
+                type="button"
+                onClick={onAbortScan}
+                className="px-3.5 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-600 border border-rose-500/50 text-rose-200 text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>CANCEL SCAN</span>
+              </button>
+            ) : (
+              <button
+                onClick={onScanLargeFiles}
+                disabled={isScanningFiles}
+                className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5 shrink-0"
+              >
+                {isScanningFiles ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />}
+                <span>{isScanningFiles ? 'SCANNING...' : 'SCAN LARGE FILES'}</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {isScanningFiles && scanProgress && (
+          <div className="chrono-well rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono text-cyan-300">
+            <span className="truncate">
+              Scanning: {scanProgress.currentPath || scanProgress.phase || 'Walking directories...'}
+            </span>
+            <span className="shrink-0 text-slate-300">
+              {scanProgress.scannedFiles != null ? `${Number(scanProgress.scannedFiles).toLocaleString()} files` : ''}
+            </span>
+          </div>
+        )}
 
         <SafetyTierBadge
           variant="banner"

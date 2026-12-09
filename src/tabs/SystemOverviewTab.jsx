@@ -29,6 +29,8 @@ import ActionStageHost from '../components/ActionStageHost';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
+import HealthWizardCard from '../components/overview/HealthWizardCard';
+import HardwareHealthCards from '../components/overview/HardwareHealthCards';
 
 export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats }) {
   const { showToast } = useActionModal();
@@ -63,41 +65,80 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
 
   const loadOverviewTelemetry = async () => {
     try {
-      const pGame = Promise.resolve(window.electronAPI?.getGamingUltraModeStatus?.()).then((gm) => {
-        if (gm) {
-          setGamingStatus(gm);
-          patchTabCache('overview', { gamingStatus: gm });
-        }
-      }).catch(() => {});
+      let hasGaming = false;
+      let hasDrives = false;
+      let hasDebloat = false;
+      let hasAdapters = false;
 
-      const pDrives = Promise.resolve(window.electronAPI?.getDriveSpace?.()).then((drv) => {
-        if (Array.isArray(drv)) {
-          setDrives(drv);
-          patchTabCache('overview', { drives: drv });
+      // Single batched IPC call cuts cold-start PowerShell round-trips
+      if (typeof window.electronAPI?.getOverviewSnapshot === 'function') {
+        const snap = await window.electronAPI.getOverviewSnapshot().catch(() => null);
+        if (snap && typeof snap === 'object') {
+          const gm = snap.gamingStatus || snap.gaming;
+          if (gm) {
+            setGamingStatus(gm);
+            patchTabCache('overview', { gamingStatus: gm });
+            hasGaming = true;
+          }
+          if (Array.isArray(snap.drives)) {
+            setDrives(snap.drives);
+            patchTabCache('overview', { drives: snap.drives });
+            hasDrives = true;
+          }
+          if (snap.debloaterStats) {
+            setDebloaterStats(snap.debloaterStats);
+            patchTabCache('overview', { debloaterStats: snap.debloaterStats });
+            hasDebloat = true;
+          }
+          if (Array.isArray(snap.adapters)) {
+            setAdapters(snap.adapters);
+            patchTabCache('overview', { adapters: snap.adapters });
+            hasAdapters = true;
+          }
         }
-      }).catch(() => {});
+      }
 
-      const pDebloat = Promise.resolve(window.electronAPI?.getDebloaterTweaks?.()).then((deb) => {
-        if (Array.isArray(deb) && deb.length > 0) {
-          const applied = deb.filter(d => d.isApplied).length;
-          const stats = {
-            applied,
-            total: deb.length,
-            percent: Math.round((applied / deb.length) * 100)
-          };
-          setDebloaterStats(stats);
-          patchTabCache('overview', { debloaterStats: stats });
-        }
-      }).catch(() => {});
+      const tasks = [];
+      if (!hasGaming) {
+        tasks.push(Promise.resolve(window.electronAPI?.getGamingUltraModeStatus?.()).then((gm) => {
+          if (gm) {
+            setGamingStatus(gm);
+            patchTabCache('overview', { gamingStatus: gm });
+          }
+        }).catch(() => {}));
+      }
+      if (!hasDrives) {
+        tasks.push(Promise.resolve(window.electronAPI?.getDriveSpace?.()).then((drv) => {
+          if (Array.isArray(drv)) {
+            setDrives(drv);
+            patchTabCache('overview', { drives: drv });
+          }
+        }).catch(() => {}));
+      }
+      if (!hasDebloat) {
+        tasks.push(Promise.resolve(window.electronAPI?.getDebloaterTweaks?.()).then((deb) => {
+          if (Array.isArray(deb) && deb.length > 0) {
+            const applied = deb.filter(d => d.isApplied).length;
+            const stats = {
+              applied,
+              total: deb.length,
+              percent: Math.round((applied / deb.length) * 100)
+            };
+            setDebloaterStats(stats);
+            patchTabCache('overview', { debloaterStats: stats });
+          }
+        }).catch(() => {}));
+      }
+      if (!hasAdapters) {
+        tasks.push(Promise.resolve(window.electronAPI?.getAdapters?.()).then((adps) => {
+          if (Array.isArray(adps)) {
+            setAdapters(adps);
+            patchTabCache('overview', { adapters: adps });
+          }
+        }).catch(() => {}));
+      }
 
-      const pAdapters = Promise.resolve(window.electronAPI?.getAdapters?.()).then((adps) => {
-        if (Array.isArray(adps)) {
-          setAdapters(adps);
-          patchTabCache('overview', { adapters: adps });
-        }
-      }).catch(() => {});
-
-      await Promise.all([pGame, pDrives, pDebloat, pAdapters]);
+      if (tasks.length > 0) await Promise.all(tasks);
     } catch (e) {
       console.warn('Overview telemetry load warning:', e);
     }
@@ -748,6 +789,18 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
         </div>
       </div>
 
+      {/* 3.5 Guided Health Wizard & Hardware Health Telemetry */}
+      <HealthWizardCard
+        onLog={onLog}
+        onSelectTab={onSelectTab}
+        onRefreshOverview={() => {
+          loadOverviewTelemetry();
+          if (onRefreshStats) onRefreshStats();
+        }}
+      />
+
+      <HardwareHealthCards />
+
       {/* 4. Suite Modules Glass Matrix */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between px-1">
@@ -760,7 +813,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           {[
             { route: 'cleaner', sub: 'general', icon: 'general', title: 'Quick & Temp Clean', desc: 'Temp, Recycle & Logs' },
             { route: 'cleaner', sub: 'system', icon: 'system', title: 'Windows OS Clean', desc: 'DISM, Updates & Prefetch' },
-            { route: 'storage', sub: 'largefiles', icon: 'storage', title: 'Storage Analyzer', desc: 'Large Files & Duplicates' },
+            { route: 'storage', sub: 'visualizer', icon: 'storage', title: 'Storage Analyzer', desc: 'Sunburst, Large Files & Duplicates' },
             { route: 'optimizer', sub: 'memory', icon: 'optimizer', title: 'PC Optimization', desc: 'RAM, Startup & Services' },
             { route: 'debloaters', sub: null, icon: 'debloaters', title: 'Game & Debloater', desc: '10 Kernel Speed Tweaks' },
             { route: 'apps', sub: 'uninstaller', icon: 'apps', title: 'Apps & Scheduler', desc: 'Uninstaller & Scheduler' },

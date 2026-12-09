@@ -3,6 +3,13 @@ const path = require('path');
 const https = require('https');
 const net = require('net');
 const { runPowerShell, safeStr, safeStrArray, escapePsSingle, isPrivateOrRestrictedHost } = require('./system-info');
+const {
+  parseLastJsonPayload,
+  writeJsonAtomicSync,
+  readJsonResilientSync,
+  encryptSecretValue,
+  decryptSecretValue
+} = require('./engine-utils');
 const configLedger = require('./config-ledger');
 const appPaths = require('./app-paths');
 
@@ -108,15 +115,25 @@ function getProfilesFilePath(userDataPath) {
 
 /**
  * Loads user custom DNS profiles from persistent userDataPath (empty array by default).
+ * Uses resilient atomic .bak fallback and transparently decrypts DPAPI-protected linkIpUrl fields.
  */
 function loadCustomProfiles(userDataPath) {
   try {
     const file = getProfilesFilePath(userDataPath);
-    if (fs.existsSync(file)) {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(data)) {
-        return data.filter(p => p && typeof p === 'object');
-      }
+    const data = readJsonResilientSync(file, []);
+    if (Array.isArray(data)) {
+      return data
+        .filter(p => p && typeof p === 'object')
+        .map(p => {
+          const clone = { ...p };
+          if (clone.linkIpUrlEnc) {
+            clone.linkIpUrl = decryptSecretValue(clone.linkIpUrlEnc);
+            delete clone.linkIpUrlEnc;
+          } else if (typeof clone.linkIpUrl === 'string' && clone.linkIpUrl.startsWith('dpapi:')) {
+            clone.linkIpUrl = decryptSecretValue(clone.linkIpUrl);
+          }
+          return clone;
+        });
     }
   } catch (e) {
     console.error('Error loading custom DNS profiles:', e);
@@ -125,12 +142,25 @@ function loadCustomProfiles(userDataPath) {
 }
 
 /**
- * Saves custom DNS profiles.
+ * Saves custom DNS profiles atomically, encrypting sensitive NextDNS Linked-IP URLs with DPAPI when available.
  */
 function saveCustomProfiles(profiles, userDataPath) {
   try {
     const file = getProfilesFilePath(userDataPath);
-    fs.writeFileSync(file, JSON.stringify(Array.isArray(profiles) ? profiles : [], null, 2), 'utf8');
+    const list = (Array.isArray(profiles) ? profiles : [])
+      .filter(p => p && typeof p === 'object')
+      .map(p => {
+        const out = { ...p };
+        if (typeof out.linkIpUrl === 'string' && out.linkIpUrl.trim()) {
+          const enc = encryptSecretValue(out.linkIpUrl.trim());
+          if (enc.startsWith('dpapi:')) {
+            out.linkIpUrlEnc = enc;
+            delete out.linkIpUrl;
+          }
+        }
+        return out;
+      });
+    writeJsonAtomicSync(file, list);
     return { success: true };
   } catch (e) {
     return { success: false, error: e.message };
@@ -325,7 +355,8 @@ function normalizeDnsLedgerState(state) {
       ipv4: [],
       ipv6: [],
       dohActive: false,
-      dohTemplate: null
+      dohTemplate: null,
+      interfaceGuid: state?.interfaceGuid || null
     };
   }
   return {
@@ -333,7 +364,8 @@ function normalizeDnsLedgerState(state) {
     ipv4: Array.isArray(state.ipv4) ? [...state.ipv4] : [],
     ipv6: Array.isArray(state.ipv6) ? [...state.ipv6] : [],
     dohActive: Boolean(state.dohActive),
-    dohTemplate: state.dohTemplate || null
+    dohTemplate: state.dohTemplate || null,
+    interfaceGuid: state.interfaceGuid || null
   };
 }
 
@@ -399,8 +431,9 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
   };
 }
 
-function buildRevertDnsScript(adapterName, family = 'all') {
+function buildRevertDnsScript(adapterName, family = 'all', interfaceGuid = '') {
   const safeAdapter = escapePsSingle(adapterName);
+  const safeGuid = escapePsSingle(interfaceGuid || '');
   const targetFamily = family === 'ipv4' || family === 'ipv6' ? family : 'all';
 
   const resetCommands = targetFamily === 'ipv4'
@@ -430,9 +463,14 @@ function buildRevertDnsScript(adapterName, family = 'all') {
     $ErrorActionPreference = 'Stop'
     try {
       $adapterName = '${safeAdapter}'
+      $hintGuid = '${safeGuid}'
+      $adapter = Get-NetAdapter -Name $adapterName -ErrorAction SilentlyContinue
+      if (-not $adapter -and $hintGuid) {
+        $adapter = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceGuid -ieq $hintGuid } | Select-Object -First 1
+        if ($adapter -and $adapter.Name) { $adapterName = $adapter.Name }
+      }
       ${resetCommands}
 
-      $adapter = Get-NetAdapter -Name $adapterName -ErrorAction SilentlyContinue
       if ($adapter -and $adapter.InterfaceGuid) {
         $guid = $adapter.InterfaceGuid
         try {
@@ -470,7 +508,7 @@ async function revertToDefaultDns(adapterName, options = {}) {
     } catch {}
   }
 
-  const script = buildRevertDnsScript(adapterName, family);
+  const script = buildRevertDnsScript(adapterName, family, options.interfaceGuid || preState?.interfaceGuid || '');
   const result = await runPs(script);
   const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
@@ -574,6 +612,7 @@ async function getCurrentDns(adapterName, userDataPath) {
     [PSCustomObject]@{
       IPv4 = $ipv4
       IPv6 = $ipv6
+      InterfaceGuid = $guid
       IsStatic = $isStatic
       IsDhcpByNetsh = $isDhcpByNetsh
       IsStatic6 = $isStatic6
@@ -591,6 +630,7 @@ async function getCurrentDns(adapterName, userDataPath) {
     return {
       ipv4: [],
       ipv6: [],
+      interfaceGuid: null,
       isDhcp: true,
       ipv4IsDhcp: true,
       ipv6IsDhcp: true,
@@ -604,9 +644,10 @@ async function getCurrentDns(adapterName, userDataPath) {
   }
 
   try {
-    const data = JSON.parse(result.stdout);
+    const data = parseLastJsonPayload(result.stdout, {});
     const ipv4 = safeStrArray(data.IPv4);
     const ipv6 = safeStrArray(data.IPv6);
+    const interfaceGuid = safeStr(data.InterfaceGuid) || null;
     const gateway = safeStr(data.DefaultGateway);
     const isStatic = Boolean(data.IsStatic);
     const isDhcpByNetsh = Boolean(data.IsDhcpByNetsh);
@@ -715,6 +756,7 @@ async function getCurrentDns(adapterName, userDataPath) {
     return {
       ipv4,
       ipv6,
+      interfaceGuid,
       isDhcp,
       ipv4IsDhcp,
       ipv6IsDhcp,
@@ -731,6 +773,7 @@ async function getCurrentDns(adapterName, userDataPath) {
     return {
       ipv4: [],
       ipv6: [],
+      interfaceGuid: null,
       isDhcp: true,
       ipv4IsDhcp: true,
       ipv6IsDhcp: true,
@@ -744,6 +787,65 @@ async function getCurrentDns(adapterName, userDataPath) {
   }
 }
 
+/**
+ * Periodic scheduler for NextDNS / Dynamic DNS Linked-IP auto-refresh.
+ * Never logs or exposes the Linked-IP token URL.
+ */
+function createLinkedIpAutoRefresher({ userDataPath = undefined, syncFn = syncNextDnsLinkedIp, onSyncResult = null } = {}) {
+  let timer = null;
+  let intervalMinutes = 0;
+  let lastSyncAt = null;
+  let lastResult = null;
+
+  async function runNow() {
+    const profiles = loadCustomProfiles(userDataPath);
+    const urls = [...new Set(profiles.map(p => String(p?.linkIpUrl || '').trim()).filter(u => isValidDohUrl(u)))];
+    if (urls.length === 0) {
+      lastResult = { syncedCount: 0, totalUrls: 0, skipped: true };
+      return lastResult;
+    }
+    let syncedCount = 0;
+    for (const url of urls) {
+      const res = await syncFn(url).catch(() => ({ success: false }));
+      if (res && res.success) syncedCount++;
+    }
+    lastSyncAt = new Date().toISOString();
+    lastResult = { syncedCount, totalUrls: urls.length, lastSyncAt };
+    if (typeof onSyncResult === 'function') {
+      try { onSyncResult(lastResult); } catch {}
+    }
+    return lastResult;
+  }
+
+  function configure(minutes) {
+    const mins = Math.max(0, Math.min(1440, Math.round(Number(minutes) || 0)));
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    intervalMinutes = mins;
+    if (mins > 0) {
+      timer = setInterval(() => { runNow().catch(() => {}); }, mins * 60 * 1000);
+      if (typeof timer.unref === 'function') timer.unref();
+    }
+    return getStatus();
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    intervalMinutes = 0;
+  }
+
+  function getStatus() {
+    return { enabled: intervalMinutes > 0, intervalMinutes, lastSyncAt, lastResult };
+  }
+
+  return { configure, runNow, stop, getStatus };
+}
+
 module.exports = {
   PRESETS,
   BENCHMARK_DNS_SERVERS,
@@ -755,5 +857,6 @@ module.exports = {
   syncNextDnsLinkedIp,
   setDnsServers,
   revertToDefaultDns,
-  getCurrentDns
+  getCurrentDns,
+  createLinkedIpAutoRefresher
 };

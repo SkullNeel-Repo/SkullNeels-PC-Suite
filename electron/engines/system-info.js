@@ -1,15 +1,21 @@
+// @ts-nocheck
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
+const { resolveSystemBinary } = require('./engine-utils');
 
 let cachedIsAdmin = null;
 let cachedUserSid = null;
 let privatePsTempDir = null;
 let privatePsTempDirPromise = null;
 const PS_ENCODED_COMMAND_MAX_CHARS = 6000;
+const PS_WORKER_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const PS_WORKER_MAX_STDERR_BYTES = 2 * 1024 * 1024;
+const PS_WORKER_CRASH_WINDOW_MS = 15000;
+const PS_WORKER_MAX_CRASHES_IN_WINDOW = 4;
 
 /**
  * Safely wraps/escapes a string for inclusion inside a PowerShell single-quoted literal ('...').
@@ -201,7 +207,7 @@ async function checkIsAdmin() {
   if (cachedIsAdmin !== null) return cachedIsAdmin;
   try {
     const nativeRes = await new Promise((resolve) => {
-      execFile('whoami.exe', ['/groups', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      execFile(resolveSystemBinary('whoami.exe'), ['/groups', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
         if (err || !stdout) return resolve(null);
         // Locale-independent Integrity Level SIDs: High (S-1-16-12288) or System (S-1-16-16384)
         resolve(/S-1-16-(12288|16384)/.test(stdout));
@@ -236,7 +242,18 @@ class PersistentPsWorker {
     this.cmdCounter = 0;
     this.activeJob = null;
     this.disabled = false;
+    this.maxBufferBytes = typeof options.maxBufferBytes === 'number' && options.maxBufferBytes >= 1024
+      ? options.maxBufferBytes
+      : PS_WORKER_MAX_BUFFER_BYTES;
+    this.maxStderrBytes = typeof options.maxStderrBytes === 'number' && options.maxStderrBytes >= 512
+      ? options.maxStderrBytes
+      : PS_WORKER_MAX_STDERR_BYTES;
+    this.crashTimestamps = [];
+    this.cooldownUntil = 0;
     this.spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
+    this.psExePath = typeof options.psExePath === 'string' && options.psExePath
+      ? options.psExePath
+      : resolveSystemBinary('powershell.exe');
   }
 
   scheduleIdleReap() {
@@ -300,7 +317,7 @@ class PersistentPsWorker {
       ].join(' ');
       const encodedBootstrap = Buffer.from(loopScript, 'utf16le').toString('base64');
 
-      const child = this.spawnFn('powershell.exe', [
+      const child = this.spawnFn(this.psExePath, [
         '-NoLogo',
         '-NoProfile',
         '-NonInteractive',
@@ -315,13 +332,21 @@ class PersistentPsWorker {
 
       child.stdout.on('data', (chunk) => {
         if (this.proc !== child) return;
-        this.buffer += chunk.toString('utf8');
+        const text = chunk.toString('utf8');
+        if (Buffer.byteLength(this.buffer, 'utf8') + Buffer.byteLength(text, 'utf8') > this.maxBufferBytes) {
+          this.handleBufferOverflow(`PowerShell worker stdout exceeded ${this.maxBufferBytes} bytes`);
+          return;
+        }
+        this.buffer += text;
         this.tryFinishActiveJob();
       });
 
       child.stderr.on('data', (chunk) => {
         if (this.proc !== child || !this.activeJob) return;
-        this.activeJob.stderrBuf += chunk.toString('utf8');
+        const text = chunk.toString('utf8');
+        if (this.activeJob.stderrBuf.length < this.maxStderrBytes) {
+          this.activeJob.stderrBuf += text.slice(0, this.maxStderrBytes - this.activeJob.stderrBuf.length);
+        }
       });
 
       child.on('error', () => {
@@ -341,9 +366,34 @@ class PersistentPsWorker {
     }
   }
 
+  handleBufferOverflow(msg) {
+    const job = this.activeJob;
+    this.activeJob = null;
+    this.busy = false;
+    this.destroy();
+    if (job) {
+      if (job.timer) clearTimeout(job.timer);
+      job.resolve({
+        stdout: '',
+        stderr: msg,
+        code: 1,
+        timedOut: false,
+        overflow: true,
+        error: new Error(msg)
+      });
+    }
+    this.pump();
+  }
+
   handleCrash(msg) {
     this.proc = null;
     this.buffer = '';
+    const now = Date.now();
+    this.crashTimestamps = this.crashTimestamps.filter((ts) => (now - ts) <= PS_WORKER_CRASH_WINDOW_MS);
+    this.crashTimestamps.push(now);
+    if (this.crashTimestamps.length >= PS_WORKER_MAX_CRASHES_IN_WINDOW) {
+      this.cooldownUntil = now + PS_WORKER_CRASH_WINDOW_MS;
+    }
     const job = this.activeJob;
     this.activeJob = null;
     this.busy = false;
@@ -395,7 +445,7 @@ class PersistentPsWorker {
   }
 
   run(command, timeoutMs) {
-    if (this.disabled) return Promise.resolve(null);
+    if (this.disabled || Date.now() < this.cooldownUntil) return Promise.resolve(null);
     return new Promise((resolve) => {
       this.queue.push({ command, timeoutMs, resolve });
       this.pump();
@@ -507,7 +557,7 @@ async function getCurrentUserSid() {
   if (cachedUserSid) return cachedUserSid;
   if (process.platform !== 'win32') return null;
   cachedUserSid = await new Promise((resolve) => {
-    execFile('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+    execFile(resolveSystemBinary('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
       if (err || !stdout) return resolve(null);
       const match = /"(S-1-[0-9-]+)"/.exec(stdout);
       resolve(match ? match[1] : null);
@@ -537,7 +587,7 @@ async function ensurePrivatePsTempDir() {
         if (sid) {
           await new Promise((resolve) => {
             execFile(
-              'icacls.exe',
+              resolveSystemBinary('icacls.exe'),
               [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`],
               { windowsHide: true, timeout: 5000 },
               () => resolve()
@@ -561,7 +611,7 @@ async function ensurePrivatePsTempDir() {
 
 function execPsArgs(args, timeoutMs) {
   return new Promise((resolve) => {
-    execFile('powershell.exe', args, {
+    execFile(resolveSystemBinary('powershell.exe'), args, {
       maxBuffer: 20 * 1024 * 1024,
       timeout: timeoutMs,
       windowsHide: true

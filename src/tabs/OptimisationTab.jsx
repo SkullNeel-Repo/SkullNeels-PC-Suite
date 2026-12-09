@@ -19,6 +19,8 @@ import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
+import FrameTimeAnalyticsCard from '../components/optimizer/FrameTimeAnalyticsCard';
+import GameProfilesPanel from '../components/optimizer/GameProfilesPanel';
 
 export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
   const { showToast } = useActionModal();
@@ -27,11 +29,11 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
   const [selectedStartupKeys, setSelectedStartupKeys] = useState(() => new Set());
   const [selectedServiceNames, setSelectedServiceNames] = useState(() => new Set());
   const [subTab, setSubTab] = useState(
-    ['memory', 'startup', 'services'].includes(initialSubTab) ? initialSubTab : 'memory'
+    ['memory', 'startup', 'services', 'gaming'].includes(initialSubTab) ? initialSubTab : 'memory'
   );
 
   useEffect(() => {
-    if (['memory', 'startup', 'services'].includes(initialSubTab)) {
+    if (['memory', 'startup', 'services', 'gaming'].includes(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);
@@ -144,6 +146,39 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
     }
   };
 
+  const handleToggleStartupEnabled = async (item) => {
+    const key = item.Path || item.Name;
+    const currentEnabled = item.Enabled !== false;
+    const targetEnabled = !currentEnabled;
+    setBusyStartup(key);
+    try {
+      const res = await window.electronAPI?.setStartupProgramEnabled?.(item.Name, item.Path, targetEnabled);
+      if (res?.success) {
+        const msg = `${targetEnabled ? 'Enabled' : 'Disabled'} "${item.Name}" via Windows StartupApproved (non-destructive).`;
+        showToast?.({
+          title: `Startup ${targetEnabled ? 'Enabled' : 'Disabled'}: ${item.Name}`,
+          message: msg,
+          type: 'success',
+          statusLabel: targetEnabled ? 'ENABLED' : 'DISABLED'
+        });
+        onLog?.({ title: 'Startup Entry Toggled', type: 'success', message: msg });
+        const items = await window.electronAPI?.getStartupPrograms?.();
+        const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+        setStartupItems(safeItems);
+        patchTabCache('optimizer', { startupItems: safeItems });
+      } else {
+        const errMsg = res?.error || 'Could not update Windows StartupApproved state.';
+        showToast?.({ title: 'Startup Toggle Blocked', message: errMsg, type: 'warning', requiresAdmin: !isAdmin, statusLabel: 'BLOCKED' });
+        onLog?.({ title: 'Startup Toggle Blocked', type: 'warning', message: errMsg });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Startup Toggle Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+      onLog?.({ title: 'Startup Toggle Error', type: 'error', message: e.message });
+    } finally {
+      setBusyStartup(null);
+    }
+  };
+
   const handleRemoveSelectedStartup = async () => {
     const targets = startupItems.filter((item) => selectedStartupKeys.has(item.Path || item.Name));
     for (const item of targets) {
@@ -197,7 +232,8 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
         tabs={[
           { id: 'memory', label: 'RAM & Storage Drives', icon: 'ram', badge: `${drives.length} DRIVES` },
           { id: 'startup', label: 'Boot Startup Apps', icon: 'startup', badge: startupItems.length },
-          { id: 'services', label: 'Background Services', icon: 'services', badge: services.length }
+          { id: 'services', label: 'Background Services', icon: 'services', badge: services.length },
+          { id: 'gaming', label: 'Frame & Game Profiles', icon: 'gaming', badge: 'HUD' }
         ]}
         activeId={subTab}
         onChange={setSubTab}
@@ -314,8 +350,10 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
               startupItems.map((item, idx) => {
                 const key = item.Path || item.Name;
                 const isChecked = selectedStartupKeys.has(key);
+                const isEnabled = item.Enabled !== false;
+                const isBusy = busyStartup === key;
                 return (
-                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''}`}>
+                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''} ${!isEnabled ? 'opacity-75' : ''}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedStartupKeys((prev) => {
@@ -329,21 +367,46 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                     >
                       {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
                     </button>
-                    <div className="truncate pr-3 space-y-0.5 flex-1 min-w-0">
-                      <div className="text-xs font-bold text-white tracking-wide truncate">{item.Name}</div>
+                    <div className="truncate pr-2 space-y-0.5 flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-white tracking-wide truncate">{item.Name}</span>
+                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                          isEnabled
+                            ? 'bg-emerald-950/60 border-emerald-500/35 text-emerald-300'
+                            : 'bg-slate-900/80 border-slate-600/40 text-slate-400'
+                        }`}>
+                          {isEnabled ? 'ENABLED' : 'DISABLED'}
+                        </span>
+                      </div>
                       <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
                     </div>
 
-                    <button
-                      onClick={() => handleRemoveStartup(item)}
-                      disabled={busyStartup === (item.Path || item.Name)}
-                      className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
-                      title="Remove from Startup"
-                    >
-                      {busyStartup === (item.Path || item.Name)
-                        ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                        : <Trash2 className="w-3.5 h-3.5" />}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStartupEnabled(item)}
+                        disabled={isBusy}
+                        title={isEnabled ? 'Disable via Windows StartupApproved (reversible)' : 'Re-enable via Windows StartupApproved'}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 ${
+                          isEnabled
+                            ? 'bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60'
+                            : 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
+                        }`}
+                      >
+                        {isBusy ? '...' : isEnabled ? 'DISABLE' : 'ENABLE'}
+                      </button>
+
+                      <button
+                        onClick={() => handleRemoveStartup(item)}
+                        disabled={isBusy}
+                        className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
+                        title="Permanently remove from Startup Registry"
+                      >
+                        {isBusy
+                          ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                          : <Trash2 className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 );
               })
@@ -484,6 +547,14 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
               icon: <Cpu className="w-3.5 h-3.5" />
             }}
           />
+        </div>
+      )}
+
+      {/* 5. Gaming Frame-Time Analytics & Per-Game Profile Switcher */}
+      {subTab === 'gaming' && (
+        <div className="space-y-4">
+          <FrameTimeAnalyticsCard onLog={onLog} />
+          <GameProfilesPanel onLog={onLog} />
         </div>
       )}
 

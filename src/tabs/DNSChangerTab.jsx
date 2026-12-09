@@ -9,6 +9,7 @@ import DnsLeakAuditPanel from '../components/dns/DnsLeakAuditPanel';
 import DnsProfilesSection from '../components/dns/DnsProfilesSection';
 import DnsPresetsAndBenchmark from '../components/dns/DnsPresetsAndBenchmark';
 import DnsProfileModal from '../components/dns/DnsProfileModal';
+import NextDnsAutoRefreshBar from '../components/dns/NextDnsAutoRefreshBar';
 
 export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
   const dns = useDnsChanger({ onLog, isAdmin });
@@ -123,6 +124,9 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         onDeleteProfile={dns.handleDeleteProfile}
         onApplyDns={dns.applyDns}
       />
+
+      {/* 3.5 NextDNS Linked-IP Scheduled Auto-Refresh */}
+      <NextDnsAutoRefreshBar onLog={onLog} />
 
       {/* 4 & 5. Top Global Presets & Live DNS Latency Benchmark */}
       <DnsPresetsAndBenchmark

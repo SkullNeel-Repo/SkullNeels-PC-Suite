@@ -6,11 +6,11 @@ import { safeText, normalizeConnClassification } from '../utils/networkHelpers';
 export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
   const [subTab, setSubTab] = useState(
-    ['sockets', 'repair', 'wifi'].includes(initialSubTab) ? initialSubTab : 'sockets'
+    ['sockets', 'repair', 'route', 'wifi'].includes(initialSubTab) ? initialSubTab : 'sockets'
   );
 
   useEffect(() => {
-    if (['sockets', 'repair', 'wifi'].includes(initialSubTab)) {
+    if (['sockets', 'repair', 'route', 'wifi'].includes(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);

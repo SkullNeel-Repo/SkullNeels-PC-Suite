@@ -221,7 +221,48 @@ class LiveHardwareMonitor extends EventEmitter {
       source: sourceLabel,
       updatedAt: now
     };
+    if (fps !== null && fps > 0) {
+      this.recordFrameSample({
+        ts: now,
+        fps,
+        frameTimeMs: avgFrameTimeMs || Number((1000 / fps).toFixed(2)),
+        fps1Low,
+        fps01Low,
+        app: fpsApp || 'Foreground'
+      });
+    }
     this.emit('stats', this.current);
+  }
+
+  recordFrameSample(sample) {
+    if (!this.frameSessionSamples) this.frameSessionSamples = [];
+    this.frameSessionSamples.push(sample);
+    if (this.frameSessionSamples.length > 360) {
+      this.frameSessionSamples.splice(0, this.frameSessionSamples.length - 360);
+    }
+  }
+
+  getFrameTimeSessionSummary() {
+    return computeFrameSessionSummary(this.frameSessionSamples || []);
+  }
+
+  resetFrameTimeSession() {
+    this.frameSessionSamples = [];
+    return { reset: true };
+  }
+
+  exportFrameTimeCsv() {
+    const samples = this.frameSessionSamples || [];
+    const header = 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low';
+    const rows = samples.map(s => [
+      new Date(s.ts || Date.now()).toISOString(),
+      String(s.app || '').replace(/,/g, ' '),
+      s.fps ?? '',
+      s.frameTimeMs ?? '',
+      s.fps1Low ?? '',
+      s.fps01Low ?? ''
+    ].join(','));
+    return [header, ...rows].join('\n');
   }
 
   start() {
@@ -265,10 +306,64 @@ class LiveHardwareMonitor extends EventEmitter {
   }
 }
 
+function computeFrameSessionSummary(samples = []) {
+  const valid = (Array.isArray(samples) ? samples : []).filter(s => s && Number(s.frameTimeMs) > 0);
+  if (valid.length === 0) {
+    return {
+      sampleCount: 0,
+      appName: '',
+      avgFps: 0,
+      fps1Low: 0,
+      fps01Low: 0,
+      avgFrameTimeMs: 0,
+      p99FrameTimeMs: 0,
+      maxFrameTimeMs: 0,
+      stutterCount: 0,
+      stutterRatePct: 0,
+      smoothnessGrade: 'No Session Data',
+      samples: []
+    };
+  }
+
+  const fts = valid.map(s => Number(s.frameTimeMs)).sort((a, b) => a - b);
+  const avgFt = fts.reduce((a, b) => a + b, 0) / fts.length;
+  const medianFt = fts[Math.floor(fts.length / 2)];
+  const p99Ft = fts[Math.min(fts.length - 1, Math.floor(fts.length * 0.99))];
+  const p999Ft = fts[Math.min(fts.length - 1, Math.floor(fts.length * 0.999))];
+  const maxFt = fts[fts.length - 1];
+  const stutterThreshold = Math.max(medianFt * 2.0, medianFt + 12);
+  const stutterCount = valid.filter(s => Number(s.frameTimeMs) >= stutterThreshold).length;
+  const stutterRatePct = Number(((stutterCount / valid.length) * 100).toFixed(1));
+  const avgFps = avgFt > 0 ? Math.round(1000 / avgFt) : 0;
+  const fps1Low = p99Ft > 0 ? Math.round(1000 / p99Ft) : 0;
+  const fps01Low = p999Ft > 0 ? Math.round(1000 / p999Ft) : 0;
+
+  const smoothnessGrade = stutterRatePct <= 0.5 ? 'Silky Smooth'
+    : stutterRatePct <= 2.5 ? 'Good Pacing'
+    : stutterRatePct <= 6.0 ? 'Occasional Stutters'
+    : 'Heavy Hitching';
+
+  return {
+    sampleCount: valid.length,
+    appName: valid[valid.length - 1].app || 'Foreground Session',
+    avgFps,
+    fps1Low,
+    fps01Low,
+    avgFrameTimeMs: Number(avgFt.toFixed(2)),
+    p99FrameTimeMs: Number(p99Ft.toFixed(2)),
+    maxFrameTimeMs: Number(maxFt.toFixed(2)),
+    stutterCount,
+    stutterRatePct,
+    smoothnessGrade,
+    samples: valid.slice(-120)
+  };
+}
+
 module.exports = new LiveHardwareMonitor();
 module.exports.LiveHardwareMonitor = LiveHardwareMonitor;
 module.exports.FrameTimeRingBuffer = FrameTimeRingBuffer;
 module.exports.computeFrameTimeMetrics = computeFrameTimeMetrics;
+module.exports.computeFrameSessionSummary = computeFrameSessionSummary;
 module.exports.FRAMETIME_BUFFER_CAP = FRAMETIME_BUFFER_CAP;
 module.exports.FRAMETIME_MIN_LOW_SAMPLES = FRAMETIME_MIN_LOW_SAMPLES;
 module.exports.FRAMETIME_MAX_GAP_MS = FRAMETIME_MAX_GAP_MS;

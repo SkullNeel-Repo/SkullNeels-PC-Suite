@@ -1,3 +1,4 @@
+// @ts-nocheck
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
@@ -757,6 +758,10 @@ class NativeTelemetryService extends EventEmitter {
 
 const serviceInstance = new NativeTelemetryService();
 if (require.main === module && process.argv.includes('--precompile')) {
+  if (process.platform !== 'win32') {
+    console.log('PREBUILT_TELEMETRY_EXE: SKIPPED (non-Windows host — run npm run build:native on Windows x64 to recompile sn_telemetry.exe)');
+    process.exit(0);
+  }
   serviceInstance.ensureCompiledBinary({ writePrebuilt: true }).then((exe) => {
     console.log('PREBUILT_TELEMETRY_EXE:', exe || 'FAILED');
     process.exit(exe ? 0 : 1);

@@ -109,6 +109,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Optimizer & Gaming Ultra Mode
   getStartupPrograms: () => ipcRenderer.invoke('optimizer:getStartupPrograms'),
   removeStartupProgram: (name, location) => ipcRenderer.invoke('optimizer:removeStartupProgram', name, location),
+  setStartupProgramEnabled: (name, location, enabled) => ipcRenderer.invoke('optimizer:setStartupProgramEnabled', name, location, Boolean(enabled)),
+  getOverviewSnapshot: () => ipcRenderer.invoke('optimizer:getOverviewSnapshot'),
   getServicesStatus: () => ipcRenderer.invoke('optimizer:getServicesStatus'),
   setServiceMode: (name, mode) => ipcRenderer.invoke('optimizer:setServiceMode', name, mode),
   flushRamWorkingSet: () => ipcRenderer.invoke('optimizer:flushRamWorkingSet'),
@@ -143,10 +145,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   scanEmptyDirsAndBrokenShortcuts: () => ipcRenderer.invoke('tools:scanEmptyDirsAndBrokenShortcuts'),
   cleanEmptyDirsAndBrokenShortcuts: (paths) => ipcRenderer.invoke('tools:cleanEmptyDirsAndBrokenShortcuts', paths),
-  getLargeFiles: (minSizeMB) => ipcRenderer.invoke('tools:getLargeFiles', minSizeMB),
+  getLargeFiles: (minSizeMB, options) => ipcRenderer.invoke('tools:getLargeFiles', minSizeMB, options),
   deleteFilePermanently: (filePath) => ipcRenderer.invoke('tools:deleteFilePermanently', filePath),
   showItemInFolder: (filePath) => ipcRenderer.invoke('tools:showItemInFolder', filePath),
-  findDuplicateFiles: (targetFolder) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder),
+  findDuplicateFiles: (targetFolder, options) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder, options),
+  abortStorageScan: () => ipcRenderer.invoke('tools:abortStorageScan'),
+  onStorageScanProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('tools:storageScanProgress', listener);
+    return () => ipcRenderer.removeListener('tools:storageScanProgress', listener);
+  },
   getWifiProfilesAndKey: (forceRefresh = false) => ipcRenderer.invoke('tools:getWifiProfilesAndKey', Boolean(forceRefresh)),
   revealWifiKey: (ssid) => ipcRenderer.invoke('tools:revealWifiKey', ssid),
   checkWingetAvailable: () => ipcRenderer.invoke('tools:checkWingetAvailable'),
@@ -217,5 +225,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = () => callback();
     ipcRenderer.on('app:openUpdateModal', listener);
     return () => ipcRenderer.removeListener('app:openUpdateModal', listener);
-  }
+  },
+
+  // Phase 4: Hardware Health, Disk Visualizer, Crash Doctor, Game Profiles, Frame Analytics, Route Diagnostics, Health Wizard, Profile Backup, Extensions, NextDNS Auto-Refresh
+  getDiskSmartHealth: (forceRefresh = false) => ipcRenderer.invoke('system:getDiskSmartHealth', Boolean(forceRefresh)),
+  analyzeDiskSpaceTree: (rootPath, options) => ipcRenderer.invoke('storage:analyzeDiskSpaceTree', rootPath, options),
+  abortDiskTreeScan: () => ipcRenderer.invoke('storage:abortDiskTreeScan'),
+  getBatteryHealth: (forceRefresh = false) => ipcRenderer.invoke('system:getBatteryHealth', Boolean(forceRefresh)),
+  analyzeCrashes: (options) => ipcRenderer.invoke('system:analyzeCrashes', options),
+  getGameProfiles: () => ipcRenderer.invoke('gaming:getGameProfiles'),
+  saveGameProfiles: (profiles) => ipcRenderer.invoke('gaming:saveGameProfiles', profiles),
+  getFrameTimeSession: () => ipcRenderer.invoke('hardware:getFrameTimeSession'),
+  resetFrameTimeSession: () => ipcRenderer.invoke('hardware:resetFrameTimeSession'),
+  exportFrameTimeCsv: () => ipcRenderer.invoke('hardware:exportFrameTimeCsv'),
+  runRouteDiagnostics: (targetHost, maxHops) => ipcRenderer.invoke('network:runRouteDiagnostics', targetHost, maxHops),
+  getHealthWizardPlan: () => ipcRenderer.invoke('system:getHealthWizardPlan'),
+  exportSuiteProfile: (options) => ipcRenderer.invoke('profile:exportSuiteProfile', options),
+  importSuiteProfile: (payload) => ipcRenderer.invoke('profile:importSuiteProfile', payload),
+  auditBrowserExtensions: () => ipcRenderer.invoke('tools:auditBrowserExtensions'),
+  getLinkedIpAutoRefresh: () => ipcRenderer.invoke('dns:getLinkedIpAutoRefresh'),
+  setLinkedIpAutoRefresh: (intervalMinutes) => ipcRenderer.invoke('dns:setLinkedIpAutoRefresh', intervalMinutes)
 });

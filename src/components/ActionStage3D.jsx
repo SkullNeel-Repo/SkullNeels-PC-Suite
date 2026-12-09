@@ -80,6 +80,36 @@ async function disposeThreeResources(ctx) {
   }
 }
 
+const SOFTWARE_RENDERER_RE = /\b(swiftshader|microsoft basic render driver|llvmpipe|softpipe|software adapter|mesa offscreen|angle \(google, vulkan .* swiftshader)\b/i;
+
+async function isSoftwareGpuRenderer() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.gpu?.requestAdapter) {
+      const adapter = await navigator.gpu.requestAdapter().catch(() => null);
+      if (adapter && adapter.isFallbackAdapter) return true;
+      const desc = adapter?.info?.description || adapter?.info?.device || '';
+      if (desc && SOFTWARE_RENDERER_RE.test(desc)) return true;
+      if (adapter) return false;
+    }
+  } catch {}
+
+  try {
+    if (typeof document !== 'undefined') {
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+      if (!gl) return true;
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rendererStr = dbg
+        ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '');
+      try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+      if (SOFTWARE_RENDERER_RE.test(rendererStr)) return true;
+    }
+  } catch {}
+
+  return false;
+}
+
 export default function ActionStage3D({
   actionType = 'clean',
   phase = 'running',
@@ -148,6 +178,12 @@ export default function ActionStage3D({
 
     const boot = async () => {
       try {
+        if (await isSoftwareGpuRenderer()) {
+          if (!disposed) setGpuUnavailable(true);
+          return;
+        }
+        if (disposed) return;
+
         const renderer = new WebGPURenderer({
           alpha: true,
           antialias: true

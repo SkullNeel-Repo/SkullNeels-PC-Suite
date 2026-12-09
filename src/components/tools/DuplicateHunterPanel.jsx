@@ -6,8 +6,11 @@ import StickyActionBar from '../StickyActionBar';
 export default function DuplicateHunterPanel({
   dupFolder,
   setDupFolder,
+  dupMaxDepth = 6,
+  setDupMaxDepth,
   duplicateGroups,
   isScanningDups,
+  scanProgress,
   confirmDeletePath,
   setConfirmDeletePath,
   deletingPath,
@@ -15,6 +18,7 @@ export default function DuplicateHunterPanel({
   onLog,
   showToast,
   onScanDuplicates,
+  onAbortScan,
   onPermanentDeleteFile
 }) {
   const [selectedPaths, setSelectedPaths] = useState(() => new Set());
@@ -54,48 +58,89 @@ export default function DuplicateHunterPanel({
   return (
     <div data-search-target="storage-duplicates" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-amber-500/40">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
-              Duplicate File Hunter (MD5 Verified)
+              Duplicate File Hunter (SHA-256 Verified)
             </h3>
             <p className="text-xs text-slate-400">
-              Detects bit-for-bit duplicate files inside user profile directories so you can safely delete extra copies permanently.
+              Detects bit-for-bit duplicate files across user folders or whole drives using bounded-concurrency SHA-256 hashing.
             </p>
           </div>
 
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <select
               value={dupFolder}
               onChange={(e) => setDupFolder(e.target.value)}
+              disabled={isScanningDups}
+              aria-label="Duplicate hunter scan folder"
               className="bg-[#07090e] border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
             >
               <option value="Downloads">Downloads</option>
               <option value="Documents">Documents</option>
               <option value="Desktop">Desktop</option>
               <option value="Pictures">Pictures</option>
+              <option value="C:\">Drive C:\</option>
+              <option value="D:\">Drive D:\</option>
+              <option value="E:\">Drive E:\</option>
             </select>
 
-            <button
-              onClick={onScanDuplicates}
-              disabled={isScanningDups}
-              className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5"
-            >
-              {isScanningDups ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{isScanningDups ? 'HASHING...' : 'FIND DUPLICATES'}</span>
-            </button>
+            {setDupMaxDepth && (
+              <select
+                value={dupMaxDepth}
+                onChange={(e) => setDupMaxDepth(Number(e.target.value))}
+                disabled={isScanningDups}
+                aria-label="Duplicate hunter depth"
+                className="bg-[#07090e] border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
+              >
+                <option value={4}>Depth 4</option>
+                <option value={6}>Depth 6</option>
+                <option value={8}>Depth 8</option>
+              </select>
+            )}
+
+            {isScanningDups && onAbortScan ? (
+              <button
+                type="button"
+                onClick={onAbortScan}
+                className="px-3.5 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-600 border border-rose-500/50 text-rose-200 text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>CANCEL</span>
+              </button>
+            ) : (
+              <button
+                onClick={onScanDuplicates}
+                disabled={isScanningDups}
+                className="px-4 py-2 rounded-xl chrono-btn text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center space-x-1.5"
+              >
+                {isScanningDups ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{isScanningDups ? 'HASHING...' : 'FIND DUPLICATES'}</span>
+              </button>
+            )}
           </div>
         </div>
 
+        {isScanningDups && scanProgress && (
+          <div className="chrono-well rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono text-amber-300">
+            <span className="truncate">
+              {scanProgress.phase || 'Hashing'}: {scanProgress.currentPath || 'Processing candidate buckets...'}
+            </span>
+            <span className="shrink-0 text-slate-300">
+              {scanProgress.hashedFiles != null ? `${Number(scanProgress.hashedFiles).toLocaleString()} hashed` : ''}
+            </span>
+          </div>
+        )}
+
         <SafetyTierBadge
           variant="banner"
-          title="MD5 Duplicate Verification & Deletion"
+          title="SHA-256 Duplicate Verification & Deletion"
           safety={safety || {
             tier: 'caution',
-            plainSummary: 'Groups files only when both file size and cryptographic MD5 hash match 100%. Deleting a duplicate permanently removes that copy.',
+            plainSummary: 'Groups files only when file size, partial header fingerprint, and full cryptographic SHA-256 hash match 100%. Deleting a duplicate permanently removes that copy.',
             expectedImpact: 'Safely identifies exact duplicate downloads, media, and documents.',
             sideEffects: 'Always keep at least one ORIGINAL copy; permanent deletion bypasses the Recycle Bin.',
-            nativeMethod: 'Recursive size bucketing + streaming MD5 verification.',
+            nativeMethod: 'Size bucketing + parallel bounded-concurrency streaming SHA-256 verification.',
             chips: ['Irreversible']
           }}
           onLog={onLog}
@@ -105,14 +150,14 @@ export default function DuplicateHunterPanel({
         <div className="space-y-3 max-h-[56vh] overflow-y-auto pr-1">
           {duplicateGroups.length === 0 ? (
             <div className="chrono-well p-6 text-center text-xs text-slate-400 font-mono rounded-xl">
-              Select a folder and click Find Duplicates above to verify identical files by MD5 hash.
+              Select a folder or drive and click Find Duplicates above to verify identical files by SHA-256 hash.
             </div>
           ) : (
             duplicateGroups.map((group) => (
               <div key={group.hash} className="chrono-well p-3.5 rounded-xl space-y-2 font-mono text-xs">
                 <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
                   <span className="text-[10px] text-slate-400">
-                    MD5: <strong className="text-cyan-400">{group.hash.slice(0, 12)}...</strong>
+                    {(group.algorithm || 'SHA-256').toUpperCase()}: <strong className="text-cyan-400">{group.hash.slice(0, 14)}...</strong>
                   </span>
                   <span className="text-[10px] font-bold text-[#ff661a] bg-[#ff5500]/10 px-2 py-0.5 rounded border border-[#ff5500]/30">
                     {group.files.length} COPIES • {group.sizeMB} MB EACH

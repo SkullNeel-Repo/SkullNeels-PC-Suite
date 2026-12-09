@@ -1,4 +1,5 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const { parseLastJsonPayload } = require('./engine-utils');
 const telemetryService = require('./telemetry-service');
 const configLedger = require('./config-ledger');
 const { getRigProfile } = require('./rig-profile');
@@ -21,7 +22,60 @@ const debloatCache = createTtlCache(30000);
 const gamingCache = createTtlCache(15000);
 
 /**
- * Lists startup applications configured in Windows Registry (64-bit, 32-bit WOW6432Node) and User/Common Startup Folders.
+ * Decodes Windows Explorer StartupApproved 12-byte REG_BINARY state.
+ * Even first byte (0x00, 0x02, 0x06) => Enabled; odd first byte (0x03, 0x07, etc.) => Disabled.
+ */
+function parseStartupApprovedBytes(rawBytes) {
+  if (!rawBytes || (Array.isArray(rawBytes) && rawBytes.length === 0)) return true;
+  const first = Array.isArray(rawBytes) ? Number(rawBytes[0]) : Number(rawBytes);
+  if (!Number.isFinite(first)) return true;
+  return (first & 1) === 0;
+}
+
+/**
+ * Resolves the StartupApproved registry path & value name corresponding to a startup entry.
+ */
+function resolveStartupApprovedTarget(name, locationPath) {
+  const trimmed = String(locationPath || '').trim();
+  const safeName = String(name || '').trim();
+  if (/^HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run$/i.test(trimmed)) {
+    return {
+      approvedKey: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+      valueName: safeName
+    };
+  }
+  if (/^HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run$/i.test(trimmed)) {
+    return {
+      approvedKey: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run',
+      valueName: safeName
+    };
+  }
+  if (/^HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run$/i.test(trimmed)) {
+    return {
+      approvedKey: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32',
+      valueName: safeName
+    };
+  }
+  const low = trimmed.toLowerCase();
+  const fileName = path.basename(trimmed) || safeName;
+  if (low.includes('programdata') && low.includes('startup')) {
+    return {
+      approvedKey: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder',
+      valueName: fileName
+    };
+  }
+  if (low.includes('startup')) {
+    return {
+      approvedKey: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder',
+      valueName: fileName
+    };
+  }
+  return null;
+}
+
+/**
+ * Lists startup applications configured in Windows Registry (64-bit, 32-bit WOW6432Node) and User/Common Startup Folders,
+ * accurately inspecting Windows Explorer StartupApproved binary state.
  */
 async function getStartupPrograms(options = {}) {
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
@@ -29,7 +83,20 @@ async function getStartupPrograms(options = {}) {
     const script = `
     $results = @()
 
+    function Get-ApprovedEnabled([string]$approvedPath, [string]$valName) {
+      try {
+        $item = Get-ItemProperty -LiteralPath $approvedPath -Name $valName -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return $true }
+        $bytes = $item.$valName
+        if ($bytes -is [byte[]] -and $bytes.Length -gt 0) {
+          return (($bytes[0] -band 1) -eq 0)
+        }
+      } catch {}
+      return $true
+    }
+
     # HKCU Run
+    $hkcuApproved = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
     $hkcu = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -ErrorAction SilentlyContinue
     if ($hkcu) {
       $hkcu.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS.*" } | ForEach-Object {
@@ -38,12 +105,15 @@ async function getStartupPrograms(options = {}) {
           Command = $_.Value
           Location = "HKCU (Current User)"
           Path = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-          Enabled = $true
+          ApprovedKey = $hkcuApproved
+          ApprovedValueName = $_.Name
+          Enabled = (Get-ApprovedEnabled $hkcuApproved $_.Name)
         }
       }
     }
 
     # HKLM Run (64-bit)
+    $hklmApproved = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
     $hklm = Get-ItemProperty -Path "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" -ErrorAction SilentlyContinue
     if ($hklm) {
       $hklm.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS.*" } | ForEach-Object {
@@ -52,12 +122,15 @@ async function getStartupPrograms(options = {}) {
           Command = $_.Value
           Location = "HKLM (All Users)"
           Path = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-          Enabled = $true
+          ApprovedKey = $hklmApproved
+          ApprovedValueName = $_.Name
+          Enabled = (Get-ApprovedEnabled $hklmApproved $_.Name)
         }
       }
     }
 
     # HKLM Run (32-bit WOW6432Node)
+    $hklm32Approved = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32"
     $hklm32 = Get-ItemProperty -Path "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run" -ErrorAction SilentlyContinue
     if ($hklm32) {
       $hklm32.PSObject.Properties | Where-Object { $_.Name -notmatch "^PS.*" } | ForEach-Object {
@@ -66,7 +139,9 @@ async function getStartupPrograms(options = {}) {
           Command = $_.Value
           Location = "HKLM (32-bit All Users)"
           Path = "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
-          Enabled = $true
+          ApprovedKey = $hklm32Approved
+          ApprovedValueName = $_.Name
+          Enabled = (Get-ApprovedEnabled $hklm32Approved $_.Name)
         }
       }
     }
@@ -79,10 +154,18 @@ async function getStartupPrograms(options = {}) {
     }
     $startupTargets = @()
     if ($userStartup) {
-      $startupTargets += [PSCustomObject]@{ Dir = $userStartup; Label = "Startup Folder" }
+      $startupTargets += [PSCustomObject]@{
+        Dir = $userStartup
+        Label = "Startup Folder"
+        ApprovedKey = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
+      }
     }
     if ($commonStartup -and ($commonStartup.TrimEnd('\\') -ine [string]$userStartup.TrimEnd('\\'))) {
-      $startupTargets += [PSCustomObject]@{ Dir = $commonStartup; Label = "ProgramData Startup Folder" }
+      $startupTargets += [PSCustomObject]@{
+        Dir = $commonStartup
+        Label = "ProgramData Startup Folder"
+        ApprovedKey = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
+      }
     }
     foreach ($st in $startupTargets) {
       if (Test-Path -LiteralPath $st.Dir) {
@@ -92,7 +175,9 @@ async function getStartupPrograms(options = {}) {
             Command = $_.FullName
             Location = $st.Label
             Path = $_.FullName
-            Enabled = $true
+            ApprovedKey = $st.ApprovedKey
+            ApprovedValueName = $_.Name
+            Enabled = (Get-ApprovedEnabled $st.ApprovedKey $_.Name)
           }
         }
       }
@@ -104,7 +189,7 @@ async function getStartupPrograms(options = {}) {
     const res = await runPs(script);
     if (!res || !res.stdout) return [];
     try {
-      const data = JSON.parse(res.stdout);
+      const data = parseLastJsonPayload(res.stdout, null);
       if (!data) return [];
       const arr = (Array.isArray(data) ? data : [data]).filter(item => item && typeof item === 'object');
       return arr.map(item => ({
@@ -112,7 +197,9 @@ async function getStartupPrograms(options = {}) {
         Command: safeStr(item.Command),
         Location: safeStr(item.Location, 'Registry'),
         Path: safeStr(item.Path),
-        Enabled: Boolean(item.Enabled)
+        ApprovedKey: safeStr(item.ApprovedKey),
+        ApprovedValueName: safeStr(item.ApprovedValueName, safeStr(item.Name)),
+        Enabled: item.Enabled === undefined ? true : Boolean(item.Enabled)
       }));
     } catch {
       return [];
@@ -122,6 +209,95 @@ async function getStartupPrograms(options = {}) {
     return await loader();
   }
   return await startupCache.getOrLoad(loader);
+}
+
+/**
+ * Non-destructively toggles a Windows Startup item via Explorer's StartupApproved REG_BINARY key
+ * (same mechanism used by Task Manager's Startup Apps tab).
+ */
+async function setStartupProgramEnabled(name, locationPath, enabled, options = {}) {
+  const safeName = safeStr(name).trim();
+  const safeLoc = safeStr(locationPath).trim();
+  if (!safeName || !isAllowedStartupTarget(safeLoc)) {
+    return { success: false, error: 'Refused: Target is not a valid Windows startup location.' };
+  }
+  if (isProtectedProcessName(safeName) || isProtectedPath(safeLoc) || isProtectedRegistryPath(safeLoc)) {
+    return { success: false, error: 'Refused: Protected OS, security, or anti-cheat startup item cannot be modified.' };
+  }
+
+  const target = resolveStartupApprovedTarget(safeName, safeLoc);
+  if (!target) {
+    return { success: false, error: 'Unable to map StartupApproved registry location for this item.' };
+  }
+
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const enableFlag = Boolean(enabled);
+  const firstByte = enableFlag ? 2 : 3;
+  const safeKey = escapePsSingle(target.approvedKey);
+  const safeVal = escapePsSingle(target.valueName);
+
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    try {
+      $key = '${safeKey}'
+      $valName = '${safeVal}'
+      if (!(Test-Path -LiteralPath $key)) {
+        New-Item -Path $key -Force | Out-Null
+      }
+      $bytes = New-Object byte[] 12
+      $bytes[0] = [byte]${firstByte}
+      if (${enableFlag ? '$false' : '$true'}) {
+        $ft = [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())
+        [Array]::Copy($ft, 0, $bytes, 4, 8)
+      }
+      New-ItemProperty -LiteralPath $key -Name $valName -Value $bytes -PropertyType Binary -Force | Out-Null
+      "SUCCESS"
+    } catch {
+      Write-Error $_.Exception.Message
+    }
+  `;
+
+  const res = await runPs(script);
+  startupCache.invalidate();
+  const success = Boolean(res && typeof res.stdout === 'string' && res.stdout.includes('SUCCESS'));
+
+  if (success && !options.skipLedger) {
+    await configLedger.recordSuiteChange({
+      id: `startup_toggle:${target.approvedKey}:${target.valueName}`,
+      kind: 'startup_toggle',
+      target: safeName,
+      label: `Startup Toggle (${safeName})`,
+      category: 'Startup Apps',
+      originalState: { enabled: !enableFlag, locationPath: safeLoc },
+      currentState: { enabled: enableFlag, locationPath: safeLoc },
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
+
+  return {
+    success,
+    name: safeName,
+    enabled: enableFlag,
+    approvedKey: target.approvedKey,
+    error: success ? null : (res?.stderr || 'Failed to update StartupApproved state. Administrator privileges may be required for All-Users entries.')
+  };
+}
+
+/**
+ * Batched cold-start overview snapshot reducing renderer IPC / PowerShell round-trips.
+ */
+async function getOverviewSnapshot(options = {}) {
+  const [drives, startups, gaming] = await Promise.all([
+    getDriveSpace().catch(() => []),
+    getStartupPrograms(options).catch(() => []),
+    getGamingUltraModeStatus().catch(() => ({ active: false }))
+  ]);
+  return {
+    drives: Array.isArray(drives) ? drives : [],
+    startups: Array.isArray(startups) ? startups : [],
+    gaming: gaming || { active: false },
+    capturedAt: new Date().toISOString()
+  };
 }
 
 function isAllowedStartupTarget(locationPath) {
@@ -1573,7 +1749,11 @@ async function setGamingUltraMode(enable = true, options = {}) {
 
 module.exports = {
   buildSafeMemoryTrimPs,
+  parseStartupApprovedBytes,
+  resolveStartupApprovedTarget,
   getStartupPrograms,
+  setStartupProgramEnabled,
+  getOverviewSnapshot,
   isAllowedStartupTarget,
   removeStartupProgram,
   restoreStartupProgram,

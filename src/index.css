@@ -110,7 +110,10 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
     radial-gradient(ellipse at center, transparent 42%, rgba(4, 6, 9, 0.72) 100%),
     radial-gradient(circle at 22% 18%, rgba(255, 85, 0, 0.08) 0%, transparent 48%),
     radial-gradient(circle at 82% 82%, rgba(34, 243, 196, 0.05) 0%, transparent 45%),
-    url('./assets/forged-carbon.png');
+    image-set(
+      url('./assets/forged-carbon.webp') type('image/webp'),
+      url('./assets/forged-carbon.png') type('image/png')
+    );
   background-size: 100% 100%, 100% 100%, 100% 100%, 480px 480px;
   background-repeat: no-repeat, no-repeat, no-repeat, repeat;
   color: var(--text-primary);

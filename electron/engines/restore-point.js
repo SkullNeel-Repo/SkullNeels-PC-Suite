@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const { writeJsonAtomicSync, readJsonResilientSync, parseLastJsonPayload } = require('./engine-utils');
 const appPaths = require('./app-paths');
 
 const restorePointsCache = createTtlCache(20000);
@@ -24,10 +25,8 @@ function getHistoryFilePath(userDataPath) {
 function getActionHistory(userDataPath) {
   try {
     const file = getHistoryFilePath(userDataPath);
-    if (fs.existsSync(file)) {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(data)) return data.filter(e => e && typeof e === 'object');
-    }
+    const data = readJsonResilientSync(file, []);
+    if (Array.isArray(data)) return data.filter(e => e && typeof e === 'object');
   } catch (e) {
     console.error('Error loading action history:', e);
   }
@@ -35,7 +34,7 @@ function getActionHistory(userDataPath) {
 }
 
 /**
- * Appends an action log entry with checkpoint metadata.
+ * Appends an action log entry with checkpoint metadata using atomic JSON persistence.
  */
 function recordActionCheckpoint(entry, userDataPath) {
   try {
@@ -54,7 +53,7 @@ function recordActionCheckpoint(entry, userDataPath) {
     history.unshift(newEntry);
     const trimmed = history.slice(0, 100);
     const file = getHistoryFilePath(userDataPath);
-    fs.writeFileSync(file, JSON.stringify(trimmed, null, 2), 'utf8');
+    writeJsonAtomicSync(file, trimmed, { backup: true });
     return { success: true, entry: newEntry };
   } catch (e) {
     return { success: false, error: e.message };
@@ -115,7 +114,7 @@ async function getRestorePoints(options = {}) {
     }
 
     try {
-      const data = JSON.parse(res.stdout);
+      const data = parseLastJsonPayload(res.stdout, null);
       if (!data || typeof data !== 'object') {
         return { enabled: null, points: [], error: 'Malformed System Restore response payload.' };
       }
@@ -155,9 +154,11 @@ async function getRestorePoints(options = {}) {
 }
 
 /**
- * Creates a System Restore Point.
+ * Creates a System Restore Point and verifies post-creation sequence number so Windows'
+ * 24-hour frequency cap throttling is reported clearly instead of silently appearing successful.
  */
-async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint') {
+async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint', options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   const safeDesc = (description || 'PC Cleaner Suite Checkpoint').replace(/[\r\n"'\`\\$]/g, ' ').trim() || 'PC Cleaner Suite Checkpoint';
   const psDesc = escapePsSingle(safeDesc);
   const script = `
@@ -165,7 +166,14 @@ async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint') {
     $srPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore"
     $hadFreq = $false
     $prevFreq = $null
+    $beforeSeq = 0
+    $afterSeq = 0
     try {
+      try {
+        $existing = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+        if ($existing -and $existing.SequenceNumber) { $beforeSeq = [int]$existing.SequenceNumber }
+      } catch {}
+
       try {
         Enable-ComputerRestore -Drive ($env:SystemDrive + "\\") -ErrorAction SilentlyContinue
       } catch {}
@@ -180,9 +188,24 @@ async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint') {
       } catch {}
 
       Checkpoint-Computer -Description '${psDesc}' -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
-      "SUCCESS"
+      try {
+        $latest = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+        if ($latest -and $latest.SequenceNumber) { $afterSeq = [int]$latest.SequenceNumber }
+      } catch {}
+      [PSCustomObject]@{
+        Status = "SUCCESS"
+        BeforeSeq = $beforeSeq
+        AfterSeq = $afterSeq
+        CreatedNew = ($afterSeq -gt $beforeSeq)
+      } | ConvertTo-Json -Compress
     } catch {
-      Write-Error $_.Exception.Message
+      [PSCustomObject]@{
+        Status = "ERROR"
+        BeforeSeq = $beforeSeq
+        AfterSeq = $afterSeq
+        CreatedNew = $false
+        Error = $_.Exception.Message
+      } | ConvertTo-Json -Compress
     } finally {
       try {
         if ($hadFreq) {
@@ -194,13 +217,26 @@ async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint') {
     }
   `;
 
-  const res = await runPowerShell(script);
-  const success = res.stdout.includes('SUCCESS');
-  if (success) restorePointsCache.invalidate();
+  const res = await runPs(script);
+  const parsed = parseLastJsonPayload(res?.stdout || '', null);
+  const legacySuccess = typeof res?.stdout === 'string' && res.stdout.includes('SUCCESS');
+  const commandSucceeded = parsed ? parsed.Status === 'SUCCESS' : legacySuccess;
+  const beforeSeq = parsed ? (Number(parsed.BeforeSeq) || 0) : 0;
+  const afterSeq = parsed ? (Number(parsed.AfterSeq) || 0) : 0;
+  const throttledByFrequencyCap = Boolean(commandSucceeded && parsed && beforeSeq > 0 && afterSeq <= beforeSeq);
+
+  if (commandSucceeded) restorePointsCache.invalidate();
   return {
-    success,
+    success: commandSucceeded && !throttledByFrequencyCap,
+    throttledByFrequencyCap,
+    sequenceNumber: afterSeq > 0 ? afterSeq : null,
     description: safeDesc,
-    error: success ? null : (res.stderr || 'Failed to create restore point. Administrator privileges required.')
+    warning: throttledByFrequencyCap
+      ? 'Windows System Restore skipped creating a new checkpoint because a restore point was already created within the last 24 hours (Windows frequency cap).'
+      : null,
+    error: throttledByFrequencyCap
+      ? 'Windows 24-hour System Restore frequency cap prevented a duplicate checkpoint. Your existing recent restore point remains intact.'
+      : (commandSucceeded ? null : (parsed?.Error || res?.stderr || 'Failed to create restore point. Administrator privileges required.'))
   };
 }
 

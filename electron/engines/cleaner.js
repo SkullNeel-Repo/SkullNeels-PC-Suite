@@ -4,6 +4,13 @@ const { execFile, spawn } = require('child_process');
 const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info');
 const { isProtectedProcessName, isProtectedPath, PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
 const { getSafetyMetadata } = require('./safety-metadata');
+const { parseLastJsonPayload, resolveSystemBinary } = require('./engine-utils');
+const {
+  KNOWN_CONFLICTING_APPS,
+  discoverChromiumProfiles,
+  buildCandidateBrowsers,
+  getGeckoCacheDirs
+} = require('./cleaner-browsers');
 
 function attachSafetyMetadata(target, categoryHint = '') {
   const safety = getSafetyMetadata(target.id, categoryHint || target.category);
@@ -19,22 +26,6 @@ function attachSafetyMetadata(target, categoryHint = '') {
   };
 }
 
-function discoverChromiumProfiles(userDataDir, fallbackList = []) {
-  const found = [];
-  try {
-    if (userDataDir && fs.existsSync(userDataDir)) {
-      const entries = fs.readdirSync(userDataDir, { withFileTypes: true });
-      for (const ent of entries) {
-        if (!ent.isDirectory()) continue;
-        if (ent.name === 'Default' || ent.name === 'Guest Profile' || /^Profile \d+$/i.test(ent.name)) {
-          found.push(path.join(userDataDir, ent.name));
-        }
-      }
-    }
-  } catch {}
-  return found.length > 0 ? found : fallbackList;
-}
-
 let activeDismProc = null;
 let cleanAbortRequested = false;
 
@@ -42,7 +33,7 @@ function abortActiveClean() {
   cleanAbortRequested = true;
   if (activeDismProc && activeDismProc.pid) {
     try {
-      execFile('taskkill.exe', ['/T', '/F', '/PID', String(activeDismProc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+      execFile(resolveSystemBinary('taskkill.exe'), ['/T', '/F', '/PID', String(activeDismProc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
     } catch {}
     try { activeDismProc.kill(); } catch {}
     activeDismProc = null;
@@ -58,28 +49,12 @@ function safeUnlinkWithChmod(filePath) {
 }
 
 /**
- * Known applications that commonly lock temporary files, logs, and caches.
- */
-const KNOWN_CONFLICTING_APPS = [
-  { id: 'edge', name: 'Microsoft Edge', processName: 'msedge.exe', category: 'browser' },
-  { id: 'brave', name: 'Brave Browser', processName: 'brave.exe', category: 'browser' },
-  { id: 'chrome', name: 'Google Chrome', processName: 'chrome.exe', category: 'browser' },
-  { id: 'firefox', name: 'Mozilla Firefox', processName: 'firefox.exe', category: 'browser' },
-  { id: 'opera', name: 'Opera', processName: 'opera.exe', category: 'browser' },
-  { id: 'discord', name: 'Discord', processName: 'Discord.exe', category: 'app' },
-  { id: 'spotify', name: 'Spotify', processName: 'Spotify.exe', category: 'app' },
-  { id: 'slack', name: 'Slack', processName: 'slack.exe', category: 'app' },
-  { id: 'teams', name: 'Microsoft Teams', processName: 'ms-teams.exe', category: 'app' },
-  { id: 'code', name: 'Visual Studio Code', processName: 'code.exe', category: 'app' }
-];
-
-/**
  * Detects currently running conflicting applications.
  */
 async function getRunningConflictingApps() {
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    $names = @('msedge', 'brave', 'chrome', 'firefox', 'opera', 'discord', 'spotify', 'slack', 'ms-teams', 'teams', 'code')
+    $names = @('msedge', 'brave', 'chrome', 'firefox', 'vivaldi', 'Arc', 'zen', 'librewolf', 'opera', 'discord', 'spotify', 'slack', 'ms-teams', 'teams', 'code')
     $found = Get-Process -Name $names -ErrorAction SilentlyContinue | Group-Object -Property ProcessName
     $results = @()
     foreach ($g in $found) {
@@ -95,13 +70,13 @@ async function getRunningConflictingApps() {
   if (!res.stdout) return [];
 
   try {
-    const raw = JSON.parse(res.stdout);
+    const raw = parseLastJsonPayload(res.stdout, null);
     if (!raw) return [];
     const items = (Array.isArray(raw) ? raw : [raw]).filter(
       item => item && typeof item.Name === 'string' && item.Name.trim() && !isProtectedProcessName(item.Name)
     );
     return items.map(item => {
-      const match = KNOWN_CONFLICTING_APPS.find(k => 
+      const match = KNOWN_CONFLICTING_APPS.find(k =>
         k.processName.toLowerCase().startsWith(item.Name.toLowerCase()) ||
         item.Name.toLowerCase().startsWith(k.id)
       );
@@ -155,12 +130,13 @@ async function closeConflictingApps(processNames = []) {
   };
 }
 
-async function runPool(items, concurrency, worker) {
+async function runPool(items, concurrency, worker, shouldAbort) {
   if (!Array.isArray(items) || items.length === 0) return;
   let idx = 0;
   const count = Math.min(concurrency, items.length);
   await Promise.all(Array.from({ length: count }, async () => {
     while (idx < items.length) {
+      if (typeof shouldAbort === 'function' && shouldAbort()) return;
       const cur = items[idx++];
       await worker(cur);
     }
@@ -169,55 +145,71 @@ async function runPool(items, concurrency, worker) {
 
 /**
  * Calculates size of a folder or file asynchronously without traversing NTFS junctions/symlinks
- * or blocking Electron's Main Process event loop.
+ * or blocking Electron's Main Process event loop. Supports AbortSignal & progress callbacks.
  */
-async function getDirSizeAsync(dirPath, depth = 0) {
+async function getDirSizeAsync(dirPath, depth = 0, options = {}) {
   let totalSize = 0;
   let fileCount = 0;
-  if (depth > 25 || !dirPath) return { size: 0, count: 0 };
+  const isAborted = () => Boolean(options.signal?.aborted);
+  if (depth > 25 || !dirPath || isAborted()) return { size: 0, count: 0, aborted: isAborted() };
+
+  const progress = options._progress || (typeof options.onProgress === 'function'
+    ? { cb: options.onProgress, scanned: 0, bytes: 0, lastEmit: 0 }
+    : null);
+  const nextOpts = progress && !options._progress ? { ...options, _progress: progress } : options;
 
   try {
     const stat = await fs.promises.lstat(dirPath);
-    if (stat.isSymbolicLink()) return { size: 0, count: 0 };
+    if (stat.isSymbolicLink()) return { size: 0, count: 0, aborted: false };
     if (!stat.isDirectory()) {
-      return { size: stat.size, count: 1 };
+      return { size: stat.size, count: 1, aborted: false };
     }
 
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
     await runPool(entries, depth === 0 ? 6 : 4, async (ent) => {
+      if (isAborted()) return;
       const fullPath = path.join(dirPath, ent.name);
       try {
         if (ent.isSymbolicLink()) return;
         if (ent.isDirectory()) {
-          const sub = await getDirSizeAsync(fullPath, depth + 1);
+          const sub = await getDirSizeAsync(fullPath, depth + 1, nextOpts);
           totalSize += sub.size;
           fileCount += sub.count;
         } else {
           const fileStat = await fs.promises.lstat(fullPath);
           if (fileStat.isSymbolicLink()) return;
           if (fileStat.isDirectory()) {
-            const sub = await getDirSizeAsync(fullPath, depth + 1);
+            const sub = await getDirSizeAsync(fullPath, depth + 1, nextOpts);
             totalSize += sub.size;
             fileCount += sub.count;
           } else {
             totalSize += fileStat.size;
             fileCount++;
+            if (progress) {
+              progress.scanned += 1;
+              progress.bytes += fileStat.size;
+              const now = Date.now();
+              if (now - progress.lastEmit >= 120) {
+                progress.lastEmit = now;
+                try { progress.cb({ phase: 'analyze', scannedFiles: progress.scanned, bytesFound: progress.bytes, currentPath: dirPath }); } catch {}
+              }
+            }
           }
         }
       } catch {
         // Skip unreadable files
       }
-    });
+    }, isAborted);
   } catch {
     // Skip unreadable directories
   }
 
-  return { size: totalSize, count: fileCount };
+  return { size: totalSize, count: fileCount, aborted: isAborted() };
 }
 
 /**
  * Safely removes contents of a directory asynchronously without deleting the root directory itself.
- * Skips NTFS junctions/symlinks, protected anti-cheat/game paths, strips read-only attributes, and keeps UI/HUD event loop responsive.
+ * Skips NTFS junctions/symlinks, protected anti-cheat/game paths, supports mid-walk AbortSignal cancellation & progress streaming.
  */
 async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
   let freedSize = 0;
@@ -225,18 +217,25 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
   let lockedCount = 0;
   let lockedSize = 0;
   const sampleLocked = [];
-  if (depth > 25 || !dirPath || isProtectedPath(dirPath)) {
-    return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked };
+  const isAborted = () => Boolean(options.signal?.aborted || (options.honorGlobalAbort !== false && cleanAbortRequested));
+  if (depth > 25 || !dirPath || isProtectedPath(dirPath) || isAborted()) {
+    return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked, aborted: isAborted() };
   }
+
+  const progress = options._progress || (typeof options.onProgress === 'function'
+    ? { cb: options.onProgress, deleted: 0, freed: 0, lastEmit: 0 }
+    : null);
+  const nextOpts = progress && !options._progress ? { ...options, _progress: progress } : options;
 
   try {
     const rootStat = await fs.promises.lstat(dirPath);
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked };
+      return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked, aborted: false };
     }
 
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
     await runPool(entries, 8, async (ent) => {
+      if (isAborted()) return;
       const file = ent.name;
       if (depth === 0 && options.skipSelfTemp && file === 'pccleaner_scripts') return;
       const fullPath = path.join(dirPath, file);
@@ -246,7 +245,7 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
         const stat = await fs.promises.lstat(fullPath);
         if (stat.isSymbolicLink()) return;
         if (stat.isDirectory()) {
-          const sub = await cleanDirectoryContentsAsync(fullPath, depth + 1, options);
+          const sub = await cleanDirectoryContentsAsync(fullPath, depth + 1, nextOpts);
           freedSize += sub.freedSize;
           deletedCount += sub.deletedCount;
           lockedCount += sub.lockedCount;
@@ -254,10 +253,12 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
           for (const s of sub.sampleLocked) {
             if (sampleLocked.length < 4 && !sampleLocked.includes(s)) sampleLocked.push(s);
           }
-          try {
-            await fs.promises.rmdir(fullPath);
-          } catch {
-            if (sub.lockedCount === 0) lockedCount++;
+          if (!isAborted()) {
+            try {
+              await fs.promises.rmdir(fullPath);
+            } catch {
+              if (sub.lockedCount === 0) lockedCount++;
+            }
           }
         } else {
           const fileSize = stat.size;
@@ -266,6 +267,15 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
             await fs.promises.unlink(fullPath);
             freedSize += fileSize;
             deletedCount++;
+            if (progress) {
+              progress.deleted += 1;
+              progress.freed += fileSize;
+              const now = Date.now();
+              if (now - progress.lastEmit >= 120) {
+                progress.lastEmit = now;
+                try { progress.cb({ phase: 'clean', deletedCount: progress.deleted, freedSize: progress.freed, currentPath: dirPath }); } catch {}
+              }
+            }
           } catch {
             lockedCount++;
             lockedSize += fileSize;
@@ -276,10 +286,10 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
         lockedCount++;
         if (sampleLocked.length < 4) sampleLocked.push(file);
       }
-    });
+    }, isAborted);
   } catch {}
 
-  return { freedSize, deletedCount, lockedCount, lockedSize, sampleLocked };
+  return { freedSize, deletedCount, lockedCount, lockedSize, sampleLocked, aborted: isAborted() };
 }
 
 /**
@@ -469,92 +479,13 @@ function getSystemTargets() {
 /**
  * Definition of Browser Targets - AUTO-DETECTS INSTALLED BROWSERS ONLY!
  */
-function getBrowserTargets() {
-  const localAppData = process.env.LOCALAPPDATA || '';
-  const appData = process.env.APPDATA || '';
-  const progFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
-  const progFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-
-  const candidateBrowsers = [
-    {
-      id: 'edge',
-      name: 'Microsoft Edge',
-      processName: 'msedge.exe',
-      executables: [
-        path.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        path.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
-      ],
-      profiles: discoverChromiumProfiles(path.join(localAppData, 'Microsoft', 'Edge', 'User Data'), [
-        path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default'),
-        path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Profile 1')
-      ])
-    },
-    {
-      id: 'brave',
-      name: 'Brave Browser',
-      processName: 'brave.exe',
-      executables: [
-        path.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-        path.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')
-      ],
-      profiles: discoverChromiumProfiles(path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data'), [
-        path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default')
-      ])
-    },
-    {
-      id: 'chrome',
-      name: 'Google Chrome',
-      processName: 'chrome.exe',
-      executables: [
-        path.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        path.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
-      ],
-      profiles: discoverChromiumProfiles(path.join(localAppData, 'Google', 'Chrome', 'User Data'), [
-        path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default'),
-        path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Profile 1')
-      ])
-    },
-    {
-      id: 'firefox',
-      name: 'Mozilla Firefox',
-      processName: 'firefox.exe',
-      executables: [
-        path.join(progFiles, 'Mozilla Firefox', 'firefox.exe'),
-        path.join(progFilesX86, 'Mozilla Firefox', 'firefox.exe')
-      ],
-      isFirefox: true,
-      profilesDir: path.join(appData, 'Mozilla', 'Firefox', 'Profiles')
-    },
-    {
-      id: 'opera',
-      name: 'Opera',
-      processName: 'opera.exe',
-      executables: [
-        path.join(localAppData, 'Programs', 'Opera', 'launcher.exe'),
-        path.join(progFiles, 'Opera', 'launcher.exe')
-      ],
-      profiles: [
-        path.join(appData, 'Opera Software', 'Opera Stable')
-      ]
-    },
-    {
-      id: 'operagx',
-      name: 'Opera GX',
-      processName: 'opera.exe',
-      executables: [
-        path.join(localAppData, 'Programs', 'Opera GX', 'launcher.exe')
-      ],
-      profiles: [
-        path.join(appData, 'Opera Software', 'Opera GX Stable')
-      ]
-    }
-  ];
+function getBrowserTargets(env = process.env) {
+  const candidateBrowsers = buildCandidateBrowsers(env);
 
   const installedBrowsers = candidateBrowsers.filter(b => {
     const hasExe = b.executables.some(exe => fs.existsSync(exe));
-    const hasProfile = b.isFirefox 
-      ? fs.existsSync(b.profilesDir) 
+    const hasProfile = b.isFirefox
+      ? (fs.existsSync(b.profilesDir) || (b.localProfilesDir && fs.existsSync(b.localProfilesDir)))
       : b.profiles.some(p => fs.existsSync(p));
     return hasExe || hasProfile;
   });
@@ -606,7 +537,7 @@ async function isProcessRunning(processName) {
   if (!/^[a-zA-Z0-9._\-\s]{1,100}$/.test(exeName)) return false;
 
   return new Promise((resolve) => {
-    execFile('tasklist.exe', ['/FI', `IMAGENAME eq ${exeName}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+    execFile(resolveSystemBinary('tasklist.exe'), ['/FI', `IMAGENAME eq ${exeName}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 4000 }, (err, stdout) => {
       if (err || !stdout) return resolve(false);
       resolve(stdout.toLowerCase().includes(`"${exeName.toLowerCase()}"`));
     });
@@ -756,33 +687,38 @@ async function analyzeTarget(target, options = {}) {
       size = 1024;
     } else if (target.browserMeta) {
       const b = target.browserMeta;
-      if (b.isFirefox && fs.existsSync(b.profilesDir)) {
-        exists = true;
-        try {
-          const entries = fs.readdirSync(b.profilesDir, { withFileTypes: true });
-          for (const ent of entries) {
-            if (!ent.isDirectory()) continue;
-            const profile = path.join(b.profilesDir, ent.name);
-            if (target.itemType === 'cache') {
-              const cPath = path.join(profile, 'cache2');
-              const res = await getDirSizeAsync(cPath);
-              size += res.size;
-              count += res.count;
-            } else if (target.itemType === 'history') {
-              const hFile = path.join(profile, 'places.sqlite');
-              if (fs.existsSync(hFile)) {
-                size += (await fs.promises.stat(hFile)).size;
-                count += 1;
-              }
-            } else if (target.itemType === 'cookies') {
-              const cFile = path.join(profile, 'cookies.sqlite');
-              if (fs.existsSync(cFile)) {
-                size += (await fs.promises.stat(cFile)).size;
-                count += 1;
+      if (b.isFirefox) {
+        if (target.itemType === 'cache') {
+          const cacheDirs = getGeckoCacheDirs(b);
+          if (cacheDirs.length > 0 || fs.existsSync(b.profilesDir)) exists = true;
+          for (const cPath of cacheDirs) {
+            const res = await getDirSizeAsync(cPath, 0, options);
+            size += res.size;
+            count += res.count;
+          }
+        } else if (fs.existsSync(b.profilesDir)) {
+          exists = true;
+          try {
+            const entries = fs.readdirSync(b.profilesDir, { withFileTypes: true });
+            for (const ent of entries) {
+              if (!ent.isDirectory()) continue;
+              const profile = path.join(b.profilesDir, ent.name);
+              if (target.itemType === 'history') {
+                const hFile = path.join(profile, 'places.sqlite');
+                if (fs.existsSync(hFile)) {
+                  size += (await fs.promises.stat(hFile)).size;
+                  count += 1;
+                }
+              } else if (target.itemType === 'cookies') {
+                const cFile = path.join(profile, 'cookies.sqlite');
+                if (fs.existsSync(cFile)) {
+                  size += (await fs.promises.stat(cFile)).size;
+                  count += 1;
+                }
               }
             }
-          }
-        } catch {}
+          } catch {}
+        }
       } else if (b.profiles) {
         for (const p of b.profiles) {
           if (fs.existsSync(p)) {
@@ -1732,34 +1668,39 @@ async function cleanTarget(target, options = {}) {
         status = 'locked';
         message = `${b.name} is currently running. Please close it to allow full cleaning.`;
       } else {
-        if (b.isFirefox && fs.existsSync(b.profilesDir)) {
-          const dirs = await fs.promises.readdir(b.profilesDir, { withFileTypes: true });
-          for (const ent of dirs) {
-            if (!ent.isDirectory()) continue;
-            const profile = path.join(b.profilesDir, ent.name);
-            if (target.itemType === 'cache') {
-              const res = await cleanDirectoryContentsAsync(path.join(profile, 'cache2'));
+        if (b.isFirefox) {
+          if (target.itemType === 'cache') {
+            const cacheDirs = getGeckoCacheDirs(b);
+            for (const cDir of cacheDirs) {
+              const res = await cleanDirectoryContentsAsync(cDir);
               freedSize += res.freedSize;
               deletedCount += res.deletedCount;
               lockedCount += res.lockedCount;
-            } else if (target.itemType === 'history') {
-              for (const hf of ['places.sqlite', 'places.sqlite-wal', 'places.sqlite-shm']) {
-                const hFile = path.join(profile, hf);
-                if (fs.existsSync(hFile)) {
-                  try {
-                    const s = unlinkBrowserFileSafe(hFile);
-                    if (s > 0) { freedSize += s; deletedCount++; }
-                  } catch { lockedCount++; }
+            }
+          } else if (fs.existsSync(b.profilesDir)) {
+            const dirs = await fs.promises.readdir(b.profilesDir, { withFileTypes: true });
+            for (const ent of dirs) {
+              if (!ent.isDirectory()) continue;
+              const profile = path.join(b.profilesDir, ent.name);
+              if (target.itemType === 'history') {
+                for (const hf of ['places.sqlite', 'places.sqlite-wal', 'places.sqlite-shm']) {
+                  const hFile = path.join(profile, hf);
+                  if (fs.existsSync(hFile)) {
+                    try {
+                      const s = unlinkBrowserFileSafe(hFile);
+                      if (s > 0) { freedSize += s; deletedCount++; }
+                    } catch { lockedCount++; }
+                  }
                 }
-              }
-            } else if (target.itemType === 'cookies') {
-              for (const cf of ['cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm']) {
-                const cFile = path.join(profile, cf);
-                if (fs.existsSync(cFile)) {
-                  try {
-                    const s = unlinkBrowserFileSafe(cFile);
-                    if (s > 0) { freedSize += s; deletedCount++; }
-                  } catch { lockedCount++; }
+              } else if (target.itemType === 'cookies') {
+                for (const cf of ['cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm']) {
+                  const cFile = path.join(profile, cf);
+                  if (fs.existsSync(cFile)) {
+                    try {
+                      const s = unlinkBrowserFileSafe(cFile);
+                      if (s > 0) { freedSize += s; deletedCount++; }
+                    } catch { lockedCount++; }
+                  }
                 }
               }
             }
@@ -1878,6 +1819,7 @@ module.exports = {
   getGeneralTargets,
   getSystemTargets,
   getBrowserTargets,
+  getDirSizeAsync,
   analyzeTarget,
   DEFAULT_DISM_TIMEOUT_MS,
   parseDismAnalyzeOutput,

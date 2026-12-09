@@ -105,8 +105,9 @@ const LIBRESPEED_FALLBACK_POOL = [
   }
 ];
 
+const { readPackageVersionSafe } = require('./engine-utils');
 const DEFAULT_HEADERS = {
-  'User-Agent': 'PCCleanerSuite/1.2 (Windows NT 10.0; Win64; x64)',
+  'User-Agent': `SkullNeelsPCSuite/${readPackageVersionSafe()} (Windows NT 10.0; Win64; x64)`,
   'Cache-Control': 'no-store'
 };
 
@@ -1095,6 +1096,8 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
       const totalDurationSec = Number(((performance.now() - dlStart) / 1000).toFixed(1));
       const totalDataMB = Number(((dlTotalBytes + ulTotalAckBytes) / 1e6).toFixed(1));
 
+      const bufferbloat = computeBufferbloatGrade(pingMs, downloadPingMs, uploadPingMs);
+
       const result = {
         success: true,
         id: `spd_${Date.now().toString(36)}`,
@@ -1111,6 +1114,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         maxPingMs,
         downloadPingMs,
         uploadPingMs,
+        bufferbloat,
         download: downloadUnits,
         upload: uploadUnits,
         downloadStats,
@@ -1133,6 +1137,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         jitterMs,
         downloadPingMs,
         uploadPingMs,
+        bufferbloatGrade: bufferbloat.grade,
         downloadBps: downloadUnits.bps,
         uploadBps: uploadUnits.bps,
         downloadStats,
@@ -1166,6 +1171,44 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
   }
 }
 
+/**
+ * Computes Waveform-standard Bufferbloat Grade (A+ through F) from unloaded vs loaded latency deltas.
+ */
+function computeBufferbloatGrade(unloadedMs, dlLoadedMs, ulLoadedMs) {
+  const base = Math.max(0, Number(unloadedMs) || 0);
+  const dlDelta = Math.max(0, (Number(dlLoadedMs) || base) - base);
+  const ulDelta = Math.max(0, (Number(ulLoadedMs) || base) - base);
+  const worstDelta = Number(Math.max(dlDelta, ulDelta).toFixed(1));
+
+  let grade = 'A+';
+  let summary = 'Zero measurable bufferbloat — ideal for competitive gaming and real-time voice.';
+  if (worstDelta >= 400) {
+    grade = 'F';
+    summary = 'Severe bufferbloat under load. Enable SQM / CAKE / QoS on your router to eliminate lag spikes.';
+  } else if (worstDelta >= 200) {
+    grade = 'D';
+    summary = 'Heavy latency bloat under saturation. Gaming or voice calls will stutter during downloads/uploads.';
+  } else if (worstDelta >= 60) {
+    grade = 'C';
+    summary = 'Moderate bufferbloat detected. Enabling router Smart Queue Management (SQM) is recommended.';
+  } else if (worstDelta >= 30) {
+    grade = 'B';
+    summary = 'Slight latency increase under full saturation — acceptable for most workloads.';
+  } else if (worstDelta >= 5) {
+    grade = 'A';
+    summary = 'Low latency increase under load — strong real-time responsiveness.';
+  }
+
+  return {
+    grade,
+    unloadedMs: Number(base.toFixed(1)),
+    downloadDeltaMs: Number(dlDelta.toFixed(1)),
+    uploadDeltaMs: Number(ulDelta.toFixed(1)),
+    worstDeltaMs: worstDelta,
+    summary
+  };
+}
+
 module.exports = {
   CLOUDFLARE_PROVIDER,
   LIBRESPEED_FALLBACK_POOL,
@@ -1173,6 +1216,7 @@ module.exports = {
   validateCustomSpeedtestEndpoint,
   isFailoverEligible,
   selectBestLibreSpeedEndpoint,
+  computeBufferbloatGrade,
   runSpeedtest,
   abortSpeedtest,
   getSpeedtestHistory,

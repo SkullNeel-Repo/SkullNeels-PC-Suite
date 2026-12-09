@@ -8,6 +8,7 @@ import { useNetworkTroubleshooter } from '../hooks/useNetworkTroubleshooter';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import NetworkRepairPanel from '../components/network/NetworkRepairPanel';
 import SocketGuardPanel from '../components/network/SocketGuardPanel';
+import RouteDiagnosticsPanel from '../components/network/RouteDiagnosticsPanel';
 
 export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const net = useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab, subTabKey });
@@ -84,6 +85,7 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
         tabs={[
           { id: 'sockets', label: 'Socket Guard & Inspector', icon: 'sockets', badge: `${net.filteredConnections.length} ACTIVE` },
           { id: 'repair', label: 'Adapter & IP Repairs', icon: 'repair', badge: '5 FIXES' },
+          { id: 'route', label: 'Route & Packet Loss', icon: 'network', badge: 'MTR-LITE' },
           { id: 'wifi', label: 'Wi-Fi Key Viewer', icon: 'wifi' }
         ]}
         activeId={net.subTab}
@@ -145,6 +147,10 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
           onSortAppBw={net.handleSortAppBw}
           onEnableStandaloneEtw={net.handleEnableStandaloneEtw}
         />
+      )}
+
+      {net.subTab === 'route' && (
+        <RouteDiagnosticsPanel onLog={onLog} />
       )}
 
       {net.subTab === 'wifi' && (

@@ -1,5 +1,6 @@
 const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache, safeStr } = require('./system-info');
+const { resolveSystemBinary } = require('./engine-utils');
 const uninstaller = require('./uninstaller');
 const fs = require('fs');
 const path = require('path');
@@ -7,6 +8,28 @@ const os = require('os');
 const crypto = require('crypto');
 
 const wifiCache = createTtlCache(10000);
+let activeStorageAbortController = null;
+
+function abortActiveStorageScan() {
+  if (activeStorageAbortController) {
+    try { activeStorageAbortController.abort(); } catch {}
+    activeStorageAbortController = null;
+  }
+  return { aborted: true };
+}
+
+async function runBoundedPool(items, concurrency, worker, isAborted) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  let idx = 0;
+  const count = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (idx < items.length) {
+      if (typeof isAborted === 'function' && isAborted()) return;
+      const cur = items[idx++];
+      await worker(cur);
+    }
+  }));
+}
 const getInstalledApplications = (forceRefresh = false) => uninstaller.getInstalledApplications(forceRefresh);
 const getApplicationIcons = uninstaller.getApplicationIcons;
 const uninstallApplication = uninstaller.uninstallApplication;
@@ -246,34 +269,52 @@ async function cleanEmptyDirsAndBrokenShortcuts(paths = []) {
 }
 
 /**
- * Scans user folders asynchronously for large files (default: > 500 MB).
+ * Scans user folders or a custom drive/root path asynchronously for large files (default: > 500 MB).
+ * Supports multi-drive rootPath, configurable maxDepth, AbortSignal cancellation, and progress streaming.
  */
-async function getLargeFiles(minSizeMB = 500) {
+async function getLargeFiles(minSizeMB = 500, options = {}) {
   const safeMinMB = Math.max(1, Number(minSizeMB) || 500);
   const minBytes = safeMinMB * 1024 * 1024;
-  const userProfile = process.env.USERPROFILE || 'C:\\Users\\Default';
-  const targetFolders = [
-    path.join(userProfile, 'Downloads'),
-    path.join(userProfile, 'Videos'),
-    path.join(userProfile, 'Documents'),
-    path.join(userProfile, 'Desktop')
-  ];
+  const maxDepth = Math.max(1, Math.min(10, Number(options.maxDepth) || 5));
+  const userProfile = options.userProfile || process.env.USERPROFILE || 'C:\\Users\\Default';
+  const customRoot = typeof options.rootPath === 'string' && options.rootPath.trim()
+    ? path.resolve(options.rootPath.trim())
+    : '';
+  const targetFolders = customRoot
+    ? [customRoot]
+    : [
+        path.join(userProfile, 'Downloads'),
+        path.join(userProfile, 'Videos'),
+        path.join(userProfile, 'Documents'),
+        path.join(userProfile, 'Desktop')
+      ];
+
+  const controller = options.signal ? null : new AbortController();
+  if (controller) activeStorageAbortController = controller;
+  const signal = options.signal || controller.signal;
+  const isAborted = () => Boolean(signal && signal.aborted);
 
   const results = [];
+  let scannedFiles = 0;
+  let lastEmit = 0;
+  const SKIP_DIRS = new Set(['NODE_MODULES', '$RECYCLE.BIN', 'SYSTEM VOLUME INFORMATION', 'WINSXS', 'WINDOWS']);
 
   async function scanDir(dir, depth = 0) {
-    if (depth > 4) return;
+    if (depth > maxDepth || isAborted()) return;
     try {
       const entries = await fs.promises.readdir(dir, { withFileTypes: true });
       for (const ent of entries) {
+        if (isAborted()) return;
         const full = path.join(dir, ent.name);
         try {
           if (ent.isSymbolicLink()) continue;
           if (ent.isDirectory()) {
-            if (!ent.name.startsWith('.') && ent.name !== 'node_modules' && ent.name !== '$RECYCLE.BIN') {
+            const up = ent.name.toUpperCase();
+            if (!ent.name.startsWith('.') && !SKIP_DIRS.has(up)) {
               await scanDir(full, depth + 1);
             }
           } else if (ent.isFile()) {
+            scannedFiles++;
             const stat = await fs.promises.lstat(full);
             if (!stat.isSymbolicLink() && stat.isFile() && stat.size >= minBytes) {
               results.push({
@@ -285,14 +326,28 @@ async function getLargeFiles(minSizeMB = 500) {
                 modified: stat.mtime ? stat.mtime.toISOString() : ''
               });
             }
+            if (typeof options.onProgress === 'function') {
+              const now = Date.now();
+              if (now - lastEmit >= 120) {
+                lastEmit = now;
+                try { options.onProgress({ scanType: 'large_files', scannedFiles, matchesFound: results.length, currentPath: dir }); } catch {}
+              }
+            }
           }
         } catch {}
       }
     } catch {}
   }
 
-  for (const f of targetFolders) {
-    await scanDir(f, 0);
+  try {
+    for (const f of targetFolders) {
+      if (isAborted()) break;
+      await scanDir(f, 0);
+    }
+  } finally {
+    if (controller && activeStorageAbortController === controller) {
+      activeStorageAbortController = null;
+    }
   }
 
   return results.sort((a, b) => b.sizeBytes - a.sizeBytes);
@@ -310,7 +365,7 @@ function computePartialHash(filePath, size) {
           fs.close(fd, () => resolve(''));
           return;
         }
-        const hash = crypto.createHash('md5');
+        const hash = crypto.createHash('sha256');
         hash.update(headBuf);
         if (size <= sampleSize * 2) {
           fs.close(fd, () => resolve(hash.digest('hex')));
@@ -329,34 +384,78 @@ function computePartialHash(filePath, size) {
   });
 }
 
-function computeFullStreamHash(filePath) {
+function computeFullStreamHash(filePath, signal) {
   return new Promise((resolve) => {
-    const hash = crypto.createHash('md5');
+    if (signal && signal.aborted) return resolve('');
+    const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(filePath);
+    const onAbort = () => {
+      try { stream.destroy(); } catch {}
+      resolve('');
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
     stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', () => resolve(''));
+    stream.on('end', () => { cleanup(); resolve(hash.digest('hex')); });
+    stream.on('error', () => { cleanup(); resolve(''); });
   });
 }
 
 /**
- * Finds duplicate files recursively (depth <= 4, symlink-safe) by streaming partial + full MD5 hash.
+ * Finds duplicate files recursively (configurable maxDepth, multi-drive/custom rootPath, symlink-safe)
+ * using streaming partial + full SHA-256 hashing with bounded concurrency and AbortSignal support.
  */
 async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) {
   const allowedFolders = new Set(['Downloads', 'Documents', 'Pictures', 'Videos', 'Desktop']);
-  const safeFolder = allowedFolders.has(targetFolderName) ? targetFolderName : 'Downloads';
   const userProfile = options.userProfile || process.env.USERPROFILE || '';
-  const targetDir = (typeof options.rootDir === 'string' && options.rootDir.trim())
-    ? path.resolve(options.rootDir.trim())
-    : path.join(userProfile, safeFolder);
+  const explicitRoot = (typeof options.rootDir === 'string' && options.rootDir.trim())
+    ? options.rootDir.trim()
+    : (typeof options.rootPath === 'string' && options.rootPath.trim())
+      ? options.rootPath.trim()
+      : (/^[a-zA-Z]:[\\/]/.test(String(targetFolderName || '').trim()) || String(targetFolderName || '').startsWith('/'))
+        ? String(targetFolderName).trim()
+        : '';
+  const safeFolder = allowedFolders.has(targetFolderName) ? targetFolderName : 'Downloads';
+  const targetDir = explicitRoot ? path.resolve(explicitRoot) : path.join(userProfile, safeFolder);
   const minBytes = typeof options.minBytes === 'number' && options.minBytes >= 0 ? options.minBytes : 1024;
+  const maxDepth = Math.max(1, Math.min(10, Number(options.maxDepth) || 4));
+  const concurrency = Math.max(1, Math.min(8, Number(options.concurrency) || 4));
   if (!targetDir || !fs.existsSync(targetDir)) return [];
+
+  const controller = options.signal ? null : new AbortController();
+  if (controller) activeStorageAbortController = controller;
+  const signal = options.signal || controller.signal;
+  const isAborted = () => Boolean(signal && signal.aborted);
 
   const sizeMap = new Map();
   const duplicates = [];
+  let scannedFiles = 0;
+  let hashedFiles = 0;
+  let lastEmit = 0;
+  const SKIP_DIRS = new Set(['NODE_MODULES', '$RECYCLE.BIN', 'SYSTEM VOLUME INFORMATION', 'WINSXS']);
+
+  function emitProgress(phase, currentPath = '') {
+    if (typeof options.onProgress !== 'function') return;
+    const now = Date.now();
+    if (now - lastEmit >= 120) {
+      lastEmit = now;
+      try {
+        options.onProgress({
+          scanType: 'duplicates',
+          phase,
+          scannedFiles,
+          hashedFiles,
+          groupsFound: duplicates.length,
+          currentPath
+        });
+      } catch {}
+    }
+  }
 
   async function walkFiles(dir, depth) {
-    if (depth > 4) return;
+    if (depth > maxDepth || isAborted()) return;
     let dirStat;
     try {
       dirStat = await fs.promises.lstat(dir);
@@ -373,9 +472,10 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
     }
 
     for (const ent of entries) {
+      if (isAborted()) return;
       if (!ent.name || ent.name.startsWith('.')) continue;
       const upperName = ent.name.toUpperCase();
-      if (upperName === 'NODE_MODULES' || upperName === '$RECYCLE.BIN') continue;
+      if (SKIP_DIRS.has(upperName)) continue;
       if (ent.isSymbolicLink()) continue;
 
       const full = path.join(dir, ent.name);
@@ -383,12 +483,14 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
         const stat = await fs.promises.lstat(full);
         if (stat.isSymbolicLink()) continue;
         if (stat.isDirectory()) {
-          if (depth < 4) {
+          if (depth < maxDepth) {
             await walkFiles(full, depth + 1);
           }
         } else if (stat.isFile() && stat.size > minBytes) {
+          scannedFiles++;
           if (!sizeMap.has(stat.size)) sizeMap.set(stat.size, []);
           sizeMap.get(stat.size).push({ name: ent.name, path: full, size: stat.size });
+          emitProgress('walk', dir);
         }
       } catch {}
     }
@@ -397,31 +499,43 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
   try {
     await walkFiles(targetDir, 0);
 
+    const candidateBuckets = [];
     for (const [size, list] of sizeMap.entries()) {
-      if (list.length < 2) continue;
-      // Pass 1: Fast 64KB head+tail pre-hash avoids reading multi-GB unique files
+      if (list.length >= 2) candidateBuckets.push([size, list]);
+    }
+
+    for (const [size, list] of candidateBuckets) {
+      if (isAborted()) break;
+      // Pass 1: Concurrent 64KB head+tail SHA-256 pre-hash avoids reading multi-GB unique files
       const preMap = new Map();
-      for (const item of list) {
+      await runBoundedPool(list, concurrency, async (item) => {
         const pre = await computePartialHash(item.path, size);
-        if (!pre) continue;
+        hashedFiles++;
+        if (!pre) return;
         if (!preMap.has(pre)) preMap.set(pre, []);
         preMap.get(pre).push(item);
-      }
+        emitProgress('prehash', item.path);
+      }, isAborted);
 
-      // Pass 2: Full streaming MD5 hash only on partial-hash collisions
+      // Pass 2: Full streaming SHA-256 hash only on partial-hash collisions
       for (const preList of preMap.values()) {
+        if (isAborted()) break;
         if (preList.length < 2) continue;
         const hashMap = new Map();
-        for (const item of preList) {
-          const fullHash = await computeFullStreamHash(item.path);
-          if (!fullHash) continue;
+        await runBoundedPool(preList, concurrency, async (item) => {
+          const fullHash = await computeFullStreamHash(item.path, signal);
+          hashedFiles++;
+          if (!fullHash) return;
           if (!hashMap.has(fullHash)) hashMap.set(fullHash, []);
           hashMap.get(fullHash).push(item);
-        }
+          emitProgress('fullhash', item.path);
+        }, isAborted);
+
         for (const [hash, matchingFiles] of hashMap.entries()) {
           if (matchingFiles.length > 1) {
             duplicates.push({
               hash,
+              algorithm: 'sha256',
               sizeBytes: size,
               sizeMB: (size / (1024 * 1024)).toFixed(2),
               files: matchingFiles
@@ -430,14 +544,18 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
         }
       }
     }
-  } catch {}
+  } catch {} finally {
+    if (controller && activeStorageAbortController === controller) {
+      activeStorageAbortController = null;
+    }
+  }
 
   return duplicates;
 }
 
 function execNetsh(args) {
   return new Promise((resolve) => {
-    execFile('netsh.exe', args, { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+    execFile(resolveSystemBinary('netsh.exe'), args, { windowsHide: true, timeout: 6000 }, (err, stdout) => {
       resolve(stdout ? String(stdout) : '');
     });
   });
@@ -445,7 +563,7 @@ function execNetsh(args) {
 
 function execNetshDetailed(args) {
   return new Promise((resolve) => {
-    execFile('netsh.exe', args, { windowsHide: true, timeout: 6000 }, (err, stdout, stderr) => {
+    execFile(resolveSystemBinary('netsh.exe'), args, { windowsHide: true, timeout: 6000 }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         stdout: stdout ? String(stdout) : '',
@@ -740,6 +858,7 @@ module.exports = {
   getLargeFiles,
   deleteFilePermanently,
   findDuplicateFiles,
+  abortActiveStorageScan,
   getWifiProfilesAndKey,
   revealWifiKey,
   validateWifiSsid,

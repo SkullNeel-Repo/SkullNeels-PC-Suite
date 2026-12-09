@@ -9,19 +9,55 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
   const [isCleaningShortcuts, setIsCleaningShortcuts] = useState(false);
 
   const [largeFiles, setLargeFiles] = useState(() => getTabCache('tools:storage')?.largeFiles || []);
+  const [largeRootPath, setLargeRootPath] = useState(() => getTabCache('tools:storage')?.largeRootPath || '');
+  const [largeMaxDepth, setLargeMaxDepth] = useState(() => getTabCache('tools:storage')?.largeMaxDepth || 6);
   const [isScanningFiles, setIsScanningFiles] = useState(false);
   const [confirmDeletePath, setConfirmDeletePath] = useState(null);
   const [deletingPath, setDeletingPath] = useState(null);
 
   const [dupFolder, setDupFolder] = useState(() => getTabCache('tools:storage')?.dupFolder || 'Downloads');
+  const [dupMaxDepth, setDupMaxDepth] = useState(() => getTabCache('tools:storage')?.dupMaxDepth || 6);
   const [duplicateGroups, setDuplicateGroups] = useState(() => getTabCache('tools:storage')?.duplicateGroups || []);
   const [isScanningDups, setIsScanningDups] = useState(false);
+  const [scanProgress, setScanProgress] = useState(null);
+
+  useEffect(() => {
+    const unsub = window.electronAPI?.onStorageScanProgress?.((evt) => {
+      if (evt && typeof evt === 'object') setScanProgress(evt);
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (sectionMode === 'storage' || sectionMode === 'all') {
-      patchTabCache('tools:storage', { emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, dupFolder, duplicateGroups });
+      patchTabCache('tools:storage', {
+        emptyDirs,
+        brokenShortcuts,
+        shortcutScanInfo,
+        largeFiles,
+        largeRootPath,
+        largeMaxDepth,
+        dupFolder,
+        dupMaxDepth,
+        duplicateGroups
+      });
     }
-  }, [sectionMode, emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, dupFolder, duplicateGroups]);
+  }, [sectionMode, emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, largeRootPath, largeMaxDepth, dupFolder, dupMaxDepth, duplicateGroups]);
+
+  const handleAbortStorageScan = async () => {
+    try {
+      await window.electronAPI?.abortStorageScan?.();
+      onLog?.({ title: 'Storage Scan Cancelled', type: 'warning', message: 'User aborted the active storage scan.' });
+    } catch {
+      // ignore abort error
+    } finally {
+      setIsScanningFiles(false);
+      setIsScanningDups(false);
+      setScanProgress(null);
+    }
+  };
 
   const handleScanShortcuts = async () => {
     setIsScanningShortcuts(true);
@@ -124,15 +160,20 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
 
   const handleScanLargeFiles = async () => {
     setIsScanningFiles(true);
+    setScanProgress(null);
     setConfirmDeletePath(null);
     onLog?.({
       title: 'Scanning Large Files (> 500 MB)',
       type: 'info',
-      message: 'Inspecting user profile directories (Downloads, Videos, Documents)...'
+      message: largeRootPath
+        ? `Inspecting ${largeRootPath} (max depth ${largeMaxDepth})...`
+        : `Inspecting user profile directories (max depth ${largeMaxDepth})...`
     });
 
     try {
-      const files = await window.electronAPI?.getLargeFiles?.(500);
+      const opts = { maxDepth: largeMaxDepth };
+      if (largeRootPath) opts.rootPath = largeRootPath;
+      const files = await window.electronAPI?.getLargeFiles?.(500, opts);
       const list = files || [];
       setLargeFiles(list);
       onLog?.({
@@ -144,6 +185,7 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
       onLog?.({ title: 'Scan Error', type: 'error', message: e.message });
     } finally {
       setIsScanningFiles(false);
+      setScanProgress(null);
     }
   };
 
@@ -202,26 +244,31 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
 
   const handleScanDuplicates = async () => {
     setIsScanningDups(true);
+    setScanProgress(null);
     setConfirmDeletePath(null);
+    const isDrivePath = /^[A-Za-z]:\\/.test(dupFolder);
     onLog?.({
       title: `Scanning Duplicate Files in ${dupFolder}`,
       type: 'info',
-      message: `Hashing matching-size files inside %USERPROFILE%\\${dupFolder}...`
+      message: `Hashing matching-size files with SHA-256 inside ${isDrivePath ? dupFolder : `%USERPROFILE%\\${dupFolder}`} (depth ${dupMaxDepth})...`
     });
 
     try {
-      const groups = await window.electronAPI?.findDuplicateFiles?.(dupFolder);
+      const opts = { maxDepth: dupMaxDepth };
+      if (isDrivePath) opts.rootPath = dupFolder;
+      const groups = await window.electronAPI?.findDuplicateFiles?.(isDrivePath ? 'Downloads' : dupFolder, opts);
       const list = groups || [];
       setDuplicateGroups(list);
       onLog?.({
         title: 'Duplicate Scan Complete',
         type: 'success',
-        message: `Found ${list.length} duplicate file group(s) in ${dupFolder}.`
+        message: `Found ${list.length} SHA-256 duplicate file group(s) in ${dupFolder}.`
       });
     } catch (e) {
       onLog?.({ title: 'Duplicate Scan Error', type: 'error', message: e.message });
     } finally {
       setIsScanningDups(false);
+      setScanProgress(null);
     }
   };
 
@@ -232,14 +279,22 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
     isScanningShortcuts,
     isCleaningShortcuts,
     largeFiles,
+    largeRootPath,
+    setLargeRootPath,
+    largeMaxDepth,
+    setLargeMaxDepth,
     isScanningFiles,
     confirmDeletePath,
     setConfirmDeletePath,
     deletingPath,
     dupFolder,
     setDupFolder,
+    dupMaxDepth,
+    setDupMaxDepth,
     duplicateGroups,
     isScanningDups,
+    scanProgress,
+    handleAbortStorageScan,
     handleScanShortcuts,
     handleCleanShortcuts,
     handleDeleteSingleOrphan,

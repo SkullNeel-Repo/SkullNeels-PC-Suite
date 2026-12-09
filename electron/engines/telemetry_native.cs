@@ -56,8 +56,11 @@ public static class SkullNeelTelemetry {
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
 
+  const uint LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = 0x00000100;
+  const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800;
+
   [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern IntPtr LoadLibrary(string lpFileName);
+  static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
 
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool FreeLibrary(IntPtr hModule);
@@ -173,6 +176,40 @@ public static class SkullNeelTelemetry {
   delegate int NvmlDeviceGetUtilDel(IntPtr device, out NvmlUtilization util);
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   delegate int NvmlDeviceGetTempDel(IntPtr device, uint sensorType, out uint temp);
+
+  // ── User-Mode AMD ADL (atiadlxx.dll) Delegates (Official User-Mode Display Library) ──
+  [StructLayout(LayoutKind.Sequential)]
+  struct AdlTemperature {
+    public int iSize;
+    public int iTemperature; // millidegrees Celsius
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct AdlPmActivity {
+    public int iSize;
+    public int iEngineClock;
+    public int iMemoryClock;
+    public int iVddc;
+    public int iActivityPercent;
+    public int iCurrentPerformanceLevel;
+    public int iCurrentBusSpeed;
+    public int iCurrentBusLanes;
+    public int iMaximumBusLanes;
+    public int iReserved;
+  }
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate IntPtr AdlMainMallocCallback(int size);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2MainControlCreateDel(AdlMainMallocCallback callback, int iEnumConnectedAdapters, out IntPtr context);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2MainControlDestroyDel(IntPtr context);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2AdapterNumberOfAdaptersGetDel(IntPtr context, out int lpNumAdapters);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2Overdrive5TemperatureGetDel(IntPtr context, int iAdapterIndex, int iThermalControllerIndex, ref AdlTemperature lpTemperature);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2Overdrive5CurrentActivityGetDel(IntPtr context, int iAdapterIndex, ref AdlPmActivity lpActivity);
+  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+  delegate int Adl2OverdriveNTemperatureGetDel(IntPtr context, int iAdapterIndex, int iTemperatureType, out int iTemp);
 
   // ── Native Windows ETW FPS Consumer Structs & P/Invoke ────────────────────
   [StructLayout(LayoutKind.Sequential)]
@@ -347,30 +384,54 @@ public static class SkullNeelTelemetry {
     }
   }
 
-  // Lazy in-process NVML fallback
+  // 64-bit monotonic clock immune to the 24.9-day Environment.TickCount 32-bit wraparound
+  static readonly Stopwatch _monoClock = Stopwatch.StartNew();
+  static long MonotonicMs() { return _monoClock.ElapsedMilliseconds; }
+
+  // Lazy in-process NVIDIA NVML (multi-GPU aware, System32-safe LoadLibraryEx)
   static bool _nvmlAttempted = false;
   static bool _nvmlReady = false;
   static IntPtr _nvmlLib = IntPtr.Zero;
-  static IntPtr _nvmlDevice = IntPtr.Zero;
+  static readonly List<IntPtr> _nvmlDevices = new List<IntPtr>();
+  static readonly List<string> _nvmlGpuNames = new List<string>();
   static string _nvmlGpuName = "";
   static NvmlShutdownDel _nvmlShutdown = null;
   static NvmlDeviceGetUtilDel _nvmlGetUtil = null;
   static NvmlDeviceGetTempDel _nvmlGetTemp = null;
-  static long _lastNvmlPollTicks = 0;
+  static long _lastNvmlPollMs = 0;
   static float _cachedNvmlUsage = -1f;
   static float _cachedNvmlTemp = -1f;
 
-  // PDH GPU-Engine universal fallback (NVIDIA/AMD/Intel) only if LHM+NVML both absent
-  static bool _pdhGpuInitAttempted = false;
+  // Lazy in-process AMD ADL (100% user-mode atiadlxx.dll from System32)
+  static bool _adlAttempted = false;
+  static bool _adlReady = false;
+  static IntPtr _adlLib = IntPtr.Zero;
+  static IntPtr _adlContext = IntPtr.Zero;
+  static int _adlAdapterCount = 0;
+  static AdlMainMallocCallback _adlMallocKeepAlive = null;
+  static Adl2MainControlDestroyDel _adlDestroy = null;
+  static Adl2Overdrive5TemperatureGetDel _adlGetTemp5 = null;
+  static Adl2OverdriveNTemperatureGetDel _adlGetTempN = null;
+  static Adl2Overdrive5CurrentActivityGetDel _adlGetActivity5 = null;
+  static long _lastAdlPollMs = 0;
+  static float _cachedAdlUsage = -1f;
+  static float _cachedAdlTemp = -1f;
+
+  // Lazy in-process Intel IGCL user-mode availability probe (ControlLib.dll from System32)
+  static bool _igclAttempted = false;
+  static IntPtr _igclLib = IntPtr.Zero;
+
+  // PDH GPU-Engine universal fallback (NVIDIA/AMD/Intel) with periodic dynamic instance refresh
   static bool _pdhGpuReady = false;
-  static readonly List<PerformanceCounter> _pdhGpuCounters = new List<PerformanceCounter>();
-  static long _lastPdhGpuPollTicks = 0;
+  static readonly Dictionary<string, PerformanceCounter> _pdhGpuCounterMap = new Dictionary<string, PerformanceCounter>(StringComparer.OrdinalIgnoreCase);
+  static long _lastPdhGpuPollMs = 0;
+  static long _lastPdhGpuRefreshMs = 0;
   static float _cachedPdhGpuUsage = -1f;
 
   // PDH driverless ACPI Thermal Zone fallback (works on laptops & ACPI boards without kernel drivers)
   static bool _pdhThermAttempted = false;
   static readonly List<PerformanceCounter> _pdhThermCounters = new List<PerformanceCounter>();
-  static long _lastThermTicks = 0;
+  static long _lastThermMs = 0;
   static float _cachedThermTemp = -1f;
 
   static readonly Regex VirtualDescRegex = new Regex(
@@ -856,8 +917,8 @@ public static class SkullNeelTelemetry {
     static long _lastSnapTicks = 0;
 
     static void RefreshPidSnapshot() {
-      long now = Environment.TickCount;
-      if (_lastSnapTicks != 0 && unchecked(now - _lastSnapTicks) < 2000) return;
+      long now = MonotonicMs();
+      if (_lastSnapTicks != 0 && (now - _lastSnapTicks) < 2000) return;
       _lastSnapTicks = now;
       IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
       if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return;
@@ -1122,8 +1183,8 @@ public static class SkullNeelTelemetry {
       avgFrameTimeMs = -1f; fps1Low = -1f; fps01Low = -1f;
       if (!_active || _status != 0 || _qpcFreq <= 0) return;
 
-      long tickNow = Environment.TickCount;
-      if (unchecked(tickNow - _lastPidPruneTicks) > 30000) {
+      long tickNow = MonotonicMs();
+      if ((tickNow - _lastPidPruneTicks) > 30000) {
         _lastPidPruneTicks = tickNow;
         _pidNames.Clear();
       }
@@ -1347,12 +1408,12 @@ public static class SkullNeelTelemetry {
       public ulong IntervalTx;
       public ulong SessionRx;
       public ulong SessionTx;
-      public int LastSeenTick;
+      public long LastSeenTick;
     }
 
     sealed class CachedProcName {
       public string Name;
-      public int CachedTick;
+      public long CachedTick;
     }
 
     struct AppSampleRow {
@@ -1413,7 +1474,7 @@ public static class SkullNeelTelemetry {
       }
       if (pid == 0 || byteCount == 0 || byteCount > 67108864U) return;
 
-      int tickNow = Environment.TickCount;
+      long tickNow = MonotonicMs();
       lock (_lock) {
         AppTrafficEntry entry;
         if (!_counters.TryGetValue(pid, out entry)) {
@@ -1452,9 +1513,9 @@ public static class SkullNeelTelemetry {
 
     static string ResolveProcessNameCached(uint pid) {
       if (pid == 4) return "System";
-      int now = Environment.TickCount;
+      long now = MonotonicMs();
       CachedProcName cached;
-      if (_nameCache.TryGetValue(pid, out cached) && unchecked(now - cached.CachedTick) < 15000) {
+      if (_nameCache.TryGetValue(pid, out cached) && (now - cached.CachedTick) < 15000) {
         return cached.Name;
       }
 
@@ -1734,21 +1795,36 @@ public static class SkullNeelTelemetry {
     return pct;
   }
 
+  static IntPtr LoadTrustedSystemOrProgramDll(string sysDllName, string programFilesSubPath) {
+    try {
+      string sysDir = Environment.SystemDirectory;
+      if (!string.IsNullOrEmpty(sysDir)) {
+        string sysCandidate = Path.Combine(sysDir, sysDllName);
+        if (File.Exists(sysCandidate)) {
+          IntPtr h = LoadLibraryEx(sysCandidate, IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
+          if (h != IntPtr.Zero) return h;
+        }
+      }
+      if (!string.IsNullOrEmpty(programFilesSubPath)) {
+        string progDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrEmpty(progDir)) {
+          string progCandidate = Path.Combine(progDir, programFilesSubPath);
+          if (File.Exists(progCandidate)) {
+            IntPtr h = LoadLibraryEx(progCandidate, IntPtr.Zero, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (h != IntPtr.Zero) return h;
+          }
+        }
+      }
+    } catch {}
+    return IntPtr.Zero;
+  }
+
   static void EnsureNvmlInitialized() {
     if (_nvmlAttempted) return;
     _nvmlAttempted = true;
     try {
-      string sysDir = Environment.SystemDirectory;
-      string progDir = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-      string[] candidates = new[] {
-        string.IsNullOrEmpty(sysDir) ? "nvml.dll" : Path.Combine(sysDir, "nvml.dll"),
-        string.IsNullOrEmpty(progDir) ? "nvml.dll" : Path.Combine(progDir, "NVIDIA Corporation", "NVSMI", "nvml.dll"),
-        "nvml.dll"
-      };
-      foreach (string c in candidates) {
-        _nvmlLib = LoadLibrary(c);
-        if (_nvmlLib != IntPtr.Zero) break;
-      }
+      // Strictly load nvml.dll from System32 or verified Program Files\NVIDIA Corporation\NVSMI (zero CWD search-order hijack)
+      _nvmlLib = LoadTrustedSystemOrProgramDll("nvml.dll", Path.Combine("NVIDIA Corporation", "NVSMI", "nvml.dll"));
       if (_nvmlLib == IntPtr.Zero) return;
 
       IntPtr pInit = GetProcAddress(_nvmlLib, "nvmlInit_v2");
@@ -1774,15 +1850,29 @@ public static class SkullNeelTelemetry {
         if (fnCnt(out devCount) != 0 || devCount == 0) devCount = 0;
       }
       if (devCount == 0) { ShutdownNvml(); return; }
+      if (devCount > 8) devCount = 8;
 
       var fnHnd = (NvmlDeviceGetHandleDel)Marshal.GetDelegateForFunctionPointer(pHnd, typeof(NvmlDeviceGetHandleDel));
-      if (fnHnd(0, out _nvmlDevice) != 0 || _nvmlDevice == IntPtr.Zero) { ShutdownNvml(); return; }
+      NvmlDeviceGetNameDel fnName = pName != IntPtr.Zero
+        ? (NvmlDeviceGetNameDel)Marshal.GetDelegateForFunctionPointer(pName, typeof(NvmlDeviceGetNameDel))
+        : null;
 
-      if (pName != IntPtr.Zero) {
-        var fnName = (NvmlDeviceGetNameDel)Marshal.GetDelegateForFunctionPointer(pName, typeof(NvmlDeviceGetNameDel));
-        var sb = new StringBuilder(96);
-        if (fnName(_nvmlDevice, sb, 96) == 0) _nvmlGpuName = sb.ToString().Trim();
+      _nvmlDevices.Clear();
+      _nvmlGpuNames.Clear();
+      for (uint idx = 0; idx < devCount; idx++) {
+        IntPtr dev;
+        if (fnHnd(idx, out dev) == 0 && dev != IntPtr.Zero) {
+          _nvmlDevices.Add(dev);
+          string dName = "";
+          if (fnName != null) {
+            var sb = new StringBuilder(96);
+            if (fnName(dev, sb, 96) == 0) dName = sb.ToString().Trim();
+          }
+          _nvmlGpuNames.Add(dName);
+        }
       }
+      if (_nvmlDevices.Count == 0) { ShutdownNvml(); return; }
+      _nvmlGpuName = _nvmlGpuNames[0];
 
       _nvmlGetUtil = (NvmlDeviceGetUtilDel)Marshal.GetDelegateForFunctionPointer(pUtil, typeof(NvmlDeviceGetUtilDel));
       _nvmlGetTemp = (NvmlDeviceGetTempDel)Marshal.GetDelegateForFunctionPointer(pTemp, typeof(NvmlDeviceGetTempDel));
@@ -1795,7 +1885,8 @@ public static class SkullNeelTelemetry {
   static void ShutdownNvml() {
     try { if (_nvmlReady && _nvmlShutdown != null) _nvmlShutdown(); } catch {}
     _nvmlReady = false;
-    _nvmlDevice = IntPtr.Zero;
+    _nvmlDevices.Clear();
+    _nvmlGpuNames.Clear();
     if (_nvmlLib != IntPtr.Zero) {
       try { FreeLibrary(_nvmlLib); } catch {}
       _nvmlLib = IntPtr.Zero;
@@ -1805,58 +1896,231 @@ public static class SkullNeelTelemetry {
   static void ReadNvmlThrottled(out float gpuUsage, out float gpuTemp, out string gpuName) {
     EnsureNvmlInitialized();
     gpuName = _nvmlGpuName;
-    if (!_nvmlReady || _nvmlDevice == IntPtr.Zero) { gpuUsage = -1f; gpuTemp = -1f; return; }
+    if (!_nvmlReady || _nvmlDevices.Count == 0) { gpuUsage = -1f; gpuTemp = -1f; return; }
 
-    long nowMs = Environment.TickCount;
-    if (_lastNvmlPollTicks != 0 && unchecked(nowMs - _lastNvmlPollTicks) < 1500) {
+    long nowMs = MonotonicMs();
+    if (_lastNvmlPollMs != 0 && (nowMs - _lastNvmlPollMs) < 1500) {
       gpuUsage = _cachedNvmlUsage; gpuTemp = _cachedNvmlTemp; return;
     }
-    _lastNvmlPollTicks = nowMs;
+    _lastNvmlPollMs = nowMs;
 
     try {
-      NvmlUtilization util;
-      if (_nvmlGetUtil(_nvmlDevice, out util) == 0) {
-        _cachedNvmlUsage = util.gpu <= 100 ? (float)util.gpu : -1f;
+      // Multi-GPU selection: inspect all NVIDIA GPUs and select the most active discrete adapter
+      float bestU = -1f;
+      float bestT = -1f;
+      string bestName = _nvmlGpuName;
+      for (int i = 0; i < _nvmlDevices.Count; i++) {
+        IntPtr dev = _nvmlDevices[i];
+        float u = -1f;
+        float t = -1f;
+        NvmlUtilization util;
+        if (_nvmlGetUtil(dev, out util) == 0 && util.gpu <= 100) {
+          u = (float)util.gpu;
+        }
+        uint tempVal;
+        if (_nvmlGetTemp(dev, 0, out tempVal) == 0 && tempVal > 0 && tempVal < 150) {
+          t = (float)tempVal;
+        }
+        if (i == 0 || u > bestU || (bestU <= 0f && t > bestT)) {
+          bestU = u;
+          bestT = t;
+          if (i < _nvmlGpuNames.Count && !string.IsNullOrEmpty(_nvmlGpuNames[i])) {
+            bestName = _nvmlGpuNames[i];
+          }
+        }
       }
-      uint t;
-      if (_nvmlGetTemp(_nvmlDevice, 0, out t) == 0) {
-        _cachedNvmlTemp = (t > 0 && t < 150) ? (float)t : -1f;
-      }
+      _cachedNvmlUsage = bestU;
+      _cachedNvmlTemp = bestT;
+      _nvmlGpuName = bestName;
+      gpuName = bestName;
     } catch {}
 
     gpuUsage = _cachedNvmlUsage;
     gpuTemp = _cachedNvmlTemp;
   }
 
-  static float ReadPdhGpuFallback() {
-    long nowMs = Environment.TickCount;
-    if (_lastPdhGpuPollTicks != 0 && unchecked(nowMs - _lastPdhGpuPollTicks) < 2000) {
-      return _cachedPdhGpuUsage;
-    }
-    _lastPdhGpuPollTicks = nowMs;
+  static IntPtr AdlAllocMemory(int size) {
+    return Marshal.AllocHGlobal(size);
+  }
 
-    if (!_pdhGpuInitAttempted) {
-      _pdhGpuInitAttempted = true;
-      try {
-        var cat = new PerformanceCounterCategory("GPU Engine");
-        foreach (string inst in cat.GetInstanceNames()) {
-          if (inst.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0) {
-            var ctr = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
-            try { ctr.NextValue(); _pdhGpuCounters.Add(ctr); } catch { ctr.Dispose(); }
+  static void EnsureAmdAdlInitialized() {
+    if (_adlAttempted) return;
+    _adlAttempted = true;
+    try {
+      _adlLib = LoadTrustedSystemOrProgramDll("atiadlxx.dll", null);
+      if (_adlLib == IntPtr.Zero) return;
+
+      IntPtr pCreate = GetProcAddress(_adlLib, "ADL2_Main_Control_Create");
+      IntPtr pDestroy = GetProcAddress(_adlLib, "ADL2_Main_Control_Destroy");
+      IntPtr pCount = GetProcAddress(_adlLib, "ADL2_Adapter_NumberOfAdapters_Get");
+      IntPtr pTemp5 = GetProcAddress(_adlLib, "ADL2_Overdrive5_Temperature_Get");
+      IntPtr pTempN = GetProcAddress(_adlLib, "ADL2_OverdriveN_Temperature_Get");
+      IntPtr pAct5 = GetProcAddress(_adlLib, "ADL2_Overdrive5_CurrentActivity_Get");
+
+      if (pCreate == IntPtr.Zero || pCount == IntPtr.Zero || (pTemp5 == IntPtr.Zero && pTempN == IntPtr.Zero)) {
+        ShutdownAmdAdl();
+        return;
+      }
+
+      _adlMallocKeepAlive = new AdlMainMallocCallback(AdlAllocMemory);
+      var fnCreate = (Adl2MainControlCreateDel)Marshal.GetDelegateForFunctionPointer(pCreate, typeof(Adl2MainControlCreateDel));
+      if (fnCreate(_adlMallocKeepAlive, 1, out _adlContext) != 0 || _adlContext == IntPtr.Zero) {
+        ShutdownAmdAdl();
+        return;
+      }
+      if (pDestroy != IntPtr.Zero) _adlDestroy = (Adl2MainControlDestroyDel)Marshal.GetDelegateForFunctionPointer(pDestroy, typeof(Adl2MainControlDestroyDel));
+      var fnCount = (Adl2AdapterNumberOfAdaptersGetDel)Marshal.GetDelegateForFunctionPointer(pCount, typeof(Adl2AdapterNumberOfAdaptersGetDel));
+      if (fnCount(_adlContext, out _adlAdapterCount) != 0 || _adlAdapterCount <= 0) {
+        ShutdownAmdAdl();
+        return;
+      }
+      if (_adlAdapterCount > 8) _adlAdapterCount = 8;
+      if (pTemp5 != IntPtr.Zero) _adlGetTemp5 = (Adl2Overdrive5TemperatureGetDel)Marshal.GetDelegateForFunctionPointer(pTemp5, typeof(Adl2Overdrive5TemperatureGetDel));
+      if (pTempN != IntPtr.Zero) _adlGetTempN = (Adl2OverdriveNTemperatureGetDel)Marshal.GetDelegateForFunctionPointer(pTempN, typeof(Adl2OverdriveNTemperatureGetDel));
+      if (pAct5 != IntPtr.Zero) _adlGetActivity5 = (Adl2Overdrive5CurrentActivityGetDel)Marshal.GetDelegateForFunctionPointer(pAct5, typeof(Adl2Overdrive5CurrentActivityGetDel));
+      _adlReady = true;
+    } catch {
+      ShutdownAmdAdl();
+    }
+  }
+
+  static void ShutdownAmdAdl() {
+    try { if (_adlReady && _adlDestroy != null && _adlContext != IntPtr.Zero) _adlDestroy(_adlContext); } catch {}
+    _adlReady = false;
+    _adlContext = IntPtr.Zero;
+    _adlAdapterCount = 0;
+    if (_adlLib != IntPtr.Zero) {
+      try { FreeLibrary(_adlLib); } catch {}
+      _adlLib = IntPtr.Zero;
+    }
+  }
+
+  static void ReadAmdAdlThrottled(out float gpuUsage, out float gpuTemp) {
+    EnsureAmdAdlInitialized();
+    if (!_adlReady || _adlContext == IntPtr.Zero) { gpuUsage = -1f; gpuTemp = -1f; return; }
+
+    long nowMs = MonotonicMs();
+    if (_lastAdlPollMs != 0 && (nowMs - _lastAdlPollMs) < 1500) {
+      gpuUsage = _cachedAdlUsage; gpuTemp = _cachedAdlTemp; return;
+    }
+    _lastAdlPollMs = nowMs;
+
+    float bestTemp = -1f;
+    float bestUsage = -1f;
+    try {
+      for (int i = 0; i < _adlAdapterCount; i++) {
+        if (_adlGetTempN != null) {
+          int milliC;
+          if (_adlGetTempN(_adlContext, i, 1 /* EDGE */, out milliC) == 0) {
+            float c = milliC / 1000f;
+            if (c > 10f && c < 140f && c > bestTemp) bestTemp = c;
           }
         }
-        _pdhGpuReady = _pdhGpuCounters.Count > 0;
-      } catch {
-        _pdhGpuReady = false;
+        if (bestTemp <= 0f && _adlGetTemp5 != null) {
+          var tStruct = new AdlTemperature { iSize = Marshal.SizeOf(typeof(AdlTemperature)) };
+          if (_adlGetTemp5(_adlContext, i, 0, ref tStruct) == 0) {
+            float c = tStruct.iTemperature / 1000f;
+            if (c > 10f && c < 140f && c > bestTemp) bestTemp = c;
+          }
+        }
+        if (_adlGetActivity5 != null) {
+          var act = new AdlPmActivity { iSize = Marshal.SizeOf(typeof(AdlPmActivity)) };
+          if (_adlGetActivity5(_adlContext, i, ref act) == 0 && act.iActivityPercent >= 0 && act.iActivityPercent <= 100) {
+            if (act.iActivityPercent > bestUsage) bestUsage = (float)act.iActivityPercent;
+          }
+        }
       }
-      return -1f;
+    } catch {}
+
+    _cachedAdlUsage = bestUsage;
+    _cachedAdlTemp = bestTemp;
+    gpuUsage = _cachedAdlUsage;
+    gpuTemp = _cachedAdlTemp;
+  }
+
+  static void EnsureIntelIgclProbed() {
+    if (_igclAttempted) return;
+    _igclAttempted = true;
+    try {
+      // Official user-mode Intel Graphics Control Library (System32-only safe load)
+      _igclLib = LoadTrustedSystemOrProgramDll("ControlLib.dll", null);
+    } catch {}
+  }
+
+  static void ShutdownIntelIgcl() {
+    if (_igclLib != IntPtr.Zero) {
+      try { FreeLibrary(_igclLib); } catch {}
+      _igclLib = IntPtr.Zero;
+    }
+  }
+
+  static void RefreshPdhGpuCounters() {
+    try {
+      var cat = new PerformanceCounterCategory("GPU Engine");
+      string[] names = cat.GetInstanceNames();
+      var activeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+      foreach (string inst in names) {
+        if (inst.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) < 0) continue;
+        activeSet.Add(inst);
+        if (!_pdhGpuCounterMap.ContainsKey(inst)) {
+          var ctr = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+          try {
+            ctr.NextValue(); // prime baseline
+            _pdhGpuCounterMap[inst] = ctr;
+          } catch {
+            try { ctr.Dispose(); } catch {}
+          }
+        }
+      }
+
+      // Dispose stale counters for exited game/app PIDs so handles never leak
+      var staleKeys = new List<string>();
+      foreach (string existing in _pdhGpuCounterMap.Keys) {
+        if (!activeSet.Contains(existing)) staleKeys.Add(existing);
+      }
+      foreach (string k in staleKeys) {
+        PerformanceCounter oldCtr = _pdhGpuCounterMap[k];
+        _pdhGpuCounterMap.Remove(k);
+        try { oldCtr.Dispose(); } catch {}
+      }
+
+      _pdhGpuReady = _pdhGpuCounterMap.Count > 0;
+    } catch {
+      _pdhGpuReady = _pdhGpuCounterMap.Count > 0;
+    }
+  }
+
+  static float ReadPdhGpuFallback() {
+    long nowMs = MonotonicMs();
+    if (_lastPdhGpuPollMs != 0 && (nowMs - _lastPdhGpuPollMs) < 2000) {
+      return _cachedPdhGpuUsage;
+    }
+    _lastPdhGpuPollMs = nowMs;
+
+    // Periodically refresh GPU Engine instances (every 8s) so newly launched games on AMD/Intel are tracked live
+    if (_lastPdhGpuRefreshMs == 0 || (nowMs - _lastPdhGpuRefreshMs) >= 8000) {
+      bool firstInit = (_lastPdhGpuRefreshMs == 0);
+      _lastPdhGpuRefreshMs = nowMs;
+      RefreshPdhGpuCounters();
+      if (firstInit) return -1f;
     }
     if (!_pdhGpuReady) return -1f;
 
     try {
       double sum = 0.0;
-      foreach (var ctr in _pdhGpuCounters) {
-        try { sum += ctr.NextValue(); } catch {}
+      var deadKeys = new List<string>();
+      foreach (KeyValuePair<string, PerformanceCounter> kv in _pdhGpuCounterMap) {
+        try {
+          sum += kv.Value.NextValue();
+        } catch {
+          deadKeys.Add(kv.Key);
+        }
+      }
+      foreach (string dk in deadKeys) {
+        PerformanceCounter oldCtr = _pdhGpuCounterMap[dk];
+        _pdhGpuCounterMap.Remove(dk);
+        try { oldCtr.Dispose(); } catch {}
       }
       if (sum < 0) sum = 0;
       if (sum > 100) sum = 100;
@@ -1866,11 +2130,11 @@ public static class SkullNeelTelemetry {
   }
 
   static float ReadAcpiCpuTempFallback() {
-    long nowMs = Environment.TickCount;
-    if (_lastThermTicks != 0 && unchecked(nowMs - _lastThermTicks) < 5000) {
+    long nowMs = MonotonicMs();
+    if (_lastThermMs != 0 && (nowMs - _lastThermMs) < 5000) {
       return _cachedThermTemp;
     }
-    _lastThermTicks = nowMs;
+    _lastThermMs = nowMs;
 
     float maxC = -1f;
 
@@ -1928,14 +2192,22 @@ public static class SkullNeelTelemetry {
     float acpiT = ReadAcpiCpuTempFallback();
     if (acpiT > 0.5f) cpuTemp = acpiT;
 
-    // 3. Official User-Mode NVIDIA NVML & Windows PDH GPU Engine (NVIDIA/AMD/Intel)
+    // 3. Official User-Mode Multi-GPU NVIDIA NVML, AMD ADL, Intel IGCL & Dynamic PDH GPU Engine
     float nvUsage, nvTemp; string nvName;
     ReadNvmlThrottled(out nvUsage, out nvTemp, out nvName);
     if (bestGpuUsage < 0f && nvUsage >= 0f) bestGpuUsage = nvUsage;
     if (bestGpuTemp <= 0f && nvTemp > 0f) bestGpuTemp = nvTemp;
     if (string.IsNullOrEmpty(gpuName) && !string.IsNullOrEmpty(nvName)) gpuName = nvName;
 
+    if (bestGpuUsage < 0f || bestGpuTemp <= 0f) {
+      float adlUsage, adlTemp;
+      ReadAmdAdlThrottled(out adlUsage, out adlTemp);
+      if (bestGpuUsage < 0f && adlUsage >= 0f) bestGpuUsage = adlUsage;
+      if (bestGpuTemp <= 0f && adlTemp > 0f) bestGpuTemp = adlTemp;
+    }
+
     if (bestGpuUsage < 0f) {
+      EnsureIntelIgclProbed();
       float pdhGpu = ReadPdhGpuFallback();
       if (pdhGpu >= 0f) bestGpuUsage = pdhGpu;
     }
@@ -2365,9 +2637,12 @@ public static class SkullNeelTelemetry {
       EtwAppBwTracker.StopSession();
       EtwFpsTracker.StopSession();
       ShutdownNvml();
-      foreach (var c in _pdhGpuCounters) {
+      ShutdownAmdAdl();
+      ShutdownIntelIgcl();
+      foreach (var c in _pdhGpuCounterMap.Values) {
         try { c.Dispose(); } catch {}
       }
+      _pdhGpuCounterMap.Clear();
       foreach (var c in _pdhThermCounters) {
         try { c.Dispose(); } catch {}
       }

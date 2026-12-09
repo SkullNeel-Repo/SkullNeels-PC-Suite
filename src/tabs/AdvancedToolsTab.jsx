@@ -14,9 +14,11 @@ import OrphanShortcutsPanel from '../components/tools/OrphanShortcutsPanel';
 import LargeFilesPanel from '../components/tools/LargeFilesPanel';
 import DuplicateHunterPanel from '../components/tools/DuplicateHunterPanel';
 import MaintenanceSchedulerPanel from '../components/tools/MaintenanceSchedulerPanel';
+import DiskVisualizerPanel from '../components/tools/DiskVisualizerPanel';
+import BrowserExtensionsPanel from '../components/tools/BrowserExtensionsPanel';
 
 const SECTION_DEFAULT_SUBTAB = {
-  storage: 'largefiles',
+  storage: 'visualizer',
   apps: 'uninstaller',
   wifi: 'wifi',
   all: 'wifi'
@@ -34,10 +36,10 @@ export default function AdvancedToolsTab({
   const { rigProfile, resolveSafety } = useSafetyAndRig();
   const resolveValidSubTab = (candidate) => {
     const allowedByMode = {
-      storage: ['largefiles', 'duplicates', 'shortcuts'],
-      apps: ['uninstaller', 'updates', 'scheduler'],
+      storage: ['visualizer', 'largefiles', 'duplicates', 'shortcuts'],
+      apps: ['uninstaller', 'updates', 'extensions', 'scheduler'],
       wifi: ['wifi'],
-      all: ['wifi', 'uninstaller', 'updates', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
+      all: ['wifi', 'uninstaller', 'updates', 'extensions', 'visualizer', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
     };
     const allowed = allowedByMode[sectionMode] || allowedByMode.all;
     if (candidate && allowed.includes(candidate)) return candidate;
@@ -659,17 +661,19 @@ export default function AdvancedToolsTab({
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
     { id: 'uninstaller', label: 'App Uninstaller', icon: 'uninstaller', badge: `${apps.length} APPS` },
     { id: 'updates', label: 'App Updates (Winget)', icon: 'winget', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
+    { id: 'extensions', label: 'Browser Extensions', icon: 'browser', badge: 'AUDIT' },
+    { id: 'visualizer', label: 'Space Visualizer', icon: 'storage', badge: 'SUNBURST' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: storage.largeFiles.length > 0 ? `${storage.largeFiles.length}` : '>500MB' },
-    { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: storage.duplicateGroups.length > 0 ? `${storage.duplicateGroups.length} SETS` : 'MD5' },
+    { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: storage.duplicateGroups.length > 0 ? `${storage.duplicateGroups.length} SETS` : 'SHA-256' },
     { id: 'shortcuts', label: 'Orphans & Links', icon: 'shortcuts', badge: (storage.brokenShortcuts.length + storage.emptyDirs.length) > 0 ? `${storage.brokenShortcuts.length + storage.emptyDirs.length}` : 'READY' },
     { id: 'scheduler', label: 'Maintenance Scheduler', icon: 'scheduler', badge: scheduler.taskStatus.exists ? 'ACTIVE' : 'STANDBY' }
   ];
 
   const modeTabs =
     sectionMode === 'storage'
-      ? allUtilityTabs.filter(t => ['largefiles', 'duplicates', 'shortcuts'].includes(t.id))
+      ? allUtilityTabs.filter(t => ['visualizer', 'largefiles', 'duplicates', 'shortcuts'].includes(t.id))
       : sectionMode === 'apps'
-      ? allUtilityTabs.filter(t => ['uninstaller', 'updates', 'scheduler'].includes(t.id))
+      ? allUtilityTabs.filter(t => ['uninstaller', 'updates', 'extensions', 'scheduler'].includes(t.id))
       : sectionMode === 'wifi'
       ? allUtilityTabs.filter(t => t.id === 'wifi')
       : allUtilityTabs;
@@ -679,21 +683,21 @@ export default function AdvancedToolsTab({
       ? {
           icon: 'storage',
           title: 'Storage Analyzer & File Tools',
-          badge: 'DISK UTILITIES',
-          desc: 'Hunt >500 MB oversized files, bit-identical MD5 duplicates, dead shortcuts, and orphan directories.'
+          badge: '4 DISK TOOLS',
+          desc: 'Interactive sunburst space visualizer, >500 MB large file scanner, SHA-256 duplicate hunter, and dead shortcut sweeper.'
         }
       : sectionMode === 'apps'
       ? {
           icon: 'apps',
           title: 'Applications & Automated Maintenance',
-          badge: '3 UTILITIES',
-          desc: 'Deep application uninstaller, Winget silent package updates, and Windows Task Scheduler silent maintenance.'
+          badge: '4 UTILITIES',
+          desc: 'Deep application uninstaller, Winget silent package updates, browser extension permission audit, and Task Scheduler.'
         }
       : {
           icon: 'apps',
           title: 'Advanced System & Hardware Tools',
-          badge: '7 UTILITIES',
-          desc: 'Saved Wi-Fi key viewer, deep application uninstaller, Winget app updater, orphan sweeper, large file eraser, duplicate hunter, and scheduled maintenance.'
+          badge: '9 UTILITIES',
+          desc: 'Saved Wi-Fi key viewer, deep uninstaller, Winget updater, extension inspector, sunburst visualizer, large file eraser, SHA-256 duplicate hunter, and scheduler.'
         };
 
   return (
@@ -819,10 +823,23 @@ export default function AdvancedToolsTab({
         />
       )}
 
+      {activeSubTab === 'extensions' && (
+        <BrowserExtensionsPanel onLog={onLog} />
+      )}
+
+      {activeSubTab === 'visualizer' && (
+        <DiskVisualizerPanel onLog={onLog} />
+      )}
+
       {activeSubTab === 'largefiles' && (
         <LargeFilesPanel
           largeFiles={storage.largeFiles}
+          largeRootPath={storage.largeRootPath}
+          setLargeRootPath={storage.setLargeRootPath}
+          largeMaxDepth={storage.largeMaxDepth}
+          setLargeMaxDepth={storage.setLargeMaxDepth}
           isScanningFiles={storage.isScanningFiles}
+          scanProgress={storage.scanProgress}
           confirmDeletePath={storage.confirmDeletePath}
           setConfirmDeletePath={storage.setConfirmDeletePath}
           deletingPath={storage.deletingPath}
@@ -830,6 +847,7 @@ export default function AdvancedToolsTab({
           onLog={onLog}
           showToast={showToast}
           onScanLargeFiles={storage.handleScanLargeFiles}
+          onAbortScan={storage.handleAbortStorageScan}
           onPermanentDeleteFile={storage.handlePermanentDeleteFile}
         />
       )}
@@ -838,8 +856,11 @@ export default function AdvancedToolsTab({
         <DuplicateHunterPanel
           dupFolder={storage.dupFolder}
           setDupFolder={storage.setDupFolder}
+          dupMaxDepth={storage.dupMaxDepth}
+          setDupMaxDepth={storage.setDupMaxDepth}
           duplicateGroups={storage.duplicateGroups}
           isScanningDups={storage.isScanningDups}
+          scanProgress={storage.scanProgress}
           confirmDeletePath={storage.confirmDeletePath}
           setConfirmDeletePath={storage.setConfirmDeletePath}
           deletingPath={storage.deletingPath}
@@ -847,6 +868,7 @@ export default function AdvancedToolsTab({
           onLog={onLog}
           showToast={showToast}
           onScanDuplicates={storage.handleScanDuplicates}
+          onAbortScan={storage.handleAbortStorageScan}
           onPermanentDeleteFile={storage.handlePermanentDeleteFile}
         />
       )}

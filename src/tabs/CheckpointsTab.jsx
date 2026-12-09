@@ -23,6 +23,8 @@ import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
+import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
+import SuiteProfileBackupCard from '../components/checkpoints/SuiteProfileBackupCard';
 
 function formatLedgerState(kind, state) {
   if (!state || typeof state !== 'object') return 'Unknown';
@@ -336,9 +338,29 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           try {
             const res = await window.electronAPI.createRestorePoint(desc);
             if (res && res.success) {
-              const msg = `Restore point "${desc}" was registered into Windows System Protection.`;
-              finishStep(0, { category: 'checkpoint', success: true, actionStatus: 'COMPLETED', message: msg });
-              onLog({ title: 'Checkpoint Created', type: 'success', message: msg });
+              const isCapped = Boolean(res.throttledByFrequencyCap);
+              const msg = isCapped
+                ? (res.warning || 'Windows skipped creating a second restore point because one was already created within the last 24 hours (SystemRestorePointCreationFrequency cap).')
+                : `Restore point "${desc}" was registered into Windows System Protection.`;
+              finishStep(0, {
+                category: 'checkpoint',
+                success: true,
+                actionStatus: isCapped ? '24H CAP ACTIVE' : 'COMPLETED',
+                message: msg
+              });
+              onLog({
+                title: isCapped ? 'Restore Point 24h Frequency Cap' : 'Checkpoint Created',
+                type: isCapped ? 'warning' : 'success',
+                message: msg
+              });
+              if (isCapped) {
+                showToast?.({
+                  title: 'Windows 24-Hour Restore Cap',
+                  statusLabel: 'CAPPED',
+                  type: 'warning',
+                  message: msg
+                });
+              }
               setCustomDesc('');
               setIsFormOpen(false);
               await loadCheckpoints();
@@ -736,11 +758,47 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>ACTION &amp; CHECKPOINT TIMELINE ({actionHistory.length})</span>
+          <span>ACTION TIMELINE ({actionHistory.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-crash-doctor"
+          aria-selected={activeView === 'crashdoctor'}
+          onClick={() => setActiveView('crashdoctor')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'crashdoctor'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>BSOD &amp; CRASH DOCTOR</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-profile-backup"
+          aria-selected={activeView === 'backup'}
+          onClick={() => setActiveView('backup')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'backup'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <HardDrive className="w-3.5 h-3.5" />
+          <span>SUITE PROFILE BACKUP</span>
         </button>
       </div>
 
-      {activeView === 'ledger' ? (
+      {activeView === 'crashdoctor' ? (
+        <CrashDoctorPanel onLog={onLog} />
+      ) : activeView === 'backup' ? (
+        <SuiteProfileBackupCard onLog={onLog} />
+      ) : activeView === 'ledger' ? (
         <div role="tabpanel" aria-labelledby="tab-config-ledger" className="space-y-3 font-mono">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span id="config-ledger-caption" className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
