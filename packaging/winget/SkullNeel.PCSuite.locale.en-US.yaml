@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: SkullNeel.PCSuite
-PackageVersion: 1.4.4
+PackageVersion: 2.0.0
 PackageLocale: en-US
 Publisher: SkullNeel
 PackageName: SkullNeel's PC Suite
