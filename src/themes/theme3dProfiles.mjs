@@ -20,7 +20,7 @@ export const THEME_3D_PROFILES = {
     group: 'Originals',
     finishLabel: 'Carbon Weave + Brushed Titanium + Molten Ember',
     isLight: false,
-    chassisFilter: 'brightness(0.86) contrast(1.16) saturate(0.92)',
+    chassisFilter: 'brightness(1.08) contrast(1.26) saturate(1.06)',
     coreGlowPx: 7,
     chassisColor: '#171e2b',
     chassisMetalness: 0.78,

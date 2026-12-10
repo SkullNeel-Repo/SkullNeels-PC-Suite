@@ -53,9 +53,9 @@ export default function LargeFilesPanel({
   return (
     <div data-search-target="storage-largefiles" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-purple-500/40">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
-          <div>
-            <div className="flex items-center space-x-2">
+        <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-3.5">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
                 Large File &amp; Drive Space Scanner
               </h3>
@@ -65,12 +65,12 @@ export default function LargeFilesPanel({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400">
-              Finds large files (&gt; 500 MB) across user folders or whole drives with mid-walk cancellation.
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Finds large files (&gt; 500 MB) across user folders or whole drives. <span className="text-slate-300 font-medium">Folder Depth</span> sets how many nested subfolder levels to search (Quick = fastest, Deep = most thorough).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {setDeleteMode && (
               <div
                 role="group"
@@ -120,17 +120,23 @@ export default function LargeFilesPanel({
             )}
 
             {setLargeMaxDepth && (
-              <select
-                value={largeMaxDepth}
-                onChange={(e) => setLargeMaxDepth(Number(e.target.value))}
-                disabled={isScanningFiles}
-                aria-label="Large files scan depth"
-                className="sn-select rounded-xl px-2.5 py-2 text-xs font-mono"
+              <label
+                className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400"
+                title="How many nested subfolder levels deep to scan. Quick (4) is fastest; Standard (6) balances speed and coverage; Deep (8) reaches deeply nested folders."
               >
-                <option value={4}>Depth 4</option>
-                <option value={6}>Depth 6</option>
-                <option value={8}>Depth 8</option>
-              </select>
+                <span className="hidden sm:inline text-slate-400">Depth:</span>
+                <select
+                  value={largeMaxDepth}
+                  onChange={(e) => setLargeMaxDepth(Number(e.target.value))}
+                  disabled={isScanningFiles}
+                  aria-label="Folder scan depth (subfolder levels)"
+                  className="sn-select rounded-xl px-2.5 py-2 text-xs font-mono"
+                >
+                  <option value={4}>Quick (4 folders deep)</option>
+                  <option value={6}>Standard (6 folders deep)</option>
+                  <option value={8}>Deep (8 folders deep)</option>
+                </select>
+              </label>
             )}
 
             {isScanningFiles && onAbortScan ? (

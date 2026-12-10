@@ -963,90 +963,92 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
           )}
 
           <ErrorBoundary key={activeTab} tabName={activeTab}>
-            <Suspense fallback={<div className="p-8 text-xs font-mono text-slate-400">Loading module...</div>}>
-              {activeTab === 'cleaner' && (
-                <CleanerHub
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  onRestartAdmin={handleRestartAdmin}
-                  initialSubTab={subTabNav.target || 'general'}
-                  subTabKey={subTabNav.seq}
-                />
-              )}
-              {activeTab === 'storage' && (
-                <AdvancedToolsTab
-                  key="storage"
-                  sectionMode="storage"
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  initialSubTab={subTabNav.target || 'visualizer'}
-                  subTabKey={subTabNav.seq}
-                />
-              )}
-              {activeTab === 'optimizer' && (
-                <OptimisationTab 
-                  onLog={addLog} 
-                  isAdmin={isAdmin} 
-                  onRestartAdmin={handleRestartAdmin}
-                  sysStats={sysStats} 
-                  onRefreshStats={fetchStats}
-                  initialSubTab={subTabNav.target || 'memory'}
-                  subTabKey={subTabNav.seq}
-                />
-              )}
-              {activeTab === 'debloaters' && (
-                <WindowsDebloaterTab onLog={addLog} isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin} />
-              )}
-              {activeTab === 'apps' && (
-                <AdvancedToolsTab
-                  key="apps"
-                  sectionMode="apps"
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  initialSubTab={subTabNav.target || 'uninstaller'}
-                  subTabKey={subTabNav.seq}
-                />
-              )}
-              {activeTab === 'network' && (
-                <NetworkTroubleshootTab
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  initialSubTab={subTabNav.target || 'sockets'}
-                  subTabKey={subTabNav.seq}
-                />
-              )}
-              {activeTab === 'speedtest' && (
-                <SpeedtestTab
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  isNetOverlayEnabled={isNetOverlayEnabled}
-                  onToggleNetOverlay={handleToggleNetOverlay}
-                />
-              )}
-              {activeTab === 'security' && (
-                <SecurityHub
-                  onLog={addLog}
-                  isAdmin={isAdmin}
-                  onRestartAdmin={handleRestartAdmin}
-                  initialSubTab={subTabNav.target || 'dns'}
-                  subTabKey={subTabNav.seq}
-                  autoPromptRevertAllSeq={autoPromptRevertAllSeq}
-                  focusTargetId={searchFocus.targetId}
-                  focusSeq={searchFocus.seq}
-                />
-              )}
-              {activeTab === 'overview' && (
-                <SystemOverviewTab 
-                  sysStats={sysStats} 
-                  isAdmin={isAdmin} 
-                  onSelectTab={navigateTo} 
-                  onRestartAdmin={handleRestartAdmin}
-                  onLog={addLog}
-                  onRefreshStats={fetchStats}
-                  onOpenStudio3D={() => setIsStudio3DOpen(true)}
-                />
-              )}
-            </Suspense>
+            <div key={activeTab} className="sn-tab-enter">
+              <Suspense fallback={<div className="p-8 text-xs font-mono text-slate-400">Loading module...</div>}>
+                {activeTab === 'cleaner' && (
+                  <CleanerHub
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    onRestartAdmin={handleRestartAdmin}
+                    initialSubTab={subTabNav.target || 'general'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
+                {activeTab === 'storage' && (
+                  <AdvancedToolsTab
+                    key="storage"
+                    sectionMode="storage"
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    initialSubTab={subTabNav.target || 'visualizer'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
+                {activeTab === 'optimizer' && (
+                  <OptimisationTab 
+                    onLog={addLog} 
+                    isAdmin={isAdmin} 
+                    onRestartAdmin={handleRestartAdmin}
+                    sysStats={sysStats} 
+                    onRefreshStats={fetchStats}
+                    initialSubTab={subTabNav.target || 'memory'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
+                {activeTab === 'debloaters' && (
+                  <WindowsDebloaterTab onLog={addLog} isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin} />
+                )}
+                {activeTab === 'apps' && (
+                  <AdvancedToolsTab
+                    key="apps"
+                    sectionMode="apps"
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    initialSubTab={subTabNav.target || 'uninstaller'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
+                {activeTab === 'network' && (
+                  <NetworkTroubleshootTab
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    initialSubTab={subTabNav.target || 'sockets'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
+                {activeTab === 'speedtest' && (
+                  <SpeedtestTab
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    isNetOverlayEnabled={isNetOverlayEnabled}
+                    onToggleNetOverlay={handleToggleNetOverlay}
+                  />
+                )}
+                {activeTab === 'security' && (
+                  <SecurityHub
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    onRestartAdmin={handleRestartAdmin}
+                    initialSubTab={subTabNav.target || 'dns'}
+                    subTabKey={subTabNav.seq}
+                    autoPromptRevertAllSeq={autoPromptRevertAllSeq}
+                    focusTargetId={searchFocus.targetId}
+                    focusSeq={searchFocus.seq}
+                  />
+                )}
+                {activeTab === 'overview' && (
+                  <SystemOverviewTab 
+                    sysStats={sysStats} 
+                    isAdmin={isAdmin} 
+                    onSelectTab={navigateTo} 
+                    onRestartAdmin={handleRestartAdmin}
+                    onLog={addLog}
+                    onRefreshStats={fetchStats}
+                    onOpenStudio3D={() => setIsStudio3DOpen(true)}
+                  />
+                )}
+              </Suspense>
+            </div>
           </ErrorBoundary>
         </div>
 

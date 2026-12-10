@@ -288,6 +288,15 @@ export default function ActionStage3D({
             ? Math.min(1, (now - st.settleStartTime) / 1200)
             : (st.phase === 'completed' ? 1 : 0);
 
+          const liveMotionFactor = reducedMotion ? 0 : (1 - settle01 * 0.85);
+          camera.position.x = Math.sin(elapsedSec * 0.48) * 0.14 * liveMotionFactor;
+          camera.position.y = 0.30 + Math.cos(elapsedSec * 0.38) * 0.06 * liveMotionFactor;
+          camera.lookAt(0, 0, 0);
+
+          coreGlowLight.intensity = isSettling
+            ? 2.25 - settle01 * 0.45
+            : 1.85 + Math.sin(elapsedSec * 2.6) * 0.35 * (reducedMotion ? 0 : 1);
+
           rig.update(
             elapsedSec,
             {

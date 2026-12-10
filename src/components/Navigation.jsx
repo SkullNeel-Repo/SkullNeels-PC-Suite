@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  ShieldCheck, 
+import {
+  ShieldCheck,
   ShieldAlert,
   Cpu,
   ScrollText,
   Monitor,
-  Activity
+  Activity,
+  ChevronRight
 } from 'lucide-react';
 import Icon3D from './Icon3D';
 import { useTheme } from '../context/ThemeContext';
@@ -23,7 +24,7 @@ const NAV_SECTIONS = [
     secIcon: 'sec_cleaner',
     items: [
       { id: 'cleaner', icon: 'cleaner', label: 'System & Clean', desc: 'Temp, OS & Browser Purge' },
-      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Large Files, MD5 & Links' }
+      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Large Files, SHA-256 & Links' }
     ]
   },
   {
@@ -40,7 +41,7 @@ const NAV_SECTIONS = [
     secIcon: 'sec_sec',
     items: [
       { id: 'network', icon: 'network', label: 'Network & Wi-Fi', desc: 'Sockets, Repairs & Wi-Fi Keys' },
-      { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Ookla-Grade Bench & Ping' },
+      { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Multi-Node Bench & Ping' },
       { id: 'security', icon: 'security', label: 'DNS & Recovery', desc: 'DoH Shield & Restore Points' }
     ]
   }
@@ -85,48 +86,48 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
   }, []);
 
   return (
-    <div className="grid grid-cols-2 gap-1.5 pt-0.5 font-mono text-[9.5px]">
+    <div className="grid grid-cols-2 gap-1.5 font-mono text-[9.5px] tabular-nums">
       <div
-        className="bg-black/45 border border-white/[0.06] rounded-lg px-2 py-1 flex flex-col"
+        className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1 flex items-center justify-between gap-1"
         title={
           hwStats.cpuTemp != null
             ? `CPU Core / Package Temperature: ${hwStats.cpuTemp}°C`
             : 'Zero-driver anti-cheat safe mode active (reads Windows ACPI / optional MSI Afterburner shared memory when open — no kernel drivers)'
         }
       >
-        <div className="flex items-center justify-between text-slate-400">
-          <span className="font-bold">CPU</span>
+        <div className="flex flex-col leading-tight">
+          <span className="text-[8.5px] text-slate-400 font-bold">CPU</span>
           <span
-            className="font-bold"
-            style={{ color: hwStats.cpuTemp != null ? getLevelTextColor(hwStats.cpuTemp, 'temp', isLight) : undefined }}
+            className="font-extrabold text-[10.5px]"
+            style={{ color: getLevelTextColor(hwStats.cpuUsage ?? 0, 'usage', isLight) }}
           >
-            {hwStats.cpuTemp !== null && hwStats.cpuTemp !== undefined ? `${hwStats.cpuTemp}°C` : '--°C'}
+            {hwStats.cpuUsage ?? 0}%
           </span>
         </div>
-        <div
-          className="font-extrabold text-[11px] leading-tight"
-          style={{ color: getLevelTextColor(hwStats.cpuUsage ?? 0, 'usage', isLight) }}
+        <span
+          className="font-bold text-[9.5px] text-slate-300"
+          style={{ color: hwStats.cpuTemp != null ? getLevelTextColor(hwStats.cpuTemp, 'temp', isLight) : undefined }}
         >
-          {hwStats.cpuUsage ?? 0}%
-        </div>
+          {hwStats.cpuTemp !== null && hwStats.cpuTemp !== undefined ? `${hwStats.cpuTemp}°C` : '--°C'}
+        </span>
       </div>
 
-      <div className="bg-black/45 border border-white/[0.06] rounded-lg px-2 py-1 flex flex-col">
-        <div className="flex items-center justify-between text-slate-400">
-          <span className="font-bold">GPU</span>
+      <div className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1 flex items-center justify-between gap-1">
+        <div className="flex flex-col leading-tight">
+          <span className="text-[8.5px] text-slate-400 font-bold">GPU</span>
           <span
-            className="font-bold"
-            style={{ color: hwStats.gpuTemp != null ? getLevelTextColor(hwStats.gpuTemp, 'temp', isLight) : undefined }}
+            className="font-extrabold text-[10.5px]"
+            style={{ color: getLevelTextColor(hwStats.gpuUsage ?? 0, 'usage', isLight) }}
           >
-            {hwStats.gpuTemp !== null && hwStats.gpuTemp !== undefined ? `${hwStats.gpuTemp}°C` : '--°C'}
+            {hwStats.gpuUsage ?? 0}%
           </span>
         </div>
-        <div
-          className="font-extrabold text-[11px] leading-tight"
-          style={{ color: getLevelTextColor(hwStats.gpuUsage ?? 0, 'usage', isLight) }}
+        <span
+          className="font-bold text-[9.5px] text-slate-300"
+          style={{ color: hwStats.gpuTemp != null ? getLevelTextColor(hwStats.gpuTemp, 'temp', isLight) : undefined }}
         >
-          {hwStats.gpuUsage ?? 0}%
-        </div>
+          {hwStats.gpuTemp !== null && hwStats.gpuTemp !== undefined ? `${hwStats.gpuTemp}°C` : '--°C'}
+        </span>
       </div>
     </div>
   );
@@ -149,48 +150,66 @@ export default React.memo(function Navigation({
   const ramPercent = sysStats?.memUsagePercent ?? 0;
 
   return (
-    <aside className="w-[17.5rem] xl:w-[18.75rem] my-2.5 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-3 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
-      {/* Scrollable Navigation Sections with Clean Vertical Rhythm */}
-      <div className="space-y-3 overflow-y-auto pr-0.5 min-h-0">
+    <aside className="w-[17rem] xl:w-[18.25rem] my-2 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-2 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
+      {/* Precision Machined Navigation Rail — Balanced to keep all 9 modules visible cleanly */}
+      <div className="space-y-1.5 overflow-y-auto pr-0.5 min-h-0">
         {NAV_SECTIONS.map((sec) => (
-          <div key={sec.code} className="space-y-1">
+          <div key={sec.code} className="space-y-[3px]">
             <div className="px-2 flex items-center gap-1.5">
-              <Icon3D name={sec.secIcon} size={13} />
-              <span className="text-[9.5px] font-mono font-bold text-slate-400/90 tracking-[0.12em] uppercase">
+              <Icon3D name={sec.secIcon} size={11} />
+              <span className="text-[8.5px] font-mono font-bold text-slate-400/95 tracking-[0.14em] uppercase whitespace-nowrap">
                 {sec.code}
               </span>
-              <span className="h-[1px] flex-1 ml-1 bg-gradient-to-r from-white/10 to-transparent" />
+              <span className="h-[1px] flex-1 ml-1 bg-gradient-to-r from-white/15 via-white/5 to-transparent" />
             </div>
 
-            <nav className="space-y-0.5">
+            <nav className="space-y-[3px]">
               {sec.items.map((tab) => {
                 const isActive = activeTab === tab.id;
 
                 return (
                   <button
                     key={tab.id}
+                    type="button"
                     onClick={() => onSelectTab(tab.id)}
                     title={`${tab.label} — ${tab.desc}`}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer text-left ${
+                    className={`group w-full flex items-center justify-between px-2 py-[5px] rounded-xl text-xs cursor-pointer text-left ${
                       isActive
                         ? 'glass-nav-pill-active text-white font-bold'
-                        : 'glass-nav-pill text-slate-300 font-medium hover:text-white'
+                        : 'glass-nav-pill text-slate-200/90 font-medium hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center space-x-2.5 truncate">
-                      <Icon3D name={tab.icon || tab.id} size={20} active={isActive} />
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                          isActive
+                            ? 'bg-black/45 border-[#ff5500]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                            : 'bg-black/30 border-white/[0.07] group-hover:border-white/[0.16]'
+                        }`}
+                      >
+                        <Icon3D name={tab.icon || tab.id} size={16} active={isActive} />
+                      </span>
 
-                      <div className="flex flex-col truncate">
+                      <div className="flex flex-col min-w-0">
                         <span className="truncate tracking-[0.01em] text-[12px] leading-tight">
                           {tab.label}
                         </span>
-                        <span className={`hidden [@media(min-height:980px)]:block text-[8.5px] font-mono truncate leading-tight ${
-                          isActive ? 'text-orange-200/85 font-medium' : 'text-slate-400/80'
+                        <span className={`hidden [@media(min-height:960px)]:block text-[8.5px] font-mono truncate leading-tight ${
+                          isActive ? 'text-orange-200/85 font-medium' : 'text-slate-400/85'
                         }`}>
                           {tab.desc}
                         </span>
                       </div>
                     </div>
+
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 shrink-0 transition-all duration-150 ${
+                        isActive
+                          ? 'text-[#ff7a33] opacity-100 translate-x-0'
+                          : 'text-slate-500 opacity-0 -translate-x-1 group-hover:opacity-80 group-hover:translate-x-0'
+                      }`}
+                      aria-hidden="true"
+                    />
                   </button>
                 );
               })}
@@ -199,18 +218,18 @@ export default React.memo(function Navigation({
         ))}
       </div>
 
-      {/* Lower Chassis Instrument Bay (RAM, CPU/GPU Telemetry, Game HUD & Console) */}
-      <div className="mt-2 space-y-1.5 shrink-0">
+      {/* Compact Lower Chassis Instrument Bay (RAM, CPU/GPU Telemetry, Game HUD & Console) */}
+      <div className="mt-1.5 space-y-1.5 shrink-0">
         {sysStats && (
-          <div className="hidden [@media(min-height:640px)]:flex flex-col space-y-2 chrono-well rounded-xl p-2.5 border border-white/[0.08] bg-black/45">
-            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5 gap-2">
+          <div className="hidden [@media(min-height:680px)]:flex flex-col space-y-1.5 chrono-well rounded-xl p-2 border border-white/[0.08]">
+            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1 gap-2">
               <div className="flex items-center space-x-1.5 min-w-0">
                 <Cpu className="w-3 h-3 text-[#ff661a] shrink-0" />
                 <span className="text-[9.5px] font-mono font-bold text-slate-200 uppercase tracking-wider truncate">
                   {sysStats.hostname || 'WORKSTATION'}
                 </span>
               </div>
-              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
+              <span className={`text-[8.5px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
                 isAdmin
                   ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
                   : 'bg-amber-950/70 text-amber-300 border-amber-500/40'
@@ -221,8 +240,8 @@ export default React.memo(function Navigation({
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
-                <span className="text-slate-400">MEMORY LOAD</span>
+              <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums">
+                <span className="text-slate-400">MEMORY</span>
                 <span className="text-white font-bold">
                   {sysStats.usedMemGB}/{sysStats.totalMemGB} GB <span className="text-[#ff7029]">({ramPercent}%)</span>
                 </span>
@@ -243,62 +262,61 @@ export default React.memo(function Navigation({
             {/* Real-Time CPU & GPU Usage + Temperature Matrix (Isolated 1Hz Subscriber) */}
             <SidebarHardwareSensors isLight={isLight} />
 
-            <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 pt-1 border-t border-white/[0.06] gap-1.5 tabular-nums">
-              <span className="truncate whitespace-nowrap">{sysStats.cpuCores || 0}T · {sysStats.uptimeHours || '0'}h</span>
-              <div className="flex items-center gap-1 shrink-0">
-                {onToggleOverlay && (
-                  <button
-                    type="button"
-                    onClick={onToggleOverlay}
-                    title="Toggle In-Game Stats HUD (FPS / Frame-Time / CPU / GPU)"
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
-                      isOverlayEnabled
-                        ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/50'
-                        : 'border-white/10 hover:bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    <Monitor className="w-2.5 h-2.5" />
-                    <span>{isOverlayEnabled ? 'HUD ON' : 'HUD'}</span>
-                  </button>
-                )}
-                {onToggleNetOverlay && (
-                  <button
-                    type="button"
-                    onClick={onToggleNetOverlay}
-                    title="Toggle Live Internet Traffic HUD"
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
-                      isNetOverlayEnabled
-                        ? 'bg-cyan-950/75 text-cyan-300 border-cyan-500/50'
-                        : 'border-white/10 hover:bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    <Activity className="w-2.5 h-2.5" />
-                    <span>{isNetOverlayEnabled ? 'NET ON' : 'NET'}</span>
-                  </button>
-                )}
-                {onToggleLogs && (
-                  <button
-                    type="button"
-                    onClick={onToggleLogs}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
-                      isLogOpen
-                        ? 'bg-[#ff5500]/20 text-[#ff7733] border-[#ff5500]/45'
-                        : 'border-transparent hover:bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    <ScrollText className="w-2.5 h-2.5" />
-                    <span>LOG</span>
-                  </button>
-                )}
-              </div>
+            <div className="grid grid-cols-3 gap-1 text-[9px] font-mono text-slate-400 pt-1 border-t border-white/[0.06]">
+              {onToggleOverlay && (
+                <button
+                  type="button"
+                  onClick={onToggleOverlay}
+                  title="Toggle In-Game Stats HUD (FPS / Frame-Time / CPU / GPU)"
+                  className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
+                    isOverlayEnabled
+                      ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/50'
+                      : 'border-white/10 hover:bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <Monitor className="w-2.5 h-2.5 shrink-0" />
+                  <span>{isOverlayEnabled ? 'HUD ON' : 'HUD'}</span>
+                </button>
+              )}
+              {onToggleNetOverlay && (
+                <button
+                  type="button"
+                  onClick={onToggleNetOverlay}
+                  title="Toggle Live Internet Traffic HUD"
+                  className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
+                    isNetOverlayEnabled
+                      ? 'bg-cyan-950/75 text-cyan-300 border-cyan-500/50'
+                      : 'border-white/10 hover:bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <Activity className="w-2.5 h-2.5 shrink-0" />
+                  <span>{isNetOverlayEnabled ? 'NET ON' : 'NET'}</span>
+                </button>
+              )}
+              {onToggleLogs && (
+                <button
+                  type="button"
+                  onClick={onToggleLogs}
+                  className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
+                    isLogOpen
+                      ? 'bg-[#ff5500]/20 text-[#ff7733] border-[#ff5500]/45'
+                      : 'border-white/10 hover:bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <ScrollText className="w-2.5 h-2.5 shrink-0" />
+                  <span>LOG</span>
+                </button>
+              )}
             </div>
           </div>
         )}
 
         {/* Quiet Chassis Footer */}
-        <div className="pt-1.5 border-t border-white/[0.08] px-2 flex items-center justify-between text-[10px] font-mono text-slate-400">
+        <div className="pt-1 border-t border-white/[0.08] px-1.5 flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums">
           <span className="font-semibold text-slate-300 tracking-wider">FORGED CORE</span>
-          <span className="text-slate-500">USER-MODE</span>
+          <span className="text-slate-400">
+            {sysStats ? `${sysStats.cpuCores || 0}T · ${sysStats.uptimeHours || '0'}h` : 'USER-MODE'}
+          </span>
         </div>
       </div>
     </aside>

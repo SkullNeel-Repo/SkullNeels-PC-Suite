@@ -61,17 +61,17 @@ export default function DuplicateHunterPanel({
   return (
     <div data-search-target="storage-duplicates" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-amber-500/40">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
-          <div>
+        <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-3.5">
+          <div className="space-y-1">
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Duplicate File Hunter (SHA-256 Verified)
             </h3>
-            <p className="text-xs text-slate-400">
-              Detects bit-for-bit duplicate files across user folders or whole drives using bounded-concurrency SHA-256 hashing.
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Detects bit-for-bit duplicate files via SHA-256 hashing. <span className="text-slate-300 font-medium">Folder Depth</span> sets how many nested subfolder levels to check (Quick = fastest, Deep = most thorough).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {setDeleteMode && (
               <div
                 role="group"
@@ -122,17 +122,23 @@ export default function DuplicateHunterPanel({
             </select>
 
             {setDupMaxDepth && (
-              <select
-                value={dupMaxDepth}
-                onChange={(e) => setDupMaxDepth(Number(e.target.value))}
-                disabled={isScanningDups}
-                aria-label="Duplicate hunter depth"
-                className="sn-select rounded-xl px-2.5 py-2 text-xs font-mono"
+              <label
+                className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-400"
+                title="How many nested subfolder levels deep to search for duplicates. Quick (4) is fastest; Standard (6) balances speed and coverage; Deep (8) reaches deeply nested folders."
               >
-                <option value={4}>Depth 4</option>
-                <option value={6}>Depth 6</option>
-                <option value={8}>Depth 8</option>
-              </select>
+                <span className="hidden sm:inline text-slate-400">Depth:</span>
+                <select
+                  value={dupMaxDepth}
+                  onChange={(e) => setDupMaxDepth(Number(e.target.value))}
+                  disabled={isScanningDups}
+                  aria-label="Duplicate scan folder depth (subfolder levels)"
+                  className="sn-select rounded-xl px-2.5 py-2 text-xs font-mono"
+                >
+                  <option value={4}>Quick (4 folders deep)</option>
+                  <option value={6}>Standard (6 folders deep)</option>
+                  <option value={8}>Deep (8 folders deep)</option>
+                </select>
+              </label>
             )}
 
             {isScanningDups && onAbortScan ? (

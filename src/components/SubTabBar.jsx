@@ -20,13 +20,23 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
             type="button"
             aria-selected={isActive}
             onClick={() => onChange?.(tab.id)}
-            className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-sans font-semibold tracking-[0.01em] cursor-pointer whitespace-nowrap shrink-0 border transition-colors duration-150 ${
+            className={`group flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-sans font-semibold tracking-[0.01em] cursor-pointer whitespace-nowrap shrink-0 border transition-colors duration-150 ${
               isActive
                 ? 'chrono-btn font-bold border-transparent shadow-[0_6px_16px_rgba(var(--th-accent-rgb),0.28)]'
-                : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06] hover:border-white/[0.08]'
+                : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06] hover:border-white/[0.10]'
             }`}
           >
-            {tab.icon && <Icon3D name={tab.icon} size={17} active={isActive} />}
+            {tab.icon && (
+              <span
+                className={`inline-flex items-center justify-center w-6 h-6 rounded-lg shrink-0 transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-black/20 border border-white/20'
+                    : 'bg-white/[0.04] border border-white/[0.06] group-hover:bg-white/[0.08]'
+                }`}
+              >
+                <Icon3D name={tab.icon} size={15} active={isActive} />
+              </span>
+            )}
             <span>{tab.label}</span>
             {tab.badge !== undefined && tab.badge !== null && tab.badge !== '' && (
               <span

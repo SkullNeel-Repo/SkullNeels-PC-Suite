@@ -162,12 +162,16 @@ export default React.memo(function Icon3D({
     if (!rect.width || !rect.height) return;
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    const rx = (-ny * 14).toFixed(2);
-    const ry = (nx * 14).toFixed(2);
+    const rx = (-ny * 15).toFixed(2);
+    const ry = (nx * 15).toFixed(2);
+    const tx = (nx * 1.8).toFixed(2);
+    const ty = (ny * 1.8).toFixed(2);
     const sx = ((nx * 0.5 + 0.5) * 100).toFixed(1);
     const sy = ((ny * 0.5 + 0.5) * 100).toFixed(1);
     el.style.setProperty('--icon3d-rx', `${rx}deg`);
     el.style.setProperty('--icon3d-ry', `${ry}deg`);
+    el.style.setProperty('--icon3d-tx', `${tx}px`);
+    el.style.setProperty('--icon3d-ty', `${ty}px`);
     el.style.setProperty('--icon3d-sx', `${sx}%`);
     el.style.setProperty('--icon3d-sy', `${sy}%`);
   }, []);
@@ -177,8 +181,10 @@ export default React.memo(function Icon3D({
     if (!el) return;
     el.style.setProperty('--icon3d-rx', '0deg');
     el.style.setProperty('--icon3d-ry', '0deg');
-    el.style.setProperty('--icon3d-sx', '35%');
-    el.style.setProperty('--icon3d-sy', '25%');
+    el.style.setProperty('--icon3d-tx', '0px');
+    el.style.setProperty('--icon3d-ty', '0px');
+    el.style.setProperty('--icon3d-sx', '32%');
+    el.style.setProperty('--icon3d-sy', '22%');
   }, []);
 
   if (paletteOverride || !srcPair || imgFailed) {
@@ -193,10 +199,27 @@ export default React.memo(function Icon3D({
     );
   }
 
-  const glowRadius = profile.isLight ? 2 : ((profile.coreGlowPx || 7) + (active ? 3 : 0));
+  const numericSize = Number(size) || 24;
+  const isCompactIcon = numericSize <= 22;
+  const baseGlow = profile.isLight
+    ? 2
+    : isCompactIcon
+      ? (active ? 4.5 : 2.2)
+      : ((profile.coreGlowPx || 7) + (active ? 3 : 0));
   const coreShadow = profile.isLight
-    ? `contrast(1.08) drop-shadow(0 1px ${glowRadius}px ${profile.coreEmissive}55)`
-    : `brightness(1.12) drop-shadow(0 0 ${glowRadius}px ${profile.coreEmissive})`;
+    ? `contrast(1.12) saturate(1.16) drop-shadow(0 1px ${baseGlow}px ${profile.coreEmissive}66)`
+    : `brightness(${active ? 1.24 : 1.16}) contrast(1.12) saturate(1.22) drop-shadow(0 0 ${baseGlow}px ${profile.coreEmissive}${active ? 'dd' : '88'})`;
+
+  const chassisStyleFilter = profile.chassisFilter
+    ? (active && !profile.isLight
+      ? `${profile.chassisFilter} brightness(1.06) contrast(1.06)`
+      : profile.chassisFilter)
+    : undefined;
+
+  // Jewel-core 3-stop gradient anchored in core hue to avoid muddy complementary RGB midpoint
+  const coreGradient = profile.isLight
+    ? `linear-gradient(135deg, ${profile.coreColor} 0%, ${profile.coreEmissive} 68%, ${profile.secondaryColor} 100%)`
+    : `linear-gradient(135deg, color-mix(in srgb, ${profile.coreColor} 74%, #ffffff) 0%, ${profile.coreColor} 46%, ${profile.coreEmissive} 86%, color-mix(in srgb, ${profile.coreEmissive} 72%, ${profile.secondaryColor}) 100%)`;
 
   return (
     <span
@@ -225,8 +248,8 @@ export default React.memo(function Icon3D({
           decoding="async"
           draggable={false}
           onError={() => setImgFailed(true)}
-          style={{ filter: profile.chassisFilter || undefined }}
-          className="w-full h-full object-contain pointer-events-none"
+          style={{ filter: chassisStyleFilter }}
+          className="icon3d-chassis-img w-full h-full object-contain pointer-events-none"
         />
         <span
           className="icon3d-core-layer absolute inset-0 pointer-events-none"
@@ -242,12 +265,13 @@ export default React.memo(function Icon3D({
             decoding="async"
             draggable={false}
             onError={() => setImgFailed(true)}
+            style={{ filter: profile.isLight ? 'brightness(1.06) contrast(1.12)' : 'brightness(1.22) contrast(1.16)' }}
             className="w-full h-full object-contain pointer-events-none"
           />
           <span
             className="absolute inset-0 pointer-events-none"
             style={{
-              background: `linear-gradient(145deg, ${profile.coreColor}, ${profile.secondaryColor})`,
+              background: coreGradient,
               WebkitMaskImage: `url("${srcPair.core}")`,
               maskImage: `url("${srcPair.core}")`,
               WebkitMaskSize: 'contain',
@@ -259,6 +283,25 @@ export default React.memo(function Icon3D({
               mixBlendMode: 'multiply'
             }}
           />
+          {!profile.isLight && (
+            <span
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  'radial-gradient(circle at var(--icon3d-sx, 32%) var(--icon3d-sy, 22%), rgba(255,255,255,0.62) 0%, rgba(255,255,255,0.16) 28%, transparent 56%)',
+                WebkitMaskImage: `url("${srcPair.core}")`,
+                maskImage: `url("${srcPair.core}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
+                mixBlendMode: 'screen',
+                opacity: active ? 0.85 : 0.55
+              }}
+            />
+          )}
         </span>
       </span>
       <span className="icon3d-sheen pointer-events-none" aria-hidden="true" />
