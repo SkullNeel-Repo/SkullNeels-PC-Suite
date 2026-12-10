@@ -569,24 +569,41 @@ test('verifyReleaseArtifactsCompatibility rejects stale/duplicate setups, tag mi
 });
 
 test('release.mjs --dry-run and audit-suite.js enforce self-updater v1.2.0-v2.0.0+ compatibility gates', async () => {
-  const { runRelease } = await import(pathToFileURL(path.join(REPO_ROOT, 'scripts', 'release.mjs')).href);
+  const { runRelease, bumpSemver } = await import(pathToFileURL(path.join(REPO_ROOT, 'scripts', 'release.mjs')).href);
+  const { verifyBuildUpdaterCompatibility } = await import(pathToFileURL(path.join(REPO_ROOT, 'scripts', 'sync-version.mjs')).href);
   const auditSuite = require(path.join(REPO_ROOT, 'scripts', 'audit-suite.js'));
 
-  // 1. release.mjs --dry-run --target 2.0.0 succeeds with updaterCompat.ok === true
-  const dryV2 = runRelease({
+  // 1a. Verify v2.0.0 build/updater/CHANGELOG contract explicitly (works both pre- and post-v2.0.0)
+  const v2Contract = verifyBuildUpdaterCompatibility({
     rootDir: REPO_ROOT,
-    bumpType: 'major',
     targetVersion: '2.0.0',
+    releaseTitle: "SkullNeel's PC Suite v2.0.0",
+    strict: false,
+    checkWingetVersion: false,
+    checkChangelogForTarget: true
+  });
+  assert.equal(v2Contract.ok, true, `v2.0.0 contract failed: ${v2Contract.errors.join('; ')}`);
+
+  // 1b. release.mjs --dry-run succeeds from current repo version with updaterCompat.ok === true
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).version;
+  const expectedNext = bumpSemver(pkgVersion, 'minor');
+  const dryNext = runRelease({
+    rootDir: REPO_ROOT,
+    bumpType: 'minor',
     dryRun: true,
+    runGitFn: (_dir, args) => (
+      args[1] === '--list'
+        ? { status: 0, stdout: `v${pkgVersion}\n`, stderr: '' }
+        : { status: 0, stdout: '', stderr: '' }
+    ),
     runGhReleasesFn: () => [],
     logger: { log() {}, error() {} }
   });
-  assert.equal(dryV2.ok, true);
-  assert.equal(dryV2.nextVersion, '2.0.0');
-  assert.equal(dryV2.tagName, 'v2.0.0');
-  assert.equal(dryV2.changelogStatus, 'existing');
-  assert.equal(dryV2.updaterCompat.ok, true);
-  assert.equal(dryV2.updaterCompat.expectedSetupName, 'SkullNeels-PC-Suite-Setup-2.0.0-x64.exe');
+  assert.equal(dryNext.ok, true);
+  assert.equal(dryNext.nextVersion, expectedNext);
+  assert.equal(dryNext.tagName, `v${expectedNext}`);
+  assert.equal(dryNext.updaterCompat.ok, true);
+  assert.equal(dryNext.updaterCompat.expectedSetupName, `SkullNeels-PC-Suite-Setup-${expectedNext}-x64.exe`);
 
   // 2. audit-suite.js checkReleaseConsistency catches installer.nsh taskkill /T and Winget drift
   const tmpAudit = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-audit-compat-'));
