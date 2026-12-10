@@ -18,6 +18,7 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
   const [dupFolder, setDupFolder] = useState(() => getTabCache('tools:storage')?.dupFolder || 'Downloads');
   const [dupMaxDepth, setDupMaxDepth] = useState(() => getTabCache('tools:storage')?.dupMaxDepth || 6);
   const [duplicateGroups, setDuplicateGroups] = useState(() => getTabCache('tools:storage')?.duplicateGroups || []);
+  const [deleteMode, setDeleteMode] = useState(() => getTabCache('tools:storage')?.deleteMode || 'recycle');
   const [isScanningDups, setIsScanningDups] = useState(false);
   const [scanProgress, setScanProgress] = useState(null);
 
@@ -41,10 +42,11 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
         largeMaxDepth,
         dupFolder,
         dupMaxDepth,
-        duplicateGroups
+        duplicateGroups,
+        deleteMode
       });
     }
-  }, [sectionMode, emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, largeRootPath, largeMaxDepth, dupFolder, dupMaxDepth, duplicateGroups]);
+  }, [sectionMode, emptyDirs, brokenShortcuts, shortcutScanInfo, largeFiles, largeRootPath, largeMaxDepth, dupFolder, dupMaxDepth, duplicateGroups, deleteMode]);
 
   const handleAbortStorageScan = async () => {
     try {
@@ -189,25 +191,31 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
     }
   };
 
-  const handlePermanentDeleteFile = async (filePath, fileName) => {
+  const handleDeleteFile = async (filePath, fileName, modeOverride = null) => {
+    const activeMode = (modeOverride || deleteMode) === 'permanent' ? 'permanent' : 'recycle';
+    const isRecycle = activeMode === 'recycle';
     setDeletingPath(filePath);
     onLog?.({
-      title: `Permanently Deleting File: ${fileName}`,
+      title: isRecycle ? `Moving to Recycle Bin: ${fileName}` : `Permanently Deleting File: ${fileName}`,
       type: 'info',
-      message: `Bypassing Recycle Bin and removing ${filePath}...`
+      message: isRecycle
+        ? `Sending ${filePath} safely to Windows Recycle Bin...`
+        : `Bypassing Recycle Bin and removing ${filePath}...`
     });
 
     try {
       await runActionModal({
-        title: `Permanent File Deletion: "${fileName}"`,
-        subtitle: `Direct unlink (bypassing Recycle Bin): ${filePath}`,
+        title: isRecycle ? `Move to Recycle Bin: "${fileName}"` : `Permanent File Deletion: "${fileName}"`,
+        subtitle: isRecycle ? `Recoverable delete via Windows Recycle Bin: ${filePath}` : `Direct unlink (bypassing Recycle Bin): ${filePath}`,
         iconName: 'largefiles',
         mode: 'clean',
-        steps: [{ id: filePath, name: fileName, pendingMessage: `Unlinking ${fileName}...` }],
+        steps: [{ id: filePath, name: fileName, pendingMessage: isRecycle ? `Moving ${fileName} to Recycle Bin...` : `Unlinking ${fileName}...` }],
         executor: async ({ startStep, finishStep }) => {
-          startStep(0, `Permanently erasing "${fileName}"...`);
+          startStep(0, isRecycle ? `Moving "${fileName}" to Recycle Bin...` : `Permanently erasing "${fileName}"...`);
           try {
-            const res = await window.electronAPI?.deleteFilePermanently?.(filePath);
+            const res = window.electronAPI?.deleteFileSafely
+              ? await window.electronAPI.deleteFileSafely(filePath, { mode: activeMode })
+              : await window.electronAPI?.deleteFilePermanently?.(filePath);
             if (res?.success) {
               setLargeFiles(prev => prev.filter(f => f.path !== filePath));
               setDuplicateGroups(prev =>
@@ -217,19 +225,21 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
               );
               setConfirmDeletePath(null);
               const bytesFreed = Math.round((res.freedMB || 0) * 1024 * 1024);
-              const msg = `Permanently erased "${fileName}" and reclaimed ${res.freedMB || 0} MB directly to free space.`;
+              const msg = isRecycle
+                ? `Moved "${fileName}" (${res.freedMB || 0} MB) to Windows Recycle Bin — recoverable if needed.`
+                : `Permanently erased "${fileName}" and reclaimed ${res.freedMB || 0} MB directly to free space.`;
               finishStep(0, {
                 category: 'general',
                 success: true,
-                actionStatus: 'CLEANED',
+                actionStatus: isRecycle ? 'RECYCLED' : 'CLEANED',
                 message: msg,
                 res: { freedSize: bytesFreed, freedSizeFormatted: `${res.freedMB || 0} MB`, deletedCount: 1, lockedCount: 0 }
               });
-              onLog?.({ title: 'File Permanently Deleted', type: 'success', message: msg });
+              onLog?.({ title: isRecycle ? 'Moved to Recycle Bin' : 'File Permanently Deleted', type: 'success', message: msg });
             } else {
-              const errMsg = res?.error || 'Could not delete file. It may be locked by another process.';
+              const errMsg = res?.error || 'Could not remove file. It may be protected or locked by another process.';
               finishStep(0, { category: 'general', success: false, error: errMsg, requiresAdmin: !isAdmin });
-              onLog?.({ title: 'Permanent Deletion Failed', type: 'error', message: errMsg });
+              onLog?.({ title: isRecycle ? 'Recycle Bin Move Failed' : 'Permanent Deletion Failed', type: 'error', message: errMsg });
             }
           } catch (e) {
             finishStep(0, { category: 'general', success: false, error: e.message });
@@ -241,6 +251,8 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
       setDeletingPath(null);
     }
   };
+
+  const handlePermanentDeleteFile = handleDeleteFile;
 
   const handleScanDuplicates = async () => {
     setIsScanningDups(true);
@@ -292,6 +304,8 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
     dupMaxDepth,
     setDupMaxDepth,
     duplicateGroups,
+    deleteMode,
+    setDeleteMode,
     isScanningDups,
     scanProgress,
     handleAbortStorageScan,
@@ -299,6 +313,7 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
     handleCleanShortcuts,
     handleDeleteSingleOrphan,
     handleScanLargeFiles,
+    handleDeleteFile,
     handlePermanentDeleteFile,
     handleScanDuplicates
   };

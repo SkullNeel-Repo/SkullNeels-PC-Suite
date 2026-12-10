@@ -166,11 +166,11 @@ export default function SafetyTierBadge({
 
   const renderBadgeAndChips = () => (
     <div
-      className="flex flex-wrap items-center gap-1.5"
+      className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
       onClick={(e) => e.stopPropagation()}
     >
       <span
-        className="safety-tier-badge inline-flex items-center gap-1 font-mono font-extrabold uppercase tracking-wider rounded-full border shrink-0"
+        className="safety-tier-badge inline-flex items-center gap-1 font-mono font-extrabold uppercase tracking-wider rounded-md border shrink-0"
         data-tier={resolvedTierKey}
         data-compact={compact ? 'true' : 'false'}
       >
@@ -178,62 +178,72 @@ export default function SafetyTierBadge({
         <span>{tierInfo.label}</span>
       </span>
 
-      {chipList.map((chip) => {
-        const meta = getChipMeta(chip);
-        const ChipIcon = meta.Icon;
-        return (
-          <span
-            key={chip}
-            className="safety-chip inline-flex items-center gap-1 font-mono font-bold rounded-full border shrink-0"
-            data-chip-tone={meta.tone}
-          >
-            <ChipIcon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-            <span>{chip}</span>
-          </span>
-        );
-      })}
-
-      {hasRestoreChip && (
-        <button
-          type="button"
-          onClick={handleCreateRestorePoint}
-          disabled={restoreState.status === 'creating'}
-          className="safety-restore-btn inline-flex items-center gap-1 font-mono font-extrabold rounded-full border transition cursor-pointer shrink-0 disabled:opacity-60"
-          data-status={restoreState.status}
-          title="Create a Windows System Restore Point before applying this action"
-        >
-          {restoreState.status === 'creating' ? (
-            <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" aria-hidden="true" />
-          ) : restoreState.status === 'done' ? (
-            <CheckCircle2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ShieldPlus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-          )}
-          <span>
-            {restoreState.status === 'creating'
-              ? 'Creating Restore Point...'
-              : restoreState.status === 'done'
-              ? 'Restore Point Ready'
-              : 'Create Restore Point'}
-          </span>
-        </button>
+      {chipList.length > 0 && (
+        <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-mono">
+          {chipList.map((chip, idx) => {
+            const meta = getChipMeta(chip);
+            const ChipIcon = meta.Icon;
+            return (
+              <React.Fragment key={chip}>
+                {idx > 0 && <span className="text-slate-500" aria-hidden="true">·</span>}
+                <span
+                  className="safety-chip-inline inline-flex items-center gap-1 font-medium shrink-0"
+                  data-chip-tone={meta.tone}
+                >
+                  <ChipIcon className="w-2.5 h-2.5 shrink-0 opacity-85" aria-hidden="true" />
+                  <span>{chip}</span>
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </div>
       )}
 
-      {hasDetails && (
-        <button
-          type="button"
-          onClick={handleToggleExpand}
-          aria-expanded={expanded}
-          className="safety-help-toggle inline-flex items-center gap-1 font-sans font-semibold rounded-full border transition cursor-pointer shrink-0"
-        >
-          <HelpCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-          <span>What does this do?</span>
-          {expanded ? (
-            <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+      {(hasRestoreChip || hasDetails) && (
+        <div className="inline-flex flex-wrap items-center gap-1.5">
+          {hasRestoreChip && (
+            <button
+              type="button"
+              onClick={handleCreateRestorePoint}
+              disabled={restoreState.status === 'creating'}
+              className="safety-restore-btn inline-flex items-center gap-1 font-mono font-bold rounded-lg border transition cursor-pointer shrink-0 disabled:opacity-60 whitespace-nowrap"
+              data-status={restoreState.status}
+              title="Create a Windows System Restore Point before applying this action"
+            >
+              {restoreState.status === 'creating' ? (
+                <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : restoreState.status === 'done' ? (
+                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldPlus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {restoreState.status === 'creating'
+                  ? 'Creating Restore Point...'
+                  : restoreState.status === 'done'
+                  ? 'Restore Point Ready'
+                  : 'Create Restore Point'}
+              </span>
+            </button>
           )}
-        </button>
+
+          {hasDetails && (
+            <button
+              type="button"
+              onClick={handleToggleExpand}
+              aria-expanded={expanded}
+              className="safety-help-toggle inline-flex items-center gap-1 font-sans font-semibold rounded-lg border transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <HelpCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>What does this do?</span>
+              {expanded ? (
+                <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

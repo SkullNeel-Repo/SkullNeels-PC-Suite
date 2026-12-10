@@ -10,7 +10,9 @@ const appPaths = require('./app-paths');
 const taskStatusCache = createTtlCache(15000);
 
 const TASK_NAME = 'SkullNeelMaintenance';
+const LEGACY_TASK_NAMES = ['SkullNeelSuiteMaintenance', 'PCCleanerMaintenance'];
 const AUTOSTART_TASK_NAME = 'SkullNeelPCSuiteAutoStart';
+const MAX_MAINTENANCE_HISTORY = 20;
 
 // Active anti-cheat engines & protected competitive games (always skip scheduled RAM trim if running)
 const PS_ACTIVE_GAMING_OR_AC_PROC_PATTERN =
@@ -172,15 +174,209 @@ async function applyProtectedAcl(targetPath, isDirectory) {
   return await verifyProtectedAcl(resolved);
 }
 
-function readLastMaintenanceSummary() {
+function getSchedulerConfigPath(userDataPath) {
+  return path.join(appPaths.getCanonicalUserDataDir(userDataPath), 'scheduler_config.json');
+}
+
+function getLastMaintenancePath(userDataPath) {
+  const dir = userDataPath ? path.resolve(userDataPath) : getMaintenanceDir();
+  return path.join(dir, 'last_maintenance.json');
+}
+
+function getMaintenanceHistoryPath(userDataPath) {
+  const dir = userDataPath ? path.resolve(userDataPath) : getMaintenanceDir();
+  return path.join(dir, 'maintenance_history.json');
+}
+
+function writeJsonAtomicSafe(filePath, data) {
   try {
-    const p = path.join(getMaintenanceDir(), 'last_maintenance.json');
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (fs.existsSync(filePath) && fs.lstatSync(filePath).isSymbolicLink()) return false;
+    const payload = JSON.stringify(data, null, 2);
+    const tmp = `${filePath}.tmp`;
+    try {
+      fs.writeFileSync(tmp, payload, 'utf8');
+      fs.renameSync(tmp, filePath);
+    } catch {
+      fs.writeFileSync(filePath, payload, 'utf8');
+      try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadSchedulerConfig(userDataPath) {
+  try {
+    const p = getSchedulerConfigPath(userDataPath);
     if (!fs.existsSync(p)) return null;
     const raw = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '').trim();
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return {
+      enabled: Boolean(parsed.enabled),
+      frequency: ['daily', 'weekly', 'onlogon'].includes(parsed.frequency) ? parsed.frequency : 'daily',
+      time: /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(parsed.time || '')) ? String(parsed.time) : '09:00',
+      elevated: Boolean(parsed.elevated),
+      taskName: typeof parsed.taskName === 'string' && parsed.taskName.trim() ? parsed.taskName.trim() : TASK_NAME,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      restoredAt: typeof parsed.restoredAt === 'string' ? parsed.restoredAt : '',
+      restoredFromUpdate: Boolean(parsed.restoredFromUpdate)
+    };
   } catch {
     return null;
   }
+}
+
+function saveSchedulerConfig(partial = {}, userDataPath) {
+  const existing = loadSchedulerConfig(userDataPath) || {
+    enabled: false,
+    frequency: 'daily',
+    time: '09:00',
+    elevated: false,
+    taskName: TASK_NAME,
+    updatedAt: '',
+    restoredAt: '',
+    restoredFromUpdate: false
+  };
+  const next = {
+    ...existing,
+    ...(typeof partial.enabled === 'boolean' ? { enabled: partial.enabled } : {}),
+    ...(partial.frequency && ['daily', 'weekly', 'onlogon'].includes(partial.frequency) ? { frequency: partial.frequency } : {}),
+    ...(partial.time && /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(partial.time)) ? { time: String(partial.time) } : {}),
+    ...(typeof partial.elevated === 'boolean' ? { elevated: partial.elevated } : {}),
+    ...(typeof partial.taskName === 'string' && partial.taskName.trim() ? { taskName: partial.taskName.trim() } : {}),
+    ...(typeof partial.restoredAt === 'string' ? { restoredAt: partial.restoredAt } : {}),
+    ...(typeof partial.restoredFromUpdate === 'boolean' ? { restoredFromUpdate: partial.restoredFromUpdate } : {}),
+    updatedAt: partial.updatedAt || new Date().toISOString()
+  };
+  writeJsonAtomicSafe(getSchedulerConfigPath(userDataPath), next);
+  return next;
+}
+
+function formatBytesCompact(bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b >= 1024 ** 3) return `${(b / (1024 ** 3)).toFixed(2)} GB`;
+  if (b >= 1024 ** 2) return `${(b / (1024 ** 2)).toFixed(1)} MB`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${Math.round(b)} B`;
+}
+
+function normalizeMaintenanceRunEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ranAt = typeof raw.ranAt === 'string' ? raw.ranAt.trim() : '';
+  if (!ranAt) return null;
+  const skippedTrim = Boolean(raw.skippedTrim);
+  const skipReason = typeof raw.skipReason === 'string' && raw.skipReason.trim()
+    ? raw.skipReason.trim()
+    : (skippedTrim ? 'game_or_fullscreen_active' : 'none');
+  const status = typeof raw.status === 'string' && raw.status.trim()
+    ? raw.status.trim()
+    : (skippedTrim ? 'completed_trim_skipped' : 'completed');
+  return {
+    ranAt,
+    startedAt: typeof raw.startedAt === 'string' ? raw.startedAt.trim() : ranAt,
+    durationMs: Math.max(0, Number(raw.durationMs) || 0),
+    trimmedProcs: Math.max(0, Number(raw.trimmedProcs) || 0),
+    tempSweptItems: Math.max(0, Number(raw.tempSweptItems) || 0),
+    freedBytes: Math.max(0, Number(raw.freedBytes) || 0),
+    tempErrors: Math.max(0, Number(raw.tempErrors) || 0),
+    skippedTrim,
+    skipReason,
+    status
+  };
+}
+
+function readLastMaintenanceSummary(userDataPath) {
+  try {
+    const p = getLastMaintenancePath(userDataPath);
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '').trim();
+    if (!raw) return null;
+    return normalizeMaintenanceRunEntry(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function readMaintenanceHistory(userDataPath) {
+  const entries = [];
+  const seen = new Set();
+  try {
+    const histPath = getMaintenanceHistoryPath(userDataPath);
+    if (fs.existsSync(histPath)) {
+      const raw = fs.readFileSync(histPath, 'utf8').replace(/^\uFEFF/, '').trim();
+      const parsed = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      for (const item of arr) {
+        const norm = normalizeMaintenanceRunEntry(item);
+        if (norm && !seen.has(norm.ranAt)) {
+          seen.add(norm.ranAt);
+          entries.push(norm);
+        }
+      }
+    }
+  } catch {}
+
+  const latest = readLastMaintenanceSummary(userDataPath);
+  if (latest && !seen.has(latest.ranAt)) {
+    entries.unshift(latest);
+  }
+
+  return entries
+    .sort((a, b) => Date.parse(b.ranAt || 0) - Date.parse(a.ranAt || 0))
+    .slice(0, MAX_MAINTENANCE_HISTORY);
+}
+
+function formatSkipReasonLabel(skipReason) {
+  switch (String(skipReason || '').toLowerCase()) {
+    case 'gaming_ultra_mode':
+      return 'Gaming Ultra Mode active';
+    case 'fullscreen_app':
+      return 'Fullscreen app/game active';
+    case 'anticheat_or_game_running':
+      return 'Protected game or anti-cheat active';
+    case 'game_or_fullscreen_active':
+      return 'Game or fullscreen app active';
+    default:
+      return '';
+  }
+}
+
+function formatMaintenanceRunNotification(summary) {
+  const norm = normalizeMaintenanceRunEntry(summary);
+  if (!norm) return null;
+  const freedText = formatBytesCompact(norm.freedBytes);
+  const skipLabel = formatSkipReasonLabel(norm.skipReason);
+  const isError = norm.status === 'error';
+  const title = isError
+    ? 'Scheduled Maintenance Completed With Warnings'
+    : 'Scheduled Maintenance Completed';
+
+  const parts = [];
+  if (norm.tempSweptItems > 0) {
+    parts.push(`Swept ${norm.tempSweptItems} temp item${norm.tempSweptItems === 1 ? '' : 's'}${norm.freedBytes > 0 ? ` (${freedText} freed)` : ''}`);
+  } else {
+    parts.push('Temp folder already clean');
+  }
+  if (norm.skippedTrim) {
+    parts.push(`RAM trim skipped (${skipLabel || 'game/fullscreen guard active'})`);
+  } else {
+    parts.push(`trimmed ${norm.trimmedProcs} idle process${norm.trimmedProcs === 1 ? '' : 'es'}`);
+  }
+  const body = `${parts.join(' • ')}.`;
+
+  return {
+    ...norm,
+    title,
+    body,
+    freedText,
+    skipReasonLabel: skipLabel,
+    statusLabel: isError ? 'WARNING' : (norm.skippedTrim ? 'TRIM SKIPPED' : 'COMPLETED')
+  };
 }
 
 async function registerInteractiveTaskPs({
@@ -287,16 +483,23 @@ function execSchtasks(args) {
   });
 }
 
-function buildMaintenanceScriptBody() {
-  const logPath = path.join(getMaintenanceDir(), 'last_maintenance.json');
+function buildMaintenanceScriptBody(options = {}) {
+  const baseDir = options.maintenanceDir ? path.resolve(options.maintenanceDir) : getMaintenanceDir();
+  const logPath = path.join(baseDir, 'last_maintenance.json');
+  const historyPath = path.join(baseDir, 'maintenance_history.json');
   const safeLogPath = escapePsSingle(logPath);
+  const safeHistoryPath = escapePsSingle(historyPath);
   const trimBlock = buildSafeMemoryTrimPs({ countVar: '$trimCnt' });
   return `# SkullNeel's PC Suite - Silent Maintenance Script
 $ErrorActionPreference = 'SilentlyContinue'
+$runStarted = Get-Date
 [System.GC]::Collect()
 $trimCnt = 0
 $tempCnt = 0
+$tempErrCnt = 0
+$freedBytes = [int64]0
 $skipTrim = $false
+$skipReason = 'none'
 try {
   $scheme = (powercfg /getactivescheme | Out-String)
   $isUltPower = $scheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance'
@@ -304,7 +507,7 @@ try {
   $hasPowerFallback = $guMarker -and $guMarker.GamingUltraFallback -eq 1
   $netProp = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue
   $isNetThrottled = $netProp -and ($netProp.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $netProp.NetworkThrottlingIndex -eq 4294967295 -or $netProp.NetworkThrottlingIndex -eq -1)
-  if (($isUltPower -or $hasPowerFallback) -and $isNetThrottled) { $skipTrim = $true }
+  if (($isUltPower -or $hasPowerFallback) -and $isNetThrottled) { $skipTrim = $true; $skipReason = 'gaming_ultra_mode' }
 } catch {}
 if (-not $skipTrim) {
   try {
@@ -380,7 +583,7 @@ public class SnFullscreenGuard {
 }
 "@ -ErrorAction SilentlyContinue
     }
-    if ([SnFullscreenGuard]::IsFullscreenAppActive()) { $skipTrim = $true }
+    if ([SnFullscreenGuard]::IsFullscreenAppActive()) { $skipTrim = $true; $skipReason = 'fullscreen_app' }
   } catch {}
 }
 if (-not $skipTrim) {
@@ -391,17 +594,18 @@ if (-not $skipTrim) {
     $runningAc = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $acGamingProcPattern } | Select-Object -First 1
     if ($runningAc) {
       $skipTrim = $true
+      $skipReason = 'anticheat_or_game_running'
     } else {
       $fgPid = [SnFullscreenGuard]::GetForegroundPidSafe()
       $procs = Get-CimInstance Win32_Process -Property ProcessId,Name,ExecutablePath -ErrorAction SilentlyContinue
       foreach ($p in $procs) {
         $exePath = [string]$p.ExecutablePath
         $pName = [string]($p.Name -replace '\\.exe$', '')
-        if ($pName -match $acGamingProcPattern) { $skipTrim = $true; break }
+        if ($pName -match $acGamingProcPattern) { $skipTrim = $true; $skipReason = 'anticheat_or_game_running'; break }
         if (-not [string]::IsNullOrWhiteSpace($exePath)) {
-          if ($exePath -match $acGameLibPattern) { $skipTrim = $true; break }
+          if ($exePath -match $acGameLibPattern) { $skipTrim = $true; $skipReason = 'anticheat_or_game_running'; break }
           if ($fgPid -gt 0 -and [int]$p.ProcessId -eq $fgPid -and $exePath -match $acProtectedPathPattern -and $exePath -notmatch 'windows[\\\\/](?:system32|syswow64)(?:[\\\\/]|$)') {
-            $skipTrim = $true; break
+            $skipTrim = $true; $skipReason = 'anticheat_or_game_running'; break
           }
         }
       }
@@ -423,25 +627,62 @@ if ($env:TEMP -and (Test-Path -LiteralPath $env:TEMP)) {
     $_.FullName -notmatch $acProtectedPathPattern
   } | ForEach-Object {
     try {
+      $itemSize = [int64]0
+      if ($_.PSIsContainer) {
+        $sumObj = Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+        if ($sumObj -and $sumObj.Sum) { $itemSize = [int64]$sumObj.Sum }
+      } else {
+        $itemSize = [int64]$_.Length
+      }
       Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
       $tempCnt++
-    } catch {}
+      $freedBytes += $itemSize
+    } catch {
+      $tempErrCnt++
+    }
   }
 }
 try {
   $logTarget = '${safeLogPath}'
+  $histTarget = '${safeHistoryPath}'
   $logDir = Split-Path -Parent $logTarget
   if ($logDir -and -not (Test-Path -LiteralPath $logDir)) {
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
   }
+  $runFinished = Get-Date
+  $durationMs = [int][Math]::Max(0, ($runFinished - $runStarted).TotalMilliseconds)
+  $statusStr = if ($skipTrim) { 'completed_trim_skipped' } else { 'completed' }
+  $entry = [PSCustomObject]@{
+    startedAt = $runStarted.ToString('o')
+    ranAt = $runFinished.ToString('o')
+    durationMs = $durationMs
+    trimmedProcs = $trimCnt
+    tempSweptItems = $tempCnt
+    freedBytes = $freedBytes
+    tempErrors = $tempErrCnt
+    skippedTrim = $skipTrim
+    skipReason = $skipReason
+    status = $statusStr
+  }
   $existingLog = Get-Item -LiteralPath $logTarget -Force -ErrorAction SilentlyContinue
   if (-not ($existingLog -and ($existingLog.Attributes -band [System.IO.FileAttributes]::ReparsePoint))) {
-    [PSCustomObject]@{
-      ranAt = (Get-Date).ToString('o')
-      trimmedProcs = $trimCnt
-      tempSweptItems = $tempCnt
-      skippedTrim = $skipTrim
-    } | ConvertTo-Json -Compress | Set-Content -LiteralPath $logTarget -Encoding UTF8
+    $tmpLog = "$logTarget.tmp"
+    $entry | ConvertTo-Json -Compress | Set-Content -LiteralPath $tmpLog -Encoding UTF8
+    Move-Item -LiteralPath $tmpLog -Destination $logTarget -Force
+  }
+  $existingHist = Get-Item -LiteralPath $histTarget -Force -ErrorAction SilentlyContinue
+  if (-not ($existingHist -and ($existingHist.Attributes -band [System.IO.FileAttributes]::ReparsePoint))) {
+    $histList = @()
+    if (Test-Path -LiteralPath $histTarget) {
+      try {
+        $prev = Get-Content -LiteralPath $histTarget -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+        if ($prev -is [System.Array]) { $histList = @($prev) } elseif ($prev) { $histList = @($prev) }
+      } catch { $histList = @() }
+    }
+    $merged = @($entry) + @($histList | Select-Object -First ${MAX_MAINTENANCE_HISTORY - 1})
+    $tmpHist = "$histTarget.tmp"
+    ConvertTo-Json -InputObject $merged -Compress | Set-Content -LiteralPath $tmpHist -Encoding UTF8
+    Move-Item -LiteralPath $tmpHist -Destination $histTarget -Force
   }
 } catch {}
 `;
@@ -481,11 +722,61 @@ async function ensureMaintenanceScript({ elevated = false } = {}) {
   return scriptPath;
 }
 
+function parseSchtasksListOutput(stdout, taskName = TASK_NAME) {
+  const text = String(stdout || '').trim();
+  if (!text || /ERROR:\s*The system cannot find/i.test(text)) return null;
+  const fields = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const idx = rawLine.indexOf(':');
+    if (idx <= 0) continue;
+    const key = rawLine.slice(0, idx).trim().toLowerCase();
+    const val = rawLine.slice(idx + 1).trim();
+    if (key && !(key in fields)) fields[key] = val;
+  }
+  if (!fields['taskname'] && !fields['status'] && !fields['task to run']) {
+    return null;
+  }
+  const schedType = String(fields['schedule type'] || '').toLowerCase();
+  const freq = schedType.includes('logon')
+    ? 'onlogon'
+    : (schedType.includes('week') ? 'weekly' : 'daily');
+  const startTimeRaw = String(fields['start time'] || '');
+  let timeStr = '';
+  const m24 = startTimeRaw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM))?$/i);
+  if (m24) {
+    let hh = Number(m24[1]);
+    const mm = m24[2];
+    const ampm = (m24[3] || '').toUpperCase();
+    if (ampm === 'PM' && hh < 12) hh += 12;
+    if (ampm === 'AM' && hh === 12) hh = 0;
+    if (hh >= 0 && hh <= 23) {
+      timeStr = `${String(hh).padStart(2, '0')}:${mm}`;
+    }
+  }
+  const taskToRun = String(fields['task to run'] || '');
+  const lastResultNum = Number(fields['last result']);
+  const runAs = String(fields['run level'] || '').toLowerCase();
+  return {
+    exists: true,
+    state: String(fields['status'] || 'Ready'),
+    taskName: String(fields['taskname'] || taskName).replace(/^\\+/, ''),
+    frequency: freq,
+    time: timeStr,
+    runLevel: runAs.includes('highest') ? 'Highest' : 'Limited',
+    actionExecute: taskToRun.split(/\s+/)[0] || '',
+    actionArguments: taskToRun,
+    lastRunTime: fields['last run time'] && fields['last run time'] !== 'N/A' ? fields['last run time'] : null,
+    nextRunTime: fields['next run time'] && fields['next run time'] !== 'N/A' ? fields['next run time'] : null,
+    lastTaskResult: Number.isFinite(lastResultNum) ? lastResultNum : null
+  };
+}
+
 /**
  * Checks if the automated maintenance scheduled task is registered using fast Schedule.Service COM (~35ms)
- * with Get-ScheduledTask fallback and 15s TTL cache invalidated on writes.
+ * with Get-ScheduledTask + schtasks.exe fallbacks and 15s TTL cache invalidated on writes.
  */
-async function getScheduledTaskStatus(taskName = TASK_NAME) {
+async function getScheduledTaskStatus(taskName = TASK_NAME, options = {}) {
+  const userDataPath = options.userDataPath;
   const loader = async () => {
     const safeName = escapePsSingle(taskName);
     const script = `
@@ -574,35 +865,70 @@ async function getScheduledTaskStatus(taskName = TASK_NAME) {
       }
     `;
 
+    const lastSummary = readLastMaintenanceSummary(userDataPath);
+    const history = readMaintenanceHistory(userDataPath);
+    const savedConfig = loadSchedulerConfig(userDataPath);
+    const baseMeta = {
+      lastSummary,
+      history,
+      savedConfig,
+      restoredAfterUpdate: Boolean(savedConfig?.restoredFromUpdate)
+    };
+
     const res = await runPowerShell(script, { timeoutMs: 12000 });
-    const lastSummary = readLastMaintenanceSummary();
-    if (!res.stdout) return { exists: false, lastSummary };
-    try {
-      const data = JSON.parse(res.stdout);
-      return {
-        exists: Boolean(data.Exists),
-        state: String(data.State || 'Unknown'),
-        taskName,
-        frequency: String(data.Frequency || 'daily'),
-        time: String(data.Time || ''),
-        runLevel: String(data.RunLevel || ''),
-        actionExecute: String(data.ActionExecute || ''),
-        actionArguments: String(data.ActionArguments || ''),
-        lastRunTime: data.LastRunTime || null,
-        nextRunTime: data.NextRunTime || null,
-        lastTaskResult: typeof data.LastTaskResult === 'number' ? data.LastTaskResult : null,
-        lastSummary
-      };
-    } catch {
-      return { exists: false, lastSummary };
+    if (res.stdout) {
+      try {
+        const data = JSON.parse(res.stdout);
+        if (data && data.Exists) {
+          return {
+            exists: true,
+            state: String(data.State || 'Unknown'),
+            taskName: String(data.TaskName || taskName),
+            frequency: String(data.Frequency || savedConfig?.frequency || 'daily'),
+            time: String(data.Time || savedConfig?.time || ''),
+            runLevel: String(data.RunLevel || ''),
+            actionExecute: String(data.ActionExecute || ''),
+            actionArguments: String(data.ActionArguments || ''),
+            lastRunTime: data.LastRunTime || null,
+            nextRunTime: data.NextRunTime || null,
+            lastTaskResult: typeof data.LastTaskResult === 'number' ? data.LastTaskResult : null,
+            ...baseMeta
+          };
+        }
+      } catch {}
     }
+
+    // Fallback: query via schtasks.exe in case COM / ScheduledTasks cmdlets are restricted on this PC
+    try {
+      const schRes = await execSchtasks(['/Query', '/TN', taskName, '/FO', 'LIST', '/V']);
+      if (schRes.code === 0 && schRes.stdout) {
+        const parsed = parseSchtasksListOutput(schRes.stdout, taskName);
+        if (parsed && parsed.exists) {
+          return {
+            ...parsed,
+            frequency: parsed.frequency || savedConfig?.frequency || 'daily',
+            time: parsed.time || savedConfig?.time || '',
+            ...baseMeta
+          };
+        }
+      }
+    } catch {}
+
+    return {
+      exists: false,
+      taskName,
+      frequency: savedConfig?.frequency || 'daily',
+      time: savedConfig?.time || '09:00',
+      ...baseMeta
+    };
   };
-  return taskName === TASK_NAME ? await taskStatusCache.getOrLoad(loader) : await loader();
+  return (taskName === TASK_NAME && !userDataPath) ? await taskStatusCache.getOrLoad(loader) : await loader();
 }
 
 /**
  * Registers or updates a Windows Scheduled Task for silent maintenance (RAM flush & temp sweep).
  * Defaults to RunLevel Limited; elevated tasks strictly store scripts in Admin-owned ProgramData with verified ACLs.
+ * Persists schedule configuration in canonical scheduler_config.json so updates never lose schedules.
  * @param {string} frequency - 'daily', 'weekly', or 'onlogon'
  * @param {string} time - '09:00' (24-hr format)
  */
@@ -642,8 +968,22 @@ async function createScheduledTask(frequency = 'daily', time = '09:00', taskName
   });
 
   taskStatusCache.invalidate();
-  const status = await getScheduledTaskStatus(safeTaskName);
+  const status = await getScheduledTaskStatus(safeTaskName, { userDataPath: options.userDataPath });
   const success = res.code === 0 && res.stdout.includes('TASK_REG_OK') && Boolean(status?.exists);
+
+  if (success && safeTaskName === TASK_NAME) {
+    saveSchedulerConfig({
+      enabled: true,
+      frequency: normFreq,
+      time: safeTime,
+      elevated: useElevated,
+      taskName: safeTaskName,
+      restoredFromUpdate: Boolean(options.restoredFromUpdate),
+      ...(options.restoredFromUpdate ? { restoredAt: new Date().toISOString() } : {})
+    }, options.userDataPath);
+  }
+
+  const refreshedStatus = success ? await getScheduledTaskStatus(safeTaskName, { userDataPath: options.userDataPath }) : status;
 
   return {
     success,
@@ -652,16 +992,16 @@ async function createScheduledTask(frequency = 'daily', time = '09:00', taskName
     time: safeTime,
     runLevel: useElevated ? 'Highest' : 'Limited',
     scriptPath,
-    status,
+    status: refreshedStatus,
     error: success ? null : (res.stderr || res.stdout || 'Failed to register scheduled task')
   };
 }
 
 /**
- * Executes the registered maintenance scheduled task immediately and returns refreshed status.
+ * Executes the registered maintenance scheduled task immediately and returns refreshed status + latest run summary.
  */
-async function runScheduledTaskNow(taskName = TASK_NAME) {
-  const preStatus = await getScheduledTaskStatus(taskName);
+async function runScheduledTaskNow(taskName = TASK_NAME, options = {}) {
+  const preStatus = await getScheduledTaskStatus(taskName, { userDataPath: options.userDataPath });
   if (!preStatus?.exists) {
     return { success: false, error: 'Scheduled task is not registered yet. Register a schedule first.' };
   }
@@ -679,41 +1019,247 @@ async function runScheduledTaskNow(taskName = TASK_NAME) {
       };
     }
   }
+  // Ensure the on-disk script is up to date before running
+  try {
+    await ensureMaintenanceScript({ elevated: preStatus.runLevel === 'Highest' });
+  } catch {}
+  const prevRanAt = preStatus.lastSummary?.ranAt || '';
   const safeName = escapePsSingle(taskName);
   const res = await runPowerShell(`
     $ErrorActionPreference = 'Stop'
     Start-ScheduledTask -TaskName '${safeName}'
-    for ($i = 0; $i -lt 10; $i++) {
-      Start-Sleep -Milliseconds 300
+    for ($i = 0; $i -lt 24; $i++) {
+      Start-Sleep -Milliseconds 350
       $t = Get-ScheduledTask -TaskName '${safeName}' -ErrorAction SilentlyContinue
       if ($t -and $t.State.ToString() -ne 'Running') { break }
     }
     Write-Output 'TASK_STARTED_OK'
-  `, { timeoutMs: 12000 });
+  `, { timeoutMs: 16000 });
   taskStatusCache.invalidate();
-  const status = await getScheduledTaskStatus(taskName);
+  const status = await getScheduledTaskStatus(taskName, { userDataPath: options.userDataPath });
   const success = res.code === 0 && res.stdout.includes('TASK_STARTED_OK');
+  const lastSummary = status?.lastSummary || readLastMaintenanceSummary(options.userDataPath);
+  const runUpdated = Boolean(lastSummary?.ranAt && lastSummary.ranAt !== prevRanAt);
   return {
     success,
     status,
+    lastSummary,
+    runUpdated,
+    formattedResult: lastSummary ? formatMaintenanceRunNotification(lastSummary) : null,
     error: success ? null : (res.stderr || 'Failed to trigger scheduled task.')
   };
 }
 
 /**
- * Deletes the scheduled maintenance task.
+ * Deletes the scheduled maintenance task and marks saved config as disabled.
  */
-async function removeScheduledTask(taskName = TASK_NAME) {
+async function removeScheduledTask(taskName = TASK_NAME, options = {}) {
   const res = await unregisterTaskCleanly(taskName);
   taskStatusCache.invalidate();
   const combined = `${res.stdout} ${res.stderr}`;
   const notFound = /cannot find the file|does not exist|cannot find the path|specified task/i.test(combined);
-  const status = await getScheduledTaskStatus(taskName);
+  const status = await getScheduledTaskStatus(taskName, { userDataPath: options.userDataPath });
   const success = !status?.exists && (res.code === 0 || notFound || Boolean(status));
+
+  if (success && taskName === TASK_NAME) {
+    saveSchedulerConfig({
+      enabled: false,
+      taskName,
+      restoredFromUpdate: false
+    }, options.userDataPath);
+  }
 
   return {
     success,
     error: success ? null : (res.stderr || res.stdout || 'Failed to delete scheduled task')
+  };
+}
+
+/**
+ * Runs once on app startup (including immediately after every self-update):
+ * 1. If the Windows scheduled task exists: adopts its settings into scheduler_config.json if missing,
+ *    refreshes silent_maintenance.ps1 with the latest script, and repairs stale legacy paths.
+ * 2. If a legacy task name exists (e.g. SkullNeelSuiteMaintenance): migrates it cleanly to SkullNeelMaintenance.
+ * 3. If the task is missing from Windows Task Scheduler but scheduler_config.json has enabled: true:
+ *    automatically restores the schedule with the exact saved frequency/time so updates never wipe schedules.
+ */
+async function reconcileScheduledTaskOnStartup(options = {}) {
+  const userDataPath = options.userDataPath;
+  const getStatusFn = typeof options.getStatusFn === 'function'
+    ? options.getStatusFn
+    : (name) => getScheduledTaskStatus(name, { userDataPath });
+  const createTaskFn = typeof options.createTaskFn === 'function'
+    ? options.createTaskFn
+    : (freq, time, name, opts) => createScheduledTask(freq, time, name, { ...opts, userDataPath });
+  const ensureScriptFn = typeof options.ensureScriptFn === 'function'
+    ? options.ensureScriptFn
+    : (opts) => ensureMaintenanceScript(opts);
+  const unregisterFn = typeof options.unregisterTaskFn === 'function'
+    ? options.unregisterTaskFn
+    : (name) => unregisterTaskCleanly(name);
+
+  const savedConfig = loadSchedulerConfig(userDataPath);
+  const liveStatus = await getStatusFn(TASK_NAME).catch(() => ({ exists: false }));
+
+  if (liveStatus && liveStatus.exists) {
+    const elevated = liveStatus.runLevel === 'Highest';
+    const freq = ['daily', 'weekly', 'onlogon'].includes(liveStatus.frequency) ? liveStatus.frequency : (savedConfig?.frequency || 'daily');
+    const time = /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(liveStatus.time || '')) ? String(liveStatus.time) : (savedConfig?.time || '09:00');
+
+    // Adopt existing Windows task into canonical scheduler_config.json so future updates always remember it
+    if (!savedConfig || !savedConfig.enabled || savedConfig.frequency !== freq || savedConfig.time !== time) {
+      saveSchedulerConfig({
+        enabled: true,
+        frequency: freq,
+        time,
+        elevated,
+        taskName: TASK_NAME
+      }, userDataPath);
+    }
+
+    // Refresh maintenance script body and repair stale/legacy script path if needed
+    const argScript = extractScriptPathFromArgs(liveStatus.actionArguments);
+    const expectedDir = elevated ? getElevatedMaintenanceScriptsDir() : getMaintenanceDir();
+    const expectedScript = path.join(expectedDir, 'silent_maintenance.ps1');
+    const pointsElsewhere = Boolean(argScript && normalizePathForCompare(argScript) !== normalizePathForCompare(expectedScript));
+    const scriptMissing = Boolean(argScript && !fs.existsSync(argScript));
+
+    try {
+      await ensureScriptFn({ elevated });
+    } catch {}
+
+    if (pointsElsewhere || scriptMissing) {
+      const repairRes = await createTaskFn(freq, time, TASK_NAME, { elevated, restoredFromUpdate: true });
+      return {
+        action: repairRes?.success ? 'repaired' : 'adopted',
+        restored: Boolean(repairRes?.success),
+        frequency: freq,
+        time,
+        status: repairRes?.status || liveStatus
+      };
+    }
+
+    return {
+      action: 'synced',
+      restored: false,
+      frequency: freq,
+      time,
+      status: liveStatus
+    };
+  }
+
+  // Check for legacy task names if primary task doesn't exist
+  for (const legacyName of LEGACY_TASK_NAMES) {
+    const legacyStatus = await getStatusFn(legacyName).catch(() => ({ exists: false }));
+    if (legacyStatus && legacyStatus.exists) {
+      const freq = ['daily', 'weekly', 'onlogon'].includes(legacyStatus.frequency) ? legacyStatus.frequency : 'daily';
+      const time = /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(legacyStatus.time || '')) ? String(legacyStatus.time) : '09:00';
+      const elevated = legacyStatus.runLevel === 'Highest';
+      const migrated = await createTaskFn(freq, time, TASK_NAME, { elevated, restoredFromUpdate: true });
+      if (migrated?.success) {
+        await unregisterFn(legacyName).catch(() => {});
+        return {
+          action: 'migrated_legacy_task',
+          restored: true,
+          legacyTaskName: legacyName,
+          frequency: freq,
+          time,
+          status: migrated.status
+        };
+      }
+    }
+  }
+
+  // Task missing in Windows Task Scheduler, but user had an enabled schedule saved -> auto-restore it!
+  if (savedConfig && savedConfig.enabled) {
+    const restoreRes = await createTaskFn(savedConfig.frequency, savedConfig.time, TASK_NAME, {
+      elevated: Boolean(savedConfig.elevated),
+      restoredFromUpdate: true
+    });
+    return {
+      action: restoreRes?.success ? 'restored' : 'restore_failed',
+      restored: Boolean(restoreRes?.success),
+      frequency: savedConfig.frequency,
+      time: savedConfig.time,
+      error: restoreRes?.error || null,
+      status: restoreRes?.status || null
+    };
+  }
+
+  return { action: 'none', restored: false };
+}
+
+/**
+ * Coordinates desktop + in-app notifications whenever a scheduled maintenance task finishes
+ * (whether in the background while the app is open/in tray, or while the app was closed).
+ * Guarantees strictly ONE notification per run timestamp (ranAt) and defers desktop toasts
+ * while a fullscreen Direct3D game is active.
+ */
+function createMaintenanceRunNotifier({
+  readLastSummary,
+  getSettings,
+  saveSettings,
+  getHardwareLatest,
+  notifyUser,
+  onRunDetected
+} = {}) {
+  let pendingSummary = null;
+
+  const tryNotify = (summary, opts = {}) => {
+    const formattedBase = formatMaintenanceRunNotification(summary);
+    if (!formattedBase || !formattedBase.ranAt) {
+      return { notified: false, deferred: false, reason: 'no_summary' };
+    }
+    const formatted = opts && opts.manual ? { ...formattedBase, manual: true } : formattedBase;
+    const settings = typeof getSettings === 'function' ? (getSettings() || {}) : {};
+    if (settings.lastNotifiedMaintenanceRunAt === formatted.ranAt) {
+      if (pendingSummary?.ranAt === formatted.ranAt) pendingSummary = null;
+      return { notified: false, deferred: false, deduplicated: true, reason: 'already_notified' };
+    }
+
+    const hw = typeof getHardwareLatest === 'function' ? (getHardwareLatest() || {}) : {};
+    if (hw.d3dFullscreen === true) {
+      pendingSummary = formatted;
+      return { notified: false, deferred: true, reason: 'd3d_fullscreen', summary: formatted };
+    }
+
+    if (typeof notifyUser === 'function') {
+      try { notifyUser(formatted.title, formatted.body, formatted); } catch {}
+    }
+    if (typeof onRunDetected === 'function') {
+      try { onRunDetected(formatted); } catch {}
+    }
+    if (typeof saveSettings === 'function') {
+      try { saveSettings({ lastNotifiedMaintenanceRunAt: formatted.ranAt }); } catch {}
+    }
+    pendingSummary = null;
+    return { notified: true, deferred: false, summary: formatted };
+  };
+
+  const checkForNewRun = () => {
+    const latest = typeof readLastSummary === 'function' ? readLastSummary() : readLastMaintenanceSummary();
+    if (!latest || !latest.ranAt) {
+      return { notified: false, deferred: false, reason: 'no_summary' };
+    }
+    return tryNotify(latest);
+  };
+
+  const handleHardwareTelemetry = (hwSample) => {
+    if (!pendingSummary) {
+      return { notified: false, deferred: false, reason: 'none_pending' };
+    }
+    if (hwSample && hwSample.d3dFullscreen === false) {
+      return tryNotify(pendingSummary);
+    }
+    return { notified: false, deferred: true, reason: 'still_fullscreen' };
+  };
+
+  return {
+    checkForNewRun,
+    notifySummary: tryNotify,
+    handleHardwareTelemetry,
+    getPendingSummary: () => pendingSummary,
+    clearPending: () => { pendingSummary = null; }
   };
 }
 
@@ -835,9 +1381,22 @@ async function syncAppAutostartTask({
 
 module.exports = {
   TASK_NAME,
+  LEGACY_TASK_NAMES,
   AUTOSTART_TASK_NAME,
+  MAX_MAINTENANCE_HISTORY,
   getMaintenanceDir,
   getElevatedMaintenanceScriptsDir,
+  getSchedulerConfigPath,
+  getLastMaintenancePath,
+  getMaintenanceHistoryPath,
+  loadSchedulerConfig,
+  saveSchedulerConfig,
+  readLastMaintenanceSummary,
+  readMaintenanceHistory,
+  formatBytesCompact,
+  formatSkipReasonLabel,
+  formatMaintenanceRunNotification,
+  parseSchtasksListOutput,
   isUserWritableStagePath,
   verifyProtectedAcl,
   buildMaintenanceScriptBody,
@@ -847,6 +1406,8 @@ module.exports = {
   createScheduledTask,
   runScheduledTaskNow,
   removeScheduledTask,
+  reconcileScheduledTaskOnStartup,
+  createMaintenanceRunNotifier,
   getAppAutostartStatus,
   syncAppAutostartTask
 };

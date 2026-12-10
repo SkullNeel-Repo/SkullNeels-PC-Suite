@@ -16,6 +16,7 @@ tmp/
 .tmp-test*/
 test-results/
 tests/tmp/
+.playwright-cli/
 
 # Environment & secrets
 .env

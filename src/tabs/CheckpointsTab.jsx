@@ -15,7 +15,9 @@ import {
   RotateCcw,
   AlertTriangle,
   Database,
-  Check
+  Check,
+  Moon,
+  Cpu
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
@@ -25,6 +27,8 @@ import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
 import SuiteProfileBackupCard from '../components/checkpoints/SuiteProfileBackupCard';
+import PowerWakeInspectorPanel from '../components/checkpoints/PowerWakeInspectorPanel';
+import UpdateDriverAdvisorPanel from '../components/checkpoints/UpdateDriverAdvisorPanel';
 
 function formatLedgerState(kind, state) {
   if (!state || typeof state !== 'object') return 'Unknown';
@@ -51,7 +55,7 @@ function formatLedgerState(kind, state) {
   }
 }
 
-export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoPromptRevertAllSeq = 0 }) {
+export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoPromptRevertAllSeq = 0, focusTargetId = null, focusSeq = 0 }) {
   const { runActionModal, showToast } = useActionModal();
   const { resolveSafety } = useSafetyAndRig();
   const restoreSafety = resolveSafety('checkpoints_restore_point');
@@ -93,6 +97,21 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
       handleRequestRevertAll();
     }
   }, [autoPromptRevertAllSeq]);
+
+  useEffect(() => {
+    if (!focusTargetId) return;
+    const targetToView = {
+      'checkpoints-crash-doctor': 'crashdoctor',
+      'checkpoints-profile-backup': 'backup',
+      'checkpoints-power-wake': 'powerwake',
+      'checkpoints-update-advisor': 'drivers',
+      'security-config-ledger': 'ledger',
+      'security-restore-points': 'timeline'
+    };
+    if (targetToView[focusTargetId]) {
+      setActiveView(targetToView[focusTargetId]);
+    }
+  }, [focusTargetId, focusSeq]);
 
   useEffect(() => {
     if (!revertPlan) return undefined;
@@ -792,12 +811,48 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           <HardDrive className="w-3.5 h-3.5" />
           <span>SUITE PROFILE BACKUP</span>
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-power-wake"
+          aria-selected={activeView === 'powerwake'}
+          onClick={() => setActiveView('powerwake')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'powerwake'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <Moon className="w-3.5 h-3.5" />
+          <span>POWER &amp; WAKE INSPECTOR</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-update-advisor"
+          aria-selected={activeView === 'drivers'}
+          onClick={() => setActiveView('drivers')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'drivers'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" />
+          <span>DRIVER &amp; UPDATE ADVISOR</span>
+        </button>
       </div>
 
       {activeView === 'crashdoctor' ? (
         <CrashDoctorPanel onLog={onLog} />
       ) : activeView === 'backup' ? (
         <SuiteProfileBackupCard onLog={onLog} />
+      ) : activeView === 'powerwake' ? (
+        <PowerWakeInspectorPanel onLog={onLog} />
+      ) : activeView === 'drivers' ? (
+        <UpdateDriverAdvisorPanel onLog={onLog} />
       ) : activeView === 'ledger' ? (
         <div role="tabpanel" aria-labelledby="tab-config-ledger" className="space-y-3 font-mono">
           <div className="flex flex-wrap items-center justify-between gap-2">

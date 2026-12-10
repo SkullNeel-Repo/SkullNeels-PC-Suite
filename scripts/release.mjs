@@ -7,7 +7,8 @@ import {
   detectHighestVersion,
   defaultRunGhReleases,
   defaultRunNativeBuild,
-  syncVersion
+  syncVersion,
+  verifyBuildUpdaterCompatibility
 } from './sync-version.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -44,6 +45,7 @@ export function bumpSemver(currentVersion, bumpType) {
 
 export function parseArgs(argv = []) {
   let bumpType = '';
+  let targetVersion = '';
   let dryRun = false;
   let notesProvided = false;
   let notesText = '';
@@ -57,6 +59,12 @@ export function parseArgs(argv = []) {
       dryRun = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if ((arg === '--target' || arg === '--version') && argv[i + 1]) {
+      targetVersion = String(argv[++i]).trim();
+    } else if (arg.startsWith('--target=')) {
+      targetVersion = arg.slice('--target='.length).trim();
+    } else if (arg.startsWith('--version=')) {
+      targetVersion = arg.slice('--version='.length).trim();
     } else if (arg === '--notes') {
       notesProvided = true;
       const next = argv[i + 1];
@@ -78,6 +86,7 @@ export function parseArgs(argv = []) {
 
   return {
     bumpType: bumpType || 'patch',
+    targetVersion,
     dryRun,
     notesProvided,
     notesText: notesText.trim(),
@@ -228,6 +237,7 @@ export function updateVersionManifests({ rootDir, nextVersion, dryRun = false })
 export function runRelease({
   rootDir = REPO_ROOT,
   bumpType = 'patch',
+  targetVersion = '',
   dryRun = false,
   notesProvided = false,
   notesText = '',
@@ -268,7 +278,15 @@ export function runRelease({
     logger.log(`[release] Auto-corrected stale package.json base version ${pkgVersion} -> ${currentVersion} (highest existing tag/release).`);
   }
 
-  const nextVersion = bumpSemver(currentVersion, bumpType);
+  let nextVersion = '';
+  if (targetVersion && String(targetVersion).trim()) {
+    nextVersion = parseSemverCore(targetVersion).raw;
+    if (compareSemverCore(nextVersion, currentVersion) <= 0) {
+      throw new Error(`Explicit target version "${nextVersion}" must be strictly greater than current base version "${currentVersion}".`);
+    }
+  } else {
+    nextVersion = bumpSemver(currentVersion, bumpType);
+  }
   const tagName = `v${nextVersion}`;
 
   // Check git state in live mode
@@ -281,7 +299,7 @@ export function runRelease({
       .split(/\r?\n/)
       .map(l => l.trimEnd())
       .filter(Boolean)
-      .filter(l => !/^\s*[MARC?]{1,2}\s+CHANGELOG\.json$/.test(l));
+      .filter(l => !/^\s*[MARC?]{1,2}\s+(?:CHANGELOG\.json|package-lock\.json)$/.test(l));
     if (dirtyLines.length > 0) {
       throw new Error(`Working tree has uncommitted changes outside CHANGELOG.json:\n${dirtyLines.join('\n')}`);
     }
@@ -326,11 +344,24 @@ export function runRelease({
 
   const verificationScripts = ['build:native', 'verify:ac', 'test', 'audit:all'];
   const commitMessage = `chore(release): ${tagName}`;
+  const releaseTitle = `SkullNeel's PC Suite ${tagName}`;
+
+  const preReleaseCompat = verifyBuildUpdaterCompatibility({
+    rootDir,
+    targetVersion: nextVersion,
+    releaseTitle,
+    strict: false,
+    checkWingetVersion: false,
+    checkChangelogForTarget: false
+  });
+  if (!preReleaseCompat.ok) {
+    throw new Error(`Self-updater build compatibility check failed for ${tagName}:\n - ${preReleaseCompat.errors.join('\n - ')}`);
+  }
 
   if (dryRun) {
     updateVersionManifests({ rootDir, nextVersion, dryRun: true });
     logger.log(`[release:dry-run] Bump (${bumpType}): ${currentVersion} -> ${nextVersion} (tag: ${tagName})`);
-    logger.log(`[release:dry-run] Would run sync-version.mjs --target ${nextVersion} (package.json, package-lock.json, telemetry_native.cs, sn_telemetry.exe, CHANGELOG.json)`);
+    logger.log(`[release:dry-run] Would run sync-version.mjs --target ${nextVersion} (package.json, package-lock.json, telemetry_native.cs, sn_telemetry.exe, CHANGELOG.json, winget manifests)`);
     if (changelogStatus === 'scaffolded') {
       logger.log(`[release:dry-run] Would prepend CHANGELOG.json entry:\n${JSON.stringify(resolvedEntry, null, 2)}`);
     } else if (changelogStatus === 'missing_needs_entry_or_notes') {
@@ -338,6 +369,7 @@ export function runRelease({
     } else {
       logger.log(`[release:dry-run] Verified existing CHANGELOG.json entry for ${nextVersion}.`);
     }
+    logger.log(`[release:dry-run] Updater compatibility gate (v1.2.0–v2.0.0+): PASS (${preReleaseCompat.expectedSetupName})`);
     logger.log(`[release:dry-run] Verification gates: ${verificationScripts.map(s => `npm run ${s}`).join(' && ')}`);
     logger.log(`[release:dry-run] Git steps: git add -A && git commit -m "${commitMessage}" && git tag -a "${tagName}" -m "Release ${tagName}" && git push origin HEAD --follow-tags`);
     return {
@@ -352,6 +384,7 @@ export function runRelease({
       tagName,
       changelogStatus,
       changelogEntry: resolvedEntry,
+      updaterCompat: preReleaseCompat,
       verificationScripts,
       commitMessage
     };
@@ -374,6 +407,29 @@ export function runRelease({
     runNativeBuildFn,
     logger
   });
+
+  const postSyncCheck = syncVersion({
+    rootDir,
+    targetVersion: nextVersion,
+    check: true,
+    runGitFn,
+    logger
+  });
+  if (!postSyncCheck.ok) {
+    throw new Error(`Post-sync version check failed for ${tagName}:\n - ${postSyncCheck.violations.join('\n - ')}`);
+  }
+
+  const postSyncCompat = verifyBuildUpdaterCompatibility({
+    rootDir,
+    targetVersion: nextVersion,
+    releaseTitle,
+    strict: false,
+    checkWingetVersion: true,
+    checkChangelogForTarget: true
+  });
+  if (!postSyncCompat.ok) {
+    throw new Error(`Post-sync self-updater compatibility check failed for ${tagName}:\n - ${postSyncCompat.errors.join('\n - ')}`);
+  }
 
   for (const scriptName of verificationScripts) {
     logger.log(`[release] Running npm run ${scriptName}...`);
@@ -406,6 +462,7 @@ export function runRelease({
     tagName,
     changelogStatus,
     changelogEntry: resolvedEntry,
+    updaterCompat: postSyncCompat,
     verificationScripts,
     commitMessage
   };

@@ -9,7 +9,7 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="chrono-well p-1.5 rounded-2xl border border-white/[0.08] flex flex-wrap items-center gap-1.5"
+      className="chrono-well p-1.5 rounded-2xl border border-white/[0.08] flex flex-wrap lg:flex-nowrap items-center gap-1 overflow-x-auto"
     >
       {tabs.map((tab) => {
         const isActive = activeId === tab.id;
@@ -20,23 +20,23 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
             type="button"
             aria-selected={isActive}
             onClick={() => onChange?.(tab.id)}
-            className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-sans font-bold tracking-wide transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+            className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-sans font-semibold tracking-[0.01em] cursor-pointer whitespace-nowrap shrink-0 border transition-colors duration-150 ${
               isActive
-                ? 'chrono-btn border-transparent shadow-[0_6px_18px_rgba(var(--th-accent-rgb),0.32)]'
+                ? 'chrono-btn font-bold border-transparent shadow-[0_6px_16px_rgba(var(--th-accent-rgb),0.28)]'
                 : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06] hover:border-white/[0.08]'
             }`}
           >
-            {tab.icon && <Icon3D name={tab.icon} size={18} active={isActive} />}
+            {tab.icon && <Icon3D name={tab.icon} size={17} active={isActive} />}
             <span>{tab.label}</span>
             {tab.badge !== undefined && tab.badge !== null && tab.badge !== '' && (
               <span
-                className={`text-[9.5px] font-mono font-extrabold px-2 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
+                className={`text-[9.5px] font-mono font-bold whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'border-current/35 opacity-95'
-                    : 'bg-black/35 text-slate-300 border-white/10'
+                    ? 'opacity-80'
+                    : 'text-slate-400'
                 }`}
               >
-                {tab.badge}
+                · {tab.badge}
               </span>
             )}
           </button>

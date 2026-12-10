@@ -1,8 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { getTabCache } from '../utils/tabDataCache';
 
 export function useSchedulerTool({ onLog, isAdmin, showToast }) {
-  const [taskStatus, setTaskStatus] = useState(() => getTabCache('tools:apps')?.taskStatus || { exists: false, state: 'Unknown' });
+  const [taskStatus, setTaskStatus] = useState(() => getTabCache('tools:apps')?.taskStatus || { exists: false, state: 'Unknown', history: [] });
   const [scheduleFreq, setScheduleFreq] = useState(() => getTabCache('tools:apps')?.scheduleFreq || 'daily');
   const [scheduleTime, setScheduleTime] = useState(() => getTabCache('tools:apps')?.scheduleTime || '09:00');
   const [isUpdatingTask, setIsUpdatingTask] = useState(false);
@@ -14,8 +14,11 @@ export function useSchedulerTool({ onLog, isAdmin, showToast }) {
       if (status) {
         setTaskStatus(status);
         if (status.exists && status.frequency) {
-          setScheduleFreq(status.frequency);
+          setScheduleFreq(String(status.frequency).toLowerCase());
           if (status.time) setScheduleTime(status.time);
+        } else if (status.savedConfig?.frequency) {
+          setScheduleFreq(String(status.savedConfig.frequency).toLowerCase());
+          if (status.savedConfig.time) setScheduleTime(status.savedConfig.time);
         }
       }
     } catch (e) {
@@ -23,18 +26,42 @@ export function useSchedulerTool({ onLog, isAdmin, showToast }) {
     }
   }, []);
 
+  useEffect(() => {
+    const unsub = window.electronAPI?.onScheduledMaintenanceRun?.(() => {
+      loadScheduler();
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [loadScheduler]);
+
   const handleRunTaskNow = async () => {
     setIsRunningTaskNow(true);
     try {
       const res = await window.electronAPI?.runScheduledTaskNow?.();
-      if (res?.status) setTaskStatus(res.status);
+      if (res?.status) {
+        setTaskStatus(res.status);
+      } else {
+        await loadScheduler();
+      }
       if (res?.success) {
-        const sum = res.status?.lastSummary;
-        const detail = sum
-          ? `Swept ${sum.tempSweptItems ?? 0} temp item(s) and trimmed ${sum.trimmedProcs ?? 0} background process(es).`
-          : 'Executed silent background RAM trim & temp sweep cleanly.';
-        onLog?.({ title: 'Scheduled Maintenance Executed', type: 'success', message: detail });
-        showToast({ title: 'Maintenance Task Executed', statusLabel: 'COMPLETED', type: 'success', message: detail });
+        const sum = res.lastSummary || res.status?.lastSummary;
+        const formatted = res.formattedResult;
+        const detail = formatted?.body
+          || (sum
+            ? `Swept ${sum.tempSweptItems ?? 0} temp item(s) and trimmed ${sum.trimmedProcs ?? 0} background process(es).`
+            : 'Executed silent background RAM trim & temp sweep cleanly.');
+        onLog?.({
+          title: formatted?.title || 'Scheduled Maintenance Executed',
+          type: formatted?.type || 'success',
+          message: detail
+        });
+        showToast({
+          title: formatted?.title || 'Maintenance Task Executed',
+          statusLabel: formatted?.statusLabel || 'COMPLETED',
+          type: formatted?.type || 'success',
+          message: detail
+        });
       } else {
         const errMsg = res?.error || 'Could not trigger scheduled maintenance task.';
         onLog?.({ title: 'Task Execution Failed', type: 'error', message: errMsg });

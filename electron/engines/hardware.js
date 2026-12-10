@@ -222,12 +222,19 @@ class LiveHardwareMonitor extends EventEmitter {
       updatedAt: now
     };
     if (fps !== null && fps > 0) {
+      const resolvedGpuTemp = validGpuTemp !== null ? validGpuTemp : this.current.gpuTemp;
+      const resolvedGpuUsage = validGpuUsage !== null ? validGpuUsage : (this.current.gpuUsage || 0);
       this.recordFrameSample({
         ts: now,
         fps,
         frameTimeMs: avgFrameTimeMs || Number((1000 / fps).toFixed(2)),
         fps1Low,
         fps01Low,
+        cpuTemp,
+        gpuTemp: resolvedGpuTemp,
+        cpuUsage,
+        gpuUsage: resolvedGpuUsage,
+        throttled: (cpuTemp !== null && cpuTemp >= 92) || (resolvedGpuTemp !== null && resolvedGpuTemp >= 85),
         app: fpsApp || 'Foreground'
       });
     }
@@ -253,14 +260,19 @@ class LiveHardwareMonitor extends EventEmitter {
 
   exportFrameTimeCsv() {
     const samples = this.frameSessionSamples || [];
-    const header = 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low';
+    const header = 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low,cpu_temp_c,gpu_temp_c,cpu_usage_pct,gpu_usage_pct,throttled';
     const rows = samples.map(s => [
       new Date(s.ts || Date.now()).toISOString(),
       String(s.app || '').replace(/,/g, ' '),
       s.fps ?? '',
       s.frameTimeMs ?? '',
       s.fps1Low ?? '',
-      s.fps01Low ?? ''
+      s.fps01Low ?? '',
+      s.cpuTemp ?? '',
+      s.gpuTemp ?? '',
+      s.cpuUsage ?? '',
+      s.gpuUsage ?? '',
+      s.throttled ? '1' : '0'
     ].join(','));
     return [header, ...rows].join('\n');
   }
@@ -320,6 +332,12 @@ function computeFrameSessionSummary(samples = []) {
       maxFrameTimeMs: 0,
       stutterCount: 0,
       stutterRatePct: 0,
+      peakCpuTemp: null,
+      peakGpuTemp: null,
+      avgCpuTemp: null,
+      avgGpuTemp: null,
+      throttleCount: 0,
+      hasThermalData: false,
       smoothnessGrade: 'No Session Data',
       samples: []
     };
@@ -338,6 +356,14 @@ function computeFrameSessionSummary(samples = []) {
   const fps1Low = p99Ft > 0 ? Math.round(1000 / p99Ft) : 0;
   const fps01Low = p999Ft > 0 ? Math.round(1000 / p999Ft) : 0;
 
+  const cpuTemps = valid.map(s => Number(s.cpuTemp)).filter(v => Number.isFinite(v) && v > 0);
+  const gpuTemps = valid.map(s => Number(s.gpuTemp)).filter(v => Number.isFinite(v) && v > 0);
+  const peakCpuTemp = cpuTemps.length > 0 ? Math.round(Math.max(...cpuTemps)) : null;
+  const peakGpuTemp = gpuTemps.length > 0 ? Math.round(Math.max(...gpuTemps)) : null;
+  const avgCpuTemp = cpuTemps.length > 0 ? Math.round(cpuTemps.reduce((a, b) => a + b, 0) / cpuTemps.length) : null;
+  const avgGpuTemp = gpuTemps.length > 0 ? Math.round(gpuTemps.reduce((a, b) => a + b, 0) / gpuTemps.length) : null;
+  const throttleCount = valid.filter(s => Boolean(s.throttled) || Number(s.cpuTemp) >= 92 || Number(s.gpuTemp) >= 85).length;
+
   const smoothnessGrade = stutterRatePct <= 0.5 ? 'Silky Smooth'
     : stutterRatePct <= 2.5 ? 'Good Pacing'
     : stutterRatePct <= 6.0 ? 'Occasional Stutters'
@@ -354,6 +380,12 @@ function computeFrameSessionSummary(samples = []) {
     maxFrameTimeMs: Number(maxFt.toFixed(2)),
     stutterCount,
     stutterRatePct,
+    peakCpuTemp,
+    peakGpuTemp,
+    avgCpuTemp,
+    avgGpuTemp,
+    throttleCount,
+    hasThermalData: cpuTemps.length > 0 || gpuTemps.length > 0,
     smoothnessGrade,
     samples: valid.slice(-120)
   };

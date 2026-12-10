@@ -12,13 +12,19 @@ if (!(Test-Path -LiteralPath $ReleaseDir)) {
 $appExe = Join-Path $ReleaseDir "win-unpacked\SkullNeel's PC Suite.exe"
 $telemetryExe = Join-Path $ReleaseDir "win-unpacked\resources\app.asar.unpacked\electron\native\sn_telemetry.exe"
 $telemetryShaFile = Join-Path $ReleaseDir "win-unpacked\resources\app.asar.unpacked\electron\native\sn_telemetry.sha256"
-$setupExeObj = Get-ChildItem -Path $ReleaseDir -Filter "*Setup*.exe" -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$setupExeObjs = @(Get-ChildItem -Path $ReleaseDir -Filter "*Setup*.exe" -File | Sort-Object Name)
 
 $targets = @(
   @{ Label = "Main Electron App"; Path = $appExe },
-  @{ Label = "Telemetry Helper"; Path = $telemetryExe },
-  @{ Label = "NSIS Setup Installer"; Path = $(if ($setupExeObj) { $setupExeObj.FullName } else { "" }) }
+  @{ Label = "Telemetry Helper"; Path = $telemetryExe }
 )
+if ($setupExeObjs.Count -eq 0) {
+  $targets += @{ Label = "NSIS Setup Installer"; Path = "" }
+} else {
+  foreach ($exeObj in $setupExeObjs) {
+    $targets += @{ Label = "NSIS Setup Installer ($($exeObj.Name))"; Path = $exeObj.FullName }
+  }
+}
 
 $failures = 0
 

@@ -611,6 +611,32 @@ export const SEARCH_CATALOG = [
     icon: 'dns',
     priority: 84,
     keywords: ['nextdns', 'linked ip', 'auto refresh', 'ddns', 'tray dns']
+  },
+  {
+    id: 'feat:power-wake-inspector',
+    kind: 'navigate',
+    tab: 'security',
+    subTab: 'checkpoints',
+    focusTargetId: 'checkpoints-power-wake',
+    breadcrumb: 'Security -> Checkpoints -> Power & Wake Inspector',
+    title: 'Sleep, Wake & Power Drain Inspector (powercfg)',
+    subtitle: 'Diagnose Modern Standby S0 drain, last wake source, wake timers & sleep blockers',
+    icon: 'checkpoints',
+    priority: 87,
+    keywords: ['power', 'sleep', 'wake', 'powercfg', 'modern standby', 's0', 's3', 'battery drain', 'wake timer']
+  },
+  {
+    id: 'feat:update-driver-advisor',
+    kind: 'navigate',
+    tab: 'security',
+    subTab: 'checkpoints',
+    focusTargetId: 'checkpoints-update-advisor',
+    breadcrumb: 'Security -> Checkpoints -> Driver & Update Advisor',
+    title: 'Windows Update & Driver Age Advisor (Read-Only)',
+    subtitle: 'Audit GPU, network, storage & chipset driver ages plus pending security patches',
+    icon: 'checkpoints',
+    priority: 88,
+    keywords: ['driver', 'driver age', 'windows update', 'hotfix', 'patch', 'outdated driver', 'gpu driver']
   }
 ];
 

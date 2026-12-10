@@ -21,7 +21,8 @@ import {
   CircuitBoard,
   FileDown,
   Copy,
-  RefreshCw
+  RefreshCw,
+  Box
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
@@ -31,8 +32,10 @@ import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import HealthWizardCard from '../components/overview/HealthWizardCard';
 import HardwareHealthCards from '../components/overview/HardwareHealthCards';
+import DecisionsTriagePanel from '../components/overview/DecisionsTriagePanel';
+import SemanticMatchPanel from '../components/overview/SemanticMatchPanel';
 
-export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats }) {
+export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats, onOpenStudio3D }) {
   const { showToast } = useActionModal();
   const { rigProfile, refreshRigProfile } = useSafetyAndRig();
   const [gamingStatus, setGamingStatus] = useState(() => getTabCache('overview')?.gamingStatus || { active: false, powerPlan: 'Balanced' });
@@ -548,16 +551,20 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
       </div>
 
       {/* 3. Compact Hardware Spec & Access Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs tabular-nums">
         <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
           <div className="flex items-center justify-between text-[10px] text-slate-400">
             <span className="font-bold tracking-wider">PRIVILEGE</span>
             {isAdmin ? <ShieldCheck className="w-3.5 h-3.5 text-[#22f3c4]" /> : <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />}
           </div>
-          <div className="font-bold text-white text-[11px]">
+          <div className="font-bold text-white text-[11px] truncate">
             {isAdmin ? 'ADMINISTRATOR' : 'STANDARD USER'}
           </div>
-          {!isAdmin && (
+          {isAdmin ? (
+            <div className="text-[10px] text-slate-400 truncate">
+              Elevated UAC Session
+            </div>
+          ) : (
             <button onClick={onRestartAdmin} className="text-[10px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
               Elevate Access
             </button>
@@ -572,7 +579,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           <div className="font-bold text-white text-[11px] truncate" title={sysStats?.cpuModel}>
             {sysStats?.cpuModel || 'Windows CPU'}
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-slate-400 truncate">
             {sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}
           </div>
         </div>
@@ -582,15 +589,15 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
             <span className="font-bold tracking-wider">OS KERNEL</span>
             <HardDrive className="w-3.5 h-3.5 text-[#ff661a]" />
           </div>
-          <div className="font-bold text-white text-[11px]">
+          <div className="font-bold text-white text-[11px] truncate">
             WINDOWS {sysStats?.arch?.toUpperCase() || 'X64'}
           </div>
-          <div className="text-[10px] text-slate-400">
-            Build {sysStats?.osRelease || '...'} ({sysStats?.uptimeHours || 0}h up)
+          <div className="text-[10px] text-slate-400 truncate" title={`Build ${sysStats?.osRelease || '...'} (${sysStats?.uptimeHours || 0}h uptime)`}>
+            Build {sysStats?.osRelease || '...'} · {sysStats?.uptimeHours || 0}h up
           </div>
         </div>
 
-        <div className="chrono-plate rounded-2xl p-3.5 space-y-1 cursor-pointer hover:border-[#ff661a]/50 transition" onClick={() => onSelectTab('dns')}>
+        <div className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 cursor-pointer" onClick={() => onSelectTab('dns')}>
           <div className="flex items-center justify-between text-[10px] text-slate-400">
             <span className="font-bold tracking-wider">ACTIVE ADAPTER</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
@@ -598,8 +605,8 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
           <div className="font-bold text-white text-[11px] truncate">
             {adapters[0]?.Name || 'Detecting...'}
           </div>
-          <div className="text-[10px] text-cyan-400">
-            Configure DoH & DNS →
+          <div className="text-[10px] text-cyan-300 truncate">
+            Configure DoH &amp; DNS →
           </div>
         </div>
       </div>
@@ -660,6 +667,18 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
               <Copy className="w-3 h-3" />
               <span>COPY DIAGNOSTIC MD</span>
             </button>
+
+            {onOpenStudio3D && (
+              <button
+                type="button"
+                onClick={onOpenStudio3D}
+                aria-label="Open 3D Rig Studio"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-[#ff7a33] hover:text-white border border-[#ff661a]/40 transition cursor-pointer"
+              >
+                <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>3D RIG STUDIO</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -800,6 +819,16 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
       />
 
       <HardwareHealthCards />
+
+      {/* 3.75 Calibrated Triage (gemini-decision-1) & Semantic Search (gemini-embedding-2) */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+        <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
+        <SemanticMatchPanel
+          onSelectTab={onSelectTab}
+          onOpenStudio3D={onOpenStudio3D}
+          onLog={onLog}
+        />
+      </div>
 
       {/* 4. Suite Modules Glass Matrix */}
       <div className="space-y-2.5">

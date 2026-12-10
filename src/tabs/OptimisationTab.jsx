@@ -179,6 +179,42 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
     }
   };
 
+  const handleToggleDelayedStartup = async (item) => {
+    const key = item.Path || item.Name;
+    const isDelayed = Number(item.DelayedSeconds) > 0;
+    setBusyStartup(key);
+    try {
+      const res = isDelayed
+        ? await window.electronAPI?.cancelDelayedStartup?.(item.Name, item.Path)
+        : await window.electronAPI?.scheduleDelayedStartup?.(item.Name, item.Path, item.Command, 45);
+      if (res?.success) {
+        const msg = isDelayed
+          ? `Restored "${item.Name}" to immediate Windows logon startup.`
+          : `Scheduled "${item.Name}" with a +45s logon delay to speed up Windows desktop boot.`;
+        showToast?.({
+          title: isDelayed ? 'Delayed Startup Cancelled' : 'Delayed Startup Scheduled (+45s)',
+          message: msg,
+          type: 'success',
+          statusLabel: isDelayed ? 'INSTANT' : 'DELAYED +45S'
+        });
+        onLog?.({ title: 'Startup Boot Timing Updated', type: 'success', message: msg });
+        const items = await window.electronAPI?.getStartupPrograms?.();
+        const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+        setStartupItems(safeItems);
+        patchTabCache('optimizer', { startupItems: safeItems });
+      } else {
+        const errMsg = res?.error || 'Could not update delayed startup schedule.';
+        showToast?.({ title: 'Delayed Startup Blocked', message: errMsg, type: 'warning', requiresAdmin: !isAdmin, statusLabel: 'BLOCKED' });
+        onLog?.({ title: 'Delayed Startup Blocked', type: 'warning', message: errMsg });
+      }
+    } catch (e) {
+      showToast?.({ title: 'Delayed Startup Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+      onLog?.({ title: 'Delayed Startup Error', type: 'error', message: e.message });
+    } finally {
+      setBusyStartup(null);
+    }
+  };
+
   const handleRemoveSelectedStartup = async () => {
     const targets = startupItems.filter((item) => selectedStartupKeys.has(item.Path || item.Name));
     for (const item of targets) {
@@ -351,9 +387,18 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                 const key = item.Path || item.Name;
                 const isChecked = selectedStartupKeys.has(key);
                 const isEnabled = item.Enabled !== false;
+                const isDelayed = Number(item.DelayedSeconds) > 0;
+                const impact = item.BootImpact || 'Medium';
+                const impactClasses = impact === 'High'
+                  ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                  : impact === 'Medium'
+                    ? 'bg-amber-950/50 border-amber-500/40 text-amber-300'
+                    : impact === 'Low'
+                      ? 'bg-cyan-950/50 border-cyan-500/40 text-cyan-300'
+                      : 'bg-slate-900/60 border-white/15 text-slate-400';
                 const isBusy = busyStartup === key;
                 return (
-                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''} ${!isEnabled ? 'opacity-75' : ''}`}>
+                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''} ${!isEnabled && !isDelayed ? 'opacity-75' : ''}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedStartupKeys((prev) => {
@@ -368,20 +413,42 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                       {isChecked ? <CheckSquare className="w-4 h-4 text-[#ff5500]" /> : <Square className="w-4 h-4 text-slate-600" />}
                     </button>
                     <div className="truncate pr-2 space-y-0.5 flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-white tracking-wide truncate">{item.Name}</span>
                         <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                          isEnabled
-                            ? 'bg-emerald-950/60 border-emerald-500/35 text-emerald-300'
-                            : 'bg-slate-900/80 border-slate-600/40 text-slate-400'
+                          isDelayed
+                            ? 'bg-cyan-950/60 border-cyan-500/40 text-cyan-300'
+                            : isEnabled
+                              ? 'bg-emerald-950/60 border-emerald-500/35 text-emerald-300'
+                              : 'bg-slate-900/80 border-slate-600/40 text-slate-400'
                         }`}>
-                          {isEnabled ? 'ENABLED' : 'DISABLED'}
+                          {isDelayed ? `DELAYED +${item.DelayedSeconds}s` : isEnabled ? 'ENABLED' : 'DISABLED'}
+                        </span>
+                        <span
+                          title={item.BootImpactReason || `Estimated ${impact} boot impact`}
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${impactClasses}`}
+                        >
+                          {impact.toUpperCase()} IMPACT
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDelayedStartup(item)}
+                        disabled={isBusy}
+                        title={isDelayed ? 'Cancel delayed logon task and restore immediate startup' : 'Delay this startup app by +45 seconds after logon via Task Scheduler'}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 ${
+                          isDelayed
+                            ? 'bg-cyan-950/60 border-cyan-500/45 text-cyan-300 hover:bg-cyan-900/60'
+                            : 'chrono-btn-subtle text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {isBusy ? '...' : isDelayed ? 'INSTANT' : '+45s DELAY'}
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => handleToggleStartupEnabled(item)}
@@ -401,6 +468,7 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                         disabled={isBusy}
                         className="p-1.5 hover:text-rose-400 text-slate-500 hover:bg-rose-950/40 rounded-lg transition shrink-0 cursor-pointer disabled:opacity-50"
                         title="Permanently remove from Startup Registry"
+                        aria-label={`Remove startup ${item.Name}`}
                       >
                         {isBusy
                           ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />

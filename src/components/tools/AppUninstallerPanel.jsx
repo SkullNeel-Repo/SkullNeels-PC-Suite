@@ -108,34 +108,38 @@ export default function AppUninstallerPanel({
                     </div>
 
                     <div className="space-y-0.5 min-w-0 flex-1">
-                      <div className="flex items-center space-x-2">
-                        <span className="text-xs font-bold text-white truncate">{app.name}</span>
-                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                          isStore
-                            ? 'bg-cyan-950/60 border-cyan-500/35 text-cyan-300'
-                            : isMsi
-                            ? 'bg-sky-950/60 border-sky-500/35 text-sky-300'
-                            : 'bg-white/5 border-white/10 text-slate-300'
-                        }`} title={isStore ? 'Reinstallable anytime from Microsoft Store' : 'Classic Win32 desktop installer'}>
-                          {isStore ? 'STORE • REINSTALLABLE' : isMsi ? 'MSI • DESKTOP' : 'EXE • DESKTOP'}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[13px] font-bold text-white truncate" title={app.name}>
+                          {app.name}
                         </span>
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono truncate">
+                      <div className="text-[10.5px] text-slate-400 font-mono truncate tabular-nums">
+                        <span
+                          className={
+                            isStore
+                              ? 'text-cyan-300 font-semibold'
+                              : isMsi
+                              ? 'text-sky-300 font-semibold'
+                              : 'text-slate-300 font-semibold'
+                          }
+                          title={isStore ? 'Reinstallable anytime from Microsoft Store' : 'Classic Win32 desktop installer'}
+                        >
+                          {isStore ? 'Store' : isMsi ? 'MSI' : 'EXE'}
+                        </span>
                         {(() => {
                           const metaParts = [];
                           if (app.publisher && app.publisher !== 'Unknown') metaParts.push(app.publisher);
                           if (app.version) metaParts.push(`v${app.version}`);
-                          return metaParts.length > 0 ? <span>{metaParts.join(' • ')}</span> : <span>Registered Application</span>;
+                          return metaParts.length > 0 ? <span> · {metaParts.join(' · ')}</span> : <span> · Registered App</span>;
                         })()}
-                        {app.sizeMB > 0 && <span className="text-[#ff5500] font-bold"> • {app.sizeMB} MB</span>}
-                        {app.inferredInstallDir && <span className="text-slate-500"> • {app.inferredInstallDir}</span>}
+                        {app.sizeMB > 0 && <span className="text-[#ff7029] font-bold"> · {app.sizeMB} MB</span>}
                       </div>
                     </div>
                   </div>
 
                   <button
                     onClick={() => onUninstall(app)}
-                    className="px-3 py-1.5 rounded-xl chrono-btn-subtle text-rose-400 hover:text-white hover:border-rose-500/50 text-xs font-mono font-bold transition flex items-center space-x-1.5 cursor-pointer shrink-0"
+                    className="px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-rose-300 hover:text-white hover:border-rose-500/50 text-[11px] font-mono font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>UNINSTALL</span>

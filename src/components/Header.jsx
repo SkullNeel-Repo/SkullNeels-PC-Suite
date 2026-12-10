@@ -721,17 +721,17 @@ export default React.memo(function Header({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1 pt-1 border-t border-white/[0.06]">
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/[0.06]">
                     {NET_METRIC_CONTROLS.map((m) => (
                       <label
                         key={m.key}
-                        className="flex items-center gap-1.5 min-h-[30px] px-1 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10px] font-mono text-slate-200 select-none"
+                        className="flex items-center gap-1.5 min-h-[30px] px-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10.5px] font-mono text-slate-200 select-none"
                       >
                         <input
                           type="checkbox"
                           checked={Boolean(activeNetMetrics[m.key])}
                           onChange={(e) => handleToggleNetMetric(m.key, e.target.checked)}
-                          className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2"
+                          className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2 shrink-0"
                         />
                         <span className="truncate">{m.label}</span>
                       </label>

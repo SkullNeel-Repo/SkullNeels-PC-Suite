@@ -12,14 +12,24 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: 'SemVer release bump type'
+        description: 'SemVer release bump type (ignored if target_version is set)'
         required: true
-        default: 'patch'
+        default: 'major'
         type: choice
         options:
           - patch
           - minor
           - major
+      target_version:
+        description: 'Optional exact stable SemVer override (e.g. 2.0.0)'
+        required: false
+        default: ''
+        type: string
+      notes:
+        description: 'Optional release notes override (uses CHANGELOG.json entry if already present)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -41,10 +51,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath 'package-lock.json') {
+            npm ci
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "package-lock.json out of sync with package.json; falling back to npm install..."
+              npm install --no-audit --no-fund
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } else {
+            npm install --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Release consistency guard & auto-sync version (tag vs package.json vs CHANGELOG.json)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -53,7 +75,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = "$env:GITHUB_REF_NAME"
           if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
-            throw "Invalid release tag format '$tag'. Expected vX.Y.Z."
+            throw "Invalid release tag format '$tag'. Expected strict stable vX.Y.Z (required by v1.2.0-v1.4.4 self-updaters)."
           }
           $ver = $Matches[1]
           node scripts/sync-version.mjs --target "$ver" --ci
@@ -70,16 +92,36 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           $bump = "${{ inputs.bump }}"
-          node scripts/release.mjs "$bump" --notes="Automated $bump release via GitHub Actions workflow_dispatch"
+          $targetVer = "${{ inputs.target_version }}".Trim()
+          $customNotes = "${{ inputs.notes }}".Trim()
+          $releaseArgs = @('scripts/release.mjs', $bump)
+          if ($targetVer) {
+            if ($targetVer -notmatch '^v?(\d+\.\d+\.\d+)$') {
+              throw "Invalid target_version '$targetVer'. Expected strict stable X.Y.Z (e.g. 2.0.0)."
+            }
+            $releaseArgs += @('--target', $Matches[1])
+          }
+          if ($customNotes) {
+            $releaseArgs += "--notes=$customNotes"
+          } else {
+            $releaseArgs += "--notes=Automated $bump release via GitHub Actions workflow_dispatch"
+          }
+          & node @releaseArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
           Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG=v$($pkg.version)"
+
+      - name: Compile native user-mode telemetry helper & refresh SHA-256 stamps
+        run: npm run build:native
 
       - name: Verify anti-cheat & user-mode policy
         run: npm run verify:ac
 
       - name: Run static security, IPC, CSP, asset & native audit
         run: npm run audit:all
+
+      - name: Verify pre-build self-updater compatibility contract (v1.2.0-v2.0.0+)
+        run: node scripts/sync-version.mjs --verify-build-compat
 
       - name: Run static lint & typecheck
         run: npm run lint && npm run typecheck
@@ -90,9 +132,22 @@ jobs:
       - name: Build renderer & native telemetry helper
         run: npm run build
 
+      - name: Clean stale release installers before packaging
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath 'release') {
+            Get-ChildItem -Path 'release' -Include '*Setup*.exe','SHA256SUMS.txt','RELEASE_NOTES.md','sbom.cdx.json' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+          }
+
       - name: Build NSIS Windows installer
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+          AZURE_TRUSTED_SIGNING_DLIB: ${{ secrets.AZURE_TRUSTED_SIGNING_DLIB }}
           WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -104,15 +159,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
           WIN_CERT_SHA1: ${{ secrets.WIN_CERT_SHA1 }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CERT_SHA1) -or -not [string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
+          $hasAzure = (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ENDPOINT)) -and (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ACCOUNT)) -and (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_CERT_PROFILE))
+          if ($hasAzure -or -not [string]::IsNullOrWhiteSpace($env:WIN_CERT_SHA1) -or -not [string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
             & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-signatures.ps1
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            Write-Host "No WIN_CERT_SHA1 or CSC_LINK secret configured; skipping Authenticode signature verification."
+            Write-Host "No Azure Trusted Signing, WIN_CERT_SHA1, or CSC_LINK secret configured; skipping Authenticode signature verification."
           }
 
       - name: Generate SHA256SUMS.txt
@@ -123,21 +182,29 @@ jobs:
           $releaseDir = Join-Path $PWD 'release'
           $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
           $expectedSetupName = "SkullNeels-PC-Suite-Setup-$($pkg.version)-x64.exe"
-          $setupExe = Get-ChildItem -Path $releaseDir -Filter '*Setup*.exe' -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $expectedArm64Name = "SkullNeels-PC-Suite-Setup-$($pkg.version)-arm64.exe"
+          $allSetupExes = @(Get-ChildItem -Path $releaseDir -Filter '*Setup*.exe' -File | Sort-Object Name)
           $telemetryExe = Join-Path $releaseDir 'win-unpacked\resources\app.asar.unpacked\electron\native\sn_telemetry.exe'
 
-          if (-not $setupExe) {
+          if ($allSetupExes.Count -eq 0) {
             throw "NSIS Setup .exe not found in $releaseDir"
           }
-          if ($setupExe.Name -ne $expectedSetupName) {
-            throw "NSIS Setup filename mismatch: expected '$expectedSetupName', found '$($setupExe.Name)'"
+          foreach ($candidate in $allSetupExes) {
+            if ($candidate.Name -ne $expectedSetupName -and $candidate.Name -ne $expectedArm64Name) {
+              throw "Unexpected or stale Setup installer found in ${releaseDir}: '$($candidate.Name)' (expected '$expectedSetupName')"
+            }
+          }
+          $x64Exe = $allSetupExes | Where-Object { $_.Name -eq $expectedSetupName } | Select-Object -First 1
+          if (-not $x64Exe) {
+            throw "Required x64 NSIS Setup '$expectedSetupName' not found in $releaseDir"
           }
           if (-not (Test-Path -LiteralPath $telemetryExe)) {
             throw "sn_telemetry.exe not found at $telemetryExe"
           }
 
           $lines = @()
-          foreach ($target in @($setupExe.FullName, $telemetryExe)) {
+          $hashTargets = @($allSetupExes | ForEach-Object { $_.FullName }) + @($telemetryExe)
+          foreach ($target in $hashTargets) {
             $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($hash -notmatch '^[0-9a-f]{64}$') {
               throw "Invalid SHA-256 digest generated for ${target}: $hash"
@@ -164,12 +231,24 @@ jobs:
           [System.IO.File]::WriteAllText($notesPath, ($notes -join "`n") + "`n", $utf8NoBom)
           Get-Content -LiteralPath $notesPath
 
+      - name: Verify self-updater backward compatibility (v1.2.0-v1.4.4 & v2.0.0+)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $releaseTag = if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { $env:GITHUB_REF_NAME }
+          $releaseTitle = "SkullNeel's PC Suite $releaseTag"
+          node scripts/sync-version.mjs --verify-release-compat --target "$($pkg.version)" --tag "$releaseTag" --release-dir release --release-title "$releaseTitle"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Generate CycloneDX SBOM & supply-chain attestation
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           npm sbom --sbom-format cyclonedx --omit=dev > release/sbom.cdx.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Attest Windows release build provenance
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -184,6 +263,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG || github.ref_name }}
+          name: SkullNeel's PC Suite ${{ env.RELEASE_TAG || github.ref_name }}
+          draft: false
+          prerelease: false
+          make_latest: true
           body_path: release/RELEASE_NOTES.md
           generate_release_notes: false
           files: |

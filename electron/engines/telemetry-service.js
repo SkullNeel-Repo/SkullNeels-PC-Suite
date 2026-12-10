@@ -1,4 +1,3 @@
-// @ts-nocheck
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
@@ -767,12 +766,14 @@ if (require.main === module && process.argv.includes('--precompile')) {
     process.exit(exe ? 0 : 1);
   });
 }
-serviceInstance.verifyBinaryIntegrity = verifyBinaryIntegrity;
-serviceInstance.computeFileSha256 = computeFileSha256;
-serviceInstance.computeSourceSha256 = computeSourceSha256;
-serviceInstance.isInLocalAppData = isInLocalAppData;
-serviceInstance.formatAssemblyVersion = formatAssemblyVersion;
-serviceInstance.readPackageVersion = readPackageVersion;
-serviceInstance.injectAssemblyVersion = injectAssemblyVersion;
-serviceInstance.NativeTelemetryService = NativeTelemetryService;
-module.exports = serviceInstance;
+const exportedService = Object.assign(serviceInstance, {
+  verifyBinaryIntegrity,
+  computeFileSha256,
+  computeSourceSha256,
+  isInLocalAppData,
+  formatAssemblyVersion,
+  readPackageVersion,
+  injectAssemblyVersion,
+  NativeTelemetryService
+});
+module.exports = exportedService;

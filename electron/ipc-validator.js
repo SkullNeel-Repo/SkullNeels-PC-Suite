@@ -731,13 +731,25 @@ const CHANNEL_VALIDATORS = {
   },
 
   'updater:launchVerifiedInstaller': (args) => {
-    return validateWindowsPath(args[0], { label: 'filePath' });
+    const pathRes = validateWindowsPath(args[0], { label: 'filePath' });
+    if (!pathRes.valid) return pathRes;
+    const opts = args[1];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.mode !== undefined && opts.mode !== 'silent' && opts.mode !== 'interactive') {
+        return fail('options.mode must be "silent" or "interactive".');
+      }
+    }
+    return ok(args);
   },
 
   'updater:oneClickUpdate': (args) => {
     const opts = args[0];
     if (opts !== undefined && opts !== null) {
       if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.mode !== undefined && opts.mode !== 'silent' && opts.mode !== 'interactive') {
+        return fail('options.mode must be "silent" or "interactive".');
+      }
     }
     return ok(args);
   },
@@ -877,7 +889,7 @@ const CHANNEL_VALIDATORS = {
     if (partial.hudToggleHotkey !== undefined && typeof partial.hudToggleHotkey !== 'string') {
       return fail('hudToggleHotkey must be a string.');
     }
-    for (const sk of ['theme', 'visualMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion']) {
+    for (const sk of ['theme', 'visualMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion', 'pendingPostUpdateVersion', 'lastNotifiedMaintenanceRunAt']) {
       if (partial[sk] !== undefined && typeof partial[sk] !== 'string') {
         return fail(`${sk} must be a string.`);
       }
@@ -1256,6 +1268,85 @@ const CHANNEL_VALIDATORS = {
     const mins = Number(args[0]);
     if (!Number.isFinite(mins) || mins < 0 || mins > 1440) {
       return fail('intervalMinutes must be between 0 and 1440.');
+    }
+    return ok(args);
+  },
+
+  'tools:deleteFileSafely': (args) => {
+    const pRes = validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
+    if (!pRes.valid) return pRes;
+    if (args[1] !== undefined && args[1] !== null) {
+      if (!isPlainObject(args[1])) return fail('options must be a plain object.');
+      if (args[1].mode !== undefined && args[1].mode !== 'recycle' && args[1].mode !== 'permanent') {
+        return fail('options.mode must be "recycle" or "permanent".');
+      }
+    }
+    return ok(args);
+  },
+
+  'optimizer:scheduleDelayedStartup': (args) => {
+    const nameRes = validateString(args[0], { maxLength: 256, label: 'name' });
+    if (!nameRes.valid) return nameRes;
+    const locRes = validateString(args[1], { maxLength: 1024, label: 'location' });
+    if (!locRes.valid) return locRes;
+    const cmdRes = validateString(args[2], { maxLength: 1024, label: 'command' });
+    if (!cmdRes.valid) return cmdRes;
+    if (args[3] !== undefined && args[3] !== null) {
+      const sec = Number(args[3]);
+      if (!Number.isFinite(sec) || sec < 15 || sec > 180) {
+        return fail('delaySeconds must be between 15 and 180.');
+      }
+    }
+    if (/^(?:HKCU|HKLM|HKCR|HKU|HKCC):/i.test(locRes.value)) {
+      if (!REGISTRY_RUN_PATH_RE.test(locRes.value) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(locRes.value)) {
+        return fail('location registry path is invalid.');
+      }
+      return ok(args);
+    }
+    const pathRes = validateWindowsPath(locRes.value, { label: 'location' });
+    if (!pathRes.valid) return pathRes;
+    return ok(args);
+  },
+
+  'optimizer:cancelDelayedStartup': (args) => {
+    const nameRes = validateString(args[0], { maxLength: 256, label: 'name' });
+    if (!nameRes.valid) return nameRes;
+    const locRes = validateString(args[1], { maxLength: 1024, label: 'location' });
+    if (!locRes.valid) return locRes;
+    if (/^(?:HKCU|HKLM|HKCR|HKU|HKCC):/i.test(locRes.value)) {
+      if (!REGISTRY_RUN_PATH_RE.test(locRes.value) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(locRes.value)) {
+        return fail('location registry path is invalid.');
+      }
+      return ok(args);
+    }
+    const pathRes = validateWindowsPath(locRes.value, { label: 'location' });
+    if (!pathRes.valid) return pathRes;
+    return ok(args);
+  },
+
+  'system:inspectPowerAndWake': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'system:getUpdateAndDriverAdvisor': (args) => {
+    if (args[0] !== undefined && args[0] !== null && typeof args[0] !== 'boolean') {
+      return fail('forceRefresh must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'gaming:configureGameWatcher': (args) => {
+    if (args[0] !== undefined && args[0] !== null) {
+      if (!isPlainObject(args[0])) return fail('patch must be a plain object.');
+      if (args[0].watcherEnabled !== undefined && typeof args[0].watcherEnabled !== 'boolean') {
+        return fail('watcherEnabled must be a boolean.');
+      }
+      if (args[0].postGameDigestEnabled !== undefined && typeof args[0].postGameDigestEnabled !== 'boolean') {
+        return fail('postGameDigestEnabled must be a boolean.');
+      }
     }
     return ok(args);
   }

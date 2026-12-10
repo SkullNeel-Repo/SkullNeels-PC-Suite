@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getStartupPrograms: () => ipcRenderer.invoke('optimizer:getStartupPrograms'),
   removeStartupProgram: (name, location) => ipcRenderer.invoke('optimizer:removeStartupProgram', name, location),
   setStartupProgramEnabled: (name, location, enabled) => ipcRenderer.invoke('optimizer:setStartupProgramEnabled', name, location, Boolean(enabled)),
+  scheduleDelayedStartup: (name, location, command, delaySeconds = 45) => ipcRenderer.invoke('optimizer:scheduleDelayedStartup', name, location, command, delaySeconds),
+  cancelDelayedStartup: (name, location) => ipcRenderer.invoke('optimizer:cancelDelayedStartup', name, location),
   getOverviewSnapshot: () => ipcRenderer.invoke('optimizer:getOverviewSnapshot'),
   getServicesStatus: () => ipcRenderer.invoke('optimizer:getServicesStatus'),
   setServiceMode: (name, mode) => ipcRenderer.invoke('optimizer:setServiceMode', name, mode),
@@ -126,6 +128,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createScheduledTask: (freq, time) => ipcRenderer.invoke('scheduler:create', freq, time),
   runScheduledTaskNow: () => ipcRenderer.invoke('scheduler:runNow'),
   removeScheduledTask: () => ipcRenderer.invoke('scheduler:remove'),
+  onScheduledMaintenanceRun: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('scheduler:runCompleted', listener);
+    return () => ipcRenderer.removeListener('scheduler:runCompleted', listener);
+  },
 
   // Advanced Tools (Revo-Style App Uninstaller, Broken Shortcuts, Large Files, Wi-Fi Keys)
   getInstalledApplications: (forceRefresh = false) => ipcRenderer.invoke('tools:getInstalledApplications', forceRefresh),
@@ -146,6 +153,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   scanEmptyDirsAndBrokenShortcuts: () => ipcRenderer.invoke('tools:scanEmptyDirsAndBrokenShortcuts'),
   cleanEmptyDirsAndBrokenShortcuts: (paths) => ipcRenderer.invoke('tools:cleanEmptyDirsAndBrokenShortcuts', paths),
   getLargeFiles: (minSizeMB, options) => ipcRenderer.invoke('tools:getLargeFiles', minSizeMB, options),
+  deleteFileSafely: (filePath, options) => ipcRenderer.invoke('tools:deleteFileSafely', filePath, options),
   deleteFilePermanently: (filePath) => ipcRenderer.invoke('tools:deleteFilePermanently', filePath),
   showItemInFolder: (filePath) => ipcRenderer.invoke('tools:showItemInFolder', filePath),
   findDuplicateFiles: (targetFolder, options) => ipcRenderer.invoke('tools:findDuplicateFiles', targetFolder, options),
@@ -207,7 +215,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkForUpdates: (options) => ipcRenderer.invoke('updater:check', options),
   getUpdaterStatus: () => ipcRenderer.invoke('updater:getStatus'),
   downloadUpdate: (options) => ipcRenderer.invoke('updater:download', options),
-  launchVerifiedInstaller: (filePath) => ipcRenderer.invoke('updater:launchVerifiedInstaller', filePath),
+  launchVerifiedInstaller: (filePath, options) => ipcRenderer.invoke('updater:launchVerifiedInstaller', filePath, options),
   oneClickUpdate: (options) => ipcRenderer.invoke('updater:oneClickUpdate', options),
   getPostUpdateChangelog: () => ipcRenderer.invoke('updater:getPostUpdateChangelog'),
   dismissPostUpdateChangelog: () => ipcRenderer.invoke('updater:dismissPostUpdate'),
@@ -220,6 +228,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('updater:progress', listener);
     return () => ipcRenderer.removeListener('updater:progress', listener);
+  },
+  onPostUpdateAvailable: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:postUpdateAvailable', listener);
+    return () => ipcRenderer.removeListener('updater:postUpdateAvailable', listener);
   },
   onOpenUpdateModal: (callback) => {
     const listener = () => callback();
@@ -244,5 +257,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   importSuiteProfile: (payload) => ipcRenderer.invoke('profile:importSuiteProfile', payload),
   auditBrowserExtensions: () => ipcRenderer.invoke('tools:auditBrowserExtensions'),
   getLinkedIpAutoRefresh: () => ipcRenderer.invoke('dns:getLinkedIpAutoRefresh'),
-  setLinkedIpAutoRefresh: (intervalMinutes) => ipcRenderer.invoke('dns:setLinkedIpAutoRefresh', intervalMinutes)
+  setLinkedIpAutoRefresh: (intervalMinutes) => ipcRenderer.invoke('dns:setLinkedIpAutoRefresh', intervalMinutes),
+  inspectPowerAndWake: (forceRefresh = false) => ipcRenderer.invoke('system:inspectPowerAndWake', Boolean(forceRefresh)),
+  getUpdateAndDriverAdvisor: (forceRefresh = false) => ipcRenderer.invoke('system:getUpdateAndDriverAdvisor', Boolean(forceRefresh)),
+  getGameWatcherStatus: () => ipcRenderer.invoke('gaming:getGameWatcherStatus'),
+  configureGameWatcher: (patch) => ipcRenderer.invoke('gaming:configureGameWatcher', patch),
+  getGameSessionDigests: () => ipcRenderer.invoke('gaming:getGameSessionDigests'),
+  clearGameSessionDigests: () => ipcRenderer.invoke('gaming:clearGameSessionDigests'),
+  onGameWatcherStatus: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('gaming:watcherStatusChanged', listener);
+    return () => ipcRenderer.removeListener('gaming:watcherStatusChanged', listener);
+  },
+  onGameSessionDigest: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('gaming:sessionDigestRecorded', listener);
+    return () => ipcRenderer.removeListener('gaming:sessionDigestRecorded', listener);
+  }
 });

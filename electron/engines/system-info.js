@@ -1,4 +1,3 @@
-// @ts-nocheck
 const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const os = require('os');
@@ -585,7 +584,7 @@ async function ensurePrivatePsTempDir() {
       if (process.platform === 'win32') {
         const sid = await getCurrentUserSid();
         if (sid) {
-          await new Promise((resolve) => {
+          await new Promise(/** @param {(value?: void) => void} resolve */ (resolve) => {
             execFile(
               resolveSystemBinary('icacls.exe'),
               [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`],

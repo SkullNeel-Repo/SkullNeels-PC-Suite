@@ -11,7 +11,13 @@ const LEGACY_USER_FILES = [
   'action_checkpoints.json',
   'suite_config_ledger.json',
   'suite_config_ledger.json.bak',
-  'network_security_policy.json'
+  'network_security_policy.json',
+  'game_profiles.json',
+  'game_watcher_settings.json',
+  'game_session_digests.json',
+  'scheduler_config.json',
+  'last_maintenance.json',
+  'maintenance_history.json'
 ];
 
 function normalizeDirKey(dirPath) {

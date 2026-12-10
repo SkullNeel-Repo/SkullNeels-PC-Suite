@@ -116,6 +116,8 @@ export function createWebElectronAPI() {
   const updaterAvailEmitter = createEmitter();
   const updaterProgEmitter = createEmitter();
   const openUpdateEmitter = createEmitter();
+  const postUpdateEmitter = createEmitter();
+  const schedulerRunEmitter = createEmitter();
 
   let appTheme = 'forged-carbon';
   let overlayEnabled = false;
@@ -245,10 +247,11 @@ export function createWebElectronAPI() {
   ];
 
   let startupPrograms = [
-    { Name: 'Discord', name: 'Discord', Command: 'C:\\Users\\User\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', command: 'C:\\Users\\User\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, impact: 'Medium' },
-    { Name: 'Spotify', name: 'Spotify', Command: 'C:\\Users\\User\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', command: 'C:\\Users\\User\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, impact: 'Medium' },
-    { Name: 'OneDrive', name: 'OneDrive', Command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: false, impact: 'High' },
-    { Name: 'Steam Client Bootstrapper', name: 'Steam Client Bootstrapper', Command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, impact: 'Low' }
+    { Name: 'Discord', name: 'Discord', Command: 'C:\\Users\\Public\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', command: 'C:\\Users\\Public\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High' },
+    { Name: 'Spotify', name: 'Spotify', Command: 'C:\\Users\\Public\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', command: 'C:\\Users\\Public\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High' },
+    { Name: 'OneDrive', name: 'OneDrive', Command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: false, BootImpact: 'None', BootImpactReason: 'Disabled via StartupApproved', DelayedSeconds: 0, impact: 'None' },
+    { Name: 'Steam Client Bootstrapper', name: 'Steam Client Bootstrapper', Command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High' },
+    { Name: 'Realtek Audio Console', name: 'Realtek Audio Console', Command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', Location: 'HKLM (All Users)', location: 'HKLM\\Run', Path: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, BootImpact: 'Medium', BootImpactReason: 'Background agent, updater, or machine-wide startup entry', DelayedSeconds: 0, impact: 'Medium' }
   ];
 
   let services = [
@@ -260,7 +263,7 @@ export function createWebElectronAPI() {
 
   let activeConnections = [
     { pid: 4120, processName: 'chrome.exe', localAddress: '192.168.1.42', localPort: 54120, remoteAddress: '142.250.190.46', remotePort: 443, state: 'ESTABLISHED', memoryMB: 412, processPath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', isLoopback: false },
-    { pid: 6288, processName: 'Discord.exe', localAddress: '192.168.1.42', localPort: 54188, remoteAddress: '162.159.135.233', remotePort: 443, state: 'ESTABLISHED', memoryMB: 286, processPath: 'C:\\Users\\User\\AppData\\Local\\Discord\\app-1.0.9175\\Discord.exe', isLoopback: false },
+    { pid: 6288, processName: 'Discord.exe', localAddress: '192.168.1.42', localPort: 54188, remoteAddress: '162.159.135.233', remotePort: 443, state: 'ESTABLISHED', memoryMB: 286, processPath: 'C:\\Users\\Public\\AppData\\Local\\Discord\\app-1.0.9175\\Discord.exe', isLoopback: false },
     { pid: 8012, processName: 'steamwebhelper.exe', localAddress: '192.168.1.42', localPort: 54205, remoteAddress: '155.133.248.34', remotePort: 443, state: 'ESTABLISHED', memoryMB: 194, processPath: 'C:\\Program Files (x86)\\Steam\\bin\\cef\\steamwebhelper.exe', isLoopback: false },
     { pid: 2944, processName: 'svchost.exe', localAddress: '127.0.0.1', localPort: 5050, remoteAddress: '127.0.0.1', remotePort: 5051, state: 'ESTABLISHED', memoryMB: 38, processPath: 'C:\\Windows\\System32\\svchost.exe', isLoopback: true }
   ];
@@ -342,9 +345,9 @@ export function createWebElectronAPI() {
   ];
 
   let largeFiles = [
-    { path: 'C:\\Users\\User\\Videos\\Captures\\Apex_Ranked_4K.mp4', name: 'Apex_Ranked_4K.mp4', sizeBytes: 4.82 * 1024 ** 3, sizeMB: 4935, modified: new Date(Date.now() - 86400000 * 3).toISOString() },
-    { path: 'C:\\Users\\User\\Downloads\\Win11_24H2_English_x64.iso', name: 'Win11_24H2_English_x64.iso', sizeBytes: 5.41 * 1024 ** 3, sizeMB: 5540, modified: new Date(Date.now() - 86400000 * 11).toISOString() },
-    { path: 'C:\\Users\\User\\Downloads\\UnrealEngine_SamplePack.zip', name: 'UnrealEngine_SamplePack.zip', sizeBytes: 1.94 * 1024 ** 3, sizeMB: 1986, modified: new Date(Date.now() - 86400000 * 21).toISOString() }
+    { path: 'C:\\Users\\Public\\Videos\\Captures\\Apex_Ranked_4K.mp4', name: 'Apex_Ranked_4K.mp4', sizeBytes: 4.82 * 1024 ** 3, sizeMB: 4935, modified: new Date(Date.now() - 86400000 * 3).toISOString() },
+    { path: 'C:\\Users\\Public\\Downloads\\Win11_24H2_English_x64.iso', name: 'Win11_24H2_English_x64.iso', sizeBytes: 5.41 * 1024 ** 3, sizeMB: 5540, modified: new Date(Date.now() - 86400000 * 11).toISOString() },
+    { path: 'C:\\Users\\Public\\Downloads\\UnrealEngine_SamplePack.zip', name: 'UnrealEngine_SamplePack.zip', sizeBytes: 1.94 * 1024 ** 3, sizeMB: 1986, modified: new Date(Date.now() - 86400000 * 21).toISOString() }
   ];
 
   let duplicateGroups = [
@@ -352,15 +355,15 @@ export function createWebElectronAPI() {
       hash: 'e3b0c44298fc1c149afbf4c8996fb924',
       sizeBytes: 184 * 1024 * 1024,
       files: [
-        { path: 'C:\\Users\\User\\Downloads\\GPU_Driver_566.36.exe', sizeBytes: 184 * 1024 * 1024 },
-        { path: 'C:\\Users\\User\\Desktop\\Backup\\GPU_Driver_566.36.exe', sizeBytes: 184 * 1024 * 1024 }
+        { path: 'C:\\Users\\Public\\Downloads\\GPU_Driver_566.36.exe', sizeBytes: 184 * 1024 * 1024 },
+        { path: 'C:\\Users\\Public\\Desktop\\Backup\\GPU_Driver_566.36.exe', sizeBytes: 184 * 1024 * 1024 }
       ]
     }
   ];
 
   let emptyAndBroken = [
-    { path: 'C:\\Users\\User\\Desktop\\OldGameLauncher.lnk', type: 'broken_shortcut', reason: 'Target executable no longer exists' },
-    { path: 'C:\\Users\\User\\Downloads\\TempExtract_01', type: 'empty_dir', reason: 'Empty directory' }
+    { path: 'C:\\Users\\Public\\Desktop\\OldGameLauncher.lnk', type: 'broken_shortcut', reason: 'Target executable no longer exists' },
+    { path: 'C:\\Users\\Public\\Downloads\\TempExtract_01', type: 'empty_dir', reason: 'Empty directory' }
   ];
 
   const wifiProfiles = [
@@ -368,15 +371,59 @@ export function createWebElectronAPI() {
     { ssid: 'StudioFiber_5G', auth: 'WPA2-Personal', cipher: 'CCMP', signal: '82%', isCurrent: false, _key: 'FiberDemo-5G-Key' }
   ];
 
+  const initialHistory = [
+    {
+      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 18 - 1420).toISOString(),
+      ranAt: new Date(Date.now() - 1000 * 60 * 60 * 18).toISOString(),
+      durationMs: 1420,
+      freedBytes: 148 * 1024 * 1024,
+      tempSweptItems: 194,
+      tempErrors: 2,
+      trimmedProcs: 11,
+      skippedTrim: false,
+      skipReason: 'none',
+      status: 'completed'
+    },
+    {
+      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 7 - 890).toISOString(),
+      ranAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 7).toISOString(),
+      durationMs: 890,
+      freedBytes: 62 * 1024 * 1024,
+      tempSweptItems: 81,
+      tempErrors: 0,
+      trimmedProcs: 0,
+      skippedTrim: true,
+      skipReason: 'fullscreen_app',
+      status: 'completed_trim_skipped'
+    },
+    {
+      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 14 - 1680).toISOString(),
+      ranAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 14).toISOString(),
+      durationMs: 1680,
+      freedBytes: 214 * 1024 * 1024,
+      tempSweptItems: 263,
+      tempErrors: 1,
+      trimmedProcs: 14,
+      skippedTrim: false,
+      skipReason: 'none',
+      status: 'completed'
+    }
+  ];
+
   let scheduledTask = {
     exists: true,
     enabled: true,
-    taskName: 'SkullNeelSuiteMaintenance',
-    frequency: 'Weekly',
+    taskName: 'SkullNeelMaintenance',
+    frequency: 'weekly',
     time: '03:00',
     runLevel: 'Limited',
-    nextRunTime: 'Sunday 03:00 AM',
-    lastRunResult: '0 (Success)'
+    lastRunTime: initialHistory[0].ranAt,
+    nextRunTime: new Date(Date.now() + 1000 * 60 * 60 * 24 * 6).toISOString(),
+    lastTaskResult: 0,
+    lastSummary: { ...initialHistory[0] },
+    history: initialHistory.map((h) => ({ ...h })),
+    savedConfig: { enabled: true, frequency: 'weekly', time: '03:00' },
+    restoredAfterUpdate: false
   };
 
   let sessionBytes = 1.42 * 1024 ** 3;
@@ -474,9 +521,24 @@ export function createWebElectronAPI() {
     },
     getOverlayState: async () => overlayEnabled,
     onOverlayStateChanged: (cb) => overlayEmitter.on(cb),
-    getAppTheme: async () => appTheme,
+    getAppTheme: async () => {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const saved = localStorage.getItem('skullneel_theme');
+          if (saved && saved.trim()) appTheme = saved.trim();
+        }
+      } catch {}
+      return appTheme;
+    },
     setAppTheme: async (themeId) => {
-      if (typeof themeId === 'string' && themeId.trim()) appTheme = themeId.trim();
+      if (typeof themeId === 'string' && themeId.trim()) {
+        appTheme = themeId.trim();
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('skullneel_theme', appTheme);
+          }
+        } catch {}
+      }
       return appTheme;
     },
 
@@ -801,8 +863,17 @@ export function createWebElectronAPI() {
       return { success: true, name };
     },
     setStartupProgramEnabled: async (name, location, enabled) => {
-      startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? { ...s, Enabled: Boolean(enabled) } : s));
+      startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? { ...s, Enabled: Boolean(enabled), BootImpact: enabled ? (s.impact === 'None' ? 'Medium' : s.impact || 'Medium') : 'None' } : s));
       return { success: true, name, enabled: Boolean(enabled) };
+    },
+    scheduleDelayedStartup: async (name, _location, _command, delaySeconds = 45) => {
+      const delay = Math.max(15, Math.min(180, Math.round(Number(delaySeconds) || 45)));
+      startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? { ...s, Enabled: false, DelayedSeconds: delay } : s));
+      return { success: true, name, delayedSeconds: delay, message: `${name} will now launch ${delay} seconds after logon.` };
+    },
+    cancelDelayedStartup: async (name) => {
+      startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? { ...s, Enabled: true, DelayedSeconds: 0 } : s));
+      return { success: true, name, delayedSeconds: 0 };
     },
     getOverviewSnapshot: async () => ({
       drives: drives.map((d) => ({ ...d })),
@@ -886,23 +957,79 @@ export function createWebElectronAPI() {
     },
 
     // Scheduler
-    getScheduledTaskStatus: async () => ({ ...scheduledTask }),
+    getScheduledTaskStatus: async () => ({
+      ...scheduledTask,
+      lastSummary: scheduledTask.lastSummary ? { ...scheduledTask.lastSummary } : null,
+      history: (scheduledTask.history || []).map((h) => ({ ...h }))
+    }),
     createScheduledTask: async (freq, time) => {
+      const normalizedFreq = String(freq || 'weekly').toLowerCase();
+      const normalizedTime = normalizedFreq === 'onlogon' ? '' : (time || '03:00');
       scheduledTask = {
         ...scheduledTask,
         exists: true,
         enabled: true,
-        frequency: freq || 'Weekly',
-        time: time || '03:00',
-        nextRunTime: `${freq || 'Weekly'} @ ${time || '03:00'}`
+        frequency: normalizedFreq,
+        time: normalizedTime,
+        nextRunTime: normalizedFreq === 'onlogon'
+          ? ''
+          : new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString(),
+        savedConfig: { enabled: true, frequency: normalizedFreq, time: normalizedTime }
       };
       return { success: true, status: { ...scheduledTask } };
     },
-    runScheduledTaskNow: async () => ({ success: true, message: 'Executed scheduled maintenance pass cleanly.' }),
+    runScheduledTaskNow: async () => {
+      const now = new Date();
+      const freedBytes = Math.round((42 + Math.random() * 140) * 1024 * 1024);
+      const tempSweptItems = Math.round(48 + Math.random() * 130);
+      const trimmedProcs = Math.round(6 + Math.random() * 10);
+      const durationMs = Math.round(620 + Math.random() * 880);
+      const summary = {
+        startedAt: new Date(now.getTime() - durationMs).toISOString(),
+        ranAt: now.toISOString(),
+        durationMs,
+        freedBytes,
+        tempSweptItems,
+        tempErrors: 0,
+        trimmedProcs,
+        skippedTrim: false,
+        skipReason: 'none',
+        status: 'completed'
+      };
+      scheduledTask = {
+        ...scheduledTask,
+        lastRunTime: summary.ranAt,
+        lastTaskResult: 0,
+        lastSummary: summary,
+        history: [summary, ...(scheduledTask.history || [])].slice(0, 20)
+      };
+      const formattedResult = {
+        title: 'Scheduled Maintenance Completed',
+        body: `Swept ${tempSweptItems} temp items (${formatBytesHuman(freedBytes)} freed) and trimmed ${trimmedProcs} idle processes.`,
+        type: 'success',
+        statusLabel: 'COMPLETED',
+        summary,
+        manual: true
+      };
+      schedulerRunEmitter.emit(formattedResult);
+      return {
+        success: true,
+        status: { ...scheduledTask, history: scheduledTask.history.map((h) => ({ ...h })) },
+        lastSummary: summary,
+        runUpdated: true,
+        formattedResult
+      };
+    },
     removeScheduledTask: async () => {
-      scheduledTask = { ...scheduledTask, exists: false, enabled: false };
+      scheduledTask = {
+        ...scheduledTask,
+        exists: false,
+        enabled: false,
+        savedConfig: { enabled: false, frequency: scheduledTask.frequency, time: scheduledTask.time }
+      };
       return { success: true };
     },
+    onScheduledMaintenanceRun: (cb) => schedulerRunEmitter.on(cb),
 
     // Advanced Tools
     getInstalledApplications: async () => installedApps.map((a) => ({ ...a })),
@@ -926,7 +1053,7 @@ export function createWebElectronAPI() {
     skipWaitingNativeUninstaller: async () => ({ success: true }),
     scanApplicationLeftovers: async (appObj) => ({
       success: true,
-      files: [{ path: `C:\\Users\\User\\AppData\\Local\\${appObj?.name || 'App'}\\cache.db`, sizeBytes: 18 * 1024 * 1024, selected: true }],
+      files: [{ path: `C:\\Users\\Public\\AppData\\Local\\${appObj?.name || 'App'}\\cache.db`, sizeBytes: 18 * 1024 * 1024, selected: true }],
       registry: [{ path: `HKCU\\Software\\${appObj?.name || 'App'}`, selected: true }]
     }),
     deleteApplicationLeftovers: async (payload) => {
@@ -944,9 +1071,29 @@ export function createWebElectronAPI() {
       return { success: true, removedCount: before - emptyAndBroken.length };
     },
     getLargeFiles: async (minSizeMB = 500) => largeFiles.filter((f) => f.sizeMB >= Number(minSizeMB || 0)).map((f) => ({ ...f })),
+    deleteFileSafely: async (filePath, options = {}) => {
+      const mode = options?.mode === 'permanent' ? 'permanent' : 'recycle';
+      const target = largeFiles.find((f) => f.path === filePath);
+      largeFiles = largeFiles.filter((f) => f.path !== filePath);
+      duplicateGroups = duplicateGroups
+        .map((g) => ({ ...g, files: (g.files || []).filter((f) => f.path !== filePath) }))
+        .filter((g) => g.files.length > 1);
+      return {
+        success: true,
+        mode,
+        recycled: mode === 'recycle',
+        path: filePath,
+        filePath,
+        freedBytes: target?.sizeBytes || 0,
+        freedMB: target?.sizeMB || 0
+      };
+    },
     deleteFilePermanently: async (filePath) => {
       largeFiles = largeFiles.filter((f) => f.path !== filePath);
-      return { success: true, filePath };
+      duplicateGroups = duplicateGroups
+        .map((g) => ({ ...g, files: (g.files || []).filter((f) => f.path !== filePath) }))
+        .filter((g) => g.files.length > 1);
+      return { success: true, mode: 'permanent', recycled: false, filePath };
     },
     showItemInFolder: async () => ({ success: true }),
     findDuplicateFiles: async () => duplicateGroups.map((g) => ({ ...g, algorithm: 'sha256', files: g.files.map((f) => ({ ...f })) })),
@@ -1060,13 +1207,14 @@ export function createWebElectronAPI() {
       error: ''
     }),
     downloadUpdate: async () => ({ success: false, error: 'Already running latest stable release.' }),
-    launchVerifiedInstaller: async () => ({ success: false, error: 'Desktop installer launch is available on Windows.' }),
+    launchVerifiedInstaller: async (_filePath, _options) => ({ success: false, error: 'Desktop installer launch is available on Windows.' }),
     oneClickUpdate: async () => ({ success: false, error: 'Already running latest stable release.' }),
     getPostUpdateChangelog: async () => ({ shouldShow: false, currentVersion: APP_VERSION }),
     dismissPostUpdateChangelog: async () => ({ success: true }),
     onUpdaterAvailable: (cb) => updaterAvailEmitter.on(cb),
     onUpdaterProgress: (cb) => updaterProgEmitter.on(cb),
     onOpenUpdateModal: (cb) => openUpdateEmitter.on(cb),
+    onPostUpdateAvailable: (cb) => postUpdateEmitter.on(cb),
 
     // Phase 4: Hardware Health, Disk Visualizer, Crash Doctor, Game Profiles, Frame Analytics, Route Diagnostics, Health Wizard, Profile Backup, Extensions, NextDNS Auto-Refresh
     getDiskSmartHealth: async () => ({
@@ -1146,9 +1294,9 @@ export function createWebElectronAPI() {
             shareOfRoot: 24.9,
             shareOfParent: 24.9,
             children: [
-              { name: 'Videos (ShadowPlay Captures)', path: 'C:\\Users\\User\\Videos', sizeBytes: 118e9, fileCount: 84, type: 'dir', shareOfRoot: 13.7, shareOfParent: 55.1, children: [] },
-              { name: 'Downloads', path: 'C:\\Users\\User\\Downloads', sizeBytes: 54e9, fileCount: 412, type: 'dir', shareOfRoot: 6.3, shareOfParent: 25.2, children: [] },
-              { name: 'AppData', path: 'C:\\Users\\User\\AppData', sizeBytes: 42e9, fileCount: 4804, type: 'dir', shareOfRoot: 4.9, shareOfParent: 19.6, children: [] }
+              { name: 'Videos (ShadowPlay Captures)', path: 'C:\\Users\\Public\\Videos', sizeBytes: 118e9, fileCount: 84, type: 'dir', shareOfRoot: 13.7, shareOfParent: 55.1, children: [] },
+              { name: 'Downloads', path: 'C:\\Users\\Public\\Downloads', sizeBytes: 54e9, fileCount: 412, type: 'dir', shareOfRoot: 6.3, shareOfParent: 25.2, children: [] },
+              { name: 'AppData', path: 'C:\\Users\\Public\\AppData', sizeBytes: 42e9, fileCount: 4804, type: 'dir', shareOfRoot: 4.9, shareOfParent: 19.6, children: [] }
             ]
           },
           {
@@ -1246,13 +1394,28 @@ export function createWebElectronAPI() {
     },
     getFrameTimeSession: async () => {
       if (window.__snFrameSessionCleared) {
-        return { sampleCount: 0, appName: '', avgFps: 0, fps1Low: 0, fps01Low: 0, avgFrameTimeMs: 0, p99FrameTimeMs: 0, maxFrameTimeMs: 0, stutterCount: 0, stutterRatePct: 0, smoothnessGrade: 'No Session Data', samples: [] };
+        return { sampleCount: 0, appName: '', avgFps: 0, fps1Low: 0, fps01Low: 0, avgFrameTimeMs: 0, p99FrameTimeMs: 0, maxFrameTimeMs: 0, stutterCount: 0, stutterRatePct: 0, peakCpuTemp: null, peakGpuTemp: null, avgCpuTemp: null, avgGpuTemp: null, throttleCount: 0, hasThermalData: false, smoothnessGrade: 'No Session Data', samples: [] };
       }
       const baseTs = Date.now() - 45000;
       const samples = Array.from({ length: 45 }, (_, i) => {
         const isSpike = i === 18 || i === 34;
         const ft = isSpike ? 18.4 : Number((6.6 + Math.sin(i * 0.45) * 0.7).toFixed(2));
-        return { ts: baseTs + i * 1000, app: 'cs2.exe', fps: Math.round(1000 / ft), frameTimeMs: ft, fps1Low: 128, fps01Low: 112 };
+        const cpuTemp = Math.round(64 + Math.sin(i * 0.25) * 6 + (isSpike ? 11 : 0));
+        const gpuTemp = Math.round(68 + Math.cos(i * 0.2) * 5 + (i === 34 ? 13 : 0));
+        const throttled = cpuTemp >= 92 || gpuTemp >= 85;
+        return {
+          ts: baseTs + i * 1000,
+          app: 'cs2.exe',
+          fps: Math.round(1000 / ft),
+          frameTimeMs: ft,
+          fps1Low: 128,
+          fps01Low: 112,
+          cpuTemp,
+          gpuTemp,
+          cpuUsage: Math.round(42 + Math.sin(i * 0.3) * 10),
+          gpuUsage: Math.round(88 + Math.cos(i * 0.3) * 6),
+          throttled
+        };
       });
       return {
         sampleCount: samples.length,
@@ -1265,6 +1428,12 @@ export function createWebElectronAPI() {
         maxFrameTimeMs: 18.4,
         stutterCount: 2,
         stutterRatePct: 4.4,
+        peakCpuTemp: Math.max(...samples.map((s) => s.cpuTemp)),
+        peakGpuTemp: Math.max(...samples.map((s) => s.gpuTemp)),
+        avgCpuTemp: 66,
+        avgGpuTemp: 69,
+        throttleCount: samples.filter((s) => s.throttled).length,
+        hasThermalData: true,
         smoothnessGrade: 'Good Pacing',
         samples
       };
@@ -1275,7 +1444,7 @@ export function createWebElectronAPI() {
     },
     exportFrameTimeCsv: async () => ({
       success: true,
-      csv: 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low\n'
+      csv: 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low,cpu_temp_c,gpu_temp_c,cpu_usage_pct,gpu_usage_pct,throttled\n'
     }),
     runRouteDiagnostics: async (targetHost = '1.1.1.1') => ({
       success: true,
@@ -1295,7 +1464,7 @@ export function createWebElectronAPI() {
       grade: 'A+',
       statusLabel: 'Peak Condition',
       deductions: [
-        { area: 'Startup', points: -5, detail: '3 active startup apps found.' },
+        { area: 'Startup', points: -5, detail: '4 active startup apps found.' },
         { area: 'Recovery', points: -4, detail: 'Recommended: refresh System Restore snapshot monthly.' }
       ],
       actions: [
@@ -1336,9 +1505,9 @@ export function createWebElectronAPI() {
       highRiskCount: 1,
       mediumRiskCount: 1,
       extensions: [
-        { id: 'chrome:ext-proxy-helper', extensionId: 'ext-proxy-helper', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'Legacy Proxy Switcher', version: '2.1.4', manifestVersion: 2, description: 'Switches browser proxy profiles.', permissionsCount: 5, flaggedPermissions: ['proxy', '<all_urls>'], riskLevel: 'high', path: 'C:\\Users\\User\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' },
-        { id: 'edge:ext-ublock', extensionId: 'ext-ublock', browserId: 'edge', browserName: 'Microsoft Edge', profileName: 'Default', name: 'uBlock Origin Lite', version: '2026.4.1', manifestVersion: 3, description: 'Content blocker.', permissionsCount: 3, flaggedPermissions: ['<all_urls>'], riskLevel: 'medium', path: 'C:\\Users\\User\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Extensions' },
-        { id: 'chrome:ext-darkreader', extensionId: 'ext-darkreader', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'JSON Formatter', version: '0.7.2', manifestVersion: 3, description: 'Clean JSON viewer.', permissionsCount: 1, flaggedPermissions: [], riskLevel: 'low', path: 'C:\\Users\\User\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' }
+        { id: 'chrome:ext-proxy-helper', extensionId: 'ext-proxy-helper', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'Legacy Proxy Switcher', version: '2.1.4', manifestVersion: 2, description: 'Switches browser proxy profiles.', permissionsCount: 5, flaggedPermissions: ['proxy', '<all_urls>'], riskLevel: 'high', path: 'C:\\Users\\Public\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' },
+        { id: 'edge:ext-ublock', extensionId: 'ext-ublock', browserId: 'edge', browserName: 'Microsoft Edge', profileName: 'Default', name: 'uBlock Origin Lite', version: '2026.4.1', manifestVersion: 3, description: 'Content blocker.', permissionsCount: 3, flaggedPermissions: ['<all_urls>'], riskLevel: 'medium', path: 'C:\\Users\\Public\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Extensions' },
+        { id: 'chrome:ext-darkreader', extensionId: 'ext-darkreader', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'JSON Formatter', version: '0.7.2', manifestVersion: 3, description: 'Clean JSON viewer.', permissionsCount: 1, flaggedPermissions: [], riskLevel: 'low', path: 'C:\\Users\\Public\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' }
       ],
       scannedAt: new Date().toISOString()
     }),
@@ -1353,7 +1522,148 @@ export function createWebElectronAPI() {
       window.__snLinkedIpMins = m;
       if (m > 0) window.__snLinkedIpLastSync = new Date().toISOString();
       return { enabled: m > 0, intervalMinutes: m, lastSyncAt: window.__snLinkedIpLastSync || null, lastResult: null };
-    }
+    },
+    inspectPowerAndWake: async () => ({
+      supported: true,
+      lastWake: {
+        historyCount: 1,
+        type: 'Device',
+        source: 'Intel(R) Ethernet Controller I225-V (Wake-on-LAN / Magic Packet)',
+        instancePath: 'PCI\\VEN_8086&DEV_15F3'
+      },
+      wakeTimers: [
+        {
+          kind: 'SERVICE',
+          owner: 'UpdateOrchestrator (Universal Orchestrator Start)',
+          expiresAt: '03:00:00 AM',
+          reason: 'Windows Update scheduled maintenance wake'
+        }
+      ],
+      activeRequests: [
+        {
+          category: 'SYSTEM',
+          kind: 'PROCESS',
+          source: 'Steam.exe',
+          reason: 'Active background game update download'
+        }
+      ],
+      sleepStates: {
+        available: ['Standby (S3)', 'Hibernate', 'Fast Startup'],
+        unavailable: ['Standby (S0 Low Power Idle)'],
+        modernStandbyS0: false,
+        classicSleepS3: true,
+        hibernateSupported: true,
+        sleepModeSummary: 'Classic ACPI Sleep (S3)'
+      },
+      drainRiskLevel: 'Moderate',
+      advisories: [
+        '1 active power request(s) are currently blocking display or system sleep.',
+        '1 scheduled wake timer(s) can wake this PC automatically.'
+      ],
+      inspectedAt: new Date().toISOString()
+    }),
+    getUpdateAndDriverAdvisor: async () => ({
+      supported: true,
+      overallStatus: 'Updates Available',
+      lastHotfixId: 'KB5053598',
+      lastHotfixDate: new Date(Date.now() - 18 * 86400000).toISOString().slice(0, 10),
+      hotfixAgeDays: 18,
+      pendingUpdatesCount: 1,
+      securityPendingCount: 0,
+      pendingUpdates: [
+        { title: '2026-12 Cumulative Update Preview for Windows 11 Version 24H2 (x64)', isSecurity: false, kb: 'KB5055612', sizeMB: 642.4 }
+      ],
+      driversCount: 4,
+      upToDateDriversCount: 2,
+      agingDriversCount: 1,
+      considerDriversCount: 1,
+      drivers: [
+        { deviceName: 'Intel(R) Ethernet Controller (3) I225-V', deviceClass: 'NET', provider: 'Intel', version: '2.1.3.15', driverDate: '2024-03-14', ageDays: 998, ageMonths: 32.8, status: 'Aging Driver', severity: 'warn', advice: 'Driver is over 2 years old — check OEM support if experiencing hardware glitches.' },
+        { deviceName: 'Realtek USB Audio', deviceClass: 'MEDIA', provider: 'Realtek Semiconductor Corp.', version: '6.3.9600.2368', driverDate: '2025-07-22', ageDays: 505, ageMonths: 16.6, status: 'Consider Updating', severity: 'info', advice: 'Driver is over 1 year old.' },
+        { deviceName: 'NVIDIA GeForce RTX 4080 SUPER', deviceClass: 'DISPLAY', provider: 'NVIDIA', version: '32.0.15.6636', driverDate: new Date(Date.now() - 42 * 86400000).toISOString().slice(0, 10), ageDays: 42, ageMonths: 1.4, status: 'Up to Date', severity: 'good', advice: 'Recent signed driver release.' },
+        { deviceName: 'AMD PCI Express Root Complex', deviceClass: 'SYSTEM', provider: 'Advanced Micro Devices, Inc.', version: '6.10.17.152', driverDate: new Date(Date.now() - 95 * 86400000).toISOString().slice(0, 10), ageDays: 95, ageMonths: 3.1, status: 'Up to Date', severity: 'good', advice: 'Recent signed driver release.' }
+      ],
+      inspectedAt: new Date().toISOString()
+    }),
+    getGameWatcherStatus: async () => {
+      if (!window.__snGameWatcherState) {
+        window.__snGameWatcherState = {
+          watcherEnabled: true,
+          postGameDigestEnabled: true,
+          activeProfile: null,
+          lastTransitionAt: new Date(Date.now() - 1800 * 1000).toISOString(),
+          recentDigestsCount: 2
+        };
+      }
+      return { ...window.__snGameWatcherState };
+    },
+    configureGameWatcher: async (patch = {}) => {
+      const cur = await (window.__snGameWatcherState || {
+        watcherEnabled: true,
+        postGameDigestEnabled: true,
+        activeProfile: null,
+        lastTransitionAt: new Date().toISOString(),
+        recentDigestsCount: 2
+      });
+      window.__snGameWatcherState = {
+        ...cur,
+        ...(typeof patch?.watcherEnabled === 'boolean' ? { watcherEnabled: patch.watcherEnabled } : {}),
+        ...(typeof patch?.postGameDigestEnabled === 'boolean' ? { postGameDigestEnabled: patch.postGameDigestEnabled } : {})
+      };
+      return { ...window.__snGameWatcherState };
+    },
+    getGameSessionDigests: async () => {
+      if (!window.__snGameDigests) {
+        window.__snGameDigests = [
+          {
+            id: 'digest-cs2-1',
+            gameName: 'Counter-Strike 2',
+            processName: 'cs2.exe',
+            startedAt: new Date(Date.now() - 5400 * 1000).toISOString(),
+            endedAt: new Date(Date.now() - 1800 * 1000).toISOString(),
+            durationSec: 3600,
+            sampleCount: 360,
+            avgFps: 292,
+            fps1Low: 214,
+            fps01Low: 178,
+            avgFrameTimeMs: 3.42,
+            stutterCount: 2,
+            stutterRatePct: 0.6,
+            peakCpuTemp: 72,
+            peakGpuTemp: 68,
+            throttleEvents: 0,
+            smoothnessGrade: 'Good Pacing'
+          },
+          {
+            id: 'digest-cp2077-2',
+            gameName: 'Cyberpunk 2077',
+            processName: 'Cyberpunk2077.exe',
+            startedAt: new Date(Date.now() - 86400 * 1000).toISOString(),
+            endedAt: new Date(Date.now() - 82200 * 1000).toISOString(),
+            durationSec: 4200,
+            sampleCount: 360,
+            avgFps: 118,
+            fps1Low: 91,
+            fps01Low: 74,
+            avgFrameTimeMs: 8.47,
+            stutterCount: 4,
+            stutterRatePct: 1.1,
+            peakCpuTemp: 79,
+            peakGpuTemp: 76,
+            throttleEvents: 0,
+            smoothnessGrade: 'Good Pacing'
+          }
+        ];
+      }
+      return window.__snGameDigests.map((d) => ({ ...d }));
+    },
+    clearGameSessionDigests: async () => {
+      window.__snGameDigests = [];
+      if (window.__snGameWatcherState) window.__snGameWatcherState.recentDigestsCount = 0;
+      return { success: true, cleared: true };
+    },
+    onGameWatcherStatus: () => () => {},
+    onGameSessionDigest: () => () => {}
   };
 }
 

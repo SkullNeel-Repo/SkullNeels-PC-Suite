@@ -12,11 +12,6 @@
     "esModuleInterop": true,
     "maxNodeModuleJsDepth": 0
   },
-  "exclude": [
-    "electron/engines/rig-profile.js",
-    "electron/engines/system-info.js",
-    "electron/engines/telemetry-service.js"
-  ],
   "include": [
     "electron/engines/engine-utils.js",
     "electron/engines/cleaner-browsers.js",
@@ -27,6 +22,12 @@
     "electron/engines/game-profiles.js",
     "electron/engines/health-wizard.js",
     "electron/engines/profile-backup.js",
-    "electron/engines/extensions-audit.js"
+    "electron/engines/extensions-audit.js",
+    "electron/engines/power-inspector.js",
+    "electron/engines/update-advisor.js",
+    "electron/engines/suite-logger.js",
+    "electron/engines/rig-profile.js",
+    "electron/engines/system-info.js",
+    "electron/engines/telemetry-service.js"
   ]
 }

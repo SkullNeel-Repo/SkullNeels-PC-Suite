@@ -206,23 +206,29 @@ async function scanEmptyDirsAndBrokenShortcuts(options = {}) {
 
 function isProtectedFileSystemPath(filePath) {
   if (!filePath || typeof filePath !== 'string') return true;
-  const resolved = path.resolve(filePath);
+  const trimmed = filePath.trim();
+  if (!trimmed) return true;
+  const isWinDrivePath = /^[a-zA-Z]:[\\/]/.test(trimmed);
+  const resolved = isWinDrivePath
+    ? path.win32.resolve(trimmed.replace(/\//g, '\\'))
+    : path.resolve(trimmed);
   const lower = resolved.toLowerCase();
-  const sysRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase();
-  const sysDrive = (process.env.SystemDrive || sysRoot.slice(0, 2) || 'C:').toLowerCase();
+  const sysRoot = path.win32.normalize(process.env.SystemRoot || 'C:\\Windows').toLowerCase();
+  const sysDrive = (process.env.SystemDrive || sysRoot.slice(0, 2) || 'c:').toLowerCase();
   const blockedPrefixes = [
     sysRoot,
-    (process.env.ProgramFiles || `${sysDrive}\\Program Files`).toLowerCase(),
-    (process.env['ProgramFiles(x86)'] || `${sysDrive}\\Program Files (x86)`).toLowerCase(),
-    path.join(process.env.ProgramData || `${sysDrive}\\ProgramData`, 'microsoft').toLowerCase()
+    path.win32.normalize(process.env.ProgramFiles || `${sysDrive}\\Program Files`).toLowerCase(),
+    path.win32.normalize(process.env['ProgramFiles(x86)'] || `${sysDrive}\\Program Files (x86)`).toLowerCase(),
+    path.win32.join(process.env.ProgramData || `${sysDrive}\\ProgramData`, 'microsoft').toLowerCase()
   ];
   const isProtectedVolumeFolder = /^[a-z]:\\(\$recycle\.bin|system volume information)(\\|$)/.test(lower);
   const protectedNames = ['pagefile.sys', 'hiberfil.sys', 'swapfile.sys', 'bootmgr', 'ntldr'];
+  const baseName = isWinDrivePath ? path.win32.basename(lower) : path.basename(lower);
 
   return (
     isProtectedVolumeFolder ||
     blockedPrefixes.some(prefix => lower === prefix || lower.startsWith(prefix + '\\')) ||
-    protectedNames.includes(path.basename(lower)) ||
+    protectedNames.includes(baseName) ||
     resolved.length <= 4
   );
 }
@@ -799,16 +805,23 @@ async function revealWifiKey(ssid, options = {}) {
 }
 
 /**
- * Permanently deletes an individual file (bypasses Recycle Bin) with OS path safety guards.
+ * Safely deletes a user file by moving it to the OS Recycle Bin by default (`mode: 'recycle'`),
+ * or permanently unlinking only when explicitly requested (`mode: 'permanent'`).
+ * Enforces both OS protected path checks and anti-cheat path guards.
  */
-async function deleteFilePermanently(filePath) {
+async function deleteFileSafely(filePath, options = {}) {
   if (!filePath || typeof filePath !== 'string') {
     return { success: false, error: 'Invalid file path.' };
   }
 
+  const mode = options?.mode === 'permanent' ? 'permanent' : 'recycle';
   const resolved = path.resolve(filePath);
-  if (isProtectedFileSystemPath(resolved)) {
-    return { success: false, error: 'Refused: System-protected file or path cannot be permanently deleted here.' };
+  const { isProtectedPath } = require('./anticheat-guard');
+  const { suiteLogger } = require('./engine-utils');
+
+  if (isProtectedFileSystemPath(resolved) || isProtectedPath(resolved)) {
+    suiteLogger.warn('storage-delete', `Blocked protected deletion target: ${resolved}`);
+    return { success: false, error: 'Refused: System-protected or anti-cheat file cannot be deleted here.' };
   }
 
   try {
@@ -821,10 +834,33 @@ async function deleteFilePermanently(filePath) {
     }
 
     const sizeBytes = stat.size;
-    fs.unlinkSync(resolved);
+    if (mode === 'recycle') {
+      let trashFn = typeof options?.trashItemFn === 'function' ? options.trashItemFn : null;
+      if (!trashFn) {
+        try {
+          const electron = require('electron');
+          if (electron && electron.shell && typeof electron.shell.trashItem === 'function') {
+            trashFn = (target) => electron.shell.trashItem(target);
+          }
+        } catch {}
+      }
+      if (!trashFn) {
+        return {
+          success: false,
+          error: 'Recycle Bin API is unavailable outside Electron desktop runtime. Switch to Permanent Delete only if intended.'
+        };
+      }
+      await trashFn(resolved);
+      suiteLogger.info('storage-delete', `Moved file to Recycle Bin: ${path.basename(resolved)} (${sizeBytes} bytes).`);
+    } else {
+      fs.unlinkSync(resolved);
+      suiteLogger.info('storage-delete', `Permanently deleted file: ${path.basename(resolved)} (${sizeBytes} bytes).`);
+    }
 
     return {
       success: true,
+      mode,
+      recycled: mode === 'recycle',
       path: resolved,
       name: path.basename(resolved),
       freedBytes: sizeBytes,
@@ -838,6 +874,13 @@ async function deleteFilePermanently(filePath) {
         : e.message
     };
   }
+}
+
+/**
+ * Permanently deletes an individual file (bypasses Recycle Bin) with OS path safety guards.
+ */
+async function deleteFilePermanently(filePath) {
+  return await deleteFileSafely(filePath, { mode: 'permanent' });
 }
 
 module.exports = {
@@ -856,6 +899,7 @@ module.exports = {
   collectEmptyDirsAsync,
   isProtectedFileSystemPath,
   getLargeFiles,
+  deleteFileSafely,
   deleteFilePermanently,
   findDuplicateFiles,
   abortActiveStorageScan,

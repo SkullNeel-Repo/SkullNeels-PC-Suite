@@ -1,5 +1,8 @@
 {
   "name": "SkullNeel's PC Suite",
   "description": "SkullNeel's PC Suite - Ultimate Windows Optimizer, Debloater & Network Suite",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

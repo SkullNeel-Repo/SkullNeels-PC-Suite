@@ -8,13 +8,17 @@
 
 | Variable | Purpose |
 | --- | --- |
+| `AZURE_TRUSTED_SIGNING_ENDPOINT` | Azure Trusted Signing endpoint URL (e.g. `https://eus.codesigning.azure.net`) |
+| `AZURE_TRUSTED_SIGNING_ACCOUNT` | Azure Trusted Signing account name |
+| `AZURE_TRUSTED_SIGNING_CERT_PROFILE` | Azure Trusted Signing certificate profile name |
+| `AZURE_TRUSTED_SIGNING_DLIB` | Optional path to `Azure.CodeSigning.Dlib.dll` (defaults to PATH lookup) |
 | `WIN_CERT_SHA1` | Certificate thumbprint (SHA-1) in Windows Cert Store (`CurrentUser\My`), e.g. **Certum SimplySign / Cloud HSM** |
 | `CSC_LINK` | Path (or base64 PFX) to a `.pfx` / `.p12` code-signing certificate |
 | `CSC_KEY_PASSWORD` | Password for the `CSC_LINK` `.pfx` certificate |
-| `WIN_TIMESTAMP_URL` | Optional RFC 3161 timestamp URL override (defaults to `http://time.certum.pl` for `WIN_CERT_SHA1`, `http://timestamp.digicert.com` for PFX) |
+| `WIN_TIMESTAMP_URL` | Optional RFC 3161 timestamp URL override (defaults to `http://timestamp.acs.microsoft.com` for Azure Trusted Signing, `http://time.certum.pl` for `WIN_CERT_SHA1`, `http://timestamp.digicert.com` for PFX) |
 | `SIGNTOOL_PATH` | Optional explicit path to Windows SDK `signtool.exe` |
 
-When neither `WIN_CERT_SHA1` nor `CSC_LINK` is set, local builds skip signing cleanly without failing.
+When none of Azure Trusted Signing, `WIN_CERT_SHA1`, or `CSC_LINK` are set, local builds skip signing cleanly without failing.
 
 ---
 
@@ -22,7 +26,9 @@ When neither `WIN_CERT_SHA1` nor `CSC_LINK` is set, local builds skip signing cl
 
 1. **`afterPack` (`scripts/sign-windows.js`)**: Signs `resources/app.asar.unpacked/electron/native/sn_telemetry.exe` and immediately rewrites `sn_telemetry.sha256` with the **post-signing** 64-character SHA-256 digest so runtime `verifyBinaryIntegrity()` passes on signed builds.
 2. **`win.signtoolOptions.sign` (`scripts/sign-windows.js`)**: Signs `SkullNeel's PC Suite.exe`, the NSIS uninstaller, and `SkullNeels-PC-Suite-Setup-<ver>-x64.exe` with `/fd SHA256 /tr <RFC3161> /td SHA256` (avoiding redundant double-signing of `sn_telemetry.exe`).
-3. **Verification (`scripts/verify-signatures.ps1`)**: Run after packaging to confirm `Get-AuthenticodeSignature` returns `Valid` on all 3 binaries and `sn_telemetry.sha256` matches:
+3. **ARM64 Build**: Run `npm run dist:arm64` on Windows ARM64 (or cross-package via Electron Builder) to emit an ARM64 NSIS installer.
+4. **WinGet Submission**: Update `InstallerSha256` in `packaging/winget/SkullNeel.PCSuite.installer.yaml` with the signed installer SHA-256 and submit via `wingetcreate submit`.
+5. **Verification (`scripts/verify-signatures.ps1`)**: Run after packaging to confirm `Get-AuthenticodeSignature` returns `Valid` on all 3 binaries and `sn_telemetry.sha256` matches:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-signatures.ps1
    ```
@@ -31,6 +37,9 @@ When neither `WIN_CERT_SHA1` nor `CSC_LINK` is set, local builds skip signing cl
 
 ## 3. Obtaining an Open-Source Code Signing Certificate
 
+- **Azure Trusted Signing (Recommended for Individual & Org Publishers)**:
+  1. Provision an Azure Trusted Signing account and public trust certificate profile.
+  2. Set `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, `AZURE_TRUSTED_SIGNING_CERT_PROFILE`, and authenticate via Azure CLI (`az login`) or GitHub OIDC.
 - **Certum Open Source Code Signing (SimplySign Cloud HSM)**:
   1. Apply via Certum's Open Source program with your public repository URL and identity verification.
   2. Sign in to the **Certum SimplySign Desktop** client so the certificate appears in `Cert:\CurrentUser\My`.

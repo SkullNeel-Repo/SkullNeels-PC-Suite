@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 
 const DEFAULT_CERTUM_TIMESTAMP_URL = 'http://time.certum.pl';
 const DEFAULT_DIGICERT_TIMESTAMP_URL = 'http://timestamp.digicert.com';
+const DEFAULT_AZURE_TIMESTAMP_URL = 'http://timestamp.acs.microsoft.com';
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const signedInThisRun = new Set();
 
@@ -15,6 +16,10 @@ function computeSha256Hex(filePath) {
 }
 
 function resolveSigningConfig(env = process.env, configuration = null) {
+  const azureEndpoint = String(env.AZURE_TRUSTED_SIGNING_ENDPOINT || '').trim();
+  const azureAccount = String(env.AZURE_TRUSTED_SIGNING_ACCOUNT || '').trim();
+  const azureProfile = String(env.AZURE_TRUSTED_SIGNING_CERT_PROFILE || '').trim();
+  const azureDlib = String(env.AZURE_TRUSTED_SIGNING_DLIB || '').trim();
   const sha1 = String(env.WIN_CERT_SHA1 || '').trim().replace(/^0x/i, '').replace(/\s+/g, '');
   const cscLinkFromConfig = configuration?.cscInfo?.file ? String(configuration.cscInfo.file).trim() : '';
   const cscLink = cscLinkFromConfig || String(env.WIN_CSC_LINK || env.CSC_LINK || '').trim();
@@ -25,6 +30,18 @@ function resolveSigningConfig(env = process.env, configuration = null) {
     ''
   );
   const customTimestamp = String(env.WIN_TIMESTAMP_URL || env.RFC3161_TIMESTAMP || '').trim();
+
+  if (azureEndpoint && azureAccount && azureProfile) {
+    return {
+      enabled: true,
+      mode: 'azure-trusted-signing',
+      azureEndpoint,
+      azureAccount,
+      azureProfile,
+      azureDlib: azureDlib || 'Azure.CodeSigning.Dlib.dll',
+      timestampUrl: customTimestamp || DEFAULT_AZURE_TIMESTAMP_URL
+    };
+  }
 
   if (sha1) {
     return {
@@ -142,7 +159,10 @@ function buildSignToolArgs(filePath, signingConfig, options = {}) {
   if (desc) args.push('/d', String(desc));
   if (options.site) args.push('/du', String(options.site));
 
-  if (signingConfig.mode === 'sha1') {
+  if (signingConfig.mode === 'azure-trusted-signing') {
+    args.push('/dlib', signingConfig.azureDlib);
+    args.push('/dmdf', options.azureMetadataPath || 'metadata.json');
+  } else if (signingConfig.mode === 'sha1') {
     if (signingConfig.machineStore) args.push('/sm');
     args.push('/sha1', signingConfig.sha1);
   } else if (signingConfig.mode === 'pfx') {
@@ -186,16 +206,26 @@ async function signBinary(filePath, signingConfig, deps = {}) {
   let cleanupDir = null;
   try {
     let pfxPath = '';
+    let azureMetadataPath = '';
     if (signingConfig.mode === 'pfx') {
       const resolved = resolvePfxInput(signingConfig.cscLink);
       pfxPath = resolved.pfxPath;
       cleanupDir = resolved.cleanupDir;
+    } else if (signingConfig.mode === 'azure-trusted-signing') {
+      cleanupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ats-'));
+      azureMetadataPath = path.join(cleanupDir, 'metadata.json');
+      fs.writeFileSync(azureMetadataPath, JSON.stringify({
+        Endpoint: signingConfig.azureEndpoint,
+        CodeSigningAccountName: signingConfig.azureAccount,
+        CertificateProfileName: signingConfig.azureProfile
+      }, null, 2), { mode: 0o600 });
     }
 
     const args = buildSignToolArgs(resolvedTarget, signingConfig, {
       name: deps.name,
       site: deps.site,
-      pfxPath
+      pfxPath,
+      azureMetadataPath
     });
 
     await execFileFn(signtoolPath, args);

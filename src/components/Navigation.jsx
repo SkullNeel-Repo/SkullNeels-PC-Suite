@@ -3,7 +3,7 @@ import {
   ShieldCheck, 
   ShieldAlert,
   Cpu,
-  Terminal,
+  ScrollText,
   Monitor,
   Activity
 } from 'lucide-react';
@@ -149,20 +149,20 @@ export default React.memo(function Navigation({
   const ramPercent = sysStats?.memUsagePercent ?? 0;
 
   return (
-    <aside className="w-[17.5rem] xl:w-[18.75rem] my-2.5 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-1.5 px-2 select-none shrink-0 font-sans z-20 overflow-hidden">
-      {/* Scrollable Navigation Sections with Adaptive Vertical Rhythm */}
-      <div className="space-y-0.5 [@media(min-height:980px)]:space-y-2 overflow-y-auto pr-0.5 min-h-0">
+    <aside className="w-[17.5rem] xl:w-[18.75rem] my-2.5 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-3 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
+      {/* Scrollable Navigation Sections with Clean Vertical Rhythm */}
+      <div className="space-y-3 overflow-y-auto pr-0.5 min-h-0">
         {NAV_SECTIONS.map((sec) => (
-          <div key={sec.code} className="space-y-0.5 [@media(min-height:980px)]:space-y-1">
+          <div key={sec.code} className="space-y-1">
             <div className="px-2 flex items-center gap-1.5">
               <Icon3D name={sec.secIcon} size={13} />
-              <span className="text-[9px] font-mono font-bold text-slate-400/90 tracking-[0.14em] uppercase">
+              <span className="text-[9.5px] font-mono font-bold text-slate-400/90 tracking-[0.12em] uppercase">
                 {sec.code}
               </span>
               <span className="h-[1px] flex-1 ml-1 bg-gradient-to-r from-white/10 to-transparent" />
             </div>
 
-            <nav className="space-y-[2px] [@media(min-height:980px)]:space-y-1">
+            <nav className="space-y-0.5">
               {sec.items.map((tab) => {
                 const isActive = activeTab === tab.id;
 
@@ -171,21 +171,21 @@ export default React.memo(function Navigation({
                     key={tab.id}
                     onClick={() => onSelectTab(tab.id)}
                     title={`${tab.label} — ${tab.desc}`}
-                    className={`w-full flex items-center justify-between px-2.5 py-[2px] [@media(min-height:980px)]:py-1.5 rounded-full text-xs transition-all cursor-pointer text-left ${
-                      isActive 
-                        ? 'glass-nav-pill-active text-white font-extrabold' 
-                        : 'glass-nav-pill text-slate-300 font-semibold hover:text-white'
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs cursor-pointer text-left ${
+                      isActive
+                        ? 'glass-nav-pill-active text-white font-bold'
+                        : 'glass-nav-pill text-slate-300 font-medium hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center space-x-2 truncate">
+                    <div className="flex items-center space-x-2.5 truncate">
                       <Icon3D name={tab.icon || tab.id} size={20} active={isActive} />
 
                       <div className="flex flex-col truncate">
-                        <span className="truncate tracking-wide text-[11px] leading-tight">
+                        <span className="truncate tracking-[0.01em] text-[12px] leading-tight">
                           {tab.label}
                         </span>
                         <span className={`hidden [@media(min-height:980px)]:block text-[8.5px] font-mono truncate leading-tight ${
-                          isActive ? 'text-orange-200/80 font-medium' : 'text-slate-500'
+                          isActive ? 'text-orange-200/85 font-medium' : 'text-slate-400/80'
                         }`}>
                           {tab.desc}
                         </span>
@@ -200,17 +200,17 @@ export default React.memo(function Navigation({
       </div>
 
       {/* Lower Chassis Instrument Bay (RAM, CPU/GPU Telemetry, Game HUD & Console) */}
-      <div className="mt-1 space-y-1 shrink-0">
+      <div className="mt-2 space-y-1.5 shrink-0">
         {sysStats && (
-          <div className="hidden [@media(min-height:640px)]:flex flex-col space-y-1 chrono-well rounded-xl p-1.5 border border-white/[0.08] bg-black/45">
-            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1">
+          <div className="hidden [@media(min-height:640px)]:flex flex-col space-y-2 chrono-well rounded-xl p-2.5 border border-white/[0.08] bg-black/45">
+            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5 gap-2">
               <div className="flex items-center space-x-1.5 min-w-0">
                 <Cpu className="w-3 h-3 text-[#ff661a] shrink-0" />
-                <span className="text-[9px] font-mono font-bold text-slate-300 uppercase tracking-widest truncate">
+                <span className="text-[9.5px] font-mono font-bold text-slate-200 uppercase tracking-wider truncate">
                   {sysStats.hostname || 'WORKSTATION'}
                 </span>
               </div>
-              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 ${
+              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
                 isAdmin
                   ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
                   : 'bg-amber-950/70 text-amber-300 border-amber-500/40'
@@ -221,13 +221,13 @@ export default React.memo(function Navigation({
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] font-mono">
+              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
                 <span className="text-slate-400">MEMORY LOAD</span>
                 <span className="text-white font-bold">
-                  {sysStats.usedMemGB}/{sysStats.totalMemGB} GB <span className="text-[#ff661a]">({ramPercent}%)</span>
+                  {sysStats.usedMemGB}/{sysStats.totalMemGB} GB <span className="text-[#ff7029]">({ramPercent}%)</span>
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-black/80 overflow-hidden border border-white/[0.05]">
+              <div className="w-full h-1.5 rounded-full bg-black/80 overflow-hidden border border-white/[0.06]">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{
@@ -243,15 +243,15 @@ export default React.memo(function Navigation({
             {/* Real-Time CPU & GPU Usage + Temperature Matrix (Isolated 1Hz Subscriber) */}
             <SidebarHardwareSensors isLight={isLight} />
 
-            <div className="flex items-center justify-between text-[8.5px] font-mono text-slate-400 pt-0.5 gap-1">
-              <span className="shrink-0 whitespace-nowrap">{sysStats.cpuCores || 0}T · {sysStats.uptimeHours || '0'}h up</span>
-              <div className="flex items-center space-x-1 shrink-0">
+            <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 pt-1 border-t border-white/[0.06] gap-1.5 tabular-nums">
+              <span className="truncate whitespace-nowrap">{sysStats.cpuCores || 0}T · {sysStats.uptimeHours || '0'}h</span>
+              <div className="flex items-center gap-1 shrink-0">
                 {onToggleOverlay && (
                   <button
                     type="button"
                     onClick={onToggleOverlay}
                     title="Toggle In-Game Stats HUD (FPS / Frame-Time / CPU / GPU)"
-                    className={`flex items-center space-x-0.5 px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                       isOverlayEnabled
                         ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/50'
                         : 'border-white/10 hover:bg-white/10 text-slate-300'
@@ -266,7 +266,7 @@ export default React.memo(function Navigation({
                     type="button"
                     onClick={onToggleNetOverlay}
                     title="Toggle Live Internet Traffic HUD"
-                    className={`flex items-center space-x-0.5 px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                       isNetOverlayEnabled
                         ? 'bg-cyan-950/75 text-cyan-300 border-cyan-500/50'
                         : 'border-white/10 hover:bg-white/10 text-slate-300'
@@ -280,13 +280,13 @@ export default React.memo(function Navigation({
                   <button
                     type="button"
                     onClick={onToggleLogs}
-                    className={`flex items-center space-x-0.5 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
                       isLogOpen
-                        ? 'bg-[#ff5500]/20 text-[#ff7733] border border-[#ff5500]/40'
-                        : 'hover:bg-white/10 text-slate-300'
+                        ? 'bg-[#ff5500]/20 text-[#ff7733] border-[#ff5500]/45'
+                        : 'border-transparent hover:bg-white/10 text-slate-300'
                     }`}
                   >
-                    <Terminal className="w-2.5 h-2.5" />
+                    <ScrollText className="w-2.5 h-2.5" />
                     <span>LOG</span>
                   </button>
                 )}
@@ -295,13 +295,10 @@ export default React.memo(function Navigation({
           </div>
         )}
 
-        {/* Floating Chassis Footer Status */}
-        <div className="pt-2 border-t border-white/[0.08] px-2 flex items-center justify-between text-[10px] font-mono">
-          <div className="flex items-center space-x-2">
-            <div className="w-2 h-2 rounded-full bg-[#22f3c4] shadow-[0_0_8px_#22f3c4]" />
-            <span className="font-semibold text-slate-300 tracking-wider">FORGED CORE</span>
-          </div>
-          <span className="text-slate-500">v2.0</span>
+        {/* Quiet Chassis Footer */}
+        <div className="pt-1.5 border-t border-white/[0.08] px-2 flex items-center justify-between text-[10px] font-mono text-slate-400">
+          <span className="font-semibold text-slate-300 tracking-wider">FORGED CORE</span>
+          <span className="text-slate-500">USER-MODE</span>
         </div>
       </div>
     </aside>

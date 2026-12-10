@@ -72,10 +72,12 @@ test('webElectronShim interactive state mutations update underlying state cleanl
   assert.equal(await api.getOverlayState(), true);
 });
 
-test('package.json dev script targets Vite on port 3000 without spawning Electron', () => {
+test('package.json dev script targets full-stack Vite server on port 3000 without spawning Electron', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.dev, /vite/);
-  assert.match(pkg.scripts.dev, /3000/);
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf8');
+  assert.match(pkg.scripts.dev, /server\.ts/);
   assert.doesNotMatch(pkg.scripts.dev, /electron/);
+  assert.match(serverSrc, /PORT\s*=\s*Number\(process\.env\.PORT\s*\|\|\s*3000\)/);
+  assert.match(serverSrc, /vite\.middlewares/);
   assert.match(pkg.scripts['dev:electron'], /electron/);
 });

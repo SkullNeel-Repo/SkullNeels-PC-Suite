@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const telemetryService = require(path.join(REPO_ROOT, 'electron', 'engines', 'telemetry-service.js'));
 
-const IGNORED_DIRS = new Set(['node_modules', 'dist', 'release', '.git']);
+const IGNORED_DIRS = new Set(['node_modules', 'dist', 'release', '.git', '.playwright-cli', '.aistudio']);
 const BINARY_EXTS = new Set([
   '.png', '.ico', '.avif', '.exe', '.dll', '.pdb', '.woff', '.woff2', '.ttf', '.eot', '.zip', '.7z', '.bin'
 ]);
@@ -383,6 +383,9 @@ function findDuplicates(arr) {
 
 function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
   const mainJs = fs.readFileSync(path.join(rootDir, 'electron', 'main.js'), 'utf8');
+  const extendedRoutesPath = path.join(rootDir, 'electron', 'ipc-extended-routes.js');
+  const extendedRoutesJs = fs.existsSync(extendedRoutesPath) ? fs.readFileSync(extendedRoutesPath, 'utf8') : '';
+  const allMainIpcJs = extendedRoutesJs ? `${mainJs}\n${extendedRoutesJs}` : mainJs;
   const preloadJs = fs.readFileSync(path.join(rootDir, 'electron', 'preload.js'), 'utf8');
   const hudPreloadJs = fs.readFileSync(path.join(rootDir, 'electron', 'hud-preload.js'), 'utf8');
   const hudLayoutJs = fs.readFileSync(path.join(rootDir, 'electron', 'hud-layout.js'), 'utf8');
@@ -392,8 +395,8 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
 
   const violations = [];
 
-  const mainHandles = extractChannels(mainJs, /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g);
-  const mainOns = extractChannels(mainJs, /ipcMain\.on\(\s*['"]([^'"]+)['"]/g);
+  const mainHandles = extractChannels(allMainIpcJs, /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g);
+  const mainOns = extractChannels(allMainIpcJs, /ipcMain\.on\(\s*['"]([^'"]+)['"]/g);
   const hudOns = extractChannels(hudLayoutJs, /ipc\.on\(\s*['"]([^'"]+)['"]/g);
 
   const preloadInvokes = extractChannels(preloadJs, /ipcRenderer\.invoke\(\s*['"]([^'"]+)['"]/g);
@@ -440,7 +443,7 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
     }
   }
 
-  const electronCombined = [mainJs, hudLayoutJs, overlayJs, trayJs].join('\n');
+  const electronCombined = [allMainIpcJs, hudLayoutJs, overlayJs, trayJs].join('\n');
   for (const ch of preloadListeners) {
     if (!electronCombined.includes(`'${ch}'`) && !electronCombined.includes(`"${ch}"`)) {
       violations.push(`preload.js listener "${ch}" has no matching webContents.send in electron/`);
@@ -460,7 +463,7 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
     }
     const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const guardRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*ipcValidator\\.guard\\(\\s*['"]${escaped}['"]`);
-    if (!guardRe.test(mainJs)) {
+    if (!guardRe.test(allMainIpcJs)) {
       violations.push(`Channel "${ch}" must be wrapped in ipcValidator.guard('${ch}', ...) in electron/main.js`);
     }
   }
@@ -468,7 +471,7 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
   for (const ch of validatorKeys) {
     const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const guardRe = new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*ipcValidator\\.guard\\(\\s*['"]${escaped}['"]`);
-    if (!guardRe.test(mainJs)) {
+    if (!guardRe.test(allMainIpcJs)) {
       violations.push(`Registered validator "${ch}" is not wired via ipcValidator.guard in electron/main.js`);
     }
   }
@@ -478,7 +481,7 @@ function checkIpcParityAndValidators(rootDir = REPO_ROOT) {
     if (!PRIVILEGED_CHANNEL_NAME_RE.test(ch)) continue;
     if (validatorKeys.includes(ch)) continue;
     const escaped = ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const handlerMatch = mainJs.match(new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*(?:async\\s*)?\\(([^)]*)\\)`));
+    const handlerMatch = allMainIpcJs.match(new RegExp(`ipcMain\\.handle\\(\\s*['"]${escaped}['"]\\s*,\\s*(?:async\\s*)?\\(([^)]*)\\)`));
     if (handlerMatch) {
       const params = handlerMatch[1].split(',').map(s => s.trim()).filter(Boolean);
       if (params.length > 1) {
@@ -838,13 +841,17 @@ function checkReleaseConsistency(rootDir = REPO_ROOT, options = {}) {
   const lockPath = path.join(rootDir, 'package-lock.json');
   const changelogPath = path.join(rootDir, 'CHANGELOG.json');
   const csPath = path.join(rootDir, 'electron', 'engines', 'telemetry_native.cs');
+  const updaterPath = path.join(rootDir, 'electron', 'engines', 'updater.js');
+  const ciPath = path.join(rootDir, '.github', 'workflows', 'ci.yml');
+  const wingetDir = path.join(rootDir, 'packaging', 'winget');
 
+  let pkg = null;
   let pkgVersion = '';
   if (!fs.existsSync(pkgPath)) {
     violations.push('Missing package.json');
   } else {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
       pkgVersion = typeof pkg.version === 'string' ? pkg.version.trim() : '';
       if (!/^\d+\.\d+\.\d+$/.test(pkgVersion)) {
         violations.push(`package.json version "${pkgVersion}" must be strict SemVer X.Y.Z`);
@@ -868,13 +875,14 @@ function checkReleaseConsistency(rootDir = REPO_ROOT, options = {}) {
     }
   }
 
+  let changelogData = null;
   let changelogReleases = [];
   if (!fs.existsSync(changelogPath)) {
     violations.push('Missing CHANGELOG.json');
   } else {
     try {
-      const cl = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
-      changelogReleases = Array.isArray(cl.releases) ? cl.releases : [];
+      changelogData = JSON.parse(fs.readFileSync(changelogPath, 'utf8'));
+      changelogReleases = Array.isArray(changelogData.releases) ? changelogData.releases : [];
       if (pkgVersion) {
         const pkgEntry = changelogReleases.find(r => r && r.version === pkgVersion);
         if (!pkgEntry) {
@@ -902,6 +910,123 @@ function checkReleaseConsistency(rootDir = REPO_ROOT, options = {}) {
     }
     if (!fileVerMatch || fileVerMatch[1] !== expectedCsVer) {
       violations.push(`telemetry_native.cs AssemblyFileVersion "${fileVerMatch ? fileVerMatch[1] : 'missing'}" does not match package.json "${expectedCsVer}"`);
+    }
+  }
+
+  // Self-updater v1.2.0–v2.0.0+ build & NSIS compatibility checks (when build config/files exist in rootDir)
+  if (pkg && pkg.build && typeof pkg.build === 'object' && pkgVersion && /^\d+\.\d+\.\d+$/.test(pkgVersion)) {
+    const buildCfg = pkg.build;
+    const nsis = buildCfg.nsis || {};
+    if (buildCfg.appId !== 'com.skullneel.pcsuite') {
+      violations.push(`package.json build.appId "${buildCfg.appId || ''}" must remain "com.skullneel.pcsuite" for in-place upgrades`);
+    }
+    if (buildCfg.productName !== "SkullNeel's PC Suite") {
+      violations.push(`package.json build.productName "${buildCfg.productName || ''}" must remain "SkullNeel's PC Suite" for legacy relaunch compatibility`);
+    }
+    if (nsis.oneClick !== false || nsis.perMachine !== true || nsis.deleteAppDataOnUninstall !== false) {
+      violations.push('package.json build.nsis must keep oneClick: false, perMachine: true, deleteAppDataOnUninstall: false');
+    }
+    const artifactTemplate = String(nsis.artifactName || '');
+    const expectedX64 = `SkullNeels-PC-Suite-Setup-${pkgVersion}-x64.exe`;
+    const expandedX64 = artifactTemplate
+      .replace(/\$\{version\}/g, pkgVersion)
+      .replace(/\$\{arch\}/g, 'x64')
+      .replace(/\$\{ext\}/g, 'exe');
+    if (expandedX64 !== expectedX64) {
+      violations.push(`package.json build.nsis.artifactName "${artifactTemplate}" expands to "${expandedX64}", expected "${expectedX64}"`);
+    }
+    if (pkg.scripts && pkg.scripts['dist:arm64']) {
+      const expectedArm64 = `SkullNeels-PC-Suite-Setup-${pkgVersion}-arm64.exe`;
+      const expandedArm64 = artifactTemplate
+        .replace(/\$\{version\}/g, pkgVersion)
+        .replace(/\$\{arch\}/g, 'arm64')
+        .replace(/\$\{ext\}/g, 'exe');
+      if (expandedArm64 !== expectedArm64) {
+        violations.push(`package.json build.nsis.artifactName "${artifactTemplate}" must expand arm64 to "${expectedArm64}"`);
+      }
+    }
+    const buildFiles = Array.isArray(buildCfg.files) ? buildCfg.files : [];
+    if (!buildFiles.includes('CHANGELOG.json') || !buildFiles.includes('package.json')) {
+      violations.push('package.json build.files must include CHANGELOG.json and package.json');
+    }
+    const nshRel = String(nsis.include || '').trim();
+    const nshPath = nshRel ? path.resolve(rootDir, nshRel) : '';
+    if (!nshRel || !fs.existsSync(nshPath)) {
+      violations.push(`package.json build.nsis.include missing or points to nonexistent file "${nshRel}"`);
+    } else {
+      const nshText = fs.readFileSync(nshPath, 'utf8');
+      if (!/!macro\s+customCheckAppRunning\b/.test(nshText) || !nshText.includes('sn_telemetry.exe')) {
+        violations.push(`${nshRel} must define customCheckAppRunning and stop sn_telemetry.exe`);
+      }
+      const nshActive = nshText.split(/\r?\n/).map(l => l.replace(/[;#].*$/, '').trim()).filter(Boolean);
+      if (nshActive.some(l => /taskkill/i.test(l) && /(?:^|[\s'"])\/T(?:$|[\s'"])/i.test(l))) {
+        violations.push(`${nshRel} must not use taskkill /T (aborts detached PowerShell updater handoffs)`);
+      }
+    }
+  }
+
+  if (fs.existsSync(updaterPath) && pkgVersion && /^\d+\.\d+\.\d+$/.test(pkgVersion)) {
+    const updater = require(updaterPath);
+    const expectedX64 = `SkullNeels-PC-Suite-Setup-${pkgVersion}-x64.exe`;
+    if (!updater.SETUP_ASSET_REGEX?.test(expectedX64)) {
+      violations.push(`updater.js SETUP_ASSET_REGEX does not match "${expectedX64}"`);
+    }
+    for (const host of ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']) {
+      if (!updater.ALLOWED_RELEASE_HOSTS?.has(host)) {
+        violations.push(`updater.js ALLOWED_RELEASE_HOSTS missing "${host}"`);
+      }
+    }
+    if (changelogData && changelogReleases.some(r => r && r.version === pkgVersion)) {
+      const baselines = (updater.COMPATIBLE_UPGRADE_BASELINES || updater.LEGACY_COMPATIBLE_VERSIONS || [])
+        .filter(v => updater.compareSemver(pkgVersion, v) > 0);
+      for (const prevVer of baselines) {
+        const diff = updater.getPostUpdateChangelog({
+          currentVersion: pkgVersion,
+          lastSeenAppVersion: prevVer,
+          changelogData
+        });
+        if (!diff.shouldShow || (diff.changes.length === 0 && diff.fixes.length === 0)) {
+          violations.push(`Post-update changelog continuity broken for v${prevVer} -> v${pkgVersion}`);
+        }
+      }
+    }
+  }
+
+  if (pkgVersion && /^\d+\.\d+\.\d+$/.test(pkgVersion) && fs.existsSync(wingetDir)) {
+    const expectedWingetUrl = `https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/download/v${pkgVersion}/SkullNeels-PC-Suite-Setup-${pkgVersion}-x64.exe`;
+    for (const fileName of [
+      'SkullNeel.PCSuite.yaml',
+      'SkullNeel.PCSuite.installer.yaml',
+      'SkullNeel.PCSuite.locale.en-US.yaml'
+    ]) {
+      const fullPath = path.join(wingetDir, fileName);
+      if (!fs.existsSync(fullPath)) continue;
+      const text = fs.readFileSync(fullPath, 'utf8');
+      const verMatch = text.match(/^PackageVersion:\s*([^\r\n]+)$/m);
+      if (!verMatch || verMatch[1].trim() !== pkgVersion) {
+        violations.push(`packaging/winget/${fileName} PackageVersion "${verMatch ? verMatch[1].trim() : 'missing'}" does not match package.json "${pkgVersion}"`);
+      }
+      if (fileName === 'SkullNeel.PCSuite.installer.yaml') {
+        const urlMatch = text.match(/^\s+InstallerUrl:\s*(\S+)\s*$/m);
+        if (!urlMatch || urlMatch[1].trim() !== expectedWingetUrl) {
+          violations.push(`packaging/winget/${fileName} InstallerUrl out of sync with v${pkgVersion}`);
+        }
+      }
+    }
+  }
+
+  if (fs.existsSync(ciPath)) {
+    const ci = fs.readFileSync(ciPath, 'utf8');
+    for (const [label, pattern] of [
+      ['--verify-build-compat', /--verify-build-compat/],
+      ['--verify-release-compat', /--verify-release-compat/],
+      ['draft: false', /draft:\s*false/],
+      ['prerelease: false', /prerelease:\s*false/],
+      ['make_latest: true', /make_latest:\s*true/]
+    ]) {
+      if (!pattern.test(ci)) {
+        violations.push(`.github/workflows/ci.yml missing required release compatibility gate: ${label}`);
+      }
     }
   }
 

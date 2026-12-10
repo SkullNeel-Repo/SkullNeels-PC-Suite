@@ -55,10 +55,14 @@ const updater = require('./engines/updater');
 const diskHealth = require('./engines/disk-health');
 const batteryHealth = require('./engines/battery-health');
 const crashDoctor = require('./engines/crash-doctor');
+const powerInspector = require('./engines/power-inspector');
+const updateAdvisor = require('./engines/update-advisor');
 const gameProfiles = require('./engines/game-profiles');
 const healthWizard = require('./engines/health-wizard');
 const profileBackup = require('./engines/profile-backup');
 const extensionsAudit = require('./engines/extensions-audit');
+const { suiteLogger } = require('./engines/engine-utils');
+const { registerExtendedIpcRoutes } = require('./ipc-extended-routes');
 const overlay = require('./overlay');
 const trayModule = require('./tray');
 const {
@@ -76,6 +80,7 @@ let trayManager = null;
 let guardTimer = null;
 let guardBusy = false;
 let isQuitting = false;
+let isUpdateInstallInProgress = false;
 let appBandwidthWatch = false;
 let registeredHudHotkey = '';
 let updateNotifier = null;
@@ -84,6 +89,7 @@ let updatePeriodicTimer = null;
 let trayHibernateTimer = null;
 let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
+let activeGameProfileWatcher = null;
 
 if (isSmokeTest) {
   const { createSmokeController } = require('./smoke-hook');
@@ -105,10 +111,53 @@ const gotInstanceLock = app.requestSingleInstanceLock();
 if (!gotInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine) => {
     if (app.isReady()) {
-      showMainWindow();
+      const isPostUpdateLaunch = Array.isArray(commandLine) && commandLine.includes('--post-update');
+      const isExplicitShow = Array.isArray(commandLine) && commandLine.includes('--show-window');
+      showMainWindow({ pulseTopmost: isPostUpdateLaunch || isExplicitShow });
+      if (isPostUpdateLaunch) {
+        try {
+          const s = trayModule.loadSettings();
+          const postUpd = updater.getPostUpdateChangelog({
+            currentVersion: updater.getCurrentAppVersion(),
+            lastSeenAppVersion: s.lastSeenAppVersion || '',
+            settingsExisted: settingsExistedBeforeLaunch,
+            forcePostUpdate: true
+          });
+          if (postUpd?.shouldShow) {
+            mainWindow?.webContents?.send('updater:postUpdateAvailable', postUpd);
+          }
+        } catch {}
+      }
     }
+  });
+}
+
+function hasPendingPostUpdateChangelog() {
+  try {
+    const s = trayModule.loadSettings();
+    const curVer = updater.getCurrentAppVersion();
+    const pendingVer = updater.normalizeVersionString(s.pendingPostUpdateVersion || '');
+    const reachedPending = Boolean(pendingVer && updater.compareSemver(curVer, pendingVer) >= 0);
+    const postUpd = updater.getPostUpdateChangelog({
+      currentVersion: curVer,
+      lastSeenAppVersion: s.lastSeenAppVersion || '',
+      settingsExisted: settingsExistedBeforeLaunch,
+      forcePostUpdate: process.argv.includes('--post-update') || reachedPending
+    });
+    return Boolean(postUpd?.shouldShow);
+  } catch {
+    return false;
+  }
+}
+
+function getTrayVisibilitySafeguard(action = 'hide') {
+  return updater.evaluateTrayVisibilitySafeguard({
+    state: updater.getUpdaterState(),
+    installingHandoff: isUpdateInstallInProgress,
+    postUpdatePending: hasPendingPostUpdateChangelog(),
+    action
   });
 }
 
@@ -124,6 +173,11 @@ function syncTrayHibernation() {
     cancelTrayHibernation();
     return;
   }
+  const safeguard = getTrayVisibilitySafeguard('hibernate');
+  if (!safeguard.allowHibernate) {
+    cancelTrayHibernation();
+    return;
+  }
   const s = trayModule.loadSettings();
   const isHiddenInTray = Boolean(mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible());
   if (!s.hibernateWindowInTray || !isHiddenInTray) {
@@ -134,6 +188,7 @@ function syncTrayHibernation() {
   trayHibernateTimer = setTimeout(() => {
     trayHibernateTimer = null;
     if (isQuitting) return;
+    if (!getTrayVisibilitySafeguard('hibernate').allowHibernate) return;
     const latest = trayModule.loadSettings();
     if (latest.hibernateWindowInTray && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
       try {
@@ -173,7 +228,7 @@ function syncVisualSleep() {
   } catch {}
 }
 
-function showMainWindow() {
+function showMainWindow({ pulseTopmost = false } = {}) {
   cancelTrayHibernation();
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow({ forceShow: true });
@@ -184,6 +239,19 @@ function showMainWindow() {
   }
   mainWindow.show();
   mainWindow.focus();
+  if (pulseTopmost && typeof mainWindow.setAlwaysOnTop === 'function') {
+    try {
+      mainWindow.setAlwaysOnTop(true);
+      const t = setTimeout(() => {
+        try {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setAlwaysOnTop(false);
+          }
+        } catch {}
+      }, 150);
+      t.unref?.();
+    } catch {}
+  }
 }
 
 function computeInitialWindowBounds() {
@@ -290,16 +358,21 @@ function createWindow({ forceShow = false } = {}) {
   mainWindow.once('ready-to-show', () => {
     applyMainWindowBranding(mainWindow);
     const traySettings = trayModule.loadSettings();
-    const hasShowWindowArg = process.argv.includes('--show-window') || process.argv.includes('--post-update');
-    const openedAsTray = !isSmokeTest && !hasShowWindowArg && (
-      process.argv.includes('--tray') ||
-      (traySettings.startMinimized && !process.argv.includes('--as-admin'))
-    );
-    if (forceShow || hasShowWindowArg || !openedAsTray) {
-      mainWindow.show();
-      if (hasShowWindowArg) {
-        mainWindow.focus();
-      }
+    const launchDecision = updater.shouldForceShowMainWindowOnLaunch({
+      forceShow,
+      argv: process.argv,
+      traySettings,
+      currentVersion: updater.getCurrentAppVersion(),
+      settingsExisted: settingsExistedBeforeLaunch,
+      isSmokeTest
+    });
+    if (launchDecision.shouldShow) {
+      const shouldPulseTopmost = Boolean(
+        launchDecision.shouldFocus ||
+          launchDecision.reason === 'post-update' ||
+          launchDecision.postUpdate?.shouldShow
+      );
+      showMainWindow({ pulseTopmost: shouldPulseTopmost });
     } else {
       trayManager?.notifyHideToTrayFirstTime();
     }
@@ -310,6 +383,14 @@ function createWindow({ forceShow = false } = {}) {
     const traySettings = trayModule.loadSettings();
     if (!isQuitting && traySettings.closeToTray) {
       event.preventDefault();
+      const safeguard = getTrayVisibilitySafeguard('hide');
+      if (!safeguard.allowHideToTray) {
+        showMainWindow({ pulseTopmost: true });
+        try {
+          mainWindow?.webContents?.send('app:openUpdateModal');
+        } catch {}
+        return;
+      }
       mainWindow.hide();
       trayManager?.syncWidgetVisibility?.();
       trayManager?.notifyHideToTrayFirstTime();
@@ -333,6 +414,11 @@ function createWindow({ forceShow = false } = {}) {
   });
 }
 
+let maintenanceRunNotifier = null;
+let maintenancePollTimer = null;
+let maintenanceStartupTimer = null;
+let lastInstallHandoffWarning = '';
+
 let shutdownRan = false;
 function shutdownApp({ releaseLock = false } = {}) {
   if (shutdownRan) return;
@@ -351,6 +437,14 @@ function shutdownApp({ releaseLock = false } = {}) {
   if (updatePeriodicTimer) {
     clearInterval(updatePeriodicTimer);
     updatePeriodicTimer = null;
+  }
+  if (maintenanceStartupTimer) {
+    clearTimeout(maintenanceStartupTimer);
+    maintenanceStartupTimer = null;
+  }
+  if (maintenancePollTimer) {
+    clearInterval(maintenancePollTimer);
+    maintenancePollTimer = null;
   }
   try {
     globalShortcut.unregisterAll();
@@ -502,6 +596,38 @@ app.whenReady().then(() => {
   if (!isSmokeTest) {
     ensureWindowsAppBrandingAndShortcuts().catch(() => {});
   }
+  settingsExistedBeforeLaunch = trayModule.hasSettingsFile();
+  const initTraySettings = trayModule.loadSettings();
+  const currentAppVer = updater.getCurrentAppVersion();
+  if (!settingsExistedBeforeLaunch && !initTraySettings.lastSeenAppVersion) {
+    trayModule.saveSettings({ lastSeenAppVersion: currentAppVer, pendingPostUpdateVersion: '', _skipStartupSync: true });
+  } else {
+    try {
+      const prevHandoff = updater.readLastInstallHandoff(userDataDir);
+      const pendingTarget = updater.normalizeVersionString(initTraySettings.pendingPostUpdateVersion || '');
+      const didReachTarget = Boolean(pendingTarget && updater.compareSemver(currentAppVer, pendingTarget) >= 0);
+      const didUpgrade = Boolean(initTraySettings.lastSeenAppVersion && updater.compareSemver(currentAppVer, initTraySettings.lastSeenAppVersion) > 0);
+      if (didReachTarget || didUpgrade) {
+        updater.cleanupStaleUpdateInstallers({
+          userDataPath: userDataDir,
+          currentVersion: currentAppVer,
+          lastSeenAppVersion: initTraySettings.lastSeenAppVersion || '0.0.0'
+        });
+        updater.clearLastInstallHandoff(userDataDir);
+      } else if (prevHandoff && Number(prevHandoff.exitCode) !== 0) {
+        const uacCancelled = /cancel|1223/i.test(String(prevHandoff.error || ''));
+        if (!uacCancelled) {
+          lastInstallHandoffWarning = `Previous update installer did not finish (exit code ${prevHandoff.exitCode}${prevHandoff.error ? `: ${prevHandoff.error}` : ''}). Open Check for Updates to retry with the visible installer wizard.`;
+          suiteLogger.warn('updater', lastInstallHandoffWarning);
+        }
+        updater.clearLastInstallHandoff(userDataDir);
+        if (pendingTarget) {
+          trayModule.saveSettings({ pendingPostUpdateVersion: '', _skipStartupSync: true });
+        }
+      }
+    } catch {}
+  }
+
   setupIpc();
   createWindow();
   bandwidth.on('traffic', (bw) => {
@@ -518,25 +644,17 @@ app.whenReady().then(() => {
   hardware.on('stats', (hw) => {
     overlay.updateOverlayStats(hw);
     updateNotifier?.handleHardwareTelemetry?.(hw);
+    maintenanceRunNotifier?.handleHardwareTelemetry?.(hw);
+    if (activeGameProfileWatcher) {
+      void activeGameProfileWatcher.handleStatsTick(hw).catch(() => {});
+    }
     syncVisualSleep();
     try {
       mainWindow?.webContents?.send('system:hardwareStats', hw);
     } catch {}
   });
+  suiteLogger.info('main', `SkullNeel's PC Suite ready (elevated=${isElevatedLaunch}, packaged=${app.isPackaged}).`);
 
-  settingsExistedBeforeLaunch = trayModule.hasSettingsFile();
-  const initTraySettings = trayModule.loadSettings();
-  if (!settingsExistedBeforeLaunch && !initTraySettings.lastSeenAppVersion) {
-    trayModule.saveSettings({ lastSeenAppVersion: updater.getCurrentAppVersion(), _skipStartupSync: true });
-  } else {
-    try {
-      updater.cleanupStaleUpdateInstallers({
-        userDataPath: userDataDir,
-        currentVersion: updater.getCurrentAppVersion(),
-        lastSeenAppVersion: initTraySettings.lastSeenAppVersion || ''
-      });
-    } catch {}
-  }
   if (initTraySettings.showStatsOverlay) {
     setStatsOverlayEnabled(true);
   }
@@ -571,6 +689,28 @@ app.whenReady().then(() => {
     }
   });
 
+  maintenanceRunNotifier = scheduler.createMaintenanceRunNotifier({
+    readLastSummary: () => scheduler.readLastMaintenanceSummary(userDataDir),
+    getSettings: () => trayModule.loadSettings(),
+    saveSettings: (partial) => {
+      const updated = trayModule.saveSettings({ ...partial, _skipStartupSync: true });
+      try { mainWindow?.webContents?.send('app:traySettingsChanged', updated); } catch {}
+      return updated;
+    },
+    getHardwareLatest: () => hardware.getLatest(),
+    notifyUser: (title, body) => {
+      trayManager?.notifyUser?.(title, body, () => {
+        showMainWindow();
+        try { mainWindow?.webContents?.send('app:navigate', 'tools:scheduler'); } catch {}
+      });
+    },
+    onRunDetected: (formattedSummary) => {
+      try {
+        mainWindow?.webContents?.send('scheduler:runCompleted', formattedSummary);
+      } catch {}
+    }
+  });
+
   syncBackgroundMonitors();
   syncGuardTimer();
 
@@ -593,6 +733,36 @@ app.whenReady().then(() => {
       runStableUpdateCheck({ manual: false }).catch(() => {});
     }, 12 * 60 * 60 * 1000);
     updatePeriodicTimer.unref?.();
+
+    // Auto-reconcile & restore saved maintenance schedules across updates and check for any
+    // scheduled run that completed while the app was closed.
+    maintenanceStartupTimer = setTimeout(() => {
+      if (isQuitting) return;
+      scheduler.reconcileScheduledTaskOnStartup({ userDataPath: userDataDir })
+        .then((rec) => {
+          if (rec?.restored) {
+            const label = rec.frequency === 'onlogon' ? 'At Logon' : `${rec.frequency} at ${rec.time}`;
+            suiteLogger.info('scheduler', `Restored maintenance schedule after update (${label}).`);
+            trayManager?.notifyUser?.(
+              'Maintenance Schedule Preserved',
+              `Your automated maintenance schedule (${label}) was restored automatically after updating.`,
+              () => {
+                showMainWindow();
+                try { mainWindow?.webContents?.send('app:navigate', 'tools:scheduler'); } catch {}
+              }
+            );
+          }
+        })
+        .catch(() => {});
+      try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
+    }, 4000);
+    maintenanceStartupTimer.unref?.();
+
+    maintenancePollTimer = setInterval(() => {
+      if (isQuitting) return;
+      try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
+    }, 60 * 1000);
+    maintenancePollTimer.unref?.();
 
     // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
     // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
@@ -619,7 +789,9 @@ app.on('window-all-closed', () => {
 });
 
 async function runStableUpdateCheck({ manual = false } = {}) {
-  const res = await updater.checkForStableUpdate();
+  const res = await updater.checkForStableUpdate({
+    userDataPath: app.getPath('userData')
+  });
   const checkedAt = res.checkedAt || new Date().toISOString();
   const nextSettings = trayModule.saveSettings({ lastUpdateCheckAt: checkedAt, _skipStartupSync: true });
   try {
@@ -709,6 +881,14 @@ function setupIpc() {
     return payload;
   }));
   ipcMain.on('tray:hideToTray', () => {
+    const safeguard = getTrayVisibilitySafeguard('hide');
+    if (!safeguard.allowHideToTray) {
+      showMainWindow({ pulseTopmost: true });
+      try {
+        mainWindow?.webContents?.send('app:openUpdateModal');
+      } catch {}
+      return;
+    }
     mainWindow?.hide();
     trayManager?.notifyHideToTrayFirstTime();
   });
@@ -865,6 +1045,8 @@ function setupIpc() {
   ipcMain.handle('optimizer:getStartupPrograms', async () => await optimizer.getStartupPrograms());
   ipcMain.handle('optimizer:removeStartupProgram', ipcValidator.guard('optimizer:removeStartupProgram', async (e, name, location) => await optimizer.removeStartupProgram(name, location, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:setStartupProgramEnabled', ipcValidator.guard('optimizer:setStartupProgramEnabled', async (e, name, location, enabled) => await optimizer.setStartupProgramEnabled(name, location, enabled, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('optimizer:scheduleDelayedStartup', ipcValidator.guard('optimizer:scheduleDelayedStartup', async (e, name, location, command, delaySeconds) => await optimizer.scheduleDelayedStartupLaunch(name, location, command, delaySeconds, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('optimizer:cancelDelayedStartup', ipcValidator.guard('optimizer:cancelDelayedStartup', async (e, name, location) => await optimizer.cancelDelayedStartupLaunch(name, location, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:getOverviewSnapshot', async () => await optimizer.getOverviewSnapshot());
   ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
   ipcMain.handle('optimizer:setServiceMode', ipcValidator.guard('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') })));
@@ -880,10 +1062,16 @@ function setupIpc() {
   ipcMain.handle('optimizer:setGamingUltraMode', ipcValidator.guard('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') })));
 
   // Scheduler (Automated Silent Maintenance Task)
-  ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus());
-  ipcMain.handle('scheduler:create', ipcValidator.guard('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time)));
-  ipcMain.handle('scheduler:runNow', async () => await scheduler.runScheduledTaskNow());
-  ipcMain.handle('scheduler:remove', async () => await scheduler.removeScheduledTask());
+  ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('scheduler:create', ipcValidator.guard('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time, scheduler.TASK_NAME, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('scheduler:runNow', async () => {
+    const res = await scheduler.runScheduledTaskNow(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') });
+    if (res?.success && res.lastSummary) {
+      try { maintenanceRunNotifier?.notifySummary?.(res.lastSummary, { manual: true }); } catch {}
+    }
+    return res;
+  });
+  ipcMain.handle('scheduler:remove', async () => await scheduler.removeScheduledTask(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') }));
 
   // Tools & Revo-Style Uninstaller
   const sendUninstallProgress = (payload) => {
@@ -913,6 +1101,7 @@ function setupIpc() {
     opts.onProgress = sendStorageScanProgress;
     return await tools.getLargeFiles(minSize, opts);
   }));
+  ipcMain.handle('tools:deleteFileSafely', ipcValidator.guard('tools:deleteFileSafely', async (e, filePath, options) => await tools.deleteFileSafely(filePath, options || { mode: 'recycle' })));
   ipcMain.handle('tools:deleteFilePermanently', ipcValidator.guard('tools:deleteFilePermanently', async (e, filePath) => await tools.deleteFilePermanently(filePath)));
   ipcMain.handle('tools:showItemInFolder', ipcValidator.guard('tools:showItemInFolder', (e, filePath) => {
     if (filePath && fs.existsSync(filePath)) {
@@ -969,67 +1158,33 @@ function setupIpc() {
   }));
   ipcMain.handle('tools:abortWingetUpdate', () => wingetUpdater.abortWingetUpdate());
 
-  // Phase 4: Hardware Health, Disk Space Visualizer, Crash Doctor, Game Profiles, Frame Analytics, Route Diagnostics, Health Wizard, Profile Backup, Browser Extensions, NextDNS Auto-Refresh
-  const linkedIpRefresher = dns.createLinkedIpAutoRefresher({ userDataPath: app.getPath('userData') });
-  ipcMain.handle('system:getDiskSmartHealth', ipcValidator.guard('system:getDiskSmartHealth', async (_e, forceRefresh) => {
-    return await diskHealth.getDiskSmartHealth({ forceRefresh: Boolean(forceRefresh) });
-  }));
-  ipcMain.handle('storage:analyzeDiskSpaceTree', ipcValidator.guard('storage:analyzeDiskSpaceTree', async (_e, rootPath, options) => {
-    return await diskHealth.analyzeDiskSpaceTree(rootPath, options || {});
-  }));
-  ipcMain.handle('storage:abortDiskTreeScan', () => diskHealth.abortDiskTreeScan());
-  ipcMain.handle('system:getBatteryHealth', ipcValidator.guard('system:getBatteryHealth', async (_e, forceRefresh) => {
-    return await batteryHealth.getBatteryHealthReport({ forceRefresh: Boolean(forceRefresh) });
-  }));
-  ipcMain.handle('system:analyzeCrashes', ipcValidator.guard('system:analyzeCrashes', async (_e, options) => {
-    return await crashDoctor.analyzeSystemCrashes(options || {});
-  }));
-  ipcMain.handle('gaming:getGameProfiles', () => gameProfiles.loadGameProfiles(app.getPath('userData')));
-  ipcMain.handle('gaming:saveGameProfiles', ipcValidator.guard('gaming:saveGameProfiles', (_e, profiles) => {
-    return gameProfiles.saveGameProfiles(profiles, app.getPath('userData'));
-  }));
-  ipcMain.handle('hardware:getFrameTimeSession', () => hardware.getFrameTimeSessionSummary());
-  ipcMain.handle('hardware:resetFrameTimeSession', () => hardware.resetFrameTimeSession());
-  ipcMain.handle('hardware:exportFrameTimeCsv', () => {
-    const csv = hardware.exportFrameTimeCsv();
-    if (csv) {
-      try { clipboard.writeText(csv); } catch {}
+  // Extended Modular Routes: Hardware Health, Disk Visualizer, Crash Doctor, Power/Wake Inspector, Update/Driver Advisor, Live Game Profile Watcher, Frame Analytics, Route Diagnostics, Health Wizard, Profile Backup, Browser Extensions, NextDNS Auto-Refresh
+  const extendedRuntime = registerExtendedIpcRoutes({
+    ipcMain,
+    ipcValidator,
+    app,
+    getMainWindow: () => mainWindow,
+    deps: {
+      systemInfo,
+      network,
+      dns,
+      optimizer,
+      restorePoint,
+      hardware,
+      diskHealth,
+      batteryHealth,
+      crashDoctor,
+      powerInspector,
+      updateAdvisor,
+      gameProfiles,
+      healthWizard,
+      profileBackup,
+      extensionsAudit,
+      overlay,
+      trayModule
     }
-    return { success: true, csv };
   });
-  ipcMain.handle('network:runRouteDiagnostics', ipcValidator.guard('network:runRouteDiagnostics', async (_e, targetHost, maxHops) => {
-    return await network.runRouteDiagnostics(targetHost || '1.1.1.1', maxHops || 12);
-  }));
-  ipcMain.handle('system:getHealthWizardPlan', async () => {
-    const [sysStats, drives, startups, smart, crashes, rp] = await Promise.all([
-      systemInfo.getSystemStats().catch(() => ({})),
-      optimizer.getDriveSpace().catch(() => []),
-      optimizer.getStartupPrograms().catch(() => []),
-      diskHealth.getDiskSmartHealth().catch(() => ({ drives: [] })),
-      crashDoctor.analyzeSystemCrashes({ lookbackDays: 30 }).catch(() => ({ counts: {} })),
-      restorePoint.getRestorePoints().catch(() => ({ points: [] }))
-    ]);
-    return healthWizard.computeSystemHealthScore({
-      drives,
-      startups,
-      memUsagePercent: sysStats?.memUsagePercent || 0,
-      smartDrives: smart?.drives || [],
-      crashCounts: crashes?.counts || {},
-      hasRecentRestorePoint: Array.isArray(rp?.points) && rp.points.length > 0
-    });
-  });
-  ipcMain.handle('profile:exportSuiteProfile', ipcValidator.guard('profile:exportSuiteProfile', (_e, options) => {
-    const payload = profileBackup.exportSuiteProfile(app.getPath('userData'), options || {});
-    return { success: true, payload, json: JSON.stringify(payload, null, 2) };
-  }));
-  ipcMain.handle('profile:importSuiteProfile', ipcValidator.guard('profile:importSuiteProfile', (_e, payload) => {
-    return profileBackup.importSuiteProfile(payload, app.getPath('userData'));
-  }));
-  ipcMain.handle('tools:auditBrowserExtensions', () => extensionsAudit.auditBrowserExtensions());
-  ipcMain.handle('dns:getLinkedIpAutoRefresh', () => linkedIpRefresher.getStatus());
-  ipcMain.handle('dns:setLinkedIpAutoRefresh', ipcValidator.guard('dns:setLinkedIpAutoRefresh', (_e, mins) => {
-    return linkedIpRefresher.configure(mins);
-  }));
+  activeGameProfileWatcher = extendedRuntime.gameProfileWatcher;
 
   // Sanitized Diagnostic Export (Clipboard & Save Dialog)
   ipcMain.handle('diagnostics:buildReport', ipcValidator.guard('diagnostics:buildReport', async (_e, options) => {
@@ -1108,8 +1263,11 @@ function setupIpc() {
 
   ipcMain.handle('updater:getStatus', () => {
     const s = trayModule.loadSettings();
+    const state = updater.getUpdaterState();
     return {
-      ...updater.getUpdaterState(),
+      ...state,
+      error: state.error || lastInstallHandoffWarning || '',
+      lastInstallHandoffWarning: lastInstallHandoffWarning || '',
       autoCheckUpdatesWeekly: s.autoCheckUpdatesWeekly !== false,
       lastUpdateCheckAt: s.lastUpdateCheckAt || '',
       lastNotifiedVersion: s.lastNotifiedVersion || '',
@@ -1118,6 +1276,8 @@ function setupIpc() {
   });
 
   ipcMain.handle('updater:download', ipcValidator.guard('updater:download', async () => {
+    lastInstallHandoffWarning = '';
+    showMainWindow();
     const sendProgress = (payload) => {
       try {
         mainWindow?.webContents?.send('updater:progress', payload);
@@ -1129,52 +1289,95 @@ function setupIpc() {
     });
   }));
 
-  ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath) => {
-    const res = await updater.launchVerifiedInstaller(filePath, { relaunchExePath: process.execPath });
-    if (res && res.success) {
-      const exitTimer = setTimeout(() => {
-        shutdownApp({ releaseLock: true });
-        app.exit(0);
-      }, 250);
-      exitTimer.unref?.();
+  ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath, options) => {
+    lastInstallHandoffWarning = '';
+    isUpdateInstallInProgress = true;
+    showMainWindow({ pulseTopmost: true });
+    const safeMode = (options && typeof options === 'object' && options.mode === 'silent') ? 'silent' : 'interactive';
+    const currentState = updater.getUpdaterState();
+    const targetVer = currentState?.verifiedVersion || currentState?.availableUpdate?.version || '';
+    try {
+      const res = await updater.launchVerifiedInstaller(filePath, {
+        relaunchExePath: process.execPath,
+        mode: safeMode,
+        handoffLogPath: updater.getHandoffLogPath(app.getPath('userData'))
+      });
+      if (res && res.success) {
+        if (targetVer) {
+          trayModule.saveSettings({ pendingPostUpdateVersion: targetVer, _skipStartupSync: true });
+        }
+        const exitTimer = setTimeout(() => {
+          shutdownApp({ releaseLock: true });
+          app.exit(0);
+        }, 300);
+        exitTimer.unref?.();
+      } else {
+        isUpdateInstallInProgress = false;
+      }
+      return res;
+    } catch (err) {
+      isUpdateInstallInProgress = false;
+      throw err;
     }
-    return res;
   }));
 
-  ipcMain.handle('updater:oneClickUpdate', ipcValidator.guard('updater:oneClickUpdate', async () => {
+  ipcMain.handle('updater:oneClickUpdate', ipcValidator.guard('updater:oneClickUpdate', async (_e, options) => {
+    lastInstallHandoffWarning = '';
+    isUpdateInstallInProgress = true;
+    showMainWindow({ pulseTopmost: true });
+    const safeMode = (options && typeof options === 'object' && options.mode === 'silent') ? 'silent' : 'interactive';
     const sendProgress = (payload) => {
       try {
         mainWindow?.webContents?.send('updater:progress', payload);
       } catch {}
     };
-    const res = await updater.performOneClickUpdate({
-      userDataPath: app.getPath('userData'),
-      relaunchExePath: process.execPath,
-      onProgress: sendProgress
-    });
-    if (res && res.success) {
-      const exitTimer = setTimeout(() => {
-        shutdownApp({ releaseLock: true });
-        app.exit(0);
-      }, 250);
-      exitTimer.unref?.();
+    try {
+      const res = await updater.performOneClickUpdate({
+        userDataPath: app.getPath('userData'),
+        relaunchExePath: process.execPath,
+        mode: safeMode,
+        handoffLogPath: updater.getHandoffLogPath(app.getPath('userData')),
+        onProgress: sendProgress
+      });
+      if (res && res.success) {
+        if (res.version) {
+          trayModule.saveSettings({ pendingPostUpdateVersion: res.version, _skipStartupSync: true });
+        }
+        const exitTimer = setTimeout(() => {
+          shutdownApp({ releaseLock: true });
+          app.exit(0);
+        }, 300);
+        exitTimer.unref?.();
+      } else {
+        isUpdateInstallInProgress = false;
+      }
+      return res;
+    } catch (err) {
+      isUpdateInstallInProgress = false;
+      throw err;
     }
-    return res;
   }));
 
   ipcMain.handle('updater:getPostUpdateChangelog', () => {
     const s = trayModule.loadSettings();
+    const curVer = updater.getCurrentAppVersion();
+    const pendingVer = updater.normalizeVersionString(s.pendingPostUpdateVersion || '');
+    const reachedPending = Boolean(pendingVer && updater.compareSemver(curVer, pendingVer) >= 0);
     return updater.getPostUpdateChangelog({
-      currentVersion: updater.getCurrentAppVersion(),
+      currentVersion: curVer,
       lastSeenAppVersion: s.lastSeenAppVersion || '',
       settingsExisted: settingsExistedBeforeLaunch,
-      forcePostUpdate: process.argv.includes('--post-update')
+      forcePostUpdate: process.argv.includes('--post-update') || reachedPending
     });
   });
 
   ipcMain.handle('updater:dismissPostUpdate', () => {
     const currentVer = updater.getCurrentAppVersion();
-    const updated = trayModule.saveSettings({ lastSeenAppVersion: currentVer, _skipStartupSync: true });
+    const updated = trayModule.saveSettings({
+      lastSeenAppVersion: currentVer,
+      pendingPostUpdateVersion: '',
+      _skipStartupSync: true
+    });
     try {
       mainWindow?.webContents?.send('app:traySettingsChanged', updated);
     } catch {}

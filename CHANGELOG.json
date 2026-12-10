@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.0.0",
+      "date": "2026-12-09",
+      "title": "SkullNeel's PC Suite v2.0.0 — Major Reliability, Diagnostics & Telemetry Upgrade",
+      "changes": [
+        "Hardware & Storage Diagnostics: Added Interactive Disk Space Sunburst/Treemap Visualizer, NVMe/SSD SMART Health & Wear Monitor, Laptop Battery & Power/Wake Analyzer, and Plain-English BSOD/Crash Doctor.",
+        "Gaming & Frame-Time Intelligence: Added 100% user-mode Per-Game Auto-Profile Watcher with automatic session digest history, in-app live Frame-Time & Stutter Session Graph with CSV export, and Windows Update & Driver Stability Advisor.",
+        "Network & Speedtest Upgrades: Added Bufferbloat Grading (A+ to F), Hop-by-Hop Route & Packet-Loss Diagnostics, System Tray DNS Quick-Switcher, and Scheduled NextDNS Linked-IP Auto-Refresh.",
+        "Guided Maintenance & Profile Portability: Added 1-Click Health Score & Guided Maintenance Wizard, Browser Extension Risk Auditor, Encrypted/Atomic Config Persistence, and Exportable/Importable Suite Profile Backup (JSON).",
+        "Resilient Self-Updater & Supply Chain: Added GitHub API ETag (304) caching, automatic HTTP 403/429 rate-limit web fallback, cached SHA-256 installer reuse, UAC-cancel safe relaunch, Azure Trusted Signing support, and CycloneDX SBOM + SLSA build provenance."
+      ],
+      "fixes": [
+        "Fixed silent 24.9-day Environment.TickCount telemetry freeze in sn_telemetry.exe by migrating to monotonic Stopwatch timing, tightened NVML DLL loading with LOAD_LIBRARY_SEARCH_SYSTEM32, and improved AMD/Intel/multi-GPU PDH telemetry accuracy.",
+        "Fixed non-English Windows locale ping parsing, Windows StartupApproved state detection, expanded multi-browser cache coverage, and added modern competitive anti-cheat detection rules (Vanguard, EAC, BattlEye, FACEIT, Ricochet, ACE, nProtect).",
+        "Hardened IPC validation across all parameterized routes, capped PersistentPsWorker memory/watchdogs, added mid-walk cancellation to file/duplicate scanners, and added a WebGPU/Three.js software-fallback guard for low-end GPUs.",
+        "Fixed System Restore 24-hour Windows frequency-cap feedback, upgraded DNS revert edge cases, and verified 100% backward-compatible self-updater upgrades from v1.2.0 through v1.4.4 to v2.0.0+."
+      ]
+    },
+    {
       "version": "1.4.4",
       "date": "2026-12-06",
       "title": "SkullNeel's PC Suite v1.4.4 — Maintenance & Feature Release",

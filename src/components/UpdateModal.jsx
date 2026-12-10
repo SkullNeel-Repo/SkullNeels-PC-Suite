@@ -266,11 +266,33 @@ export default function UpdateModal({
           )}
 
           {activeError && !isRefreshWarning && (
-            <div role="alert" className="rounded-xl p-3.5 bg-rose-950/60 border border-rose-500/45 text-xs text-rose-200 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="space-y-1">
-                <div className="font-bold text-rose-300">Update Verification / Network Notice</div>
-                <div className="font-mono text-[11px] leading-relaxed">{activeError}</div>
+            <div role="alert" className="rounded-xl p-3.5 bg-rose-950/60 border border-rose-500/45 text-xs text-rose-200 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1 min-w-0">
+                  <div className="font-bold text-rose-300">Update Verification / Network Notice</div>
+                  <div className="font-mono text-[11px] leading-relaxed break-words">{activeError}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={availableUpdate && !isVerifiedReady ? handleDownloadClick : handleCheckClick}
+                  disabled={checking || downloading}
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-[11px] font-mono font-bold text-rose-100 cursor-pointer disabled:opacity-50"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.electronAPI?.openExternalUrl?.(
+                    availableUpdate?.htmlUrl || 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/latest'
+                  )}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-mono font-bold text-cyan-200 cursor-pointer"
+                >
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  <span>GitHub Releases</span>
+                </button>
               </div>
             </div>
           )}
@@ -396,15 +418,17 @@ export default function UpdateModal({
               {/* Download & SHA-256 Progress / Verification Status */}
               {downloading && downloadProgress && (
                 <div className="chrono-well rounded-xl p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-mono">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                     <span className="text-slate-200 font-bold uppercase">
                       {downloadProgress.phase === 'fetching_sums'
                         ? 'Fetching SHA256SUMS.txt...'
                         : downloadProgress.phase === 'verifying'
                         ? 'Verifying SHA-256 Digest...'
+                        : downloadProgress.phase === 'installing'
+                        ? 'Launching Verified Setup & Restarting...'
                         : `Downloading ${downloadProgress.fileName || 'Setup'}...`}
                     </span>
-                    <span className="text-[#ff7029] font-bold">
+                    <span className="text-[#ff7029] font-bold shrink-0">
                       {downloadProgress.percent || 0}%
                       {downloadProgress.totalBytes > 0
                         ? ` (${formatBytesShort(downloadProgress.receivedBytes)} / ${formatBytesShort(downloadProgress.totalBytes)})`
@@ -416,6 +440,11 @@ export default function UpdateModal({
                     max={100}
                     className="w-full h-2 rounded-full overflow-hidden accent-[#ff5500]"
                   />
+                  {downloadProgress.phase === 'installing' && (
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {downloadProgress.message || 'Closing SkullNeel\'s PC Suite to run Setup. The app will reopen automatically with What Changed & What Was Fixed once installation finishes.'}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -428,6 +457,9 @@ export default function UpdateModal({
                   <div className="font-mono text-[10.5px] text-emerald-200/90 break-all">
                     SHA-256: {verifiedSha256}
                   </div>
+                  <p className="text-[11px] text-emerald-100/85 leading-relaxed">
+                    Clicking Launch opens the visible Setup wizard so you can follow installation progress. Once finished, the Suite reopens automatically and shows the full changelog — your scheduled tasks and settings are preserved.
+                  </p>
                 </div>
               )}
             </div>
@@ -437,7 +469,7 @@ export default function UpdateModal({
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-white/[0.08] bg-black/40 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="text-[10.5px] font-mono text-slate-400">
-            Host allowlist: github.com · objects.githubusercontent.com · release-assets.githubusercontent.com
+            Host allowlist: github.com · objects.githubusercontent.com · release-assets.githubusercontent.com · github-releases.githubusercontent.com
           </div>
 
           <div className="flex items-center gap-2">

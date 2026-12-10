@@ -1,4 +1,3 @@
-// @ts-nocheck
 const os = require('os');
 const { runPowerShell, safeStr } = require('./system-info');
 
@@ -80,6 +79,7 @@ function normalizeArchitecture(rawArch, addressWidth) {
 function normalizeVendorName(rawManufacturer) {
   const m = safeStr(rawManufacturer, '').trim();
   if (!m) return 'Unknown';
+  /** @type {Array<[RegExp, string]>} */
   const rules = [
     [/asus|asustek/i, 'ASUS'],
     [/micro-star|\bmsi\b/i, 'MSI'],
@@ -242,8 +242,11 @@ function normalizeDiskMedia(disk) {
 /**
  * Pure parser normalizing raw WMI/CIM JSON snapshots into the structured rig profile contract.
  * Intentionally excludes any CPU cooler or fan RPM detection/fields.
+ * @param {Record<string, any>} [raw]
+ * @param {{ fetchedAt?: string }} [options]
  */
 function parseRigProfileData(raw = {}, options = {}) {
+  /** @type {Record<string, any>} */
   const src = raw && typeof raw === 'object' ? raw : {};
 
   // 1. CPU
@@ -480,6 +483,7 @@ async function getRigProfile(options = {}) {
     } catch {}
 
     const cpus = os.cpus() || [];
+    /** @type {Record<string, any>} */
     const fallback = parseRigProfileData({
       cpu: [{
         Name: cpus[0]?.model || 'Unknown CPU',

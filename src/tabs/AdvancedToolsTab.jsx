@@ -838,6 +838,8 @@ export default function AdvancedToolsTab({
           setLargeRootPath={storage.setLargeRootPath}
           largeMaxDepth={storage.largeMaxDepth}
           setLargeMaxDepth={storage.setLargeMaxDepth}
+          deleteMode={storage.deleteMode}
+          setDeleteMode={storage.setDeleteMode}
           isScanningFiles={storage.isScanningFiles}
           scanProgress={storage.scanProgress}
           confirmDeletePath={storage.confirmDeletePath}
@@ -848,7 +850,7 @@ export default function AdvancedToolsTab({
           showToast={showToast}
           onScanLargeFiles={storage.handleScanLargeFiles}
           onAbortScan={storage.handleAbortStorageScan}
-          onPermanentDeleteFile={storage.handlePermanentDeleteFile}
+          onPermanentDeleteFile={storage.handleDeleteFile}
         />
       )}
 
@@ -858,6 +860,8 @@ export default function AdvancedToolsTab({
           setDupFolder={storage.setDupFolder}
           dupMaxDepth={storage.dupMaxDepth}
           setDupMaxDepth={storage.setDupMaxDepth}
+          deleteMode={storage.deleteMode}
+          setDeleteMode={storage.setDeleteMode}
           duplicateGroups={storage.duplicateGroups}
           isScanningDups={storage.isScanningDups}
           scanProgress={storage.scanProgress}
@@ -869,7 +873,7 @@ export default function AdvancedToolsTab({
           showToast={showToast}
           onScanDuplicates={storage.handleScanDuplicates}
           onAbortScan={storage.handleAbortStorageScan}
-          onPermanentDeleteFile={storage.handlePermanentDeleteFile}
+          onPermanentDeleteFile={storage.handleDeleteFile}
         />
       )}
 

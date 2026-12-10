@@ -192,15 +192,24 @@ async function getStartupPrograms(options = {}) {
       const data = parseLastJsonPayload(res.stdout, null);
       if (!data) return [];
       const arr = (Array.isArray(data) ? data : [data]).filter(item => item && typeof item === 'object');
-      return arr.map(item => ({
-        Name: safeStr(item.Name, 'Startup Item'),
-        Command: safeStr(item.Command),
-        Location: safeStr(item.Location, 'Registry'),
-        Path: safeStr(item.Path),
-        ApprovedKey: safeStr(item.ApprovedKey),
-        ApprovedValueName: safeStr(item.ApprovedValueName, safeStr(item.Name)),
-        Enabled: item.Enabled === undefined ? true : Boolean(item.Enabled)
-      }));
+      return arr.map(item => {
+        const base = {
+          Name: safeStr(item.Name, 'Startup Item'),
+          Command: safeStr(item.Command),
+          Location: safeStr(item.Location, 'Registry'),
+          Path: safeStr(item.Path),
+          ApprovedKey: safeStr(item.ApprovedKey),
+          ApprovedValueName: safeStr(item.ApprovedValueName, safeStr(item.Name)),
+          Enabled: item.Enabled === undefined ? true : Boolean(item.Enabled)
+        };
+        const impact = classifyStartupBootImpact(base);
+        return {
+          ...base,
+          BootImpact: impact.level,
+          BootImpactReason: impact.reason,
+          DelayedSeconds: Number(item.DelayedSeconds) || 0
+        };
+      });
     } catch {
       return [];
     }
@@ -209,6 +218,184 @@ async function getStartupPrograms(options = {}) {
     return await loader();
   }
   return await startupCache.getOrLoad(loader);
+}
+
+/**
+ * Classifies a Windows Startup entry's expected boot impact using deterministic user-mode heuristics.
+ */
+function classifyStartupBootImpact(item) {
+  const name = safeStr(item?.Name, '').toLowerCase();
+  const cmd = safeStr(item?.Command, '').toLowerCase();
+  const loc = safeStr(item?.Location, '').toLowerCase();
+  const combined = `${name} ${cmd}`;
+
+  if (item && item.Enabled === false) {
+    return { level: 'None', reason: 'Disabled via StartupApproved' };
+  }
+
+  const highRe = /\b(steam|epicgameslauncher|discord|spotify|teams|ms-teams|slack|adobe|creative\s*cloud|onedrive|dropbox|googledrive|icloud|docker|battle\.net|eadesktop|origin|ubisoft|riotclient|corsair|icue|armourycrate|razer|synapse|ghub|lghub|overwolf|wallpaper32|wallpaper64)\b/i;
+  if (highRe.test(combined)) {
+    return { level: 'High', reason: 'Heavy launcher, cloud sync, or multi-process desktop suite' };
+  }
+
+  const mediumRe = /\b(update|updater|helper|agent|tray|launcher|electron|java|python|node|nvidia|amd|intel|realtek|nahimic|steelseries|logi|bluetooth)\b/i;
+  if (mediumRe.test(combined) || loc.includes('hklm')) {
+    return { level: 'Medium', reason: 'Background agent, updater, or machine-wide startup entry' };
+  }
+
+  return { level: 'Low', reason: 'Lightweight user-level utility' };
+}
+
+/**
+ * Builds a deterministic, safe Scheduled Task name for a delayed startup app.
+ */
+function buildDelayedTaskName(name) {
+  const clean = safeStr(name, 'app').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
+  const crypto = require('crypto');
+  const hash = crypto.createHash('sha256').update(safeStr(name, '')).digest('hex').slice(0, 8);
+  return `SkullNeel_DelayedStartup_${clean}_${hash}`;
+}
+
+/**
+ * Splits a Windows startup command line into executable path and optional arguments safely.
+ */
+function parseStartupCommand(rawCommand) {
+  const cmd = safeStr(rawCommand, '').trim();
+  if (!cmd) return { exe: '', args: '' };
+  if (cmd.startsWith('"')) {
+    const closeIdx = cmd.indexOf('"', 1);
+    if (closeIdx > 1) {
+      return {
+        exe: cmd.slice(1, closeIdx).trim(),
+        args: cmd.slice(closeIdx + 1).trim()
+      };
+    }
+  }
+  const exeMatch = cmd.match(/^(.+?\.(?:exe|bat|cmd|lnk|vbs|msc))(?:\s+(.*))?$/i);
+  if (exeMatch) {
+    return { exe: exeMatch[1].trim(), args: (exeMatch[2] || '').trim() };
+  }
+  const spaceIdx = cmd.indexOf(' ');
+  if (spaceIdx > 0) {
+    return { exe: cmd.slice(0, spaceIdx).trim(), args: cmd.slice(spaceIdx + 1).trim() };
+  }
+  return { exe: cmd, args: '' };
+}
+
+/**
+ * Schedules a 100% user-mode delayed logon task (15s-180s) for a startup app and disables its
+ * instant StartupApproved entry so Windows boot finishes faster without losing the app.
+ */
+async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySeconds = 45, options = {}) {
+  const safeName = safeStr(name).trim();
+  const safeLoc = safeStr(locationPath).trim();
+  const delay = Math.max(15, Math.min(180, Math.round(Number(delaySeconds) || 45)));
+
+  if (!safeName || !isAllowedStartupTarget(safeLoc)) {
+    return { success: false, error: 'Refused: Target is not a valid Windows startup location.' };
+  }
+  if (isProtectedProcessName(safeName) || isProtectedPath(safeLoc) || isProtectedRegistryPath(safeLoc)) {
+    return { success: false, error: 'Refused: Protected OS, security, or anti-cheat startup item cannot be delayed.' };
+  }
+
+  const parsed = parseStartupCommand(command);
+  if (!parsed.exe || isProtectedPath(parsed.exe)) {
+    return { success: false, error: 'Unable to safely parse a non-protected executable path for delayed launch.' };
+  }
+
+  // First disable the instant StartupApproved entry non-destructively
+  const disableRes = await setStartupProgramEnabled(safeName, safeLoc, false, {
+    ...options,
+    skipLedger: true
+  });
+  if (!disableRes || !disableRes.success) {
+    return { success: false, error: disableRes?.error || 'Could not disable instant startup entry before scheduling delay.' };
+  }
+
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const taskName = buildDelayedTaskName(safeName);
+  const safeTask = escapePsSingle(taskName);
+  const safeExe = escapePsSingle(parsed.exe);
+  const safeArgs = escapePsSingle(parsed.args);
+
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    try {
+      $taskName = '${safeTask}'
+      $exe = '${safeExe}'
+      $argStr = '${safeArgs}'
+      if ($argStr) {
+        $action = New-ScheduledTaskAction -Execute $exe -Argument $argStr
+      } else {
+        $action = New-ScheduledTaskAction -Execute $exe
+      }
+      $trigger = New-ScheduledTaskTrigger -AtLogOn
+      $trigger.Delay = 'PT${delay}S'
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "SkullNeel PC Suite delayed logon startup (${delay}s) for ${escapePsSingle(safeName)}" -Force | Out-Null
+      "SUCCESS"
+    } catch {
+      Write-Error $_.Exception.Message
+    }
+  `;
+
+  const res = await runPs(script);
+  startupCache.invalidate();
+  const success = Boolean(res && typeof res.stdout === 'string' && res.stdout.includes('SUCCESS'));
+
+  if (!success) {
+    // Roll back instant entry so user doesn't lose their app
+    await setStartupProgramEnabled(safeName, safeLoc, true, { ...options, skipLedger: true }).catch(() => {});
+    return { success: false, error: res?.stderr || 'Failed to register delayed logon task.' };
+  }
+
+  const { suiteLogger } = require('./engine-utils');
+  suiteLogger.info('optimizer', `Scheduled ${delay}s delayed startup for "${safeName}" (${taskName}).`);
+
+  if (!options.skipLedger) {
+    await configLedger.recordSuiteChange({
+      id: `startup_delay:${taskName}`,
+      kind: 'startup_delay',
+      target: safeName,
+      label: `Delayed Startup (${safeName}, +${delay}s)`,
+      category: 'Startup Apps',
+      originalState: { enabled: true, delayedSeconds: 0, locationPath: safeLoc },
+      currentState: { enabled: false, delayedSeconds: delay, taskName, locationPath: safeLoc },
+      reversible: true
+    }, options.userDataPath).catch(() => {});
+  }
+
+  return {
+    success: true,
+    name: safeName,
+    taskName,
+    delayedSeconds: delay,
+    message: `${safeName} will now launch ${delay} seconds after logon.`
+  };
+}
+
+/**
+ * Cancels a delayed startup task and restores normal instant startup via StartupApproved.
+ */
+async function cancelDelayedStartupLaunch(name, locationPath, options = {}) {
+  const safeName = safeStr(name).trim();
+  const safeLoc = safeStr(locationPath).trim();
+  if (!safeName || !isAllowedStartupTarget(safeLoc)) {
+    return { success: false, error: 'Refused: Target is not a valid Windows startup location.' };
+  }
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const taskName = buildDelayedTaskName(safeName);
+  const safeTask = escapePsSingle(taskName);
+
+  await runPs(`Unregister-ScheduledTask -TaskName '${safeTask}' -Confirm:$false -ErrorAction SilentlyContinue; "OK"`).catch(() => {});
+  const restoreRes = await setStartupProgramEnabled(safeName, safeLoc, true, options);
+  return {
+    success: Boolean(restoreRes?.success),
+    name: safeName,
+    taskName,
+    delayedSeconds: 0,
+    error: restoreRes?.error || null
+  };
 }
 
 /**
@@ -309,11 +496,22 @@ function isAllowedStartupTarget(locationPath) {
   if (/^(?:HKCU|HKLM|HKCR|HKU|HKCC):/i.test(trimmed)) {
     return false;
   }
-  const low = path.resolve(trimmed).toLowerCase();
-  const startupDirs = [
-    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') : '',
-    process.env.ProgramData ? path.join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') : ''
-  ].filter(Boolean).map(d => path.resolve(d).toLowerCase() + path.sep);
+  const isWinDrivePath = /^[a-zA-Z]:[\\/]/.test(trimmed);
+  const low = isWinDrivePath
+    ? path.win32.resolve(trimmed.replace(/\//g, '\\')).toLowerCase()
+    : path.resolve(trimmed).toLowerCase();
+  const appDataRoot = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const programDataRoot = process.env.ProgramData || 'C:\\ProgramData';
+  const startupCandidates = [
+    path.join(appDataRoot, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup'),
+    path.join(programDataRoot, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+  ];
+  const startupDirs = startupCandidates.map((d) => {
+    if (/^[a-zA-Z]:[\\/]/.test(d)) {
+      return path.win32.resolve(d.replace(/\//g, '\\')).toLowerCase() + '\\';
+    }
+    return path.resolve(d).toLowerCase() + path.sep;
+  });
   return startupDirs.some(dir => low.startsWith(dir) && low.length > dir.length);
 }
 
@@ -1751,8 +1949,13 @@ module.exports = {
   buildSafeMemoryTrimPs,
   parseStartupApprovedBytes,
   resolveStartupApprovedTarget,
+  classifyStartupBootImpact,
+  parseStartupCommand,
+  buildDelayedTaskName,
   getStartupPrograms,
   setStartupProgramEnabled,
+  scheduleDelayedStartupLaunch,
+  cancelDelayedStartupLaunch,
   getOverviewSnapshot,
   isAllowedStartupTarget,
   removeStartupProgram,

@@ -68,7 +68,9 @@ const DEFAULT_SETTINGS = {
   autoCheckUpdatesWeekly: true,
   lastUpdateCheckAt: '',
   lastNotifiedVersion: '',
-  lastSeenAppVersion: ''
+  lastSeenAppVersion: '',
+  pendingPostUpdateVersion: '',
+  lastNotifiedMaintenanceRunAt: ''
 };
 
 const CORNER_LABELS = {
@@ -180,7 +182,9 @@ function normalizeSettingsObject(raw = {}) {
     autoCheckUpdatesWeekly: typeof merged.autoCheckUpdatesWeekly === 'boolean' ? merged.autoCheckUpdatesWeekly : DEFAULT_SETTINGS.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof merged.lastUpdateCheckAt === 'string' ? merged.lastUpdateCheckAt.trim().slice(0, 64) : '',
     lastNotifiedVersion: typeof merged.lastNotifiedVersion === 'string' ? merged.lastNotifiedVersion.trim().slice(0, 32) : '',
-    lastSeenAppVersion: typeof merged.lastSeenAppVersion === 'string' ? merged.lastSeenAppVersion.trim().slice(0, 32) : ''
+    lastSeenAppVersion: typeof merged.lastSeenAppVersion === 'string' ? merged.lastSeenAppVersion.trim().slice(0, 32) : '',
+    pendingPostUpdateVersion: typeof merged.pendingPostUpdateVersion === 'string' ? merged.pendingPostUpdateVersion.trim().slice(0, 32) : '',
+    lastNotifiedMaintenanceRunAt: typeof merged.lastNotifiedMaintenanceRunAt === 'string' ? merged.lastNotifiedMaintenanceRunAt.trim().slice(0, 64) : ''
   };
 }
 
@@ -255,7 +259,9 @@ function saveSettings(partial = {}, options = {}) {
     autoCheckUpdatesWeekly: typeof partial.autoCheckUpdatesWeekly === 'boolean' ? partial.autoCheckUpdatesWeekly : current.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof partial.lastUpdateCheckAt === 'string' ? partial.lastUpdateCheckAt.trim().slice(0, 64) : current.lastUpdateCheckAt,
     lastNotifiedVersion: typeof partial.lastNotifiedVersion === 'string' ? partial.lastNotifiedVersion.trim().slice(0, 32) : current.lastNotifiedVersion,
-    lastSeenAppVersion: typeof partial.lastSeenAppVersion === 'string' ? partial.lastSeenAppVersion.trim().slice(0, 32) : current.lastSeenAppVersion
+    lastSeenAppVersion: typeof partial.lastSeenAppVersion === 'string' ? partial.lastSeenAppVersion.trim().slice(0, 32) : current.lastSeenAppVersion,
+    pendingPostUpdateVersion: typeof partial.pendingPostUpdateVersion === 'string' ? partial.pendingPostUpdateVersion.trim().slice(0, 32) : current.pendingPostUpdateVersion,
+    lastNotifiedMaintenanceRunAt: typeof partial.lastNotifiedMaintenanceRunAt === 'string' ? partial.lastNotifiedMaintenanceRunAt.trim().slice(0, 64) : current.lastNotifiedMaintenanceRunAt
   };
 
   cachedSettings = next;
@@ -264,7 +270,15 @@ function saveSettings(partial = {}, options = {}) {
   try {
     const dir = path.dirname(file);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf8');
+    const payload = JSON.stringify(next, null, 2);
+    const tmpFile = `${file}.tmp`;
+    try {
+      fs.writeFileSync(tmpFile, payload, 'utf8');
+      fs.renameSync(tmpFile, file);
+    } catch {
+      fs.writeFileSync(file, payload, 'utf8');
+      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+    }
   } catch {}
 
   if (!partial._skipStartupSync && (typeof partial.runAtStartup === 'boolean' || typeof partial.startMinimized === 'boolean')) {

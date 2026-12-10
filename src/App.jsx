@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
-import { Download, Sparkles, Wrench, X } from 'lucide-react';
+import { Download, Monitor, Sparkles, Wrench, X } from 'lucide-react';
 import Header from './components/Header';
 import Navigation from './components/Navigation';
 import LogDrawer from './components/LogDrawer';
 import { ForgedIconDefs } from './components/ForgedIcon';
 import { ActionModalProvider, useActionModal } from './context/ActionModalContext';
-import { ThemeProvider } from './context/ThemeContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import ActionExecutionModal from './components/ActionExecutionModal';
 import CommandPaletteModal from './components/CommandPaletteModal';
 import UpdateModal from './components/UpdateModal';
@@ -13,6 +13,7 @@ import SystemOverviewTab from './tabs/SystemOverviewTab';
 import { patchTabCache } from './utils/tabDataCache';
 
 const ThemePickerModal = lazy(() => import('./components/ThemePickerModal'));
+const HardwareStudio3DModal = lazy(() => import('./components/studio/HardwareStudio3DModal'));
 const CleanerHub = lazy(() => import('./tabs/CleanerHub'));
 const OptimisationTab = lazy(() => import('./tabs/OptimisationTab'));
 const NetworkTroubleshootTab = lazy(() => import('./tabs/NetworkTroubleshootTab'));
@@ -99,6 +100,7 @@ export default function App() {
 
 function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdmin }) {
   const { showToast } = useActionModal();
+  const { themeId } = useTheme();
   const [activeTab, setActiveTab] = useState('overview'); // default to system overview flight controls
   const [subTabNav, setSubTabNav] = useState({ target: null, seq: 0 });
   const [searchFocus, setSearchFocus] = useState({ targetId: null, seq: 0 });
@@ -129,6 +131,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       updates: ['apps', 'updates'],
       winget: ['apps', 'updates'],
       scheduler: ['apps', 'scheduler'],
+      'tools:scheduler': ['apps', 'scheduler'],
       network: ['network', 'sockets'],
       sockets: ['network', 'sockets'],
       repair: ['network', 'repair'],
@@ -138,7 +141,18 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       dns: ['security', 'dns'],
       checkpoints: ['security', 'checkpoints']
     };
-    const [resolvedTab, defaultSub] = routeMap[tabOrAlias] || [tabOrAlias || 'overview', null];
+    let resolvedTab = null;
+    let defaultSub = null;
+    if (routeMap[tabOrAlias]) {
+      [resolvedTab, defaultSub] = routeMap[tabOrAlias];
+    } else if (typeof tabOrAlias === 'string' && tabOrAlias.includes(':')) {
+      const [rawTab, rawSub] = tabOrAlias.split(':');
+      const [mappedTab] = routeMap[rawTab] || [rawTab || 'overview', null];
+      resolvedTab = mappedTab;
+      defaultSub = rawSub || null;
+    } else {
+      resolvedTab = tabOrAlias || 'overview';
+    }
     setActiveTab(resolvedTab);
     const nextSub = explicitSubTab ?? defaultSub;
     if (nextSub !== null && nextSub !== undefined) {
@@ -189,10 +203,13 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const [isLogOpen, setIsLogOpen] = useState(false);
   const [isOverlayEnabled, setIsOverlayEnabled] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
+  const [isStudio3DOpen, setIsStudio3DOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [isOneClickUpdating, setIsOneClickUpdating] = useState(false);
   const [isUpdateBannerDismissed, setIsUpdateBannerDismissed] = useState(false);
+  const [isPreviewBannerDismissed, setIsPreviewBannerDismissed] = useState(false);
+  const isWebPreviewMode = Boolean(typeof window !== 'undefined' && window.electronAPI?.__isWebPreviewShim);
   const [postUpdateChangelog, setPostUpdateChangelog] = useState(null);
   const [appVersion, setAppVersion] = useState('');
   const [updaterState, setUpdaterState] = useState({
@@ -307,6 +324,25 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     const unsubOpenUpdate = window.electronAPI?.onOpenUpdateModal?.(() => {
       setIsUpdateModalOpen(true);
     });
+    const unsubPostUpdate = window.electronAPI?.onPostUpdateAvailable?.((postUpd) => {
+      if (postUpd?.shouldShow) {
+        setPostUpdateChangelog(postUpd);
+      }
+    });
+    const unsubScheduledRun = window.electronAPI?.onScheduledMaintenanceRun?.((payload) => {
+      if (!payload || payload.manual) return;
+      const title = payload.title || 'Scheduled Maintenance Executed';
+      const message = payload.body || 'Background maintenance completed.';
+      const toastType = payload.type || 'success';
+      const statusLabel = payload.statusLabel || 'COMPLETED';
+      addLog({ title, type: toastType, message });
+      showToast?.({
+        title,
+        statusLabel,
+        type: toastType,
+        message
+      });
+    });
 
     return () => {
       clearInterval(interval);
@@ -318,6 +354,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       if (typeof unsubUpdaterAvail === 'function') unsubUpdaterAvail();
       if (typeof unsubUpdaterProg === 'function') unsubUpdaterProg();
       if (typeof unsubOpenUpdate === 'function') unsubOpenUpdate();
+      if (typeof unsubPostUpdate === 'function') unsubPostUpdate();
+      if (typeof unsubScheduledRun === 'function') unsubScheduledRun();
     };
   }, []);
 
@@ -349,6 +387,19 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       }
       if (postUpd?.shouldShow) {
         setPostUpdateChangelog(postUpd);
+      }
+      if (upStatus?.lastInstallHandoffWarning) {
+        addLog({
+          title: 'Previous Update Install Incomplete',
+          type: 'warning',
+          message: upStatus.lastInstallHandoffWarning
+        });
+        showToast?.({
+          title: 'Previous Update Did Not Finish',
+          statusLabel: 'RETRY',
+          type: 'warning',
+          message: upStatus.lastInstallHandoffWarning
+        });
       }
     } catch {}
     addLog({
@@ -517,8 +568,19 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     }
   }, [showToast]);
 
-  const handleLaunchVerifiedInstaller = useCallback(async (filePath) => {
-    const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath);
+  const handleLaunchVerifiedInstaller = useCallback(async (filePath, options = {}) => {
+    const launchOpts = { mode: 'interactive', ...(options && typeof options === 'object' ? options : {}) };
+    setUpdaterState((prev) => ({
+      ...prev,
+      downloading: true,
+      error: '',
+      downloadProgress: {
+        phase: 'installing',
+        percent: 100,
+        message: 'Closing Suite & launching visible Setup wizard. The Suite will reopen with What\'s New once installation completes.'
+      }
+    }));
+    const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath, launchOpts);
     if (!res?.success) {
       const errMsg = res?.error || 'Installer failed pre-launch SHA-256 verification.';
       showToast?.({
@@ -531,13 +593,21 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       setUpdaterState((prev) => ({
         ...prev,
         ...(status || {}),
+        downloading: false,
+        downloadProgress: null,
         error: status?.error || errMsg
       }));
     } else {
+      showToast?.({
+        title: 'Launching Verified Setup Wizard',
+        message: 'Closing SkullNeel\'s PC Suite for installation. It will reopen automatically with the changelog when Setup finishes.',
+        type: 'success',
+        statusLabel: 'INSTALLING'
+      });
       addLog({
         title: 'Launched Verified Suite Installer',
         type: 'success',
-        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — closing app for clean setup handoff.`
+        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — closing app for clean setup handoff (${launchOpts.mode} mode).`
       });
     }
   }, [showToast, addLog]);
@@ -547,7 +617,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     setIsOneClickUpdating(true);
     setUpdaterState((prev) => ({ ...prev, downloading: true, error: '' }));
     try {
-      const res = await window.electronAPI?.oneClickUpdate?.({});
+      const res = await window.electronAPI?.oneClickUpdate?.({ mode: 'silent' });
       if (!res?.success) {
         const errMsg = res?.error || 'Automated 1-click update could not complete.';
         const status = await window.electronAPI?.getUpdaterStatus?.();
@@ -565,10 +635,16 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         });
         setIsUpdateModalOpen(true);
       } else {
-        addLog({
-          title: '1-Click Silent Update Started',
+        showToast?.({
+          title: `Installing v${res.version}...`,
+          message: 'Closing Suite to install the verified update (will open the Setup wizard automatically if silent mode is blocked) and reopen with What\'s New.',
           type: 'success',
-          message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — installing v${res.version} silently and relaunching.`
+          statusLabel: 'INSTALLING'
+        });
+        addLog({
+          title: '1-Click Update Started',
+          type: 'success',
+          message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — installing v${res.version} and relaunching with changelog.`
         });
       }
     } catch (e) {
@@ -748,6 +824,30 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         isOneClickUpdating={isOneClickUpdating}
         updateProgress={updaterState.downloadProgress}
       />
+
+      {/* Browser Preview Mode Indicator Banner (Shown only on non-Electron web shim) */}
+      {isWebPreviewMode && !isPreviewBannerDismissed && (
+        <div
+          role="status"
+          aria-label="Browser preview mode notice"
+          className="px-5 py-1.5 bg-cyan-950/75 border-b border-cyan-500/35 flex items-center justify-between gap-3 text-[11px] font-mono shrink-0 z-30"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Monitor className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+            <span className="text-cyan-100 truncate">
+              <strong className="text-cyan-300 uppercase">Browser Preview Mode</strong> — Interactive sample telemetry &amp; diagnostics. Live ETW, WMI/CIM, and system controls run in the Windows Desktop app.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsPreviewBannerDismissed(true)}
+            aria-label="Dismiss preview mode banner"
+            className="p-1 rounded-lg text-cyan-300 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* In-App Top Update Banner (Zero Spam, Click to View Changes) */}
       {updaterState.availableUpdate?.version && !isUpdateBannerDismissed && (
@@ -931,6 +1031,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                   initialSubTab={subTabNav.target || 'dns'}
                   subTabKey={subTabNav.seq}
                   autoPromptRevertAllSeq={autoPromptRevertAllSeq}
+                  focusTargetId={searchFocus.targetId}
+                  focusSeq={searchFocus.seq}
                 />
               )}
               {activeTab === 'overview' && (
@@ -941,6 +1043,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                   onRestartAdmin={handleRestartAdmin}
                   onLog={addLog}
                   onRefreshStats={fetchStats}
+                  onOpenStudio3D={() => setIsStudio3DOpen(true)}
                 />
               )}
             </Suspense>
@@ -979,6 +1082,16 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       {isThemePickerOpen && (
         <Suspense fallback={null}>
           <ThemePickerModal isOpen={isThemePickerOpen} onClose={() => setIsThemePickerOpen(false)} />
+        </Suspense>
+      )}
+      {isStudio3DOpen && (
+        <Suspense fallback={null}>
+          <HardwareStudio3DModal
+            isOpen={isStudio3DOpen}
+            onClose={() => setIsStudio3DOpen(false)}
+            initialFinish={themeId}
+            sysStats={sysStats}
+          />
         </Suspense>
       )}
     </div>
