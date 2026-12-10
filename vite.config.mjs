@@ -30,6 +30,10 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/
             },
             {
+              name: 'vendor-3d-webgpu',
+              test: /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.(webgpu|tsl)/
+            },
+            {
               name: 'vendor-3d',
               test: /[\\/]node_modules[\\/]three[\\/]/
             }
