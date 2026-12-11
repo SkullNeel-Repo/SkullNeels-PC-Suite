@@ -136,8 +136,8 @@ test('Stage 9.4: CommandPaletteModal is blank when empty and searchCatalog resol
   const cases = [
     { q: 'dism', tab: 'cleaner', subTab: 'system', focusTargetId: 'cleaner-system-dism' },
     { q: 'winget', tab: 'apps', subTab: 'updates', focusTargetId: 'apps-winget' },
-    { q: 'dns leak', tab: 'security', subTab: 'dns', focusTargetId: 'security-dns-leak' },
-    { q: 'hibernation', tab: 'debloaters', subTab: null, focusTargetId: 'debloater-hibernation' },
+    { q: 'dns leak', tab: 'network', subTab: 'dns', focusTargetId: 'security-dns-leak' },
+    { q: 'hibernation', tab: 'optimizer', subTab: 'debloaters', focusTargetId: 'debloater-hibernation' },
     { q: 'revert all', tab: 'security', subTab: 'checkpoints', focusTargetId: 'security-config-ledger' }
   ];
 

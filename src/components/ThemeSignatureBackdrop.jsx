@@ -909,11 +909,26 @@ export default React.memo(function ThemeSignatureBackdrop() {
     let rafId = 0;
     let nextX = 0.78;
     let nextY = 0.26;
+    let lastCommittedX = 0.78;
+    let lastCommittedY = 0.26;
+    let lastCommitTs = 0;
 
-    const commitPointer = () => {
+    const commitPointer = (ts) => {
       rafId = 0;
       const node = containerRef.current;
-      if (!node) return;
+      if (!node || document.hidden) return;
+      if (ts && lastCommitTs && (ts - lastCommitTs) < 32) {
+        return;
+      }
+      if (
+        Math.abs(nextX - lastCommittedX) < 0.008 &&
+        Math.abs(nextY - lastCommittedY) < 0.008
+      ) {
+        return;
+      }
+      lastCommitTs = ts || performance.now();
+      lastCommittedX = nextX;
+      lastCommittedY = nextY;
       const px = ((nextX - 0.5) * 2).toFixed(3);
       const py = ((nextY - 0.5) * 2).toFixed(3);
       node.style.setProperty('--theme-px', px);
@@ -923,6 +938,9 @@ export default React.memo(function ThemeSignatureBackdrop() {
     };
 
     const handlePointerMove = (event) => {
+      if (document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus())) {
+        return;
+      }
       const vw = window.innerWidth || 1440;
       const vh = window.innerHeight || 900;
       nextX = Math.max(0, Math.min(1, event.clientX / vw));

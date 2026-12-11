@@ -142,12 +142,34 @@ export const PALETTE_STATIC_ENTRIES = [
     id: 'nav:overview',
     kind: 'navigate',
     tab: 'overview',
-    subTab: null,
+    subTab: 'cockpit',
     category: 'Navigation',
-    title: 'Overview — Flight Telemetry & Rig Specs',
-    subtitle: 'Live gauges, quick pads, verified WMI/CIM rig specs & workstation matrix',
+    title: 'Overview — Flight Telemetry & Health Cockpit',
+    subtitle: 'Live gauges, quick pads, PC Health Score & workstation matrix',
     priority: 70,
-    keywords: ['overview', 'home', 'cockpit', 'dashboard', 'rig', 'specs', 'hardware']
+    keywords: ['overview', 'home', 'cockpit', 'dashboard', 'health']
+  },
+  {
+    id: 'nav:overview-hardware',
+    kind: 'navigate',
+    tab: 'overview',
+    subTab: 'hardware',
+    category: 'Overview',
+    title: 'Hardware, Power & Drivers (SMART & Battery)',
+    subtitle: 'Verified WMI/CIM rig specs, NVMe SMART wear, battery report, sleep drain & driver age',
+    priority: 69,
+    keywords: ['hardware', 'rig', 'specs', 'smart', 'nvme', 'battery', 'power', 'drivers']
+  },
+  {
+    id: 'nav:overview-triage',
+    kind: 'navigate',
+    tab: 'overview',
+    subTab: 'triage',
+    category: 'Overview',
+    title: 'Diagnostics, Smart Triage & BSOD Crash Doctor',
+    subtitle: 'Event Viewer BSOD stop codes, Kernel-Power 41 analysis & symptom finder',
+    priority: 68,
+    keywords: ['triage', 'diagnostics', 'bsod', 'crash doctor', 'event viewer', 'stop code']
   },
   {
     id: 'nav:cleaner-general',
@@ -181,6 +203,17 @@ export const PALETTE_STATIC_ENTRIES = [
     subtitle: 'Chrome, Edge, Brave, Firefox cache, history & cookies with open-app detection',
     priority: 64,
     keywords: ['browser', 'chrome', 'edge', 'brave', 'firefox', 'cookies', 'history', 'cache']
+  },
+  {
+    id: 'nav:storage-visualizer',
+    kind: 'navigate',
+    tab: 'storage',
+    subTab: 'visualizer',
+    category: 'Storage Analyzer',
+    title: 'Disk Space Sunburst Visualizer',
+    subtitle: 'Interactive WizTree-Lite folder sunburst and treemap drill-down',
+    priority: 63,
+    keywords: ['storage', 'visualizer', 'sunburst', 'treemap', 'wiztree', 'folder size']
   },
   {
     id: 'nav:storage-largefiles',
@@ -251,13 +284,46 @@ export const PALETTE_STATIC_ENTRIES = [
   {
     id: 'nav:debloaters',
     kind: 'navigate',
-    tab: 'debloaters',
-    subTab: null,
-    category: 'Game & Debloater',
-    title: 'Game & Debloater (10 Kernel Tweaks)',
-    subtitle: 'Gaming Ultra Mode, Telemetry, NTFS tweaks, Hibernation & baseline ledger',
+    tab: 'optimizer',
+    subTab: 'debloaters',
+    category: 'PC Optimization',
+    title: 'Windows Debloaters & Telemetry Tweaks',
+    subtitle: 'Disable telemetry, NTFS tuning, Hibernation & baseline Config Ledger',
+    priority: 55,
+    keywords: ['debloater', 'debloat', 'tweaks', 'hibernation', 'telemetry', 'ntfs', 'bloatware']
+  },
+  {
+    id: 'nav:gaming-ultra',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'ultra',
+    category: 'Gaming Hub',
+    title: 'Gaming Hub — Ultra Mode & Boost',
+    subtitle: 'Ultimate Performance power plan, 0% core park & unthrottled gaming network',
     priority: 54,
-    keywords: ['debloater', 'tweaks', 'gaming', 'hibernation', 'telemetry', 'ntfs', 'power plan']
+    keywords: ['gaming', 'gaming hub', 'gaming ultra', 'fps boost', 'power plan', 'core park']
+  },
+  {
+    id: 'nav:gaming-profiles',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'profiles',
+    category: 'Gaming Hub',
+    title: 'Per-Game Automatic Profile Switcher',
+    subtitle: 'Auto-apply power plan, HUD corner & DNS when launching games (anti-cheat safe)',
+    priority: 53,
+    keywords: ['game profiles', 'auto switch', 'profiles', 'foreground game']
+  },
+  {
+    id: 'nav:gaming-framepacing',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'framepacing',
+    category: 'Gaming Hub',
+    title: 'Frame Pacing, 1%/0.1% Lows & Stutter Analytics',
+    subtitle: 'Live ETW frame-time graph, stutter grade and CSV session export',
+    priority: 53,
+    keywords: ['frame pacing', 'frame time', 'frametime', '1% low', '0.1% low', 'stutter']
   },
   {
     id: 'nav:apps-uninstaller',
@@ -282,6 +348,17 @@ export const PALETTE_STATIC_ENTRIES = [
     keywords: ['winget', 'app updates', 'packages', 'outdated apps', 'drivers']
   },
   {
+    id: 'nav:apps-extensions',
+    kind: 'navigate',
+    tab: 'apps',
+    subTab: 'extensions',
+    category: 'Apps & Scheduler',
+    title: 'Browser Extension Security Audit',
+    subtitle: 'Inspect Chrome, Edge, Brave & Firefox extensions for high-risk permissions',
+    priority: 50,
+    keywords: ['extensions', 'browser addons', 'permissions', 'chrome', 'edge', 'firefox']
+  },
+  {
     id: 'nav:apps-scheduler',
     kind: 'navigate',
     tab: 'apps',
@@ -302,6 +379,28 @@ export const PALETTE_STATIC_ENTRIES = [
     subtitle: 'Live TCP connections, opt-in ETW per-app bandwidth, and process firewall blocks',
     priority: 48,
     keywords: ['sockets', 'connections', 'firewall', 'bandwidth', 'etw', 'network guard']
+  },
+  {
+    id: 'nav:network-dns',
+    kind: 'navigate',
+    tab: 'network',
+    subTab: 'dns',
+    category: 'Network & Wi-Fi',
+    title: 'DNS & DoH Shield',
+    subtitle: 'Cloudflare/NextDNS/Quad9/Custom DoH profiles, benchmark & OS-stub leak audit',
+    priority: 48,
+    keywords: ['dns', 'doh', 'cloudflare', 'nextdns', 'quad9', 'adguard', 'dhcp', 'leak']
+  },
+  {
+    id: 'nav:network-route',
+    kind: 'navigate',
+    tab: 'network',
+    subTab: 'route',
+    category: 'Network & Wi-Fi',
+    title: 'Route & Packet-Loss Diagnostics (MTR-Lite)',
+    subtitle: 'Hop-by-hop ICMP latency and packet-loss trace to pinpoint ISP bottlenecks',
+    priority: 47,
+    keywords: ['route', 'traceroute', 'mtr', 'hops', 'packet loss', 'isp']
   },
   {
     id: 'nav:network-repair',
@@ -337,22 +436,11 @@ export const PALETTE_STATIC_ENTRIES = [
     keywords: ['speedtest', 'bandwidth', 'download', 'upload', 'latency', 'jitter', 'ookla', 'librespeed']
   },
   {
-    id: 'nav:security-dns',
-    kind: 'navigate',
-    tab: 'security',
-    subTab: 'dns',
-    category: 'DNS & Recovery',
-    title: 'DNS & DoH Shield',
-    subtitle: 'Cloudflare/NextDNS/Quad9/Custom DoH profiles, benchmark & OS-stub leak audit',
-    priority: 42,
-    keywords: ['dns', 'doh', 'cloudflare', 'nextdns', 'quad9', 'adguard', 'dhcp', 'leak']
-  },
-  {
     id: 'nav:security-checkpoints',
     kind: 'navigate',
     tab: 'security',
     subTab: 'checkpoints',
-    category: 'DNS & Recovery',
+    category: 'Restore & Rollback',
     title: 'Restore & Rollback (Config Ledger)',
     subtitle: 'Windows System Restore points, Action Timeline & Atomic Suite Config Ledger',
     priority: 40,

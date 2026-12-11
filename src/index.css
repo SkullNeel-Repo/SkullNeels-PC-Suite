@@ -142,6 +142,10 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   border-right: 1px solid rgba(0, 0, 0, 0.45);
   border-bottom: 1px solid rgba(0, 0, 0, 0.8);
   box-shadow: var(--shadow-card);
+  contain: layout style;
+}
+.chrono-plate .chrono-plate {
+  backdrop-filter: none;
 }
 
 .chrono-plate-hover {
@@ -196,6 +200,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   border-top: 1px solid var(--border-card-top);
   border-bottom: 1px solid rgba(0, 0, 0, 0.85);
   box-shadow: var(--shadow-card);
+  contain: layout style;
   transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .glass-action-tile:hover {
@@ -247,6 +252,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   border-right: 1px solid var(--border-well-right);
   border-bottom: 1px solid var(--border-well-bottom);
   box-shadow: var(--shadow-well);
+  contain: layout style;
 }
 
 .chrono-btn,
@@ -1795,11 +1801,11 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
 @keyframes snTabEnter {
   0% {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 4px, 0);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1934,7 +1940,7 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
     animation: stageLiteLockBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
   :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .sn-tab-enter {
-    animation: snTabEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: snTabEnter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
   :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-spin-slow {
     animation: themeSpinSlow 42s linear infinite;

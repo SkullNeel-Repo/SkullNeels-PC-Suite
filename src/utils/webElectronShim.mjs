@@ -6,7 +6,7 @@
  * Windows desktop app, `installWebElectronShim()` is a complete no-op.
  */
 
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '2.0.0';
 
 function formatBytesHuman(bytes) {
   const b = Math.max(0, Number(bytes) || 0);

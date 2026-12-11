@@ -160,9 +160,9 @@ export default React.memo(function Navigation({
   return (
     <aside className="w-[17rem] xl:w-[18.25rem] my-2 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-2 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
       {/* Precision Machined Navigation Rail — Balanced to keep all 9 modules visible cleanly */}
-      <div className="space-y-1.5 overflow-y-auto pr-0.5 min-h-0">
+      <div className="space-y-1 overflow-y-auto pr-0.5 min-h-0">
         {NAV_SECTIONS.map((sec) => (
-          <div key={sec.code} className="space-y-[3px]">
+          <div key={sec.code} className="space-y-[2px]">
             <div className="px-2 flex items-center gap-1.5">
               <Icon3D name={sec.secIcon} size={13} active />
               <span className={`text-[8.5px] font-mono font-bold tracking-[0.14em] uppercase whitespace-nowrap ${
@@ -175,7 +175,7 @@ export default React.memo(function Navigation({
               }`} />
             </div>
 
-            <nav className="space-y-[3px]">
+            <nav className="space-y-[2px]">
               {sec.items.map((tab) => {
                 const isActive = activeTab === tab.id;
 
@@ -185,7 +185,7 @@ export default React.memo(function Navigation({
                     type="button"
                     onClick={() => onSelectTab(tab.id)}
                     title={`${tab.label} — ${tab.desc}`}
-                    className={`group w-full flex items-center justify-between px-2 py-[5px] rounded-xl text-xs cursor-pointer text-left ${
+                    className={`group w-full flex items-center justify-between px-2 py-[4px] rounded-xl text-xs cursor-pointer text-left ${
                       isActive
                         ? (isLight ? 'glass-nav-pill-active text-slate-950 font-bold' : 'glass-nav-pill-active text-white font-bold')
                         : (isLight ? 'glass-nav-pill text-slate-800 font-semibold hover:text-slate-950' : 'glass-nav-pill text-slate-200 font-medium hover:text-white')

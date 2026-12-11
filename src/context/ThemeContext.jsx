@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { APP_THEMES, getThemeById } from '../themes/themes';
 import {
   DEFAULT_VISUAL_MODE,
@@ -160,20 +160,20 @@ export function ThemeProvider({ children }) {
     } catch {}
   }, []);
 
+  const contextValue = useMemo(() => ({
+    themeId: theme.id,
+    theme,
+    themes: APP_THEMES,
+    selectTheme,
+    visualMode,
+    effectiveVisualMode,
+    prefersReducedMotion,
+    visualSleep,
+    selectVisualMode
+  }), [theme, selectTheme, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode]);
+
   return (
-    <ThemeContext.Provider
-      value={{
-        themeId: theme.id,
-        theme,
-        themes: APP_THEMES,
-        selectTheme,
-        visualMode,
-        effectiveVisualMode,
-        prefersReducedMotion,
-        visualSleep,
-        selectVisualMode
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

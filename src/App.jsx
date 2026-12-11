@@ -13,14 +13,47 @@ import ThemeSignatureBackdrop from './components/ThemeSignatureBackdrop';
 import SystemOverviewTab from './tabs/SystemOverviewTab';
 import { patchTabCache } from './utils/tabDataCache';
 
-const ThemePickerModal = lazy(() => import('./components/ThemePickerModal'));
-const CleanerHub = lazy(() => import('./tabs/CleanerHub'));
-const OptimisationTab = lazy(() => import('./tabs/OptimisationTab'));
-const GamingHubTab = lazy(() => import('./tabs/GamingHubTab'));
-const NetworkTroubleshootTab = lazy(() => import('./tabs/NetworkTroubleshootTab'));
-const SpeedtestTab = lazy(() => import('./tabs/SpeedtestTab'));
-const SecurityHub = lazy(() => import('./tabs/SecurityHub'));
-const AdvancedToolsTab = lazy(() => import('./tabs/AdvancedToolsTab'));
+const loadThemePickerModal = () => import('./components/ThemePickerModal');
+const loadCleanerHub = () => import('./tabs/CleanerHub');
+const loadOptimisationTab = () => import('./tabs/OptimisationTab');
+const loadGamingHubTab = () => import('./tabs/GamingHubTab');
+const loadNetworkTroubleshootTab = () => import('./tabs/NetworkTroubleshootTab');
+const loadSpeedtestTab = () => import('./tabs/SpeedtestTab');
+const loadSecurityHub = () => import('./tabs/SecurityHub');
+const loadAdvancedToolsTab = () => import('./tabs/AdvancedToolsTab');
+
+const ThemePickerModal = lazy(loadThemePickerModal);
+const CleanerHub = lazy(loadCleanerHub);
+const OptimisationTab = lazy(loadOptimisationTab);
+const GamingHubTab = lazy(loadGamingHubTab);
+const NetworkTroubleshootTab = lazy(loadNetworkTroubleshootTab);
+const SpeedtestTab = lazy(loadSpeedtestTab);
+const SecurityHub = lazy(loadSecurityHub);
+const AdvancedToolsTab = lazy(loadAdvancedToolsTab);
+
+const IDLE_PRELOAD_QUEUE = [
+  loadCleanerHub,
+  loadOptimisationTab,
+  loadGamingHubTab,
+  loadNetworkTroubleshootTab,
+  loadAdvancedToolsTab,
+  loadSpeedtestTab,
+  loadSecurityHub
+];
+
+function TabLoadingSkeleton() {
+  return (
+    <div className="w-full max-w-[104rem] mx-auto space-y-5 py-2" aria-busy="true" aria-label="Loading section">
+      <div className="h-12 rounded-2xl chrono-plate opacity-70 animate-pulse" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="h-44 rounded-2xl chrono-plate opacity-65 animate-pulse" />
+        <div className="h-44 rounded-2xl chrono-plate opacity-65 animate-pulse" />
+        <div className="h-44 rounded-2xl chrono-plate opacity-65 animate-pulse" />
+      </div>
+      <div className="h-56 rounded-2xl chrono-plate opacity-55 animate-pulse" />
+    </div>
+  );
+}
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -62,13 +95,56 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+function ConnectedLogDrawer({ isOpen, onClose, logStore }) {
+  const [logs, setLogs] = useState(() => logStore.getLogs());
+
+  useEffect(() => {
+    setLogs(logStore.getLogs());
+    return logStore.subscribe(setLogs);
+  }, [logStore]);
+
+  return (
+    <LogDrawer
+      isOpen={isOpen}
+      onClose={onClose}
+      logs={logs}
+      onClearLogs={logStore.clear}
+    />
+  );
+}
+
 export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
-  const [logs, setLogs] = useState([]);
+
+  const logStoreRef = useRef(null);
+  if (!logStoreRef.current) {
+    let entries = [];
+    const listeners = new Set();
+    const notify = () => {
+      for (const listener of listeners) {
+        try { listener(entries); } catch {}
+      }
+    };
+    logStoreRef.current = {
+      getLogs: () => entries,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      push: (logItem) => {
+        const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+        entries = [...entries.slice(-150), { ...logItem, time }];
+        notify();
+      },
+      clear: () => {
+        entries = [];
+        notify();
+      }
+    };
+  }
 
   const addLog = useCallback((logItem) => {
-    const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-    setLogs(prev => [...prev.slice(-150), { ...logItem, time }]);
+    logStoreRef.current.push(logItem);
   }, []);
 
   const handleRestartAdmin = useCallback(() => {
@@ -88,8 +164,7 @@ export default function App() {
         <AppShell
           isAdmin={isAdmin}
           setIsAdmin={setIsAdmin}
-          logs={logs}
-          setLogs={setLogs}
+          logStore={logStoreRef.current}
           addLog={addLog}
           handleRestartAdmin={handleRestartAdmin}
         />
@@ -98,12 +173,13 @@ export default function App() {
   );
 }
 
-function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdmin }) {
+function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin }) {
   const { showToast } = useActionModal();
   const [activeTab, setActiveTab] = useState('overview'); // default to system overview flight controls
   const [subTabNav, setSubTabNav] = useState({ target: null, seq: 0 });
   const [searchFocus, setSearchFocus] = useState({ targetId: null, seq: 0 });
   const [autoPromptRevertAllSeq, setAutoPromptRevertAllSeq] = useState(0);
+  const mainScrollRef = useRef(null);
 
   const navigateTo = useCallback((tabOrAlias, explicitSubTab = null, focusTargetId = null) => {
     const routeMap = {
@@ -127,7 +203,9 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       startup: ['optimizer', 'startup'],
       services: ['optimizer', 'services'],
       debloaters: ['optimizer', 'debloaters'],
+      debloat: ['optimizer', 'debloaters'],
       gaming: ['gaming', 'ultra'],
+      'gaming-hub': ['gaming', 'ultra'],
       ultra: ['gaming', 'ultra'],
       profiles: ['gaming', 'profiles'],
       framepacing: ['gaming', 'framepacing'],
@@ -169,6 +247,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     }
     if (focusTargetId) {
       setSearchFocus((prev) => ({ targetId: focusTargetId, seq: prev.seq + 1 }));
+    } else if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
     }
   }, []);
 
@@ -239,6 +319,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
     showStatsOverlay: false,
     hudFontSize: 'medium',
     statsHudCorner: 'top-right',
+    statsHudLayout: 'horizontal',
     netHudCorner: 'bottom-left',
     hudOpacity: 1.0,
     hudToggleHotkey: 'Alt+Shift+O',
@@ -250,12 +331,19 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       cpuUsage: true,
       cpuTemp: true,
       gpuUsage: true,
-      gpuTemp: true
+      gpuTemp: true,
+      ram: true,
+      gameProfile: true,
+      sparkline: true,
+      microBars: true
     },
     netHudMetrics: {
       download: true,
       upload: true,
-      sessionTotal: true
+      sessionTotal: true,
+      sparkline: true,
+      autoDimIdle: true,
+      ping: false
     },
     enablePerAppBandwidth: false,
     visualMode: 'full_3d',
@@ -266,6 +354,49 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const hasInitializedRef = useRef(false);
   const inFlightTrayUpdatesRef = useRef(0);
   const trayUpdateSeqRef = useRef(0);
+  const isOverlayEnabledRef = useRef(isOverlayEnabled);
+  isOverlayEnabledRef.current = isOverlayEnabled;
+
+  // Staggered idle preloading of lazy tab chunks so switching tabs is instantaneous with zero startup stall
+  useEffect(() => {
+    let cancelled = false;
+    let index = 0;
+    let idleHandle = null;
+    let fallbackTimer = null;
+
+    const preloadNext = () => {
+      if (cancelled || index >= IDLE_PRELOAD_QUEUE.length) return;
+      if (document.hidden) {
+        fallbackTimer = window.setTimeout(scheduleNext, 2500);
+        return;
+      }
+      const loader = IDLE_PRELOAD_QUEUE[index++];
+      try {
+        loader().catch(() => {});
+      } catch {}
+      if (index < IDLE_PRELOAD_QUEUE.length) {
+        fallbackTimer = window.setTimeout(scheduleNext, 180);
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || index >= IDLE_PRELOAD_QUEUE.length) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        idleHandle = window.requestIdleCallback(preloadNext, { timeout: 2000 });
+      } else {
+        fallbackTimer = window.setTimeout(preloadNext, 350);
+      }
+    };
+
+    fallbackTimer = window.setTimeout(scheduleNext, 900);
+    return () => {
+      cancelled = true;
+      if (idleHandle && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleHandle);
+      }
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+    };
+  }, []);
 
   // In-window Ctrl+K shortcut for Command Palette (zero global OS hooks)
   useEffect(() => {
@@ -420,20 +551,19 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const handleToggleOverlay = useCallback(async () => {
     try {
       const curState = await window.electronAPI?.getOverlayState?.();
-      const target = typeof curState === 'boolean' ? !curState : !isOverlayEnabled;
+      const target = typeof curState === 'boolean' ? !curState : !isOverlayEnabledRef.current;
       const next = await window.electronAPI?.toggleStatsOverlay?.(target);
       const active = typeof next === 'boolean' ? next : target;
       setIsOverlayEnabled(active);
-      setLogs(prev => [...prev.slice(-150), {
+      addLog({
         title: `Real-Time Game HUD ${active ? 'Enabled' : 'Disabled'}`,
         type: 'info',
         message: active
           ? 'Click-through always-on-top In-Game Stats HUD active (FPS, Frame-Time, 1%/0.1% Lows, CPU, GPU).'
-          : 'Closed real-time in-game/app stats overlay.',
-        time: new Date().toLocaleTimeString('en-US', { hour12: false })
-      }]);
+          : 'Closed real-time in-game/app stats overlay.'
+      });
     } catch {}
-  }, [isOverlayEnabled]);
+  }, [addLog]);
 
   const handleUpdateTraySetting = useCallback(async (partial) => {
     const seq = ++trayUpdateSeqRef.current;
@@ -453,21 +583,19 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
           setTraySettings(prev => ({ ...prev, ...updated }));
         }
         if (updated.startupError) {
-          setLogs(prev => [...prev.slice(-150), {
+          addLog({
             title: 'Windows Logon Startup Registration Failed',
             type: 'error',
-            message: updated.startupError,
-            time: new Date().toLocaleTimeString('en-US', { hour12: false })
-          }]);
+            message: updated.startupError
+          });
         } else if (typeof partial?.runAtStartup === 'boolean') {
-          setLogs(prev => [...prev.slice(-150), {
+          addLog({
             title: partial.runAtStartup ? 'Windows Startup Enabled' : 'Windows Startup Disabled',
             type: 'success',
             message: partial.runAtStartup
               ? 'Registered Windows Task Scheduler logon task (runs elevated cleanly without UAC blocks).'
-              : 'Removed Windows logon startup task.',
-            time: new Date().toLocaleTimeString('en-US', { hour12: false })
-          }]);
+              : 'Removed Windows logon startup task.'
+          });
         }
         return updated;
       }
@@ -475,7 +603,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       inFlightTrayUpdatesRef.current = Math.max(0, inFlightTrayUpdatesRef.current - 1);
     }
     return null;
-  }, []);
+  }, [addLog]);
 
   const isNetOverlayEnabled = traySettings.showTraySpeedWidget !== false;
   const handleToggleNetOverlay = useCallback(() => {
@@ -515,11 +643,18 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   }, []);
 
   const handleToggleLogs = useCallback(() => setIsLogOpen(v => !v), []);
+  const handleCloseLogs = useCallback(() => setIsLogOpen(false), []);
   const handleHideToTray = useCallback(() => window.electronAPI?.hideToTray?.(), []);
   const handleQuitApp = useCallback(() => window.electronAPI?.quitApp?.(), []);
   const handleOpenThemePicker = useCallback(() => setIsThemePickerOpen(true), []);
+  const handleCloseThemePicker = useCallback(() => setIsThemePickerOpen(false), []);
   const handleOpenCommandPalette = useCallback(() => setIsCommandPaletteOpen(true), []);
+  const handleCloseCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
   const handleOpenUpdateModal = useCallback(() => setIsUpdateModalOpen(true), []);
+  const handleCloseUpdateModal = useCallback(() => setIsUpdateModalOpen(false), []);
+  const handleToggleWeeklyCheck = useCallback((checked) => {
+    handleUpdateTraySetting({ autoCheckUpdatesWeekly: checked });
+  }, [handleUpdateTraySetting]);
 
   const handleCheckUpdates = useCallback(async () => {
     setUpdaterState((prev) => ({ ...prev, checking: true, error: '' }));
@@ -731,7 +866,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         const adapters = await window.electronAPI?.getAdapters?.().catch(() => []);
         const targetAdapter = Array.isArray(adapters) && adapters[0]?.Name ? adapters[0].Name : '';
         if (!targetAdapter) {
-          navigateTo('security', 'dns');
+          navigateTo('network', 'dns');
           showToast?.({ title: 'DNS Leak Test', message: 'No active adapter detected — open DNS & DoH Shield to select one.', type: 'warning' });
           break;
         }
@@ -796,10 +931,6 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         break;
     }
   }, [navigateTo, showToast, addLog, fetchStats, handleToggleOverlay, handleToggleNetOverlay, isAdmin, handleCheckUpdates]);
-
-  const clearLogs = useCallback(() => {
-    setLogs([]);
-  }, [setLogs]);
 
   return (
     <div className="relative flex flex-col h-screen w-screen chrono-bg text-slate-100 select-none overflow-hidden font-sans border border-white/[0.1]">
@@ -905,7 +1036,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
 
       {/* Transparent Frosted Card Viewport */}
       <main className="flex-1 bg-transparent overflow-hidden flex flex-col relative z-10">
-        <div className="flex-1 overflow-y-auto px-5 md:px-7 lg:px-9 py-5 md:py-6 space-y-5">
+        <div ref={mainScrollRef} className="flex-1 overflow-y-auto px-5 md:px-7 lg:px-9 py-5 md:py-6 space-y-5">
           {/* Post-Update 100% Offline Changelog Card (First Launch After Any Upgrade) */}
           {postUpdateChangelog?.shouldShow && (
             <section
@@ -973,7 +1104,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
 
           <ErrorBoundary key={activeTab} tabName={activeTab}>
             <div key={activeTab} className="sn-tab-enter">
-              <Suspense fallback={<div className="p-8 text-xs font-mono text-slate-400">Loading module...</div>}>
+              <Suspense fallback={<TabLoadingSkeleton />}>
                 {activeTab === 'cleaner' && (
                   <CleanerHub
                     onLog={addLog}
@@ -1044,7 +1175,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                     onLog={addLog}
                     isAdmin={isAdmin}
                     onRestartAdmin={handleRestartAdmin}
-                    initialSubTab={subTabNav.target || 'dns'}
+                    initialSubTab={subTabNav.target || 'checkpoints'}
                     subTabKey={subTabNav.seq}
                     autoPromptRevertAllSeq={autoPromptRevertAllSeq}
                     focusTargetId={searchFocus.targetId}
@@ -1068,12 +1199,11 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
           </ErrorBoundary>
         </div>
 
-        {/* Collapsible Execution Console */}
-        <LogDrawer
+        {/* Collapsible Execution Console (isolated from AppShell re-renders) */}
+        <ConnectedLogDrawer
           isOpen={isLogOpen}
-          onClose={() => setIsLogOpen(false)}
-          logs={logs}
-          onClearLogs={clearLogs}
+          onClose={handleCloseLogs}
+          logStore={logStore}
         />
       </main>
     </div>
@@ -1082,24 +1212,24 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       <ActionExecutionModal />
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
+        onClose={handleCloseCommandPalette}
         onExecuteCommand={handleExecutePaletteCommand}
         availableUpdate={updaterState.availableUpdate}
       />
       <UpdateModal
         isOpen={isUpdateModalOpen}
-        onClose={() => setIsUpdateModalOpen(false)}
+        onClose={handleCloseUpdateModal}
         currentVersion={updaterState.currentVersion}
         updateState={updaterState}
         autoCheckUpdatesWeekly={traySettings.autoCheckUpdatesWeekly !== false}
-        onToggleWeeklyCheck={(checked) => handleUpdateTraySetting({ autoCheckUpdatesWeekly: checked })}
+        onToggleWeeklyCheck={handleToggleWeeklyCheck}
         onCheckUpdates={handleCheckUpdates}
         onDownloadUpdate={handleDownloadUpdate}
         onLaunchVerifiedInstaller={handleLaunchVerifiedInstaller}
       />
       {isThemePickerOpen && (
         <Suspense fallback={null}>
-          <ThemePickerModal isOpen={isThemePickerOpen} onClose={() => setIsThemePickerOpen(false)} />
+          <ThemePickerModal isOpen={isThemePickerOpen} onClose={handleCloseThemePicker} />
         </Suspense>
       )}
     </div>

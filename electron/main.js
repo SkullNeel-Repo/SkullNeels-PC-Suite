@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clipboard, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, globalShortcut, dialog, clipboard, session, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -90,6 +90,11 @@ let trayHibernateTimer = null;
 let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
+let isSystemSuspendedOrLocked = false;
+
+function isMainWindowVisible() {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+}
 
 if (isSmokeTest) {
   const { createSmokeController } = require('./smoke-hook');
@@ -200,11 +205,11 @@ function syncTrayHibernation() {
 }
 
 function computeVisualSleepState() {
-  const winVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+  const winVisible = isMainWindowVisible();
   const d3dFs = Boolean(hardware.getLatest()?.d3dFullscreen === true);
   return {
-    sleeping: !winVisible || d3dFs,
-    reason: !winVisible ? 'window-hidden' : (d3dFs ? 'fullscreen-game' : 'active'),
+    sleeping: !winVisible || d3dFs || isSystemSuspendedOrLocked,
+    reason: isSystemSuspendedOrLocked ? 'system-idle' : (!winVisible ? 'window-hidden' : (d3dFs ? 'fullscreen-game' : 'active')),
     d3dFullscreen: d3dFs,
     winVisible
   };
@@ -304,7 +309,8 @@ function createWindow({ forceShow = false } = {}) {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: true
+      sandbox: true,
+      backgroundThrottling: true
     },
     ...(winIcon ? { icon: winIcon } : {})
   });
@@ -473,7 +479,15 @@ systemInfo.setPrepareElevationHandler(() => {
 function syncBackgroundMonitors() {
   if (isQuitting) return;
   try {
-    const winVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+    if (isSystemSuspendedOrLocked) {
+      hardware.setOverlayActive(false);
+      hardware.setDemand(false);
+      bandwidth.setDemand(false);
+      bandwidth.setAppBwDemand(false);
+      syncVisualSleep();
+      return;
+    }
+    const winVisible = isMainWindowVisible();
     const s = trayModule.loadSettings();
     const statsHudActive = Boolean(s.showStatsOverlay) && hasAnyHudMetricEnabled(s.statsHudMetrics);
     const netHudActive = Boolean(s.showTraySpeedWidget) && hasAnyHudMetricEnabled(s.netHudMetrics);
@@ -586,7 +600,7 @@ function registerHudToggleHotkey(hotkey) {
 }
 
 async function runNetworkGuardSweep() {
-  if (guardBusy || isQuitting) return;
+  if (guardBusy || isQuitting || isSystemSuspendedOrLocked) return;
   const userData = app.getPath('userData');
   if (typeof network.hasBlockedRules === 'function' && !network.hasBlockedRules(userData)) {
     syncGuardTimer();
@@ -595,9 +609,9 @@ async function runNetworkGuardSweep() {
   guardBusy = true;
   try {
     const caught = await network.enforceBlockedProcessGuard(userData);
-    if (Array.isArray(caught) && caught.length > 0) {
+    if (Array.isArray(caught) && caught.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
       try {
-        mainWindow?.webContents?.send('network:guardBlockedEvent', caught);
+        mainWindow.webContents.send('network:guardBlockedEvent', caught);
       } catch {}
     }
   } catch {} finally {
@@ -613,7 +627,9 @@ function syncGuardTimer() {
     : (network.getSecurityPolicy(userData)?.blocked?.length > 0);
   if (hasBlocked && !guardTimer) {
     guardTimer = setInterval(runNetworkGuardSweep, 15000);
-    setTimeout(runNetworkGuardSweep, 3000);
+    guardTimer.unref?.();
+    const initialGuardTimeout = setTimeout(runNetworkGuardSweep, 3000);
+    initialGuardTimeout.unref?.();
   } else if (!hasBlocked && guardTimer) {
     clearInterval(guardTimer);
     guardTimer = null;
@@ -664,28 +680,48 @@ app.whenReady().then(() => {
   setupIpc();
   createWindow();
   bandwidth.on('traffic', (bw) => {
+    if (!isMainWindowVisible()) return;
     try {
-      mainWindow?.webContents?.send('network:liveBandwidth', bw);
+      mainWindow.webContents.send('network:liveBandwidth', bw);
     } catch {}
   });
   bandwidth.on('appBandwidth', (appBw) => {
+    if (!isMainWindowVisible()) return;
     try {
-      mainWindow?.webContents?.send('network:appBandwidth', appBw);
+      mainWindow.webContents.send('network:appBandwidth', appBw);
     } catch {}
   });
 
   hardware.on('stats', (hw) => {
-    overlay.updateOverlayStats(enrichStatsForOverlay(hw));
+    if (overlay.isOverlayVisible?.()) {
+      overlay.updateOverlayStats(enrichStatsForOverlay(hw));
+    }
     updateNotifier?.handleHardwareTelemetry?.(hw);
     maintenanceRunNotifier?.handleHardwareTelemetry?.(hw);
     if (activeGameProfileWatcher) {
       void activeGameProfileWatcher.handleStatsTick(hw).catch(() => {});
     }
     syncVisualSleep();
+    if (!isMainWindowVisible()) return;
     try {
-      mainWindow?.webContents?.send('system:hardwareStats', hw);
+      mainWindow.webContents.send('system:hardwareStats', hw);
     } catch {}
   });
+
+  try {
+    const handlePowerSleep = () => {
+      isSystemSuspendedOrLocked = true;
+      syncBackgroundMonitors();
+    };
+    const handlePowerWake = () => {
+      isSystemSuspendedOrLocked = false;
+      syncBackgroundMonitors();
+    };
+    powerMonitor?.on?.('suspend', handlePowerSleep);
+    powerMonitor?.on?.('lock-screen', handlePowerSleep);
+    powerMonitor?.on?.('resume', handlePowerWake);
+    powerMonitor?.on?.('unlock-screen', handlePowerWake);
+  } catch {}
   suiteLogger.info('main', `SkullNeel's PC Suite ready (elevated=${isElevatedLaunch}, packaged=${app.isPackaged}).`);
 
   if (initTraySettings.showStatsOverlay) {

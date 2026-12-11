@@ -8,7 +8,7 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     title: 'BSOD & Crash Doctor',
     category: 'Diagnostics',
     route: 'overview',
-    subTab: null,
+    subTab: 'triage',
     description: 'Inspect Windows minidumps, VIDEO_TDR_FAILURE, WHEA hardware errors, Event Viewer critical crashes, and driver stop codes.',
     embedText: 'BSOD blue screen crash dump minidump stop code VIDEO_TDR_FAILURE nvlddmkm WHEA-Logger Event Viewer Kernel-Power 41 system freeze reboot driver crash'
   },
@@ -44,7 +44,7 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     title: 'NVMe / SSD SMART Wear & Thermal Health',
     category: 'Hardware Health',
     route: 'overview',
-    subTab: null,
+    subTab: 'hardware',
     description: 'Read-only WMI/CIM storage wear level, media error counters, and NVMe controller temperatures.',
     embedText: 'SSD NVMe hard drive failing SMART health wear percentage bad sectors disk temperature storage controller I/O error slow disk'
   },
