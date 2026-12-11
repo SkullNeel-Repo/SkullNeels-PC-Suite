@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import {
-  Route,
   Play,
   Loader2,
   CheckCircle2,
   AlertTriangle
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 const PRESET_HOSTS = [
@@ -62,7 +62,7 @@ export default function RouteDiagnosticsPanel({ onLog }) {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center gap-2">
-              <Route className="w-4 h-4 text-[#22f3c4]" />
+              <Icon3D name="network" size={20} active className="shrink-0" />
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
                 Route &amp; Packet-Loss Diagnostics (MTR-Lite)
               </h3>

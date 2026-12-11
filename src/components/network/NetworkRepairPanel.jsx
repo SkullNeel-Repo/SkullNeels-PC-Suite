@@ -1,5 +1,6 @@
 import React from 'react';
-import { Wifi, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import { safeText, toArray } from '../../utils/networkHelpers';
 import SafetyTierBadge from '../SafetyTierBadge';
 import { useSafetyAndRig, NETWORK_ACTION_META_MAP } from '../../hooks/useSafetyAndRig';
@@ -26,7 +27,7 @@ export default function NetworkRepairPanel({
       <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#1b2230] pb-3">
           <div className="flex items-center space-x-2">
-            <Wifi className="w-4 h-4 text-emerald-400" />
+            <Icon3D name="wifi" size={20} active className="shrink-0" />
             <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-widest">
               ACTIVE HARDWARE ADAPTER:
             </span>

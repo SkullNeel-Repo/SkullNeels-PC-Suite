@@ -5,10 +5,8 @@ import {
   Save,
   ShieldCheck,
   Power,
-  Radio,
   Clock,
   Flame,
-  Sparkles,
   FolderOpen,
   Radar,
   Cpu,
@@ -271,7 +269,7 @@ export default function GameProfilesPanel({ onLog }) {
       {/* Live Foreground Watcher Controls */}
       <div className="chrono-well rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 font-mono text-xs">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Radio className={`w-4 h-4 shrink-0 ${watcherStatus.watcherEnabled ? 'text-[#22f3c4]' : 'text-slate-500'}`} />
+          <Icon3D name="gaming" size={20} active={Boolean(watcherStatus.watcherEnabled)} className="shrink-0" />
           <div className="min-w-0">
             <div className="text-white font-bold flex items-center gap-2 flex-wrap">
               <span>Live Auto-Switch Watcher</span>
@@ -608,7 +606,7 @@ export default function GameProfilesPanel({ onLog }) {
       <div className="pt-2 border-t border-white/[0.08] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-[#22f3c4]" />
+            <Icon3D name="health_score" size={18} active className="shrink-0" />
             <h4 className="text-[11px] font-mono font-extrabold text-white uppercase tracking-wider">
               Recent Post-Game Session Digests ({digests.length})
             </h4>

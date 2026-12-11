@@ -1,14 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Activity,
   RefreshCw,
   RotateCcw,
   Download,
-  Gauge,
   AlertTriangle,
   Flame,
   Thermometer
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import { useActionModal } from '../../context/ActionModalContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -134,7 +133,7 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Activity className="w-4 h-4 text-[#22f3c4]" />
+            <Icon3D name="speedtest" size={20} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Frame-Time Graph &amp; Thermal Stutter Correlation
             </h3>
@@ -230,7 +229,7 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
       <div className="chrono-well rounded-2xl p-3.5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
           <span className="flex items-center gap-1.5">
-            <Gauge className="w-3.5 h-3.5 text-[#ff661a]" />
+            <Icon3D name="overview" size={16} active className="shrink-0" />
             FRAME-TIME &amp; THERMAL TIMELINE (LOWER &amp; FLATTER IS SMOOTHER)
           </span>
           <span className="flex flex-wrap items-center gap-2.5">

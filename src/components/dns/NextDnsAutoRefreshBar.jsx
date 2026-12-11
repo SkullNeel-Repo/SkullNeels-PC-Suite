@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, Clock, CheckCircle2 } from 'lucide-react';
+import { Clock, CheckCircle2 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import { useActionModal } from '../../context/ActionModalContext';
 
 const INTERVAL_OPTIONS = [
@@ -64,7 +65,7 @@ export default function NextDnsAutoRefreshBar({ onLog }) {
     >
       <div className="space-y-0.5 min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <RefreshCw className={`w-4 h-4 text-[#22f3c4] ${saving ? 'animate-spin' : ''}`} />
+          <Icon3D name="scheduler" size={20} active={Boolean(config.enabled)} className="shrink-0" />
           <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
             Scheduled NextDNS Linked-IP Auto-Refresh &amp; Tray Quick-Switch
           </h3>

@@ -1,5 +1,6 @@
 import React from 'react';
-import { CheckCircle2, AlertTriangle, ShieldAlert, Clock, History, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 function formatBytesShort(bytes) {
@@ -35,7 +36,7 @@ function getRunStatusMeta(run) {
     return {
       label: 'PENDING',
       badgeClass: 'bg-slate-900/80 text-slate-300 border-white/15',
-      Icon: Clock
+      icon3d: 'scheduler'
     };
   }
   const hasWarnings = Number(run.tempErrors) > 0 && Number(run.tempSweptItems) === 0;
@@ -43,20 +44,20 @@ function getRunStatusMeta(run) {
     return {
       label: 'WARNING',
       badgeClass: 'bg-amber-950/75 text-amber-200 border-amber-500/50',
-      Icon: AlertTriangle
+      icon3d: 'triage_scorer'
     };
   }
   if (run.skippedTrim) {
     return {
       label: 'TRIM SKIPPED',
       badgeClass: 'bg-cyan-950/75 text-cyan-200 border-cyan-500/45',
-      Icon: ShieldAlert
+      icon3d: 'security'
     };
   }
   return {
     label: 'COMPLETED',
     badgeClass: 'bg-emerald-950/75 text-emerald-200 border-emerald-500/50',
-    Icon: CheckCircle2
+    icon3d: 'health_score'
   };
 }
 
@@ -86,7 +87,6 @@ export default function MaintenanceSchedulerPanel({
   const lastSummary = status.lastSummary || null;
   const history = Array.isArray(status.history) ? status.history : (lastSummary ? [lastSummary] : []);
   const latestMeta = getRunStatusMeta(lastSummary);
-  const LatestIcon = latestMeta.Icon;
 
   return (
     <div className="space-y-4">
@@ -169,7 +169,7 @@ export default function MaintenanceSchedulerPanel({
         <div className="chrono-well rounded-xl p-4 space-y-3 border border-white/[0.08]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
             <div className="flex items-center gap-2">
-              <LatestIcon className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              <Icon3D name={latestMeta.icon3d} size={18} active className="shrink-0" />
               <h4 className="text-xs font-extrabold text-white uppercase tracking-wider font-mono">
                 Last Execution Result
               </h4>
@@ -304,7 +304,7 @@ export default function MaintenanceSchedulerPanel({
           <div className="chrono-well rounded-xl p-4 space-y-2.5 border border-white/[0.08]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <History className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+                <Icon3D name="scheduler" size={18} active className="shrink-0" />
                 <h4 className="text-xs font-extrabold text-white uppercase tracking-wider font-mono">
                   Recent Scheduled Runs ({Math.min(history.length, 10)})
                 </h4>

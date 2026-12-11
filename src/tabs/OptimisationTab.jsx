@@ -5,7 +5,6 @@ import {
   CheckCircle2, 
   Loader2, 
   RefreshCw,
-  Power,
   CheckSquare,
   Square
 } from 'lucide-react';
@@ -357,7 +356,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
         <div data-search-target="optimizer-startup" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
-              <Power className="w-4 h-4 text-[#ff5500]" />
+              <Icon3D name="startup" size={20} active className="shrink-0" />
               <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
                 Windows Boot Startup Registry
               </h3>
@@ -500,7 +499,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
         <div data-search-target="optimizer-services" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
-              <Cpu className="w-4 h-4 text-emerald-400" />
+              <Icon3D name="services" size={20} active className="shrink-0" />
               <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
                 Background Services Subsystem
               </h3>

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Activity, ArrowUpDown, Lock } from 'lucide-react';
+import { ArrowUpDown, Lock } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function AppBandwidthTable({
@@ -29,7 +30,7 @@ export default function AppBandwidthTable({
             onChange={onTogglePerAppBandwidth}
             className="w-4 h-4 accent-[#ff5500] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
           />
-          <Activity className={`w-4 h-4 ${enablePerAppBandwidth ? 'text-[#22f3c4]' : 'text-slate-500'}`} />
+          <Icon3D name="network" size={18} active={Boolean(enablePerAppBandwidth)} className="shrink-0" />
           <span className="text-xs font-extrabold text-white uppercase tracking-wider">
             Live Per-App Bandwidth (User-Mode ETW)
           </span>

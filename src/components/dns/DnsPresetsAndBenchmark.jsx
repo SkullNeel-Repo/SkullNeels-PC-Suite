@@ -1,5 +1,6 @@
 import React from 'react';
-import { Activity, Loader2, Play, RefreshCw } from 'lucide-react';
+import { Loader2, Play, RefreshCw } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsPresetsAndBenchmark({
@@ -97,7 +98,7 @@ export default function DnsPresetsAndBenchmark({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center space-x-2">
-              <Activity className="w-4 h-4 text-[#ff5500]" />
+              <Icon3D name="speedtest" size={20} active className="shrink-0" />
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
                 Live DNS Latency &amp; Speed Benchmark
               </h3>

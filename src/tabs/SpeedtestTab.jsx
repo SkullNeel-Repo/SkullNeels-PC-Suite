@@ -1,14 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Gauge,
   Play,
   Square,
   ArrowDown,
   ArrowUp,
-  Activity,
-  Server,
-  Globe,
-  Wifi,
   Trash2,
   Loader2,
   AlertCircle,
@@ -442,7 +437,7 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {/* Live Background PC Bandwidth Monitor + Overlay Toggle */}
           <div className="chrono-well px-3 py-1.5 rounded-xl flex items-center space-x-2 text-xs font-mono border border-white/10 whitespace-nowrap shrink-0">
-            <Activity className="w-3.5 h-3.5 text-[#22f3c4] shrink-0" />
+            <Icon3D name="overview" size={15} active className="shrink-0" />
             <span className="text-[10px] text-slate-400 uppercase font-bold">LIVE</span>
             <span className="text-emerald-300 font-bold">↓ {liveNicBw.downFormattedText || `${Number(liveNicBw.downMBps || 0).toFixed(2)} MB/s`}</span>
             <span className="text-slate-600">|</span>
@@ -1016,41 +1011,43 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
         {/* Route & Connection Identity Strip */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-white/[0.08] font-mono text-xs">
           <div className="chrono-well p-3 rounded-xl flex items-center space-x-3">
-            <Globe className="w-5 h-5 text-cyan-400 shrink-0" />
+            <Icon3D name="network" size={22} active className="shrink-0" />
             <div className="min-w-0">
               <div className="text-[10px] text-slate-500 uppercase font-bold">ISP & Client Route</div>
               <div className="font-bold text-white truncate">
-                {meta ? `${meta.isp}${meta.asn ? ` (${meta.asn})` : ''}` : 'Auto-detected on start'}
+                {meta?.isp ? `${meta.isp}${meta.asn ? ` (${meta.asn})` : ''}` : 'Auto-detected on start'}
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                {meta ? `${meta.clientIp} • ${meta.clientLocation}` : 'IPv4/IPv6 + Geo Routing'}
+                {meta && (meta.clientIp || meta.clientLocation)
+                  ? [meta.clientIp, meta.clientLocation].filter(Boolean).join(' • ')
+                  : 'IPv4/IPv6 + Geo Routing'}
               </div>
             </div>
           </div>
 
           <div className="chrono-well p-3 rounded-xl flex items-center space-x-3">
-            <Server className="w-5 h-5 text-[#ff661a] shrink-0" />
+            <Icon3D name="smart_drive" size={22} active className="shrink-0" />
             <div className="min-w-0">
               <div className="text-[10px] text-slate-500 uppercase font-bold">
                 Active Benchmark Endpoint
                 {meta?.providerId ? ` • ${String(meta.providerId).toUpperCase()}` : ''}
               </div>
               <div className="font-bold text-white truncate">
-                {meta ? meta.serverName : 'Cloudflare Anycast Edge (Auto)'}
+                {meta?.serverName || 'Cloudflare Anycast Edge (Auto)'}
               </div>
               <div className="text-[10px] text-slate-400 truncate">
                 {meta?.failoverFrom
                   ? `Failover from ${meta.failoverFrom} (${meta.failoverReason || 'unavailable'}) • `
                   : ''}
-                {lastResult
+                {lastResult && lastResult.totalDataMB !== undefined && lastResult.durationSec !== undefined
                   ? `${lastResult.totalDataMB} MB in ${lastResult.durationSec}s (${lastResult.endpointHost || meta?.endpointHost || 'auto'})`
-                  : (meta?.endpointHost || 'Multi-stream HTTP/TLS PoP')}
+                  : (lastResult?.endpointHost || meta?.endpointHost || 'Multi-stream HTTP/TLS PoP')}
               </div>
             </div>
           </div>
 
           <div className="chrono-well p-3 rounded-xl flex items-center space-x-3">
-            <Wifi className="w-5 h-5 text-emerald-400 shrink-0" />
+            <Icon3D name="wifi" size={22} active className="shrink-0" />
             <div className="min-w-0">
               <div className="text-[10px] text-slate-500 uppercase font-bold">Live System Traffic (Auto-Scale)</div>
               <div className="font-bold text-white truncate">
@@ -1068,7 +1065,7 @@ export default function SpeedtestTab({ onLog, isNetOverlayEnabled = true, onTogg
       <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3">
         <div className="flex items-center justify-between border-b border-[#1b2230] pb-2.5">
           <div className="flex items-center space-x-2">
-            <Gauge className="w-4 h-4 text-[#ff661a]" />
+            <Icon3D name="speedtest" size={20} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider">
               Speedtest Benchmark History ({history.length})
             </h3>

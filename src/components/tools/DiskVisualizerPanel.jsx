@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  PieChart,
   FolderOpen,
   ChevronRight,
   Loader2,
@@ -9,6 +8,7 @@ import {
   HardDrive,
   RotateCcw
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 const SEGMENT_COLORS = [
@@ -118,7 +118,7 @@ export default function DiskVisualizerPanel({ onLog }) {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center gap-2">
-              <PieChart className="w-4 h-4 text-[#22f3c4]" />
+              <Icon3D name="storage" size={20} active className="shrink-0" />
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
                 Interactive Disk Space Sunburst &amp; Treemap (WizTree-Lite)
               </h3>

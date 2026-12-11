@@ -6,7 +6,6 @@ import {
   Square, 
   Loader2,
   ShieldCheck,
-  Database,
   RefreshCw,
   Info,
   AlertTriangle
@@ -360,9 +359,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
       <div data-search-target="cleaner-system-dism" className="dism-store-card chrono-plate rounded-2xl p-4 border space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div className="flex items-start space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
-              <Database className="w-4 h-4" />
-            </div>
+            <Icon3D name="system" size={26} active className="shrink-0 mt-0.5" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">

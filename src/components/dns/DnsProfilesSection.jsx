@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ShieldCheck,
   Plus,
   Globe,
   CheckCircle2,
@@ -11,6 +10,7 @@ import {
   Zap
 } from 'lucide-react';
 import { toArray } from '../../hooks/useDnsChanger';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function DnsProfilesSection({
@@ -36,7 +36,7 @@ export default function DnsProfilesSection({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex items-center space-x-2">
-            <ShieldCheck className="w-4 h-4 text-[#ff5500]" />
+            <Icon3D name="dns" size={20} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Private &amp; Custom DNS Profiles
             </h3>
