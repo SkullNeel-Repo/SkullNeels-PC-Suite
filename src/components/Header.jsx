@@ -509,6 +509,8 @@ export default React.memo(function Header({
                 </div>
                 <button
                   type="button"
+                  data-testid="open-theme-studio"
+                  aria-label="Open Theme Studio"
                   onClick={() => {
                     setIsSettingsOpen(false);
                     onOpenThemePicker?.();

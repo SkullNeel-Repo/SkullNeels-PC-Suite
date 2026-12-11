@@ -338,3 +338,10 @@ test('Stage 9 QA Audit Fix: BrowserWindows deny popups & untrusted navigation, t
   assert.ok(fullReport.sections.jsSyntax.checkedCount >= 62, 'audit:all must syntax-check both CommonJS and src/ ESM JS/MJS files');
   assert.ok(fullReport.sections.ipcParity.guardedCount >= 31);
 });
+
+test('Stage 9 regression: Header settings popover and smoke-test agree on open-theme-studio trigger', () => {
+  const headerSrc = readText('src/components/Header.jsx');
+  const smokeSrc = readText('scripts/smoke-test.js');
+  assert.match(headerSrc, /id="app-settings-popover"[\s\S]*data-testid="open-theme-studio"/);
+  assert.match(smokeSrc, /data-testid="open-theme-studio"/);
+});

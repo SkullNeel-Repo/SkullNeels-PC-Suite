@@ -457,7 +457,9 @@ async function runSmokeTest() {
     await ensureSettingsOpen(true);
     const openedThemeStudio = await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const btn = Array.from(pop?.querySelectorAll('button') || []).find((b) => /THEME STUDIO/i.test(b.textContent || ''));
+      const btn =
+        pop?.querySelector('button[data-testid="open-theme-studio"], button[aria-label*="Theme Studio" i]') ||
+        Array.from(pop?.querySelectorAll('button') || []).find((b) => /\b(?:THEME\s+)?STUDIO\b/i.test(b.textContent || ''));
       if (!btn) return false;
       btn.click();
       return true;
