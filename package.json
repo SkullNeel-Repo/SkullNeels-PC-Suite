@@ -1,6 +1,6 @@
 {
   "name": "skullneels-pc-suite",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "SkullNeel's PC Suite - Ultimate Windows Optimizer, Debloater & Network Suite",
   "main": "electron/main.js",
   "scripts": {

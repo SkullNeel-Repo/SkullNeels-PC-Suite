@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.1.0",
+      "date": "2026-12-11",
+      "title": "SkullNeel's PC Suite v2.1.0 — Enhanced HUD Sparklines, Game Discovery & 3D Cockpit Polish",
+      "changes": [
+        "Enhanced Dual-HUD Overlays: Added horizontal/vertical stacked OSD layouts, live RAM usage & active Game Profile badges, CPU/GPU micro-bars, frame-time & dual network sparklines, idle auto-dimming, and color-coded live ping telemetry.",
+        "Game Profiles Executable Picker: Added Steam/Epic manifest game discovery and executable picker in Gaming Hub while enforcing strict anti-cheat process protection.",
+        "3D Cockpit Icon & Navigation Overhaul: Expanded 3D forged hardware icons across System Overview, Network, Gaming, Storage, and Security hubs with Windows path normalization and refined tab routing.",
+        "Performance & Layout Polish: Gated renderer telemetry IPC on window visibility and power suspend/lock events, preloaded lazy tabs on idle, and deadbanded ambient pointer tracking."
+      ],
+      "fixes": [
+        "Restored build/installer.nsh cleanup macros, sanitized personal path literals across tests, and aligned Electron smoke-test route & Theme Studio selectors with updated UI controls."
+      ]
+    },
+    {
       "version": "2.0.0",
       "date": "2026-12-09",
       "title": "SkullNeel's PC Suite v2.0.0 — Major Reliability, Diagnostics & Telemetry Upgrade",
