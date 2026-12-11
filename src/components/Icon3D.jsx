@@ -187,7 +187,10 @@ export default React.memo(function Icon3D({
     el.style.setProperty('--icon3d-sy', '22%');
   }, []);
 
-  if (paletteOverride || !srcPair || imgFailed) {
+  const numericSize = Number(size) || 24;
+  const isCompactIcon = numericSize <= 22;
+
+  if (paletteOverride) {
     return (
       <ForgedIcon
         name={name}
@@ -199,13 +202,43 @@ export default React.memo(function Icon3D({
     );
   }
 
-  const numericSize = Number(size) || 24;
-  const isCompactIcon = numericSize <= 22;
+  // Crisp sculpted vector rendering inside the interactive 3D tilt & sheen stage for compact UI icons (<=22px)
+  // or dedicated vector-only glyphs (smart_drive, battery_health, triage_scorer, semantic_match, extensions, settings, sec_apps)
+  if (isCompactIcon || !srcPair || imgFailed) {
+    const vectorKey = String(name || resolvedKey || 'overview').trim().toLowerCase();
+    return (
+      <span
+        ref={wrapRef}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
+        style={{
+          width: dim,
+          height: dim
+        }}
+        data-active={active ? 'true' : 'false'}
+        data-icon3d={resolvedKey || vectorKey}
+        data-icon-render="crisp-vector"
+        data-icon-theme={profile.id}
+        className={`icon3d-stage relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
+        aria-hidden={alt ? undefined : 'true'}
+      >
+        {active && <span className="icon3d-active-halo pointer-events-none" aria-hidden="true" />}
+        <span className="icon3d-img relative flex items-center justify-center w-full h-full pointer-events-none">
+          <ForgedIcon
+            name={vectorKey}
+            size={numericSize}
+            active={active}
+            className="w-full h-full"
+          />
+        </span>
+        <span className="icon3d-sheen pointer-events-none" aria-hidden="true" />
+      </span>
+    );
+  }
+
   const baseGlow = profile.isLight
     ? 2
-    : isCompactIcon
-      ? (active ? 4.5 : 2.2)
-      : ((profile.coreGlowPx || 7) + (active ? 3 : 0));
+    : ((profile.coreGlowPx || 7) + (active ? 3 : 0));
   const coreShadow = profile.isLight
     ? `contrast(1.12) saturate(1.16) drop-shadow(0 1px ${baseGlow}px ${profile.coreEmissive}66)`
     : `brightness(${active ? 1.24 : 1.16}) contrast(1.12) saturate(1.22) drop-shadow(0 0 ${baseGlow}px ${profile.coreEmissive}${active ? 'dd' : '88'})`;

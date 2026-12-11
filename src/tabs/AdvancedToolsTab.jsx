@@ -661,7 +661,7 @@ export default function AdvancedToolsTab({
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
     { id: 'uninstaller', label: 'App Uninstaller', icon: 'uninstaller', badge: `${apps.length} APPS` },
     { id: 'updates', label: 'App Updates (Winget)', icon: 'winget', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
-    { id: 'extensions', label: 'Browser Extensions', icon: 'browser', badge: 'AUDIT' },
+    { id: 'extensions', label: 'Browser Extensions', icon: 'extensions', badge: 'AUDIT' },
     { id: 'visualizer', label: 'Space Visualizer', icon: 'storage', badge: 'SUNBURST' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: storage.largeFiles.length > 0 ? `${storage.largeFiles.length}` : '>500MB' },
     { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: storage.duplicateGroups.length > 0 ? `${storage.duplicateGroups.length} SETS` : 'SHA-256' },

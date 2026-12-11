@@ -9,6 +9,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import ActionExecutionModal from './components/ActionExecutionModal';
 import CommandPaletteModal from './components/CommandPaletteModal';
 import UpdateModal from './components/UpdateModal';
+import ThemeSignatureBackdrop from './components/ThemeSignatureBackdrop';
 import SystemOverviewTab from './tabs/SystemOverviewTab';
 import { patchTabCache } from './utils/tabDataCache';
 
@@ -794,7 +795,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   }, [setLogs]);
 
   return (
-    <div className="flex flex-col h-screen w-screen chrono-bg text-slate-100 select-none overflow-hidden font-sans border border-white/[0.1]">
+    <div className="relative flex flex-col h-screen w-screen chrono-bg text-slate-100 select-none overflow-hidden font-sans border border-white/[0.1]">
+      <ThemeSignatureBackdrop />
       <ForgedIconDefs />
       {/* Top Header & Window Controls */}
       <Header
@@ -895,7 +897,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
         />
 
       {/* Transparent Frosted Card Viewport */}
-      <main className="flex-1 bg-transparent overflow-hidden flex flex-col relative">
+      <main className="flex-1 bg-transparent overflow-hidden flex flex-col relative z-10">
         <div className="flex-1 overflow-y-auto px-5 md:px-7 lg:px-9 py-5 md:py-6 space-y-5">
           {/* Post-Update 100% Offline Changelog Card (First Launch After Any Upgrade) */}
           {postUpdateChangelog?.shouldShow && (

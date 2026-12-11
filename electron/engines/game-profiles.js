@@ -1,4 +1,6 @@
+const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 const appPaths = require('./app-paths');
 const { writeJsonAtomicSync, readJsonResilientSync, suiteLogger } = require('./engine-utils');
 const { isProtectedProcessName } = require('./anticheat-guard');
@@ -11,6 +13,53 @@ const VALID_HUD_CORNERS = new Set(['unchanged', 'top-left', 'top-right', 'bottom
 const PROCESS_NAME_RE = /^[a-zA-Z0-9._\- ]{2,96}$/;
 const MAX_DIGESTS = 20;
 const EXIT_DEBOUNCE_TICKS = 3;
+
+const KNOWN_GAME_TITLES = {
+  'valorant-win64-shipping': 'Valorant',
+  'cs2': 'Counter-Strike 2',
+  'r5apex': 'Apex Legends',
+  'r5apex_dx12': 'Apex Legends',
+  'fortniteclient-win64-shipping': 'Fortnite',
+  'cyberpunk2077': 'Cyberpunk 2077',
+  'eldenring': 'Elden Ring',
+  'gta5': 'Grand Theft Auto V',
+  'gta5_enhanced': 'Grand Theft Auto V Enhanced',
+  'overwatch': 'Overwatch 2',
+  'league of legends': 'League of Legends',
+  'dota2': 'Dota 2',
+  'tslgame': 'PUBG: Battlegrounds',
+  'escapefromtarkov': 'Escape from Tarkov',
+  'helldivers2': 'Helldivers 2',
+  'marvel-win64-shipping': 'Marvel Rivals',
+  'cod': 'Call of Duty',
+  'bg3': "Baldur's Gate 3",
+  'bg3_dx11': "Baldur's Gate 3",
+  'rdr2': 'Red Dead Redemption 2',
+  'witcher3': 'The Witcher 3',
+  'rocketleague': 'Rocket League',
+  'destiny2': 'Destiny 2',
+  'rainbowsix': 'Rainbow Six Siege',
+  'rainbowsix_vulkan': 'Rainbow Six Siege',
+  'forzahorizon5': 'Forza Horizon 5',
+  'blackmythwukong-win64-shipping': 'Black Myth: Wukong',
+  'b1-win64-shipping': 'Black Myth: Wukong',
+  'starfield': 'Starfield',
+  'palworld-win64-shipping': 'Palworld',
+  'minecraft.windows': 'Minecraft',
+  'javaw': 'Minecraft (Java)'
+};
+
+const IGNORED_SYSTEM_PROCESSES = new Set([
+  'idle', 'system', 'registry', 'smss', 'csrss', 'wininit', 'services', 'lsass', 'svchost',
+  'fontdrvhost', 'dwm', 'conhost', 'sihost', 'taskhostw', 'explorer', 'ctfmon', 'runtimebroker',
+  'searchhost', 'searchindexer', 'startmenuexperiencehost', 'shellexperiencehost',
+  'textinputhost', 'applicationframehost', 'systemsettings', 'securityhealthsystray',
+  'securityhealthservice', 'msmpeng', 'nissrv', 'spoolsv', 'audiodg', 'dllhost', 'wmiprvse',
+  'dashost', 'unsecapp', 'backgroundtaskhost', 'widgetservice', 'widgets', 'msedgewebview2',
+  'powershell', 'pwsh', 'cmd', 'tasklist', 'sn_telemetry', 'electron', 'skullneels-pc-suite'
+]);
+
+const SKIP_EXE_RE = /(unins|setup|install|redist|vcredist|dxsetup|crash|reporter|updater|launcher|bootstrap|anticheat|easyanticheat|battleye|beclient|vgc|vgtray|helper|overlay|cefsubprocess|webhelper|ueprereq|prereq)/i;
 
 function getProfilesPath(userDataPath) {
   return appPaths.getCanonicalFilePath(PROFILE_FILE_NAME, userDataPath);
@@ -345,6 +394,261 @@ function createGameProfileWatcher(options = {}) {
   };
 }
 
+/**
+ * Turns an executable name or full path (e.g., VALORANT-Win64-Shipping.exe)
+ * into a clean human-readable game title.
+ */
+function suggestGameNameFromExe(exeNameOrPath) {
+  const base = path.basename(String(exeNameOrPath || '').trim()).replace(/\.exe$/i, '').trim();
+  if (!base) return '';
+  const exact = KNOWN_GAME_TITLES[base.toLowerCase()];
+  if (exact) return exact;
+
+  const cleaned = base
+    .replace(/[-_. ]?(win64|win32|wingdk|shipping|retail|dx11|dx12|vulkan|x64|x86|client|game)+$/gi, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (!cleaned) return base;
+  return cleaned
+    .split(' ')
+    .map((word) => (word.length <= 2 ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)))
+    .join(' ');
+}
+
+function parseSteamLibraryFolders(vdfText = '') {
+  const dirs = [];
+  const re = /"path"\s+"([^"]+)"/gi;
+  let m;
+  while ((m = re.exec(String(vdfText))) !== null) {
+    const normalized = m[1].replace(/\\\\/g, '\\').trim();
+    if (normalized) dirs.push(normalized);
+  }
+  return [...new Set(dirs)];
+}
+
+function parseSteamAppManifest(acfText = '') {
+  const str = String(acfText || '');
+  const nameMatch = /"name"\s+"([^"]+)"/i.exec(str);
+  const dirMatch = /"installdir"\s+"([^"]+)"/i.exec(str);
+  if (!nameMatch || !dirMatch) return null;
+  return {
+    name: nameMatch[1].trim(),
+    installDir: dirMatch[1].trim()
+  };
+}
+
+function findPrimaryGameExe(dirPath, maxDepth = 3) {
+  if (!dirPath || !fs.existsSync(dirPath)) return null;
+  let best = null;
+
+  function walk(cur, depth) {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        if (/^(_commonredist|redist|directx|dotnet|vcredist|easyanticheat|battleye|logs|crash|saved|__pycache__)$/i.test(ent.name)) {
+          continue;
+        }
+        walk(full, depth + 1);
+      } else if (ent.isFile() && /\.exe$/i.test(ent.name)) {
+        const baseNoExt = ent.name.replace(/\.exe$/i, '');
+        if (SKIP_EXE_RE.test(ent.name) || isProtectedProcessName(baseNoExt)) continue;
+        let size = 0;
+        try {
+          size = fs.statSync(full).size;
+        } catch {}
+        // Prefer Unreal *-Win64-Shipping.exe or largest binary
+        const shippingBonus = /-win64-shipping\.exe$/i.test(ent.name) ? 500_000_000 : 0;
+        const score = size + shippingBonus;
+        if (!best || score > best.score) {
+          best = { processName: ent.name, fullPath: full, score };
+        }
+      }
+    }
+  }
+
+  walk(dirPath, 0);
+  return best ? { processName: best.processName, fullPath: best.fullPath } : null;
+}
+
+/**
+ * 100% user-mode read-only scan of Steam, Epic Games, and Riot Games install folders.
+ */
+function detectInstalledGames(options = {}) {
+  const env = options.env || process.env;
+  const results = [];
+  const seen = new Set();
+
+  const pushGame = (entry) => {
+    if (!entry || !entry.processName) return;
+    const base = path.basename(entry.processName).replace(/\.exe$/i, '').trim();
+    if (!base || isProtectedProcessName(base)) return;
+    const key = base.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({
+      name: String(entry.name || suggestGameNameFromExe(entry.processName)).trim().slice(0, 80),
+      processName: `${base}.exe`,
+      fullPath: String(entry.fullPath || ''),
+      source: String(entry.source || 'Installed')
+    });
+  };
+
+  // 1. Steam libraries
+  const steamCandidates = [
+    options.steamRoot,
+    path.join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
+    path.join(env.ProgramFiles || 'C:\\Program Files', 'Steam')
+  ].filter(Boolean);
+
+  const steamRoots = new Set();
+  for (const cand of steamCandidates) {
+    const vdf = path.join(cand, 'steamapps', 'libraryfolders.vdf');
+    if (fs.existsSync(vdf)) {
+      steamRoots.add(cand);
+      try {
+        for (const lib of parseSteamLibraryFolders(fs.readFileSync(vdf, 'utf8'))) {
+          steamRoots.add(lib);
+        }
+      } catch {}
+    } else if (fs.existsSync(path.join(cand, 'steamapps'))) {
+      steamRoots.add(cand);
+    }
+  }
+
+  for (const root of steamRoots) {
+    const steamapps = path.join(root, 'steamapps');
+    if (!fs.existsSync(steamapps)) continue;
+    try {
+      const files = fs.readdirSync(steamapps).filter((f) => /^appmanifest_\d+\.acf$/i.test(f));
+      for (const file of files) {
+        try {
+          const parsed = parseSteamAppManifest(fs.readFileSync(path.join(steamapps, file), 'utf8'));
+          if (!parsed || /Steamworks Common Redistributables/i.test(parsed.name)) continue;
+          const gameDir = path.join(steamapps, 'common', parsed.installDir);
+          const exeHit = findPrimaryGameExe(gameDir, 3);
+          if (exeHit) {
+            pushGame({
+              name: parsed.name,
+              processName: exeHit.processName,
+              fullPath: exeHit.fullPath,
+              source: 'Steam'
+            });
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+
+  // 2. Epic Games manifests
+  const epicDir = options.epicManifestsDir
+    || path.join(env.ProgramData || 'C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests');
+  if (fs.existsSync(epicDir)) {
+    try {
+      const items = fs.readdirSync(epicDir).filter((f) => /\.item$/i.test(f));
+      for (const file of items) {
+        try {
+          const data = JSON.parse(fs.readFileSync(path.join(epicDir, file), 'utf8'));
+          if (!data?.DisplayName || !data?.LaunchExecutable) continue;
+          const full = data.InstallLocation ? path.join(data.InstallLocation, data.LaunchExecutable) : data.LaunchExecutable;
+          const procName = path.basename(full);
+          if (/\.exe$/i.test(procName)) {
+            pushGame({
+              name: data.DisplayName,
+              processName: procName,
+              fullPath: full,
+              source: 'Epic Games'
+            });
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+
+  // 3. Riot Games (Valorant / League of Legends)
+  const riotRoot = options.riotRoot || 'C:\\Riot Games';
+  if (fs.existsSync(riotRoot)) {
+    const valExe = path.join(riotRoot, 'VALORANT', 'live', 'ShooterGame', 'Binaries', 'Win64', 'VALORANT-Win64-Shipping.exe');
+    if (fs.existsSync(valExe)) {
+      pushGame({ name: 'Valorant', processName: 'VALORANT-Win64-Shipping.exe', fullPath: valExe, source: 'Riot Games' });
+    }
+    const lolExe = path.join(riotRoot, 'League of Legends', 'Game', 'League of Legends.exe');
+    if (fs.existsSync(lolExe)) {
+      pushGame({ name: 'League of Legends', processName: 'League of Legends.exe', fullPath: lolExe, source: 'Riot Games' });
+    }
+  }
+
+  results.sort((a, b) => a.name.localeCompare(b.name));
+  return results;
+}
+
+/**
+ * 100% user-mode listing of active non-system running processes for quick .exe selection.
+ */
+function listRunningUserProcesses() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve([]);
+      return;
+    }
+    const psScript = [
+      "$procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName } |",
+      "  Group-Object ProcessName | ForEach-Object {",
+      "    $first = $_.Group | Sort-Object { if ($_.MainWindowTitle) { 0 } else { 1 } } | Select-Object -First 1;",
+      "    [PSCustomObject]@{ name = $first.ProcessName; title = [string]$first.MainWindowTitle; path = try { [string]$first.Path } catch { '' } }",
+      "  };",
+      "ConvertTo-Json -InputObject @($procs) -Compress"
+    ].join(' ');
+
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { timeout: 6000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve([]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(String(stdout).trim());
+          const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+          const clean = [];
+          const seen = new Set();
+          for (const item of arr) {
+            const base = String(item?.name || '').replace(/\.exe$/i, '').trim();
+            if (!base) continue;
+            const lower = base.toLowerCase();
+            if (seen.has(lower) || IGNORED_SYSTEM_PROCESSES.has(lower) || isProtectedProcessName(base)) continue;
+            seen.add(lower);
+            const title = String(item?.title || '').trim();
+            clean.push({
+              processName: `${base}.exe`,
+              suggestedName: suggestGameNameFromExe(base),
+              windowTitle: title.slice(0, 100),
+              fullPath: String(item?.path || '').slice(0, 260),
+              hasWindow: Boolean(title)
+            });
+          }
+          clean.sort((a, b) => (Number(b.hasWindow) - Number(a.hasWindow)) || a.processName.localeCompare(b.processName));
+          resolve(clean.slice(0, 80));
+        } catch {
+          resolve([]);
+        }
+      }
+    );
+  });
+}
+
 module.exports = {
   normalizeGameProfile,
   loadGameProfiles,
@@ -356,5 +660,10 @@ module.exports = {
   clearSessionDigests,
   evaluateActiveGameProfile,
   buildSessionDigest,
-  createGameProfileWatcher
+  createGameProfileWatcher,
+  suggestGameNameFromExe,
+  parseSteamLibraryFolders,
+  parseSteamAppManifest,
+  detectInstalledGames,
+  listRunningUserProcesses
 };

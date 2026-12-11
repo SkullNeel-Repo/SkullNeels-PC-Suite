@@ -222,7 +222,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
             type="button"
             onClick={handleRunWizard}
             disabled={running || loading || selectedIds.length === 0}
-            className="px-4 py-2 rounded-xl text-[11px] font-mono font-extrabold uppercase tracking-wider bg-[#ff661a] hover:bg-[#ff7833] text-white shadow-lg shadow-[#ff661a]/25 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+            className="chrono-btn px-4 py-2 rounded-xl text-[11px] font-mono font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {running ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -264,11 +264,19 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
             <div
               key={action.id}
               onClick={() => isExecutable && toggleAction(action.id)}
+              style={
+                isChecked
+                  ? {
+                      borderColor: 'rgba(var(--th-accent-rgb), 0.56)',
+                      boxShadow: '0 0 0 1px rgba(var(--th-accent-rgb), 0.18)'
+                    }
+                  : undefined
+              }
               className={`chrono-well rounded-xl p-3 border transition flex flex-col justify-between gap-2 ${
                 isExecutable ? 'cursor-pointer' : ''
               } ${
                 isChecked
-                  ? 'border-[#ff661a]/60 ring-1 ring-[#ff661a]/20'
+                  ? ''
                   : 'border-transparent hover:border-slate-600/50'
               }`}
             >
@@ -283,7 +291,8 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                         onClick={(e) => e.stopPropagation()}
                         disabled={running}
                         aria-label={action.title}
-                        className="w-3.5 h-3.5 accent-[#ff661a] rounded cursor-pointer shrink-0"
+                        style={{ accentColor: 'var(--th-accent)' }}
+                        className="w-3.5 h-3.5 rounded cursor-pointer shrink-0"
                       />
                     ) : (
                       <ShieldCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />

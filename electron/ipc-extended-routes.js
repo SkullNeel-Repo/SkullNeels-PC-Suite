@@ -122,11 +122,40 @@ function registerExtendedIpcRoutes({
     return await updateAdvisor.getUpdateAndDriverAdvisor({ forceRefresh: Boolean(forceRefresh) });
   }));
 
-  // Per-game profiles, live watcher & post-game digests
+  // Per-game profiles, live watcher, .exe picker & post-game digests
   ipcMain.handle('gaming:getGameProfiles', () => gameProfiles.loadGameProfiles(userDataPath));
   ipcMain.handle('gaming:saveGameProfiles', ipcValidator.guard('gaming:saveGameProfiles', (_e, profiles) => {
     return gameProfiles.saveGameProfiles(profiles, userDataPath);
   }));
+  ipcMain.handle('gaming:browseExe', async () => {
+    const { dialog } = require('electron');
+    const pathMod = require('path');
+    const { isProtectedProcessName } = require('./engines/anticheat-guard');
+    const win = getMainWindow?.();
+    const res = await dialog.showOpenDialog(win || undefined, {
+      title: 'Select Game Executable (.exe)',
+      properties: ['openFile'],
+      filters: [{ name: 'Windows Executables', extensions: ['exe'] }]
+    });
+    if (res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) {
+      return { canceled: true };
+    }
+    const fullPath = res.filePaths[0];
+    const processName = pathMod.basename(fullPath);
+    const base = processName.replace(/\.exe$/i, '');
+    if (isProtectedProcessName(base)) {
+      return { canceled: false, blocked: true, error: `${processName} is a protected system or anti-cheat process and cannot be profiled.` };
+    }
+    return {
+      canceled: false,
+      blocked: false,
+      fullPath,
+      processName,
+      suggestedName: gameProfiles.suggestGameNameFromExe(processName)
+    };
+  });
+  ipcMain.handle('gaming:detectInstalledGames', () => gameProfiles.detectInstalledGames());
+  ipcMain.handle('gaming:listRunningProcesses', async () => await gameProfiles.listRunningUserProcesses());
   ipcMain.handle('gaming:getGameWatcherStatus', () => gameProfileWatcher.getStatus());
   ipcMain.handle('gaming:configureGameWatcher', ipcValidator.guard('gaming:configureGameWatcher', (_e, patch) => {
     return gameProfileWatcher.configure(patch || {});

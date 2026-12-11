@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  HardDrive,
-  BatteryCharging,
   Thermometer,
   RefreshCw,
   AlertTriangle,
@@ -9,6 +7,7 @@ import {
   Zap,
   Clock
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 
 function getDiskTone(grade) {
   if (grade === 'Healthy') return 'keep';
@@ -54,8 +53,8 @@ export default function HardwareHealthCards() {
       {/* NVMe / SSD SMART Health & Wear Card */}
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <HardDrive className="w-4 h-4 text-[#22f3c4] shrink-0" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Icon3D name="smart_drive" size={22} active className="shrink-0" />
             <div className="min-w-0">
               <h3 className="text-xs font-mono font-extrabold uppercase tracking-wider text-white truncate">
                 NVMe / SSD SMART Health &amp; Wear
@@ -148,8 +147,8 @@ export default function HardwareHealthCards() {
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-3.5 flex flex-col justify-between">
         <div className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <BatteryCharging className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Icon3D name="battery_health" size={22} active className="shrink-0" />
               <div className="min-w-0">
                 <h3 className="text-xs font-mono font-extrabold uppercase tracking-wider text-white truncate">
                   Battery Health &amp; Power Report

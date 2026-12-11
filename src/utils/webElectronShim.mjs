@@ -1392,6 +1392,29 @@ export function createWebElectronAPI() {
       window.__snGameProfiles = Array.isArray(profiles) ? profiles.map((p) => ({ ...p })) : [];
       return { success: true, profiles: window.__snGameProfiles };
     },
+    browseGameExecutable: async () => ({
+      canceled: false,
+      blocked: false,
+      processName: 'VALORANT-Win64-Shipping.exe',
+      fullPath: 'C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe',
+      suggestedName: 'Valorant'
+    }),
+    detectInstalledGames: async () => ([
+      { name: 'Valorant', processName: 'VALORANT-Win64-Shipping.exe', fullPath: 'C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe', source: 'Riot Games' },
+      { name: 'Counter-Strike 2', processName: 'cs2.exe', fullPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe', source: 'Steam' },
+      { name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', fullPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Cyberpunk 2077\\bin\\x64\\Cyberpunk2077.exe', source: 'Steam' },
+      { name: 'Apex Legends', processName: 'r5apex_dx12.exe', fullPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Apex Legends\\r5apex_dx12.exe', source: 'Steam' },
+      { name: 'Elden Ring', processName: 'eldenring.exe', fullPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe', source: 'Steam' },
+      { name: 'Fortnite', processName: 'FortniteClient-Win64-Shipping.exe', fullPath: 'C:\\Program Files\\Epic Games\\Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe', source: 'Epic Games' },
+      { name: 'Marvel Rivals', processName: 'Marvel-Win64-Shipping.exe', fullPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\MarvelRivals\\MarvelGame\\Marvel\\Binaries\\Win64\\Marvel-Win64-Shipping.exe', source: 'Steam' }
+    ]),
+    listRunningProcesses: async () => ([
+      { processName: 'VALORANT-Win64-Shipping.exe', suggestedName: 'Valorant', windowTitle: 'VALORANT', fullPath: 'C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe', hasWindow: true },
+      { processName: 'obs64.exe', suggestedName: 'OBS Studio', windowTitle: 'OBS 31.0.2 - Profile: Gaming', fullPath: 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe', hasWindow: true },
+      { processName: 'Discord.exe', suggestedName: 'Discord', windowTitle: 'Discord', fullPath: 'C:\\Users\\User\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', hasWindow: true },
+      { processName: 'steam.exe', suggestedName: 'Steam', windowTitle: 'Steam', fullPath: 'C:\\Program Files (x86)\\Steam\\steam.exe', hasWindow: true },
+      { processName: 'brave.exe', suggestedName: 'Brave Browser', windowTitle: 'Brave Browser', fullPath: 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', hasWindow: true }
+    ]),
     getFrameTimeSession: async () => {
       if (window.__snFrameSessionCleared) {
         return { sampleCount: 0, appName: '', avgFps: 0, fps1Low: 0, fps01Low: 0, avgFrameTimeMs: 0, p99FrameTimeMs: 0, maxFrameTimeMs: 0, stutterCount: 0, stutterRatePct: 0, peakCpuTemp: null, peakGpuTemp: null, avgCpuTemp: null, avgGpuTemp: null, throttleCount: 0, hasThermalData: false, smoothnessGrade: 'No Session Data', samples: [] };
@@ -1501,13 +1524,15 @@ export function createWebElectronAPI() {
       return { success: true, importedSections: Object.keys(parsed.data), restoredAt: new Date().toISOString() };
     },
     auditBrowserExtensions: async () => ({
-      totalCount: 3,
-      highRiskCount: 1,
+      totalCount: 5,
+      highRiskCount: 2,
       mediumRiskCount: 1,
       extensions: [
-        { id: 'chrome:ext-proxy-helper', extensionId: 'ext-proxy-helper', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'Legacy Proxy Switcher', version: '2.1.4', manifestVersion: 2, description: 'Switches browser proxy profiles.', permissionsCount: 5, flaggedPermissions: ['proxy', '<all_urls>'], riskLevel: 'high', path: 'C:\\Users\\Public\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' },
-        { id: 'edge:ext-ublock', extensionId: 'ext-ublock', browserId: 'edge', browserName: 'Microsoft Edge', profileName: 'Default', name: 'uBlock Origin Lite', version: '2026.4.1', manifestVersion: 3, description: 'Content blocker.', permissionsCount: 3, flaggedPermissions: ['<all_urls>'], riskLevel: 'medium', path: 'C:\\Users\\Public\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Extensions' },
-        { id: 'chrome:ext-darkreader', extensionId: 'ext-darkreader', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'JSON Formatter', version: '0.7.2', manifestVersion: 3, description: 'Clean JSON viewer.', permissionsCount: 1, flaggedPermissions: [], riskLevel: 'low', path: 'C:\\Users\\Public\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions' }
+        { id: 'brave:ahmpjcflkgiildlgicmcieglgoilbfdp', extensionId: 'ahmpjcflkgiildlgicmcieglgoilbfdp', browserId: 'brave', browserName: 'Brave Browser', profileName: 'Default', name: 'IDM Integration Module', version: '6.42.17', manifestVersion: 3, description: 'Download files with Internet Download Manager.', resolutionSource: 'locales', isUnresolvedId: false, permissionsCount: 6, flaggedPermissions: ['cookies', 'nativeMessaging', '<all_urls>'], riskLevel: 'high', path: 'C:\\Users\\Public\\AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Extensions\\ahmpjcflkgiildlgicmcieglgoilbfdp' },
+        { id: 'edge:nimlmejbmnecnaghgmbahmbaddhjbecg', extensionId: 'nimlmejbmnecnaghgmbahmbaddhjbecg', browserId: 'edge', browserName: 'Microsoft Edge', profileName: 'Default', name: 'Malwarebytes Browser Guard', version: '3.0.15', manifestVersion: 3, description: 'Blocks malicious websites, trackers, scams, and ads.', resolutionSource: 'locales', isUnresolvedId: false, permissionsCount: 7, flaggedPermissions: ['management', 'proxy', '<all_urls>', 'privacy'], riskLevel: 'high', path: 'C:\\Users\\Public\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Extensions\\nimlmejbmnecnaghgmbahmbaddhjbecg' },
+        { id: 'brave:ohahllgiabjaoigichmmfljhkcfikeof', extensionId: 'ohahllgiabjaoigichmmfljhkcfikeof', browserId: 'brave', browserName: 'Brave Browser', profileName: 'Default', name: 'AdBlocker Ultimate', version: '4.4.7', manifestVersion: 3, description: 'Removes ads, pop-ups, and online tracking domains.', resolutionSource: 'catalog', isUnresolvedId: false, permissionsCount: 4, flaggedPermissions: ['cookies', '<all_urls>'], riskLevel: 'medium', path: 'C:\\Users\\Public\\AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Extensions\\ohahllgiabjaoigichmmfljhkcfikeof' },
+        { id: 'edge:ghbmnnjooekpmoecnnnilnnbdlolhkhi', extensionId: 'ghbmnnjooekpmoecnnnilnnbdlolhkhi', browserId: 'edge', browserName: 'Microsoft Edge', profileName: 'Default', name: 'Google Docs Offline', version: '1.112.1', manifestVersion: 3, description: 'Create and edit Google Docs, Sheets, and Slides offline.', resolutionSource: 'locales', isUnresolvedId: false, permissionsCount: 2, flaggedPermissions: [], riskLevel: 'low', path: 'C:\\Users\\Public\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Extensions\\ghbmnnjooekpmoecnnnilnnbdlolhkhi' },
+        { id: 'chrome:cjpalhdlnbpafiamejdnhcphjbkeiagm', extensionId: 'cjpalhdlnbpafiamejdnhcphjbkeiagm', browserId: 'chrome', browserName: 'Google Chrome', profileName: 'Default', name: 'uBlock Origin', version: '1.62.0', manifestVersion: 3, description: 'Efficient wide-spectrum content and tracker blocker.', resolutionSource: 'locales', isUnresolvedId: false, permissionsCount: 3, flaggedPermissions: [], riskLevel: 'low', path: 'C:\\Users\\Public\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Extensions\\cjpalhdlnbpafiamejdnhcphjbkeiagm' }
       ],
       scannedAt: new Date().toISOString()
     }),

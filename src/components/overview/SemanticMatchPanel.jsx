@@ -6,9 +6,9 @@ import {
   Loader2,
   ArrowUpRight,
   AlertTriangle,
-  ShieldAlert,
-  Sparkles
+  ShieldAlert
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 
 const QUICK_SYMPTOMS = [
   'Games stutter and GPU driver keeps resetting',
@@ -130,7 +130,7 @@ export default function SemanticMatchPanel({ onSelectTab, onOpenStudio3D, onLog 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" />
+            <Icon3D name="semantic_match" size={22} active className="shrink-0" />
             <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
               Smart Semantic &amp; Screenshot Match
             </h3>

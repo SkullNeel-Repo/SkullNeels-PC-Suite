@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Gamepad2,
   Plus,
   Trash2,
   Save,
@@ -9,8 +8,16 @@ import {
   Radio,
   Clock,
   Flame,
-  Sparkles
+  Sparkles,
+  FolderOpen,
+  Radar,
+  Cpu,
+  Search,
+  X,
+  Check,
+  Loader2
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 import { useActionModal } from '../../context/ActionModalContext';
 
@@ -49,6 +56,14 @@ export default function GameProfilesPanel({ onLog }) {
   const [digests, setDigests] = useState([]);
   const [configuringWatcher, setConfiguringWatcher] = useState(false);
 
+  // .exe picker drawer state ('installed' | 'processes' | null)
+  const [pickerMode, setPickerMode] = useState(null);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerFilter, setPickerFilter] = useState('');
+  const [detectedGames, setDetectedGames] = useState([]);
+  const [runningProcesses, setRunningProcesses] = useState([]);
+  const [browsingExe, setBrowsingExe] = useState(false);
+
   const loadAll = useCallback(async () => {
     const [list, status, digestList] = await Promise.all([
       window.electronAPI?.getGameProfiles?.().catch(() => []),
@@ -75,6 +90,63 @@ export default function GameProfilesPanel({ onLog }) {
       if (typeof unsubDigest === 'function') unsubDigest();
     };
   }, [loadAll]);
+
+  const handleBrowseExe = async () => {
+    setBrowsingExe(true);
+    try {
+      const res = await window.electronAPI?.browseGameExecutable?.();
+      if (!res || res.canceled) return;
+      if (res.blocked) {
+        showToast?.({
+          title: 'Protected Process Blocked',
+          message: res.error || 'Selected executable is a protected system or anti-cheat process.',
+          type: 'error',
+          statusLabel: 'BLOCKED'
+        });
+        return;
+      }
+      if (res.processName) {
+        setForm((prev) => ({
+          ...prev,
+          processName: res.processName,
+          name: prev.name.trim() ? prev.name : (res.suggestedName || res.processName.replace(/\.exe$/i, ''))
+        }));
+        setPickerMode(null);
+      }
+    } finally {
+      setBrowsingExe(false);
+    }
+  };
+
+  const openPicker = async (mode) => {
+    if (pickerMode === mode) {
+      setPickerMode(null);
+      return;
+    }
+    setPickerMode(mode);
+    setPickerFilter('');
+    setPickerLoading(true);
+    try {
+      if (mode === 'installed') {
+        const list = await window.electronAPI?.detectInstalledGames?.().catch(() => []);
+        setDetectedGames(Array.isArray(list) ? list : []);
+      } else if (mode === 'processes') {
+        const list = await window.electronAPI?.listRunningProcesses?.().catch(() => []);
+        setRunningProcesses(Array.isArray(list) ? list : []);
+      }
+    } finally {
+      setPickerLoading(false);
+    }
+  };
+
+  const applyPickedExecutable = (displayName, exeName) => {
+    setForm((prev) => ({
+      ...prev,
+      name: displayName || prev.name || exeName.replace(/\.exe$/i, ''),
+      processName: exeName
+    }));
+    setPickerMode(null);
+  };
 
   const handleToggleWatcher = async (patch) => {
     setConfiguringWatcher(true);
@@ -161,21 +233,36 @@ export default function GameProfilesPanel({ onLog }) {
     await persistProfiles(next, 'Game Profile Removed');
   };
 
+  const existingProcSet = new Set(profiles.map((p) => String(p.processName || '').toLowerCase()));
+  const pickerQuery = pickerFilter.trim().toLowerCase();
+  const filteredDetected = detectedGames.filter((g) =>
+    !pickerQuery ||
+    g.name.toLowerCase().includes(pickerQuery) ||
+    g.processName.toLowerCase().includes(pickerQuery) ||
+    g.source.toLowerCase().includes(pickerQuery)
+  );
+  const filteredProcesses = runningProcesses.filter((p) =>
+    !pickerQuery ||
+    p.processName.toLowerCase().includes(pickerQuery) ||
+    (p.windowTitle || '').toLowerCase().includes(pickerQuery) ||
+    (p.suggestedName || '').toLowerCase().includes(pickerQuery)
+  );
+
   return (
     <div data-search-target="optimizer-game-profiles" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-[#ff5500]/40">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Gamepad2 className="w-4 h-4 text-[#ff661a]" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Icon3D name="gaming" size={22} active className="shrink-0" />
+          <div className="min-w-0">
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Per-Game Automatic Profile Switcher &amp; Live Watcher
             </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Passively detects matched foreground games via ETW/telemetry ticks, switches power plan &amp; HUD, and reverts cleanly on exit.
+            </p>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Passively detects matched foreground games via ETW/telemetry ticks, switches power plan &amp; HUD, and reverts cleanly on exit.
-          </p>
         </div>
-        <span className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2.5 py-1 inline-flex items-center gap-1" data-chip-tone="keep">
+        <span className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2.5 py-1 inline-flex items-center gap-1 shrink-0" data-chip-tone="keep">
           <ShieldCheck className="w-3 h-3" />
           100% READ-ONLY FOREGROUND WATCHER
         </span>
@@ -214,7 +301,7 @@ export default function GameProfilesPanel({ onLog }) {
             disabled={configuringWatcher}
             onClick={() => handleToggleWatcher({ watcherEnabled: !watcherStatus.watcherEnabled })}
             aria-pressed={Boolean(watcherStatus.watcherEnabled)}
-            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-bold border transition cursor-pointer whitespace-nowrap ${
               watcherStatus.watcherEnabled
                 ? 'bg-emerald-950/60 border-emerald-500/45 text-emerald-300'
                 : 'chrono-btn-subtle text-slate-400'
@@ -227,7 +314,7 @@ export default function GameProfilesPanel({ onLog }) {
             disabled={configuringWatcher}
             onClick={() => handleToggleWatcher({ postGameDigestEnabled: !watcherStatus.postGameDigestEnabled })}
             aria-pressed={Boolean(watcherStatus.postGameDigestEnabled)}
-            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-bold border transition cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-bold border transition cursor-pointer whitespace-nowrap ${
               watcherStatus.postGameDigestEnabled
                 ? 'bg-cyan-950/60 border-cyan-500/45 text-cyan-300'
                 : 'chrono-btn-subtle text-slate-400'
@@ -248,64 +335,214 @@ export default function GameProfilesPanel({ onLog }) {
         }}
       />
 
-      {/* Add Profile Form */}
-      <form onSubmit={handleAddProfile} className="chrono-well rounded-xl p-3.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end font-mono text-xs">
-        <div className="md:col-span-3 space-y-1">
-          <label className="text-[10px] text-slate-400 uppercase block">Game Name</label>
-          <input
-            type="text"
-            value={form.name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-            placeholder="e.g. Valorant"
-            required
-            className="w-full sn-input rounded-lg px-2.5 py-1.5 text-xs"
-          />
+      {/* Add Profile Form + .exe Quick Picker Toolbar */}
+      <form onSubmit={handleAddProfile} className="chrono-well rounded-xl p-3.5 space-y-3 font-mono text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
+          <span className="text-[10.5px] font-bold text-slate-300 uppercase tracking-wider">
+            Select Executable Source
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleBrowseExe}
+              disabled={browsingExe}
+              className="px-2.5 py-1.5 rounded-lg chrono-btn-subtle text-[10.5px] font-bold text-slate-200 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              {browsingExe ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderOpen className="w-3.5 h-3.5 text-[#ff7029]" />}
+              <span>Browse .exe</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPicker('installed')}
+              aria-expanded={pickerMode === 'installed'}
+              className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold border flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                pickerMode === 'installed'
+                  ? 'bg-[#ff5500]/20 border-[#ff5500]/60 text-white'
+                  : 'chrono-btn-subtle text-slate-200 hover:text-white'
+              }`}
+            >
+              <Radar className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Auto-Detect Games</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPicker('processes')}
+              aria-expanded={pickerMode === 'processes'}
+              className={`px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold border flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                pickerMode === 'processes'
+                  ? 'bg-[#ff5500]/20 border-[#ff5500]/60 text-white'
+                  : 'chrono-btn-subtle text-slate-200 hover:text-white'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5 text-cyan-300" />
+              <span>Running Processes</span>
+            </button>
+          </div>
         </div>
-        <div className="md:col-span-3 space-y-1">
-          <label className="text-[10px] text-slate-400 uppercase block">Executable (.exe)</label>
-          <input
-            type="text"
-            value={form.processName}
-            onChange={(e) => setForm((f) => ({ ...f, processName: e.target.value }))}
-            placeholder="e.g. VALORANT-Win64-Shipping.exe"
-            required
-            className="w-full sn-input rounded-lg px-2.5 py-1.5 text-xs"
-          />
-        </div>
-        <div className="md:col-span-2 space-y-1">
-          <label className="text-[10px] text-slate-400 uppercase block">Power Plan</label>
-          <select
-            value={form.powerPlan}
-            onChange={(e) => setForm((f) => ({ ...f, powerPlan: e.target.value }))}
-            className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
-          >
-            <option value="ultimate_performance">Ultimate Perf</option>
-            <option value="high_performance">High Perf</option>
-            <option value="balanced">Balanced</option>
-          </select>
-        </div>
-        <div className="md:col-span-2 space-y-1">
-          <label className="text-[10px] text-slate-400 uppercase block">HUD Corner</label>
-          <select
-            value={form.hudCorner}
-            onChange={(e) => setForm((f) => ({ ...f, hudCorner: e.target.value }))}
-            className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
-          >
-            <option value="top-left">Top Left</option>
-            <option value="top-right">Top Right</option>
-            <option value="bottom-left">Bottom Left</option>
-            <option value="bottom-right">Bottom Right</option>
-          </select>
-        </div>
-        <div className="md:col-span-2">
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full px-3 py-2 rounded-lg chrono-btn text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {saving ? <Save className="w-3.5 h-3.5 animate-pulse" /> : <Plus className="w-3.5 h-3.5" />}
-            <span>ADD PROFILE</span>
-          </button>
+
+        {/* Inline Searchable Picker Drawer for Installed Games or Running Processes */}
+        {pickerMode && (
+          <div className="rounded-xl p-3 bg-black/35 border border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-bold text-white">
+                {pickerMode === 'installed' ? (
+                  <>
+                    <Radar className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Detected Installed Games (Steam · Epic · Riot)</span>
+                  </>
+                ) : (
+                  <>
+                    <Cpu className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>Active User-Mode Running Processes</span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3 h-3 text-slate-500 absolute left-2.5 top-2" />
+                  <input
+                    type="text"
+                    value={pickerFilter}
+                    onChange={(e) => setPickerFilter(e.target.value)}
+                    placeholder={pickerMode === 'installed' ? 'Filter games...' : 'Filter processes...'}
+                    aria-label={pickerMode === 'installed' ? 'Filter detected games' : 'Filter running processes'}
+                    className="sn-input rounded-lg pl-7 pr-2.5 py-1 text-[11px] w-44"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerMode(null)}
+                  aria-label="Close executable picker"
+                  className="p-1 rounded-lg chrono-btn-subtle text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {pickerLoading ? (
+              <div className="py-4 text-center text-[11px] text-slate-400 flex items-center justify-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>{pickerMode === 'installed' ? 'Scanning Steam, Epic & Riot libraries...' : 'Reading active user-mode processes...'}</span>
+              </div>
+            ) : pickerMode === 'installed' ? (
+              filteredDetected.length === 0 ? (
+                <div className="py-4 text-center text-[11px] text-slate-400">
+                  No installed games found matching that filter. Use Browse .exe to select any executable manually.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                  {filteredDetected.map((g) => {
+                    const alreadyAdded = existingProcSet.has(g.processName.toLowerCase());
+                    return (
+                      <button
+                        key={`${g.source}:${g.processName}`}
+                        type="button"
+                        onClick={() => applyPickedExecutable(g.name, g.processName)}
+                        className="text-left rounded-lg px-2.5 py-2 border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] hover:border-[#ff5500]/50 transition cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-bold text-white truncate">{g.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {g.processName} · {g.source}
+                          </div>
+                        </div>
+                        {alreadyAdded && (
+                          <span className="text-[9.5px] text-emerald-300 inline-flex items-center gap-0.5 shrink-0">
+                            <Check className="w-3 h-3" /> Added
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            ) : filteredProcesses.length === 0 ? (
+              <div className="py-4 text-center text-[11px] text-slate-400">
+                No matching user processes running right now. Launch a game or use Browse .exe.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {filteredProcesses.map((proc) => (
+                  <button
+                    key={proc.processName}
+                    type="button"
+                    onClick={() => applyPickedExecutable(proc.suggestedName, proc.processName)}
+                    className="text-left rounded-lg px-2.5 py-2 border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] hover:border-cyan-400/50 transition cursor-pointer"
+                  >
+                    <div className="text-[11.5px] font-bold text-white truncate">{proc.processName}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {proc.windowTitle || proc.suggestedName}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+          <div className="md:col-span-3 space-y-1">
+            <label htmlFor="gp-game-name" className="text-[10px] text-slate-400 uppercase block">Game Name</label>
+            <input
+              id="gp-game-name"
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="e.g. Valorant"
+              required
+              className="w-full sn-input rounded-lg px-2.5 py-1.5 text-xs"
+            />
+          </div>
+          <div className="md:col-span-3 space-y-1">
+            <label htmlFor="gp-exe-name" className="text-[10px] text-slate-400 uppercase block">Executable (.exe)</label>
+            <input
+              id="gp-exe-name"
+              type="text"
+              value={form.processName}
+              onChange={(e) => setForm((f) => ({ ...f, processName: e.target.value }))}
+              placeholder="e.g. VALORANT-Win64-Shipping.exe"
+              required
+              className="w-full sn-input rounded-lg px-2.5 py-1.5 text-xs"
+            />
+          </div>
+          <div className="md:col-span-2 space-y-1">
+            <label htmlFor="gp-power-plan" className="text-[10px] text-slate-400 uppercase block">Power Plan</label>
+            <select
+              id="gp-power-plan"
+              value={form.powerPlan}
+              onChange={(e) => setForm((f) => ({ ...f, powerPlan: e.target.value }))}
+              className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
+            >
+              <option value="ultimate_performance">Ultimate Perf</option>
+              <option value="high_performance">High Perf</option>
+              <option value="balanced">Balanced</option>
+            </select>
+          </div>
+          <div className="md:col-span-2 space-y-1">
+            <label htmlFor="gp-hud-corner" className="text-[10px] text-slate-400 uppercase block">HUD Corner</label>
+            <select
+              id="gp-hud-corner"
+              value={form.hudCorner}
+              onChange={(e) => setForm((f) => ({ ...f, hudCorner: e.target.value }))}
+              className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
+            >
+              <option value="top-left">Top Left</option>
+              <option value="top-right">Top Right</option>
+              <option value="bottom-left">Bottom Left</option>
+              <option value="bottom-right">Bottom Right</option>
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full px-3 py-2 rounded-lg chrono-btn text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {saving ? <Save className="w-3.5 h-3.5 animate-pulse" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>ADD PROFILE</span>
+            </button>
+          </div>
         </div>
       </form>
 

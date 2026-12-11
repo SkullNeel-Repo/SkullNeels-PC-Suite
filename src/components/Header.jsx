@@ -10,7 +10,6 @@ import {
   Zap,
   Check,
   Power,
-  Palette,
   Monitor,
   Settings,
   Gauge,
@@ -21,7 +20,9 @@ import {
 
 import { useActionModal } from '../context/ActionModalContext';
 import { useTheme } from '../context/ThemeContext';
+import { getThemeSignature } from '../themes/themeSignatures.mjs';
 import Icon3D from './Icon3D';
+import ThemeSignatureEmblem from './ThemeSignatureEmblem';
 
 const FONT_SIZE_OPTIONS = [
   { id: 'medium', label: 'Medium' },
@@ -149,7 +150,8 @@ export default React.memo(function Header({
   updateProgress = null
 }) {
   const { showToast } = useActionModal();
-  const { theme, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode } = useTheme();
+  const { theme, themeId, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode } = useTheme();
+  const themeSig = getThemeSignature(themeId);
   const [isFlushingRam, setIsFlushingRam] = useState(false);
   const [flushSuccess, setFlushSuccess] = useState(false);
   const [freedNotice, setFreedNotice] = useState(null);
@@ -415,6 +417,19 @@ export default React.memo(function Header({
           </div>
         )}
 
+        {/* Active Theme Iconic Crest — One-Click Theme Studio Trigger */}
+        {onOpenThemePicker && (
+          <button
+            type="button"
+            onClick={onOpenThemePicker}
+            aria-label={`Open Theme Studio (Current: ${theme?.name || 'Forged Carbon'})`}
+            title={`Theme Studio — ${theme?.name || 'Forged Carbon'} (${themeSig.motifTitle})`}
+            className="w-8 h-8 flex items-center justify-center rounded-full chrono-btn-subtle transition cursor-pointer hover:scale-105"
+          >
+            <ThemeSignatureEmblem themeId={themeId} size={18} />
+          </button>
+        )}
+
         {/* Unified App Settings Gear Control Center */}
         <div className="relative" ref={settingsRef}>
           <button
@@ -444,7 +459,7 @@ export default React.memo(function Header({
               {/* Popover Title + Privilege Pill */}
               <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
                 <div className="flex items-center space-x-2">
-                  <Icon3D name="overview" size={18} active />
+                  <Icon3D name="settings" size={18} active />
                   <span className="text-[11px] font-extrabold text-white uppercase tracking-wider">
                     App &amp; Telemetry Settings
                   </span>
@@ -480,13 +495,18 @@ export default React.memo(function Header({
                   className="w-full chrono-well hover:border-[#ff5500]/60 px-3 py-2 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
                 >
                   <div className="flex items-center space-x-2 min-w-0">
-                    <Palette className="w-3.5 h-3.5 text-[#ff661a] shrink-0" />
-                    <span className="text-[11px] font-bold text-white truncate">
-                      {theme?.name || 'Forged Carbon'}
-                    </span>
+                    <ThemeSignatureEmblem themeId={themeId} size={18} className="shrink-0" />
+                    <div className="min-w-0 text-left">
+                      <div className="text-[11px] font-bold text-white truncate leading-tight">
+                        {theme?.name || 'Forged Carbon'}
+                      </div>
+                      <div className="text-[9px] font-mono text-slate-400 truncate leading-tight">
+                        {themeSig.motifTitle}
+                      </div>
+                    </div>
                   </div>
                   <span className="text-[10px] font-mono text-[#ff7029] font-bold shrink-0 ml-2">
-                    THEME STUDIO
+                    STUDIO
                   </span>
                 </button>
 

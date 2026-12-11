@@ -9,6 +9,8 @@ import {
   ChevronRight
 } from 'lucide-react';
 import Icon3D from './Icon3D';
+import ThemeSignatureEmblem from './ThemeSignatureEmblem';
+import { getThemeSignature } from '../themes/themeSignatures.mjs';
 import { useTheme } from '../context/ThemeContext';
 
 const NAV_SECTIONS = [
@@ -16,7 +18,7 @@ const NAV_SECTIONS = [
     code: 'COCKPIT',
     secIcon: 'sec_cockpit',
     items: [
-      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Live Flight Telemetry' }
+      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Telemetry, Health & Triage' }
     ]
   },
   {
@@ -24,23 +26,29 @@ const NAV_SECTIONS = [
     secIcon: 'sec_cleaner',
     items: [
       { id: 'cleaner', icon: 'cleaner', label: 'System & Clean', desc: 'Temp, OS & Browser Purge' },
-      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Large Files, SHA-256 & Links' }
+      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Sunburst, Large Files & Dupes' }
     ]
   },
   {
-    code: 'PERFORMANCE & APPS',
+    code: 'PERFORMANCE & GAMING',
     secIcon: 'sec_perf',
     items: [
-      { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Drives, Startup & Services' },
-      { id: 'debloaters', icon: 'debloaters', label: 'Game & Debloater', desc: 'Gaming Ultra & 10 Tweaks' },
-      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Uninstaller & Auto Tasks' }
+      { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Startup, Services & Games' },
+      { id: 'debloaters', icon: 'debloaters', label: 'Game & Debloater', desc: 'Gaming Ultra & 10 Tweaks' }
+    ]
+  },
+  {
+    code: 'APPS & AUTOMATION',
+    secIcon: 'sec_apps',
+    items: [
+      { id: 'apps', icon: 'apps', label: 'Apps & Extensions', desc: 'Uninstaller, Winget & Tasks' }
     ]
   },
   {
     code: 'NETWORK & SECURITY',
     secIcon: 'sec_sec',
     items: [
-      { id: 'network', icon: 'network', label: 'Network & Wi-Fi', desc: 'Sockets, Repairs & Wi-Fi Keys' },
+      { id: 'network', icon: 'network', label: 'Network & Wi-Fi', desc: 'Sockets, Repairs, Route & Wi-Fi' },
       { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Multi-Node Bench & Ping' },
       { id: 'security', icon: 'security', label: 'DNS & Recovery', desc: 'DoH Shield & Restore Points' }
     ]
@@ -145,8 +153,9 @@ export default React.memo(function Navigation({
   isNetOverlayEnabled = true,
   onToggleNetOverlay
 }) {
-  const { theme } = useTheme();
+  const { theme, themeId } = useTheme();
   const isLight = Boolean(theme?.isLight);
+  const sig = getThemeSignature(themeId);
   const ramPercent = sysStats?.memUsagePercent ?? 0;
 
   return (
@@ -157,10 +166,14 @@ export default React.memo(function Navigation({
           <div key={sec.code} className="space-y-[3px]">
             <div className="px-2 flex items-center gap-1.5">
               <Icon3D name={sec.secIcon} size={11} />
-              <span className="text-[8.5px] font-mono font-bold text-slate-400/95 tracking-[0.14em] uppercase whitespace-nowrap">
+              <span className={`text-[8.5px] font-mono font-bold tracking-[0.14em] uppercase whitespace-nowrap ${
+                isLight ? 'text-slate-600' : 'text-slate-400'
+              }`}>
                 {sec.code}
               </span>
-              <span className="h-[1px] flex-1 ml-1 bg-gradient-to-r from-white/15 via-white/5 to-transparent" />
+              <span className={`h-[1px] flex-1 ml-1 bg-gradient-to-r to-transparent ${
+                isLight ? 'from-slate-900/15 via-slate-900/5' : 'from-white/15 via-white/5'
+              }`} />
             </div>
 
             <nav className="space-y-[3px]">
@@ -175,16 +188,20 @@ export default React.memo(function Navigation({
                     title={`${tab.label} — ${tab.desc}`}
                     className={`group w-full flex items-center justify-between px-2 py-[5px] rounded-xl text-xs cursor-pointer text-left ${
                       isActive
-                        ? 'glass-nav-pill-active text-white font-bold'
-                        : 'glass-nav-pill text-slate-200/90 font-medium hover:text-white'
+                        ? (isLight ? 'glass-nav-pill-active text-slate-950 font-bold' : 'glass-nav-pill-active text-white font-bold')
+                        : (isLight ? 'glass-nav-pill text-slate-800 font-semibold hover:text-slate-950' : 'glass-nav-pill text-slate-200 font-medium hover:text-white')
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
                           isActive
-                            ? 'bg-black/45 border-[#ff5500]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
-                            : 'bg-black/30 border-white/[0.07] group-hover:border-white/[0.16]'
+                            ? (isLight
+                                ? 'bg-white border-rose-500/35 shadow-sm'
+                                : 'bg-black/45 border-[#ff5500]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]')
+                            : (isLight
+                                ? 'bg-slate-900/[0.06] border-slate-900/10 group-hover:border-slate-900/20'
+                                : 'bg-black/30 border-white/[0.07] group-hover:border-white/[0.16]')
                         }`}
                       >
                         <Icon3D name={tab.icon || tab.id} size={16} active={isActive} />
@@ -195,8 +212,10 @@ export default React.memo(function Navigation({
                           {tab.label}
                         </span>
                         <span className={`hidden [@media(min-height:960px)]:block text-[8.5px] font-mono truncate leading-tight ${
-                          isActive ? 'text-orange-200/85 font-medium' : 'text-slate-400/85'
-                        }`}>
+                          isActive
+                            ? (isLight ? 'font-semibold' : 'text-orange-200/85 font-medium')
+                            : (isLight ? 'text-slate-600' : 'text-slate-400')
+                        }`} style={isActive && isLight ? { color: 'var(--accent-text)' } : undefined}>
                           {tab.desc}
                         </span>
                       </div>
@@ -311,10 +330,13 @@ export default React.memo(function Navigation({
           </div>
         )}
 
-        {/* Quiet Chassis Footer */}
-        <div className="pt-1 border-t border-white/[0.08] px-1.5 flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums">
-          <span className="font-semibold text-slate-300 tracking-wider">FORGED CORE</span>
-          <span className="text-slate-400">
+        {/* Quiet Chassis Footer — Active Theme Collector Crest */}
+        <div className="pt-1 border-t border-white/[0.08] px-1.5 flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums gap-1.5">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300 tracking-wider min-w-0 truncate">
+            <ThemeSignatureEmblem themeId={themeId} size={15} className="shrink-0" />
+            <span className="truncate">{sig.signatureLabel}</span>
+          </span>
+          <span className="text-slate-400 shrink-0">
             {sysStats ? `${sysStats.cpuCores || 0}T · ${sysStats.uptimeHours || '0'}h` : 'USER-MODE'}
           </span>
         </div>

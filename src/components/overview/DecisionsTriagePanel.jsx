@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
-  Scale,
   Loader2,
   ShieldAlert,
   SlidersHorizontal,
   ArrowRight
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import { ALLOWED_TRIAGE_TARGETS, TRIAGE_PRESETS } from '../../utils/decisionsTriage.mjs';
 
 const TARGET_LABELS = {
@@ -145,7 +145,7 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Scale className="w-4 h-4 text-[#ff7029] shrink-0" />
+            <Icon3D name="triage_scorer" size={22} active className="shrink-0" />
             <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
               Calibrated Triage &amp; Rubric Scorer
             </h3>
