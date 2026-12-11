@@ -4,6 +4,7 @@ const { app, Tray, Menu, nativeImage, Notification } = electronApi;
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const net = require('net');
 
 const systemInfo = require('./engines/system-info');
 const optimizer = require('./engines/optimizer');
@@ -14,11 +15,14 @@ const bandwidth = require('./engines/bandwidth');
 const scheduler = require('./engines/scheduler');
 const {
   VALID_HUD_CORNERS,
+  VALID_HUD_LAYOUTS,
+  DEFAULT_STATS_HUD_LAYOUT,
   DEFAULT_HUD_OPACITY,
   DEFAULT_HUD_TOGGLE_HOTKEY,
   DEFAULT_STATS_HUD_METRICS,
   DEFAULT_NET_HUD_METRICS,
   normalizeHudCorner,
+  normalizeHudLayout,
   normalizeHudFontSize,
   normalizeHudOpacity,
   normalizeStatsHudMetrics,
@@ -56,6 +60,7 @@ const DEFAULT_SETTINGS = {
   showStatsOverlay: false,
   hudFontSize: 'medium',
   statsHudCorner: 'top-right',
+  statsHudLayout: DEFAULT_STATS_HUD_LAYOUT,
   netHudCorner: 'bottom-left',
   hudOpacity: DEFAULT_HUD_OPACITY,
   hudToggleHotkey: DEFAULT_HUD_TOGGLE_HOTKEY,
@@ -80,21 +85,33 @@ const CORNER_LABELS = {
   'bottom-right': 'Bottom-Right'
 };
 
+const LAYOUT_LABELS = {
+  horizontal: 'Horizontal Ribbon',
+  vertical: 'Vertical Stack'
+};
+
 const STATS_METRIC_LABELS = [
   ['fps', 'FPS'],
   ['fps1Low', '1% Low FPS'],
   ['fps01Low', '0.1% Low FPS'],
   ['frameTimeMs', 'Frame Time (ms)'],
+  ['sparkline', 'Frame-Time Sparkline'],
   ['cpuUsage', 'CPU Usage (%)'],
   ['cpuTemp', 'CPU Temp (°C)'],
   ['gpuUsage', 'GPU Usage (%)'],
-  ['gpuTemp', 'GPU Temp (°C)']
+  ['gpuTemp', 'GPU Temp (°C)'],
+  ['ram', 'RAM Usage (%)'],
+  ['gameProfile', 'Active Game Profile Badge'],
+  ['microBars', 'CPU/GPU/RAM Micro-Bars']
 ];
 
 const NET_METRIC_LABELS = [
   ['download', 'Download Speed (↓)'],
   ['upload', 'Upload Speed (↑)'],
-  ['sessionTotal', 'Session Total']
+  ['sessionTotal', 'Session Total'],
+  ['sparkline', 'Activity Sparkline Bars'],
+  ['autoDimIdle', 'Auto-Dim When Idle'],
+  ['ping', 'Live Ping (ms)']
 ];
 
 function getSettingsPath(options = {}) {
@@ -170,6 +187,7 @@ function normalizeSettingsObject(raw = {}) {
     showStatsOverlay: typeof merged.showStatsOverlay === 'boolean' ? merged.showStatsOverlay : DEFAULT_SETTINGS.showStatsOverlay,
     hudFontSize: normalizeHudFontSize(merged.hudFontSize, DEFAULT_SETTINGS.hudFontSize),
     statsHudCorner: normalizeHudCorner(merged.statsHudCorner, DEFAULT_SETTINGS.statsHudCorner),
+    statsHudLayout: normalizeHudLayout(merged.statsHudLayout, DEFAULT_SETTINGS.statsHudLayout),
     netHudCorner: normalizeHudCorner(merged.netHudCorner, DEFAULT_SETTINGS.netHudCorner),
     hudOpacity: normalizeHudOpacity(merged.hudOpacity, DEFAULT_SETTINGS.hudOpacity),
     hudToggleHotkey: normalizeHudHotkey(merged.hudToggleHotkey, DEFAULT_SETTINGS.hudToggleHotkey),
@@ -247,6 +265,7 @@ function saveSettings(partial = {}, options = {}) {
     showStatsOverlay: typeof partial.showStatsOverlay === 'boolean' ? partial.showStatsOverlay : current.showStatsOverlay,
     hudFontSize: normalizeHudFontSize(partial.hudFontSize, current.hudFontSize),
     statsHudCorner: normalizeHudCorner(partial.statsHudCorner, current.statsHudCorner),
+    statsHudLayout: normalizeHudLayout(partial.statsHudLayout, current.statsHudLayout),
     netHudCorner: normalizeHudCorner(partial.netHudCorner, current.netHudCorner),
     hudOpacity: partial.hudOpacity !== undefined ? normalizeHudOpacity(partial.hudOpacity, current.hudOpacity) : current.hudOpacity,
     hudToggleHotkey: nextHotkey,
@@ -308,8 +327,34 @@ function getLiveAppVersion() {
   return '0.0.0';
 }
 
+// Lightweight zero-child-process user-mode TCP RTT probe for opt-in Live Ping HUD readout
+function probeTcpPingMs(host = '1.1.1.1', port = 443, timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let settled = false;
+    let socket = null;
+    const done = (ms) => {
+      if (settled) return;
+      settled = true;
+      try { socket?.destroy(); } catch {}
+      resolve(ms);
+    };
+    try {
+      socket = net.createConnection({ host, port });
+      socket.setTimeout(timeoutMs);
+      socket.once('connect', () => done(Math.max(1, Date.now() - start)));
+      socket.once('timeout', () => done(null));
+      socket.once('error', () => done(null));
+    } catch {
+      done(null);
+    }
+  });
+}
+
 function createNetHudController(deps = {}) {
   const telSvc = deps.telemetryService || telemetryService;
+  const measurePingFn = typeof deps.measurePing === 'function' ? deps.measurePing : probeTcpPingMs;
+  const pingIntervalMs = Number.isFinite(Number(deps.pingIntervalMs)) ? Math.max(500, Number(deps.pingIntervalMs)) : 3000;
   let activeTheme = 'forged-carbon';
   let activeFontSize = 'medium';
   let activeCorner = 'bottom-left';
@@ -317,12 +362,18 @@ function createNetHudController(deps = {}) {
   let activeMetrics = { ...DEFAULT_NET_HUD_METRICS };
   let widgetEnabled = true;
   let latestTraffic = {
+    downBytesPerSec: 0,
+    upBytesPerSec: 0,
     downValue: '0',
     downUnit: 'B/s',
     upValue: '0',
     upUnit: 'B/s',
     sessionTotalText: '0 B'
   };
+  let latestPingMs = null;
+  let pingTimer = null;
+  let pingInFlight = false;
+  let idlePushStreak = 0;
   let lastSentTheme = null;
   let lastSentFont = null;
   let lastSentCorner = null;
@@ -338,9 +389,53 @@ function createNetHudController(deps = {}) {
     lastSentOpacity = null;
     lastSentMetricsSig = '';
     lastNetHudSig = '';
+    idlePushStreak = 0;
   };
 
   const shouldBeVisible = () => Boolean(widgetEnabled && hasAnyHudMetricEnabled(activeMetrics));
+
+  const stopPingTimer = () => {
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    pingInFlight = false;
+  };
+
+  const runPingSample = async () => {
+    if (pingInFlight || !shouldBeVisible() || !activeMetrics.ping) return;
+    pingInFlight = true;
+    try {
+      const ms = await measurePingFn();
+      if (shouldBeVisible() && activeMetrics.ping) {
+        const nextPing = (ms !== null && ms !== undefined && Number.isFinite(Number(ms)) && Number(ms) >= 0)
+          ? Math.round(Number(ms))
+          : null;
+        if (nextPing !== latestPingMs) {
+          latestPingMs = nextPing;
+          pushTraffic(false);
+        }
+      }
+    } catch {} finally {
+      pingInFlight = false;
+    }
+  };
+
+  const syncPingTimer = () => {
+    const wantPing = Boolean(shouldBeVisible() && activeMetrics.ping);
+    if (!wantPing) {
+      stopPingTimer();
+      latestPingMs = null;
+      return;
+    }
+    if (!pingTimer) {
+      void runPingSample();
+      pingTimer = setInterval(() => {
+        void runPingSample();
+      }, pingIntervalMs);
+      if (typeof pingTimer.unref === 'function') pingTimer.unref();
+    }
+  };
 
   const buildPayload = ({ remeasure = true, display = null } = {}) => ({
     ...(remeasure ? { remeasure: true } : {}),
@@ -354,6 +449,9 @@ function createNetHudController(deps = {}) {
     dlUnit: String(latestTraffic.downUnit || 'B/s'),
     ul: String(latestTraffic.upValue ?? '0'),
     ulUnit: String(latestTraffic.upUnit || 'B/s'),
+    rawDownBps: Math.max(0, Number(latestTraffic.downBytesPerSec) || 0),
+    rawUpBps: Math.max(0, Number(latestTraffic.upBytesPerSec) || 0),
+    pingMs: activeMetrics.ping ? latestPingMs : null,
     total: String(latestTraffic.sessionTotalText || '0 B')
   });
 
@@ -361,9 +459,11 @@ function createNetHudController(deps = {}) {
 
   const pushTraffic = (forceMeta = false, { remeasure = false } = {}) => {
     if (!shouldBeVisible()) {
+      stopPingTimer();
       hudWinCtrl.hide();
       return;
     }
+    syncPingTimer();
     if (!hudWinCtrl.isDomReady()) return;
 
     const becameVisible = hudWinCtrl.showInactiveAndTrack();
@@ -371,22 +471,54 @@ function createNetHudController(deps = {}) {
     const dlUnit = String(latestTraffic.downUnit || 'B/s');
     const ul = String(latestTraffic.upValue ?? '0');
     const ulUnit = String(latestTraffic.upUnit || 'B/s');
+    const rawDownBps = Math.max(0, Number(latestTraffic.downBytesPerSec) || 0);
+    const rawUpBps = Math.max(0, Number(latestTraffic.upBytesPerSec) || 0);
     const total = String(latestTraffic.sessionTotalText || '0 B');
+    const pingMs = activeMetrics.ping ? latestPingMs : null;
     const resolvedTheme = activeTheme || 'forged-carbon';
     const resolvedFont = activeFontSize || 'medium';
     const resolvedCorner = activeCorner || 'bottom-left';
     const resolvedOpacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
     const resolvedMetrics = normalizeNetHudMetrics(activeMetrics);
     const metricsSig = JSON.stringify(resolvedMetrics);
-    const mKey = `${resolvedMetrics.download ? 1 : 0}${resolvedMetrics.upload ? 1 : 0}${resolvedMetrics.sessionTotal ? 1 : 0}`;
-    const sig = `${resolvedTheme}|${resolvedFont}|${resolvedCorner}|${resolvedOpacity}|${mKey}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}`;
+    const mKey = [
+      resolvedMetrics.download ? 1 : 0,
+      resolvedMetrics.upload ? 1 : 0,
+      resolvedMetrics.sessionTotal ? 1 : 0,
+      resolvedMetrics.sparkline ? 1 : 0,
+      resolvedMetrics.autoDimIdle ? 1 : 0,
+      resolvedMetrics.ping ? 1 : 0
+    ].join('');
+
+    const isIdleSample = rawDownBps < 1024 && rawUpBps < 1024;
+    if (isIdleSample) {
+      idlePushStreak = Math.min(10, idlePushStreak + 1);
+    } else {
+      idlePushStreak = 0;
+    }
+    // Allow first 4 idle ticks through so sparkline drains and idle auto-dim triggers, then throttle idle duplicates
+    const sparkTickKey = (!isIdleSample && resolvedMetrics.sparkline)
+      ? `${Math.round(rawDownBps / 256)}:${Math.round(rawUpBps / 256)}`
+      : (idlePushStreak <= 4 ? `idle:${idlePushStreak}` : 'idle:settled');
+
+    const sig = `${resolvedTheme}|${resolvedFont}|${resolvedCorner}|${resolvedOpacity}|${mKey}|${dl}|${dlUnit}|${ul}|${ulUnit}|${total}|${pingMs ?? ''}|${sparkTickKey}`;
 
     if (!forceMeta && !remeasure && !becameVisible && sig === lastNetHudSig) {
       return;
     }
     lastNetHudSig = sig;
 
-    const payload = { dl, dlUnit, ul, ulUnit, total, ...(remeasure ? { remeasure: true } : {}) };
+    const payload = {
+      dl,
+      dlUnit,
+      ul,
+      ulUnit,
+      rawDownBps,
+      rawUpBps,
+      pingMs,
+      total,
+      ...(remeasure ? { remeasure: true } : {})
+    };
     if (forceMeta || becameVisible || resolvedTheme !== lastSentTheme) {
       payload.themeId = resolvedTheme;
       lastSentTheme = resolvedTheme;
@@ -422,7 +554,7 @@ function createNetHudController(deps = {}) {
     channel: 'hud:netPayload',
     htmlPath: path.join(__dirname, 'tray-widget.html'),
     defaultCorner: 'bottom-left',
-    defaultSize: { width: 240, height: 34 },
+    defaultSize: { width: 290, height: 36 },
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
     getMargins: () => ({ marginX: 10, marginY: 4 }),
@@ -446,9 +578,11 @@ function createNetHudController(deps = {}) {
       widgetEnabled = Boolean(s.showTraySpeedWidget);
 
       if (!shouldBeVisible()) {
+        stopPingTimer();
         hudWinCtrl.hide();
         return;
       }
+      syncPingTimer();
       if (!hudWinCtrl.getWindow()) {
         hudWinCtrl.createOrShow();
         return;
@@ -482,9 +616,11 @@ function createNetHudController(deps = {}) {
     updateMetrics: (metrics) => {
       activeMetrics = normalizeNetHudMetrics(metrics);
       if (!shouldBeVisible()) {
+        stopPingTimer();
         hudWinCtrl.hide();
         return;
       }
+      syncPingTimer();
       if (!hudWinCtrl.getWindow()) {
         hudWinCtrl.createOrShow();
         return;
@@ -493,8 +629,15 @@ function createNetHudController(deps = {}) {
     },
     bumpTopmost: () => hudWinCtrl.bumpTopmostIfVisible(),
     isVisible: () => hudWinCtrl.isVisible(),
-    hide: () => hudWinCtrl.hide(),
-    destroy: () => hudWinCtrl.destroy(),
+    isPingActive: () => Boolean(pingTimer),
+    hide: () => {
+      stopPingTimer();
+      hudWinCtrl.hide();
+    },
+    destroy: () => {
+      stopPingTimer();
+      hudWinCtrl.destroy();
+    },
     getWindow: () => hudWinCtrl.getWindow(),
     getCoordinator: () => hudWinCtrl.getCoordinator()
   };
@@ -917,6 +1060,17 @@ function createTrayManager({
               checked: Boolean(settings.statsHudMetrics?.[key]),
               click: (item) => {
                 applySettingUpdate({ statsHudMetrics: { [key]: item.checked } });
+              }
+            }))
+          },
+          {
+            label: 'Stats HUD Layout',
+            submenu: VALID_HUD_LAYOUTS.map((layout) => ({
+              label: LAYOUT_LABELS[layout] || layout,
+              type: 'radio',
+              checked: normalizeHudLayout(settings.statsHudLayout, DEFAULT_STATS_HUD_LAYOUT) === layout,
+              click: () => {
+                applySettingUpdate({ statsHudLayout: layout });
               }
             }))
           },

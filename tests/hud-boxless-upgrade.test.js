@@ -1,0 +1,383 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+
+const ROOT = path.resolve(__dirname, '..');
+const hudLayout = require('../electron/hud-layout');
+const overlayMod = require('../electron/overlay');
+const trayMod = require('../electron/tray');
+const ipcValidator = require('../electron/ipc-validator');
+
+function makeEl(id, tag = 'div') {
+  const attrs = new Map();
+  const children = [];
+  const el = {
+    id,
+    tagName: tag.toUpperCase(),
+    textContent: '',
+    title: '',
+    style: {},
+    dataset: {},
+    children,
+    get firstChild() { return children[0] || null; },
+    appendChild(child) { children.push(child); return child; },
+    removeChild(child) {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      return child;
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    getBoundingClientRect() { return { width: 320, height: 34 }; },
+    scrollWidth: 320,
+    scrollHeight: 34
+  };
+  return el;
+}
+
+function createHudSandbox(elementIds) {
+  const map = new Map();
+  for (const id of elementIds) {
+    map.set(id, makeEl(id));
+  }
+  const cssVars = new Map();
+  const docEl = {
+    style: {
+      alignItems: '',
+      justifyContent: '',
+      setProperty(k, v) { cssVars.set(k, String(v)); },
+      getPropertyValue(k) { return cssVars.get(k) || ''; }
+    }
+  };
+  const listeners = new Map();
+  const document = {
+    documentElement: docEl,
+    body: { style: { alignItems: '', justifyContent: '' } },
+    getElementById(id) { return map.get(id) || null; },
+    createElementNS(_ns, tag) { return makeEl('', tag); },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    fonts: null
+  };
+
+  let overlayCb = null;
+  let netCb = null;
+  const sizeNotifications = [];
+  const windowObj = {
+    document,
+    hudBridge: {
+      onOverlayPayload(cb) { overlayCb = cb; },
+      onNetPayload(cb) { netCb = cb; },
+      notifySize(sz) { sizeNotifications.push(sz); }
+    },
+    requestAnimationFrame(cb) { cb(); return 1; },
+    cancelAnimationFrame() {}
+  };
+  windowObj.window = windowObj;
+  windowObj.globalThis = windowObj;
+
+  const ctx = vm.createContext(windowObj);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'electron', 'hud-theme.js'), 'utf8'), ctx);
+  return {
+    ctx,
+    map,
+    cssVars,
+    sizeNotifications,
+    emitDomReady() {
+      for (const fn of (listeners.get('DOMContentLoaded') || [])) fn();
+    },
+    getOverlayCb: () => overlayCb,
+    getNetCb: () => netCb
+  };
+}
+
+function createMockElectronEnv() {
+  const ipc = new EventEmitter();
+  const scr = new EventEmitter();
+  scr.getPrimaryDisplay = () => ({
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+    scaleFactor: 1,
+    rotation: 0
+  });
+  scr.getDisplayMatching = () => scr.getPrimaryDisplay();
+
+  class FakeWin extends EventEmitter {
+    constructor(opts) {
+      super();
+      this.opts = opts;
+      this.bounds = { x: opts.x || 0, y: opts.y || 0, width: opts.width || 300, height: opts.height || 38 };
+      this.visible = false;
+      this.destroyed = false;
+      this.resizable = Boolean(opts.resizable);
+      this.sentMessages = [];
+      this.webContents = Object.assign(new EventEmitter(), {
+        send: (channel, payload) => this.sentMessages.push({ channel, payload }),
+        setWindowOpenHandler: () => {}
+      });
+    }
+    loadFile() {}
+    isDestroyed() { return this.destroyed; }
+    isVisible() { return this.visible; }
+    showInactive() { this.visible = true; }
+    hide() { this.visible = false; }
+    destroy() { this.destroyed = true; this.visible = false; this.emit('closed'); }
+    getBounds() { return { ...this.bounds }; }
+    setBounds(b) { this.bounds = { ...b }; }
+    setPosition(x, y) { this.bounds.x = x; this.bounds.y = y; }
+    isResizable() { return this.resizable; }
+    setResizable(r) { this.resizable = Boolean(r); }
+    setIgnoreMouseEvents() {}
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    moveTop() {}
+    getNativeWindowHandle() { return Buffer.alloc(8, 1); }
+  }
+
+  return {
+    BrowserWindow: FakeWin,
+    ipcMain: ipc,
+    screen: scr,
+    hudCoordinator: hudLayout.createHudStackCoordinator({ screen: scr })
+  };
+}
+
+test('HUD Upgrade: layout normalization, vertical maxHeight headroom, and IPC validation', () => {
+  assert.equal(hudLayout.normalizeHudLayout('vertical'), 'vertical');
+  assert.equal(hudLayout.normalizeHudLayout('horizontal'), 'horizontal');
+  assert.equal(hudLayout.normalizeHudLayout('diagonal'), 'horizontal');
+
+  // Visual-only options do not keep an otherwise empty HUD visible
+  assert.equal(hudLayout.hasAnyHudMetricEnabled({ sparkline: true, microBars: true, autoDimIdle: true }), false);
+  assert.equal(hudLayout.hasAnyHudMetricEnabled({ sparkline: true, ram: true }), true);
+  assert.equal(hudLayout.hasAnyHudMetricEnabled({ autoDimIdle: true, ping: true }), true);
+
+  // Vertical stack height (e.g. 168px) fits without being clipped at 72px
+  const fittedVertical = hudLayout.computeFittedHudSize({ width: 240, height: 38 }, { width: 210, height: 168, force: true });
+  assert.ok(fittedVertical.height >= 168, `Expected vertical HUD height >= 168, got ${fittedVertical.height}`);
+
+  // IPC validator accepts statsHudLayout horizontal/vertical and rejects invalid values
+  assert.equal(ipcValidator.validateChannelArgs('tray:updateSettings', [{ statsHudLayout: 'vertical' }]).valid, true);
+  assert.equal(ipcValidator.validateChannelArgs('tray:updateSettings', [{ statsHudLayout: 'horizontal' }]).valid, true);
+  assert.equal(ipcValidator.validateChannelArgs('tray:updateSettings', [{ statsHudLayout: 'floating-card' }]).valid, false);
+});
+
+test('HUD Upgrade: hud-theme.js covers all 18 themes, ping tones, and layout switching', () => {
+  const sb = createHudSandbox(['hudRoot']);
+  const themeIds = Object.keys(sb.ctx.THEME_HUD);
+  assert.equal(themeIds.length, 18, 'Expected all 18 themes in THEME_HUD');
+
+  for (const id of themeIds) {
+    const p = sb.ctx.THEME_HUD[id];
+    for (const key of ['dl', 'ul', 'fps', 'spark', 'ram', 'badge', 'unit', 'label']) {
+      assert.ok(typeof p[key] === 'string' && p[key].startsWith('#'), `Theme ${id} missing hex token ${key}`);
+    }
+  }
+
+  assert.equal(sb.ctx.getPingTone(18).tier, 'normal');
+  assert.equal(sb.ctx.getPingTone(64).tier, 'moderate');
+  assert.equal(sb.ctx.getPingTone(135).tier, 'high');
+
+  sb.ctx.setOverlayCorner('top-right');
+  sb.ctx.setOverlayLayout('vertical');
+  assert.equal(sb.map.get('hudRoot').dataset.layout, 'vertical');
+  assert.equal(sb.map.get('hudRoot').dataset.align, 'right');
+
+  sb.ctx.setOverlayCorner('bottom-left');
+  assert.equal(sb.map.get('hudRoot').dataset.align, 'left');
+});
+
+test('HUD Upgrade: overlay-renderer.js sparkline, CPU/GPU/RAM micro-bars, Game Profile badge, and vertical stack', () => {
+  const ids = [
+    'hudRoot', 'grpProfile', 'profileNameVal', 'divProfileFps',
+    'grpFps', 'partFps', 'fpsVal', 'fpsWarn', 'partSparkline', 'fpsSparkSvg', 'fpsSparkHalo', 'fpsSparkLine', 'fpsSparkSpike',
+    'partFrameTime', 'frameTimeVal', 'partFps1Low', 'fps1LowVal', 'partFps01Low', 'fps01LowVal',
+    'divFpsCpu', 'grpCpu', 'cpuUsageVal', 'cpuTempVal', 'cpuBarTrack', 'cpuBarFill',
+    'divCpuGpu', 'grpGpu', 'gpuUsageVal', 'gpuTempVal', 'gpuBarTrack', 'gpuBarFill',
+    'divGpuRam', 'grpRam', 'ramUsageVal', 'ramGbVal', 'ramBarTrack', 'ramBarFill'
+  ];
+  const sb = createHudSandbox(ids);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8'), sb.ctx);
+  sb.emitDomReady();
+
+  const onPayload = sb.getOverlayCb();
+  assert.equal(typeof onPayload, 'function');
+
+  // Push steady samples + 1 stutter spike + active Game Profile + vertical layout
+  const frameTimes = [6.8, 7.0, 6.9, 7.1, 24.5, 7.0];
+  for (const ft of frameTimes) {
+    onPayload({
+      themeId: 'ironman-mark85',
+      corner: 'top-right',
+      layout: 'vertical',
+      opacity: 0.9,
+      metrics: hudLayout.DEFAULT_STATS_HUD_METRICS,
+      stats: {
+        fps: Math.round(1000 / ft),
+        avgFrameTimeMs: ft,
+        fps1Low: 118,
+        cpuUsage: 42,
+        cpuTemp: 84, // high temp overrides moderate/normal usage tone on micro-bar
+        gpuUsage: 88,
+        gpuTemp: 69,
+        ramUsage: 56,
+        usedMemGB: 17.9,
+        activeGameProfile: 'Valorant'
+      }
+    });
+  }
+
+  assert.equal(sb.map.get('hudRoot').dataset.layout, 'vertical');
+  assert.equal(sb.map.get('grpProfile').style.display, 'inline-flex');
+  assert.equal(sb.map.get('profileNameVal').textContent, 'Valorant');
+  assert.equal(sb.map.get('ramUsageVal').textContent, '56%');
+  assert.equal(sb.map.get('ramGbVal').textContent, '17.9G');
+
+  // Sparkline rendered multi-point polyline and marked spike dot
+  const linePts = sb.map.get('fpsSparkLine').getAttribute('points') || '';
+  assert.ok(linePts.split(' ').length === frameTimes.length, `Expected ${frameTimes.length} sparkline points, got "${linePts}"`);
+  assert.equal(sb.map.get('fpsSparkSpike').style.display, 'inline');
+
+  // CPU micro-bar should reflect 'high' severity due to 84°C temp even at 42% usage
+  assert.equal(sb.map.get('cpuBarFill').dataset.tier, 'high');
+  assert.equal(sb.map.get('cpuBarFill').style.width, '42%');
+  assert.equal(sb.map.get('gpuBarFill').dataset.tier, 'high');
+  assert.equal(sb.map.get('ramBarFill').style.width, '56%');
+
+  // Clearing activeGameProfile hides the badge without hiding the HUD
+  onPayload({
+    stats: {
+      fps: 144,
+      avgFrameTimeMs: 6.9,
+      cpuUsage: 20,
+      cpuTemp: 48,
+      gpuUsage: 15,
+      gpuTemp: 40,
+      ramUsage: 44,
+      usedMemGB: 14.2,
+      activeGameProfile: ''
+    }
+  });
+  assert.equal(sb.map.get('grpProfile').style.display, 'none');
+  assert.equal(sb.map.get('hudRoot').style.display, 'inline-flex');
+});
+
+test('HUD Upgrade: tray-widget-renderer.js dual sparkline bars, idle auto-dim, and color-coded live ping', () => {
+  const ids = [
+    'hudRoot', 'grpNetSpark', 'netSparkSvg', 'netSparkBars',
+    'grpDl', 'dlVal', 'dlUnit', 'divDlUl',
+    'grpUl', 'ulVal', 'ulUnit', 'divUlPing',
+    'grpPing', 'pingVal', 'divPingSess',
+    'grpSess', 'netTotal'
+  ];
+  const sb = createHudSandbox(ids);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'electron', 'tray-widget-renderer.js'), 'utf8'), sb.ctx);
+  sb.emitDomReady();
+
+  const onNet = sb.getNetCb();
+  assert.equal(typeof onNet, 'function');
+
+  // 1. Active traffic + ping enabled -> full brightness, sparkline bars populated, ping colored
+  onNet({
+    themeId: 'cyberpunk',
+    opacity: 1.0,
+    metrics: { ...hudLayout.DEFAULT_NET_HUD_METRICS, ping: true, autoDimIdle: true, sparkline: true },
+    dl: '14.2', dlUnit: 'MB/s',
+    ul: '1.8', ulUnit: 'MB/s',
+    rawDownBps: 14200000,
+    rawUpBps: 1800000,
+    pingMs: 16,
+    total: '1.4 GB'
+  });
+
+  assert.equal(sb.map.get('grpPing').style.display, 'inline-flex');
+  assert.equal(sb.map.get('pingVal').textContent, '16');
+  assert.equal(sb.map.get('pingVal').dataset.tier, 'normal');
+  assert.equal(sb.map.get('hudRoot').dataset.idle, 'false');
+  assert.equal(sb.map.get('hudRoot').style.opacity, '1');
+  assert.equal(sb.map.get('netSparkBars').children.length, 16, 'Expected 8 paired DL+UL SVG rect bars');
+
+  // 2. Three consecutive idle ticks (< 1024 B/s) -> smoothly auto-dims
+  for (let i = 0; i < 3; i++) {
+    onNet({
+      dl: '0', dlUnit: 'B/s', ul: '0', ulUnit: 'B/s',
+      rawDownBps: 120, rawUpBps: 40, pingMs: 118, total: '1.4 GB'
+    });
+  }
+  assert.equal(sb.map.get('hudRoot').dataset.idle, 'true');
+  assert.ok(Number(sb.map.get('hudRoot').style.opacity) < 0.5, 'HUD must dim when idle');
+  assert.equal(sb.map.get('pingVal').dataset.tier, 'high');
+
+  // 3. Sudden download burst -> immediately snaps back to full opacity
+  onNet({
+    dl: '5.4', dlUnit: 'MB/s', ul: '200', ulUnit: 'KB/s',
+    rawDownBps: 5400000, rawUpBps: 200000, pingMs: 52, total: '1.5 GB'
+  });
+  assert.equal(sb.map.get('hudRoot').dataset.idle, 'false');
+  assert.equal(sb.map.get('hudRoot').style.opacity, '1');
+  assert.equal(sb.map.get('pingVal').dataset.tier, 'moderate');
+});
+
+test('HUD Upgrade: overlay layout controller, net opt-in ping probe lifecycle, and Boxless Halo CSP purity', async () => {
+  // 1. Overlay controller layout updates + signature differentiation
+  const sigH = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { fps: 144, ramUsage: 44 }, hudLayout.DEFAULT_STATS_HUD_METRICS, 'horizontal');
+  const sigV = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { fps: 144, ramUsage: 44 }, hudLayout.DEFAULT_STATS_HUD_METRICS, 'vertical');
+  assert.notEqual(sigH, sigV);
+
+  const ovEnv = createMockElectronEnv();
+  const ov = overlayMod.createOverlayController({ ...ovEnv, telemetryService: { setHudHwnd() {} } });
+  const ovWin = ov.createOrShowOverlay({ layout: 'horizontal' });
+  ovWin.webContents.emit('did-finish-load');
+  ovWin.sentMessages.length = 0;
+  ov.updateOverlayLayout('vertical');
+  assert.equal(ov.getState().activeLayout, 'vertical');
+  assert.equal(ovWin.sentMessages.some((m) => m.payload?.layout === 'vertical' && m.payload?.remeasure === true), true);
+  ov.destroyOverlay();
+
+  // 2. Net HUD opt-in ping probe runs ONLY when ping: true AND HUD visible
+  const netEnv = createMockElectronEnv();
+  let pingCalls = 0;
+  const netHud = trayMod.createNetHudController({
+    ...netEnv,
+    telemetryService: { setHudHwnd() {} },
+    pingIntervalMs: 5000,
+    measurePing: async () => {
+      pingCalls += 1;
+      return 19;
+    }
+  });
+  netHud.applySettings({
+    showTraySpeedWidget: true,
+    netHudMetrics: { ...hudLayout.DEFAULT_NET_HUD_METRICS, ping: false }
+  });
+  const netWin = netHud.getWindow();
+  netWin.webContents.emit('did-finish-load');
+  assert.equal(netHud.isPingActive(), false);
+  assert.equal(pingCalls, 0);
+
+  netHud.updateMetrics({ ...hudLayout.DEFAULT_NET_HUD_METRICS, ping: true });
+  assert.equal(netHud.isPingActive(), true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(pingCalls >= 1);
+  assert.equal(netWin.sentMessages.some((m) => m.payload?.pingMs === 19), true);
+
+  netHud.updateMetrics({ ...hudLayout.DEFAULT_NET_HUD_METRICS, ping: false });
+  assert.equal(netHud.isPingActive(), false);
+  netHud.destroy();
+
+  // 3. Boxless Halo OSD & strict CSP invariant check on both HTML files
+  for (const rel of ['electron/overlay.html', 'electron/tray-widget.html']) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.match(html, /connect-src 'none'/);
+    assert.match(html, /background:\s*transparent/);
+    assert.match(html, /border:\s*none/);
+    assert.match(html, /tabular-nums/);
+    assert.equal(/backdrop-filter/i.test(html), false, `${rel} must stay pure Boxless Halo OSD (no frosted card backdrop)`);
+  }
+});

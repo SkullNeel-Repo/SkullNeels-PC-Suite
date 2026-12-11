@@ -1,8 +1,10 @@
 const path = require('path');
 const {
   DEFAULT_HUD_OPACITY,
+  DEFAULT_STATS_HUD_LAYOUT,
   DEFAULT_STATS_HUD_METRICS,
   normalizeHudCorner,
+  normalizeHudLayout,
   normalizeHudFontSize,
   normalizeHudOpacity,
   normalizeStatsHudMetrics,
@@ -12,10 +14,24 @@ const {
 } = require('./hud-layout');
 const telemetryService = require('./engines/telemetry-service');
 
-function buildStatsSig(themeId, fontSize, corner, stats, metrics) {
+function buildStatsSig(themeId, fontSize, corner, stats, metrics, layout = DEFAULT_STATS_HUD_LAYOUT) {
   const m = normalizeStatsHudMetrics(metrics);
-  const mKey = `${m.fps ? 1 : 0}${m.fps1Low ? 1 : 0}${m.fps01Low ? 1 : 0}${m.frameTimeMs ? 1 : 0}${m.cpuUsage ? 1 : 0}${m.cpuTemp ? 1 : 0}${m.gpuUsage ? 1 : 0}${m.gpuTemp ? 1 : 0}`;
-  const base = `${themeId}|${fontSize}|${corner}|${mKey}`;
+  const mKey = [
+    m.fps ? 1 : 0,
+    m.fps1Low ? 1 : 0,
+    m.fps01Low ? 1 : 0,
+    m.frameTimeMs ? 1 : 0,
+    m.cpuUsage ? 1 : 0,
+    m.cpuTemp ? 1 : 0,
+    m.gpuUsage ? 1 : 0,
+    m.gpuTemp ? 1 : 0,
+    m.ram ? 1 : 0,
+    m.gameProfile ? 1 : 0,
+    m.sparkline ? 1 : 0,
+    m.microBars ? 1 : 0
+  ].join('');
+  const resolvedLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
+  const base = `${themeId}|${fontSize}|${corner}|${resolvedLayout}|${mKey}`;
   if (!stats || typeof stats !== 'object') return `${base}|none`;
   return [
     base,
@@ -27,7 +43,10 @@ function buildStatsSig(themeId, fontSize, corner, stats, metrics) {
     stats.cpuUsage ?? '',
     stats.cpuTemp ?? '',
     stats.gpuUsage ?? '',
-    stats.gpuTemp ?? ''
+    stats.gpuTemp ?? '',
+    stats.ramUsage ?? '',
+    stats.usedMemGB ?? '',
+    stats.activeGameProfile || ''
   ].join('|');
 }
 
@@ -36,12 +55,14 @@ function createOverlayController(deps = {}) {
   let activeTheme = 'forged-carbon';
   let activeFontSize = 'medium';
   let activeCorner = 'top-right';
+  let activeLayout = DEFAULT_STATS_HUD_LAYOUT;
   let activeOpacity = DEFAULT_HUD_OPACITY;
   let activeMetrics = { ...DEFAULT_STATS_HUD_METRICS };
   let latestStats = null;
   let lastSentTheme = null;
   let lastSentFont = null;
   let lastSentCorner = null;
+  let lastSentLayout = null;
   let lastSentOpacity = null;
   let lastSentMetricsSig = '';
   let wasD3dFullscreen = false;
@@ -56,6 +77,7 @@ function createOverlayController(deps = {}) {
     themeId: activeTheme || 'forged-carbon',
     fontSize: activeFontSize || 'medium',
     corner: activeCorner || 'top-right',
+    layout: activeLayout || DEFAULT_STATS_HUD_LAYOUT,
     opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
     metrics: { ...activeMetrics },
     ...(display ? { displayMeta: buildDisplayMeta(display) } : {}),
@@ -66,6 +88,7 @@ function createOverlayController(deps = {}) {
     lastSentTheme = null;
     lastSentFont = null;
     lastSentCorner = null;
+    lastSentLayout = null;
     lastSentOpacity = null;
     lastSentMetricsSig = '';
     lastPushedSig = '';
@@ -83,10 +106,11 @@ function createOverlayController(deps = {}) {
     const resolvedTheme = activeTheme || 'forged-carbon';
     const resolvedFont = activeFontSize || 'medium';
     const resolvedCorner = activeCorner || 'top-right';
+    const resolvedLayout = normalizeHudLayout(activeLayout, DEFAULT_STATS_HUD_LAYOUT);
     const resolvedOpacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
     const resolvedMetrics = normalizeStatsHudMetrics(activeMetrics);
     const metricsSig = JSON.stringify(resolvedMetrics);
-    const nextSig = `${buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics)}|${resolvedOpacity}`;
+    const nextSig = `${buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics, resolvedLayout)}|${resolvedOpacity}`;
 
     if (!forceMeta && !remeasure && nextSig === lastPushedSig) {
       return;
@@ -106,6 +130,10 @@ function createOverlayController(deps = {}) {
     if (forceMeta || resolvedCorner !== lastSentCorner) {
       payload.corner = resolvedCorner;
       lastSentCorner = resolvedCorner;
+    }
+    if (forceMeta || resolvedLayout !== lastSentLayout) {
+      payload.layout = resolvedLayout;
+      lastSentLayout = resolvedLayout;
     }
     if (forceMeta || resolvedOpacity !== lastSentOpacity) {
       payload.opacity = resolvedOpacity;
@@ -128,7 +156,7 @@ function createOverlayController(deps = {}) {
     channel: 'hud:payload',
     htmlPath: path.join(__dirname, 'overlay.html'),
     defaultCorner: 'top-right',
-    defaultSize: { width: 340, height: 38 },
+    defaultSize: { width: 380, height: 40 },
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
     getMargins: getMarginsForCorner,
@@ -145,6 +173,7 @@ function createOverlayController(deps = {}) {
     themeId,
     fontSize,
     corner,
+    layout,
     opacity,
     metrics,
     stats
@@ -153,6 +182,7 @@ function createOverlayController(deps = {}) {
     if (themeId) activeTheme = themeId;
     if (fontSize) activeFontSize = normalizeHudFontSize(fontSize, 'medium');
     if (corner) activeCorner = normalizeHudCorner(corner, 'top-right');
+    if (layout) activeLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
     if (opacity !== undefined && opacity !== null) activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
     if (metrics && typeof metrics === 'object') activeMetrics = normalizeStatsHudMetrics(metrics);
     if (stats) latestStats = stats;
@@ -225,6 +255,14 @@ function createOverlayController(deps = {}) {
     }
   };
 
+  const updateOverlayLayout = (layout) => {
+    activeLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
+    if (hudWinCtrl.getWindow()) {
+      hudWinCtrl.reanchor({ remeasure: true });
+      pushOverlayData(true, { remeasure: true });
+    }
+  };
+
   const updateOverlayOpacity = (opacity) => {
     activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
     if (hudWinCtrl.getWindow()) {
@@ -257,6 +295,7 @@ function createOverlayController(deps = {}) {
     updateOverlayTheme,
     updateOverlayFontSize,
     updateOverlayCorner,
+    updateOverlayLayout,
     updateOverlayOpacity,
     updateOverlayMetrics,
     bumpTopmostIfVisible,
@@ -268,6 +307,7 @@ function createOverlayController(deps = {}) {
       activeTheme,
       activeFontSize,
       activeCorner,
+      activeLayout,
       activeOpacity,
       activeMetrics: { ...activeMetrics },
       lastPushedSig

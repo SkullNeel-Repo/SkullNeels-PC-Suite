@@ -486,11 +486,43 @@ function syncBackgroundMonitors() {
   } catch {}
 }
 
+function enrichStatsForOverlay(hw) {
+  const base = (hw && typeof hw === 'object') ? hw : {};
+  let ramUsage = base.ramUsage;
+  let usedMemGB = base.usedMemGB;
+  let totalMemGB = base.totalMemGB;
+  try {
+    const totalMem = os.totalmem();
+    const freeMem = os.freemem();
+    if (totalMem > 0) {
+      const usedMem = Math.max(0, totalMem - freeMem);
+      ramUsage = Math.round((usedMem / totalMem) * 100);
+      usedMemGB = Number((usedMem / (1024 ** 3)).toFixed(1));
+      totalMemGB = Number((totalMem / (1024 ** 3)).toFixed(1));
+    }
+  } catch {}
+  let activeGameProfile = '';
+  try {
+    const status = activeGameProfileWatcher?.getStatus?.();
+    if (status?.activeProfile?.name) {
+      activeGameProfile = String(status.activeProfile.name).trim();
+    }
+  } catch {}
+  return {
+    ...base,
+    ramUsage,
+    usedMemGB,
+    totalMemGB,
+    activeGameProfile
+  };
+}
+
 function applyStatsOverlaySettings(settings) {
   if (!settings) return;
   overlay.updateOverlayTheme(settings.theme);
   overlay.updateOverlayFontSize(settings.hudFontSize);
   overlay.updateOverlayCorner(settings.statsHudCorner);
+  overlay.updateOverlayLayout(settings.statsHudLayout);
   overlay.updateOverlayOpacity(settings.hudOpacity);
   overlay.updateOverlayMetrics(settings.statsHudMetrics);
 }
@@ -504,9 +536,10 @@ function setStatsOverlayEnabled(enabled) {
       themeId: nextSettings.theme || 'forged-carbon',
       fontSize: nextSettings.hudFontSize || 'medium',
       corner: nextSettings.statsHudCorner || 'top-right',
+      layout: nextSettings.statsHudLayout || 'horizontal',
       opacity: nextSettings.hudOpacity ?? 1.0,
       metrics: nextSettings.statsHudMetrics,
-      stats: hardware.getLatest()
+      stats: enrichStatsForOverlay(hardware.getLatest())
     });
   } else {
     hardware.setOverlayActive(false);
@@ -642,7 +675,7 @@ app.whenReady().then(() => {
   });
 
   hardware.on('stats', (hw) => {
-    overlay.updateOverlayStats(hw);
+    overlay.updateOverlayStats(enrichStatsForOverlay(hw));
     updateNotifier?.handleHardwareTelemetry?.(hw);
     maintenanceRunNotifier?.handleHardwareTelemetry?.(hw);
     if (activeGameProfileWatcher) {
@@ -847,6 +880,9 @@ function setupIpc() {
     }
     if (safePartial?.statsHudCorner) {
       overlay.updateOverlayCorner(next.statsHudCorner);
+    }
+    if (safePartial?.statsHudLayout) {
+      overlay.updateOverlayLayout(next.statsHudLayout);
     }
     if (safePartial?.netHudCorner) {
       trayManager?.updateCorner?.(next.netHudCorner);

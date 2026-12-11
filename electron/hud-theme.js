@@ -1,40 +1,47 @@
 (function (global) {
-  // High-visibility boxless theme colors for transparent OSD speed monitoring & FPS text
+  // Upgraded Boxless Halo OSD palette across all 18 themes.
+  // Each theme pairs a distinct primary metric accent with crisp high-contrast secondary/sparkline/badge tones.
   var THEME_HUD = {
-    'forged-carbon':        { dl: '#22f3c4', ul: '#ff7029', fps: '#22f3c4', unit: '#e2e8f0', label: '#f1f5f9' },
-    'white-ruby':           { dl: '#ffffff', ul: '#ff2e55', fps: '#00f5d4', unit: '#f8fafc', label: '#ffffff' },
-    'gold-bronze':          { dl: '#fae0c3', ul: '#e0a96d', fps: '#ffe4b5', unit: '#f5ebe0', label: '#fdf8f3' },
-    'gold-sovereign':       { dl: '#f3e5ab', ul: '#d4af37', fps: '#fff4cc', unit: '#f5e6c4', label: '#fffdf7' },
-    'glass-clear-milk':     { dl: '#38bdf8', ul: '#e0f2fe', fps: '#38bdf8', unit: '#f1f5f9', label: '#ffffff' },
-    'glass-smoked-satin':   { dl: '#7dd3fc', ul: '#e0f2fe', fps: '#bae6fd', unit: '#f1f5f9', label: '#ffffff' },
-    'glass-mica-milk':      { dl: '#60a5fa', ul: '#eff6ff', fps: '#60a5fa', unit: '#f8fafc', label: '#ffffff' },
-    'doomsday-latveria':    { dl: '#34d399', ul: '#cbd5e1', fps: '#6ee7b7', unit: '#e2e8f0', label: '#f8fafc' },
-    'doomsday-volcanic':    { dl: '#fed7aa', ul: '#ef4444', fps: '#fb923c', unit: '#f5f5f4', label: '#fafaf9' },
-    'doomsday-bunker':      { dl: '#c084fc', ul: '#fbbf24', fps: '#e9d5ff', unit: '#e2e8f0', label: '#f8fafc' },
-    'matrix':               { dl: '#22ff66', ul: '#86efac', fps: '#22ff66', unit: '#bbf7d0', label: '#dcfce7' },
-    'cyberpunk':            { dl: '#00f0ff', ul: '#ff2a85', fps: '#00f0ff', unit: '#f5d0fe', label: '#fdf2f8' },
-    'spiderman-classic':    { dl: '#60a5fa', ul: '#ff2e38', fps: '#93c5fd', unit: '#f8fafc', label: '#ffffff' },
-    'spiderman-symbiote':   { dl: '#ffffff', ul: '#cbd5e1', fps: '#ffffff', unit: '#e2e8f0', label: '#ffffff' },
-    'spiderman-spiderverse':{ dl: '#00e5ff', ul: '#ff1744', fps: '#00e5ff', unit: '#f8fafc', label: '#ffffff' },
-    'ironman-mark85':       { dl: '#7df9ff', ul: '#d4af37', fps: '#7df9ff', unit: '#fef3c7', label: '#fffbeb' },
-    'ironman-jarvis':       { dl: '#00e5ff', ul: '#ffb703', fps: '#00e5ff', unit: '#e0f2fe', label: '#ecfeff' },
-    'ironman-stark':        { dl: '#38bdf8', ul: '#ef4444', fps: '#f3e5ab', unit: '#fef2f2', label: '#fef2f2' }
+    'forged-carbon':         { dl: '#22f3c4', ul: '#ff7029', fps: '#22f3c4', spark: '#38f8d2', ram: '#a5f3fc', badge: '#ff9654', unit: '#e2e8f0', label: '#f8fafc' },
+    'white-ruby':            { dl: '#38bdf8', ul: '#ff2e55', fps: '#00f5d4', spark: '#ff4d6d', ram: '#f8fafc', badge: '#ff4d6d', unit: '#f1f5f9', label: '#ffffff' },
+    'gold-bronze':           { dl: '#ffd89b', ul: '#ff8a4c', fps: '#ffe4b5', spark: '#ffb36b', ram: '#f5e1c8', badge: '#ffd166', unit: '#f5ebe0', label: '#fffaf3' },
+    'gold-sovereign':        { dl: '#ffe680', ul: '#f59e0b', fps: '#fff1a8', spark: '#fbbf24', ram: '#fef3c7', badge: '#fde047', unit: '#f5e6c4', label: '#fffdf7' },
+    'glass-clear-milk':      { dl: '#38bdf8', ul: '#a78bfa', fps: '#38bdf8', spark: '#7dd3fc', ram: '#e0f2fe', badge: '#67e8f9', unit: '#f1f5f9', label: '#ffffff' },
+    'glass-smoked-satin':    { dl: '#7dd3fc', ul: '#f472b6', fps: '#bae6fd', spark: '#38bdf8', ram: '#e2e8f0', badge: '#93c5fd', unit: '#f1f5f9', label: '#ffffff' },
+    'glass-mica-milk':       { dl: '#60a5fa', ul: '#34d399', fps: '#60a5fa', spark: '#93c5fd', ram: '#dbeafe', badge: '#38bdf8', unit: '#f8fafc', label: '#ffffff' },
+    'doomsday-latveria':     { dl: '#34d399', ul: '#fbbf24', fps: '#4ade80', spark: '#10b981', ram: '#d1fae5', badge: '#6ee7b7', unit: '#e2e8f0', label: '#f8fafc' },
+    'doomsday-volcanic':     { dl: '#fdba74', ul: '#ff3b30', fps: '#fb923c', spark: '#ff5722', ram: '#fed7aa', badge: '#ff6b4a', unit: '#f5f5f4', label: '#fafaf9' },
+    'doomsday-bunker':       { dl: '#c084fc', ul: '#fbbf24', fps: '#d8b4fe', spark: '#a855f7', ram: '#f3e8ff', badge: '#facc15', unit: '#e2e8f0', label: '#f8fafc' },
+    'matrix':                { dl: '#22ff66', ul: '#a3e635', fps: '#22ff66', spark: '#4ade80', ram: '#bbf7d0', badge: '#86efac', unit: '#bbf7d0', label: '#ecfdf5' },
+    'cyberpunk':             { dl: '#00f0ff', ul: '#ff2a85', fps: '#00f0ff', spark: '#f472b6', ram: '#fde047', badge: '#ff2a85', unit: '#f5d0fe', label: '#fdf2f8' },
+    'spiderman-classic':     { dl: '#60a5fa', ul: '#ff2e38', fps: '#60a5fa', spark: '#ff3b47', ram: '#dbeafe', badge: '#ff4d57', unit: '#f8fafc', label: '#ffffff' },
+    'spiderman-symbiote':    { dl: '#f8fafc', ul: '#a78bfa', fps: '#ffffff', spark: '#e2e8f0', ram: '#cbd5e1', badge: '#c4b5fd', unit: '#e2e8f0', label: '#ffffff' },
+    'spiderman-spiderverse': { dl: '#00e5ff', ul: '#ff1744', fps: '#00e5ff', spark: '#ff4081', ram: '#ffea00', badge: '#ff1744', unit: '#f8fafc', label: '#ffffff' },
+    'ironman-mark85':        { dl: '#7df9ff', ul: '#f59e0b', fps: '#7df9ff', spark: '#fbbf24', ram: '#fef3c7', badge: '#ffd166', unit: '#fef3c7', label: '#fffbeb' },
+    'ironman-jarvis':        { dl: '#00e5ff', ul: '#ffb703', fps: '#00e5ff', spark: '#38bdf8', ram: '#cffafe', badge: '#ffb703', unit: '#e0f2fe', label: '#ecfeff' },
+    'ironman-stark':         { dl: '#38bdf8', ul: '#ff3b30', fps: '#fde68a', spark: '#60a5fa', ram: '#fee2e2', badge: '#fbbf24', unit: '#fef2f2', label: '#ffffff' }
   };
 
   var LEVEL_TONES = {
     normal:   { color: '#39ff14', glow: 'rgba(57, 255, 20, 0.55)', tier: 'normal' },
-    moderate: { color: '#ffaa00', glow: 'rgba(255, 170, 0, 0.55)', tier: 'moderate' },
-    high:     { color: '#ff123d', glow: 'rgba(255, 18, 61, 0.65)', tier: 'high' }
+    moderate: { color: '#ffaa00', glow: 'rgba(255, 170, 0, 0.58)', tier: 'moderate' },
+    high:     { color: '#ff123d', glow: 'rgba(255, 18, 61, 0.68)', tier: 'high' }
   };
 
   var HUD_FONT_PRESETS = {
-    medium: { val: '14px',   lbl: '11px',   temp: '13px',   unit: '10.5px', height: '26px', gap: '8px',  divH: '12px' },
-    large:  { val: '17px',   lbl: '13px',   temp: '15.5px', unit: '12px',   height: '31px', gap: '10px', divH: '14px' },
-    xlarge: { val: '21px',   lbl: '15.5px', temp: '18.5px', unit: '14px',   height: '38px', gap: '12px', divH: '17px' }
+    medium: { val: '14px',   lbl: '10.5px', temp: '13px',   unit: '10px',   height: '28px', gap: '8px',  divH: '12px', sparkW: '52px', sparkH: '14px', barH: '2.5px' },
+    large:  { val: '17px',   lbl: '12.5px', temp: '15.5px', unit: '11.5px', height: '33px', gap: '10px', divH: '14px', sparkW: '62px', sparkH: '16px', barH: '3px'   },
+    xlarge: { val: '21px',   lbl: '15px',   temp: '18.5px', unit: '13.5px', height: '40px', gap: '12px', divH: '17px', sparkW: '74px', sparkH: '19px', barH: '3.5px' }
   };
+
+  var _currentFontKey = 'medium';
+  var _currentDisplayMeta = null;
+  var _currentCorner = 'top-right';
+  var _currentLayout = 'horizontal';
 
   global.THEME_HUD = THEME_HUD;
   global.HUD_FONT_PRESETS = HUD_FONT_PRESETS;
+  global.HUD_LEVEL_TONES = LEVEL_TONES;
 
   global.setOverlayTheme = function (themeId) {
     var p = THEME_HUD[themeId] || THEME_HUD['forged-carbon'];
@@ -42,13 +49,13 @@
     root.setProperty('--hud-dl', p.dl);
     root.setProperty('--hud-ul', p.ul);
     root.setProperty('--hud-fps', p.fps);
+    root.setProperty('--hud-spark', p.spark || p.fps);
+    root.setProperty('--hud-ram', p.ram || p.unit);
+    root.setProperty('--hud-badge', p.badge || p.ul);
     root.setProperty('--hud-unit', p.unit);
     root.setProperty('--hud-label', p.label);
-    root.setProperty('--hud-div', 'rgba(255, 255, 255, 0.38)');
+    root.setProperty('--hud-div', 'rgba(255, 255, 255, 0.42)');
   };
-
-  var _currentFontKey = 'medium';
-  var _currentDisplayMeta = null;
 
   function applyHudTypography() {
     var f = HUD_FONT_PRESETS[_currentFontKey] || HUD_FONT_PRESETS.medium;
@@ -62,12 +69,40 @@
     };
     var root = document.documentElement.style;
     root.setProperty('--hud-val-size', scale === 1 ? f.val : scalePx(f.val, 11));
-    root.setProperty('--hud-lbl-size', scale === 1 ? f.lbl : scalePx(f.lbl, 9));
+    root.setProperty('--hud-lbl-size', scale === 1 ? f.lbl : scalePx(f.lbl, 8.5));
     root.setProperty('--hud-temp-size', scale === 1 ? f.temp : scalePx(f.temp, 10));
     root.setProperty('--hud-unit-size', scale === 1 ? f.unit : scalePx(f.unit, 8.5));
     root.setProperty('--hud-height', scale === 1 ? f.height : scalePx(f.height, 22));
     root.setProperty('--hud-gap', scale === 1 ? f.gap : scalePx(f.gap, 5));
     root.setProperty('--hud-div-h', scale === 1 ? f.divH : scalePx(f.divH, 10));
+    root.setProperty('--hud-spark-w', scale === 1 ? f.sparkW : scalePx(f.sparkW, 40));
+    root.setProperty('--hud-spark-h', scale === 1 ? f.sparkH : scalePx(f.sparkH, 11));
+    root.setProperty('--hud-bar-h', scale === 1 ? f.barH : scalePx(f.barH, 2));
+  }
+
+  function applyCornerAndLayoutClasses() {
+    var c = String(_currentCorner || 'top-right');
+    var isBottom = c === 'bottom-left' || c === 'bottom-right';
+    var isRight = c === 'top-right' || c === 'bottom-right';
+    var align = isBottom ? 'flex-end' : 'flex-start';
+    var justify = isRight ? 'flex-end' : 'flex-start';
+    document.documentElement.style.alignItems = align;
+    document.documentElement.style.justifyContent = justify;
+    if (document.body) {
+      document.body.style.alignItems = align;
+      document.body.style.justifyContent = justify;
+    }
+    var hud = document.getElementById('hudRoot');
+    if (hud) {
+      var layoutMode = _currentLayout === 'vertical' ? 'vertical' : 'horizontal';
+      hud.dataset.layout = layoutMode;
+      hud.dataset.align = isRight ? 'right' : 'left';
+      if (layoutMode === 'vertical') {
+        hud.style.padding = isRight ? '3px 6px 3px 10px' : '3px 10px 3px 6px';
+      } else {
+        hud.style.padding = isRight ? '2px 6px 2px 10px' : '2px 10px 2px 6px';
+      }
+    }
   }
 
   global.setOverlayFontSize = function (sizeKey) {
@@ -81,21 +116,13 @@
   };
 
   global.setOverlayCorner = function (corner) {
-    var c = String(corner || 'top-right');
-    var isBottom = c === 'bottom-left' || c === 'bottom-right';
-    var isRight = c === 'top-right' || c === 'bottom-right';
-    var align = isBottom ? 'flex-end' : 'flex-start';
-    var justify = isRight ? 'flex-end' : 'flex-start';
-    document.documentElement.style.alignItems = align;
-    document.documentElement.style.justifyContent = justify;
-    if (document.body) {
-      document.body.style.alignItems = align;
-      document.body.style.justifyContent = justify;
-    }
-    var hud = document.getElementById('hudRoot');
-    if (hud) {
-      hud.style.padding = isRight ? '2px 6px 2px 10px' : '2px 10px 2px 6px';
-    }
+    _currentCorner = String(corner || 'top-right');
+    applyCornerAndLayoutClasses();
+  };
+
+  global.setOverlayLayout = function (layout) {
+    _currentLayout = layout === 'vertical' ? 'vertical' : 'horizontal';
+    applyCornerAndLayoutClasses();
   };
 
   global.getMetricLevelTone = function (value, kind) {
@@ -106,10 +133,24 @@
       if (n >= 65) return LEVEL_TONES.moderate;
       return LEVEL_TONES.normal;
     }
+    if (kind === 'ping') {
+      if (n >= 100) return LEVEL_TONES.high;
+      if (n >= 45) return LEVEL_TONES.moderate;
+      return LEVEL_TONES.normal;
+    }
+    if (kind === 'ram') {
+      if (n >= 85) return LEVEL_TONES.high;
+      if (n >= 68) return LEVEL_TONES.moderate;
+      return LEVEL_TONES.normal;
+    }
     // Usage percentage thresholds
     if (n >= 80) return LEVEL_TONES.high;
     if (n >= 50) return LEVEL_TONES.moderate;
     return LEVEL_TONES.normal;
+  };
+
+  global.getPingTone = function (ms) {
+    return global.getMetricLevelTone(ms, 'ping');
   };
 
   global.applyMetricTone = function (el, value, kind) {
@@ -117,7 +158,7 @@
     var tone = global.getMetricLevelTone(value, kind);
     el.style.color = tone.color;
     el.dataset.tier = tone.tier;
-    el.style.textShadow = '0 1px 2px rgba(0,0,0,0.98), 0 0 4px rgba(0,0,0,0.94), 0 0 8px ' + tone.glow;
+    el.style.textShadow = '0 1px 1.5px rgba(0,0,0,1), 0 0 3px rgba(0,0,0,0.96), 0 0 7px ' + tone.glow;
   };
 
   global.measureHudRoot = function () {

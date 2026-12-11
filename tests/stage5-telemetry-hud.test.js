@@ -287,6 +287,7 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
     assert.equal(d.netHudCorner, 'bottom-left');
     assert.equal(d.hudOpacity, 1.0);
     assert.equal(d.hudToggleHotkey, 'Alt+Shift+O');
+    assert.equal(d.statsHudLayout, 'horizontal');
     assert.deepEqual(d.statsHudMetrics, {
       fps: true,
       fps1Low: true,
@@ -295,12 +296,19 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
       cpuUsage: true,
       cpuTemp: true,
       gpuUsage: true,
-      gpuTemp: true
+      gpuTemp: true,
+      ram: true,
+      gameProfile: true,
+      sparkline: true,
+      microBars: true
     });
     assert.deepEqual(d.netHudMetrics, {
       download: true,
       upload: true,
-      sessionTotal: true
+      sessionTotal: true,
+      sparkline: true,
+      autoDimIdle: true,
+      ping: false
     });
 
     // 2. Partial metric update + invalid fields are safely normalized
@@ -347,7 +355,7 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
     assert.equal(ov.isOverlayVisible(), true);
     assert.equal(ovWin.sentMessages.some((m) => m.payload?.opacity === 0.85), true);
 
-    // Untick all 8 stats metrics -> auto-hide cleanly
+    // Untick all primary stats metrics (even while visual-only sparkline/microBars stay true) -> auto-hide cleanly
     ov.updateOverlayMetrics({
       fps: false,
       fps1Low: false,
@@ -356,9 +364,13 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
       cpuUsage: false,
       cpuTemp: false,
       gpuUsage: false,
-      gpuTemp: false
+      gpuTemp: false,
+      ram: false,
+      gameProfile: false,
+      sparkline: true,
+      microBars: true
     });
-    assert.equal(ov.isOverlayVisible(), false, 'Stats HUD must auto-hide when all metrics are unticked');
+    assert.equal(ov.isOverlayVisible(), false, 'Stats HUD must auto-hide when all primary metrics are unticked');
     assert.deepEqual(hwndCalls[hwndCalls.length - 1], ['stats', '0']);
 
     // Re-tick 1 metric -> re-shows with remeasure: true

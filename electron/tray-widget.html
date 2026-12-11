@@ -11,6 +11,8 @@
     background: transparent;
     overflow: hidden;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
     pointer-events: none;
     display: flex;
     align-items: flex-end;
@@ -19,16 +21,20 @@
   .hud {
     display: inline-flex;
     width: max-content;
-    height: var(--hud-height, 26px);
+    height: var(--hud-height, 28px);
     background: transparent;
     border: none;
     box-shadow: none;
-    align-items: baseline;
-    padding: 2px 10px 2px 4px;
-    color: var(--hud-label, #f1f5f9);
+    align-items: center;
+    padding: 2px 10px 2px 6px;
+    color: var(--hud-label, #f8fafc);
     gap: var(--hud-gap, 8px);
     white-space: nowrap;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94);
+    text-shadow:
+      0 1px 1.5px rgba(0, 0, 0, 1),
+      0 0 3px rgba(0, 0, 0, 0.98),
+      0 0 6px rgba(0, 0, 0, 0.82);
+    transition: opacity 280ms ease;
   }
   .metric {
     display: inline-flex;
@@ -37,7 +43,7 @@
     white-space: nowrap;
   }
   .lbl {
-    font-size: var(--hud-lbl-size, 11px);
+    font-size: var(--hud-lbl-size, 10.5px);
     font-weight: 900;
   }
   .dl .lbl, .dl .val { color: var(--hud-dl, #22f3c4); }
@@ -45,30 +51,70 @@
   .val {
     font-size: var(--hud-val-size, 14px);
     font-weight: 900;
+    font-variant-numeric: tabular-nums;
   }
   .unit {
-    font-size: var(--hud-unit-size, 10.5px);
+    font-size: var(--hud-unit-size, 10px);
     font-weight: 800;
     color: var(--hud-unit, #e2e8f0);
   }
   .total {
-    font-size: var(--hud-unit-size, 10.5px);
+    font-size: var(--hud-unit-size, 10px);
     font-weight: 800;
     color: var(--hud-unit, #e2e8f0);
-    opacity: 0.9;
+    opacity: 0.92;
+    font-variant-numeric: tabular-nums;
+  }
+  .ping-val {
+    font-size: var(--hud-temp-size, 13px);
+    font-weight: 900;
+    color: #39ff14;
+    font-variant-numeric: tabular-nums;
+  }
+  .net-spark-wrap {
+    display: inline-flex;
+    align-items: center;
+    height: var(--hud-spark-h, 14px);
+    flex-shrink: 0;
+  }
+  .net-spark-svg {
+    width: 48px;
+    height: var(--hud-spark-h, 14px);
+    overflow: visible;
+    display: block;
+  }
+  .net-spark-base {
+    stroke: rgba(255, 255, 255, 0.25);
+    stroke-width: 0.7;
+  }
+  .bar-dl {
+    fill: var(--hud-dl, #22f3c4);
+    stroke: rgba(0, 0, 0, 0.9);
+    stroke-width: 0.55;
+  }
+  .bar-ul {
+    fill: var(--hud-ul, #ff7029);
+    stroke: rgba(0, 0, 0, 0.9);
+    stroke-width: 0.55;
   }
   .div {
     width: 1px;
     height: var(--hud-div-h, 12px);
     align-self: center;
-    background: var(--hud-div, rgba(255, 255, 255, 0.38));
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+    background: var(--hud-div, rgba(255, 255, 255, 0.42));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 2px rgba(0, 0, 0, 0.9);
     flex-shrink: 0;
   }
 </style>
 </head>
 <body>
-  <div class="hud" id="hudRoot">
+  <div class="hud" id="hudRoot" data-idle="false">
+    <div class="net-spark-wrap" id="grpNetSpark" aria-hidden="true">
+      <svg class="net-spark-svg" id="netSparkSvg" viewBox="0 0 48 16" preserveAspectRatio="none">
+        <line class="net-spark-base" x1="0" y1="15.2" x2="48" y2="15.2"></line>
+        <g id="netSparkBars"></g>
+      </svg>
+    </div>
     <div class="metric dl" id="grpDl">
       <span class="lbl">&#8595;</span>
       <span class="val" id="dlVal">0</span>
@@ -80,7 +126,11 @@
       <span class="val" id="ulVal">0</span>
       <span class="unit" id="ulUnit">B/s</span>
     </div>
-    <span class="div" id="divUlSess"></span>
+    <span class="div" id="divUlPing"></span>
+    <div class="metric ping" id="grpPing">
+      <span class="ping-val" id="pingVal">--</span><span class="unit">ms</span>
+    </div>
+    <span class="div" id="divPingSess"></span>
     <div class="metric sess" id="grpSess">
       <span class="total" id="netTotal">0 B</span>
     </div>

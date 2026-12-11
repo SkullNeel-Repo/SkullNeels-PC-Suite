@@ -41,22 +41,36 @@ const CORNER_OPTIONS = [
   { id: 'bottom-right', short: 'BR', label: 'Bottom-Right' }
 ];
 
+const HUD_LAYOUT_OPTIONS = [
+  { id: 'horizontal', label: 'Horizontal' },
+  { id: 'vertical', label: 'Vertical' }
+];
+
 const STATS_METRIC_CONTROLS = [
   { key: 'fps', label: 'FPS' },
   { key: 'fps1Low', label: '1% Low FPS' },
   { key: 'fps01Low', label: '0.1% Low FPS' },
   { key: 'frameTimeMs', label: 'Frame Time (ms)' },
+  { key: 'sparkline', label: 'Sparkline Graph' },
+  { key: 'microBars', label: 'CPU/GPU Micro-Bars' },
   { key: 'cpuUsage', label: 'CPU Usage (%)' },
   { key: 'cpuTemp', label: 'CPU Temp (°C)' },
   { key: 'gpuUsage', label: 'GPU Usage (%)' },
-  { key: 'gpuTemp', label: 'GPU Temp (°C)' }
+  { key: 'gpuTemp', label: 'GPU Temp (°C)' },
+  { key: 'ram', label: 'RAM Usage (%)' },
+  { key: 'gameProfile', label: 'Game Profile Badge' }
 ];
 
 const NET_METRIC_CONTROLS = [
   { key: 'download', label: 'Download (↓)' },
   { key: 'upload', label: 'Upload (↑)' },
-  { key: 'sessionTotal', label: 'Session Total' }
+  { key: 'sessionTotal', label: 'Session Total' },
+  { key: 'sparkline', label: 'Activity Sparkline' },
+  { key: 'autoDimIdle', label: 'Auto-Dim Idle' },
+  { key: 'ping', label: 'Live Ping (ms)' }
 ];
+
+const VISUAL_ONLY_HUD_KEYS = new Set(['sparkline', 'microBars', 'autoDimIdle']);
 
 const DEFAULT_STATS_METRICS = {
   fps: true,
@@ -66,13 +80,20 @@ const DEFAULT_STATS_METRICS = {
   cpuUsage: true,
   cpuTemp: true,
   gpuUsage: true,
-  gpuTemp: true
+  gpuTemp: true,
+  ram: true,
+  gameProfile: true,
+  sparkline: true,
+  microBars: true
 };
 
 const DEFAULT_NET_METRICS = {
   download: true,
   upload: true,
-  sessionTotal: true
+  sessionTotal: true,
+  sparkline: true,
+  autoDimIdle: true,
+  ping: false
 };
 
 function mapKeyEventToAccelerator(e) {
@@ -121,6 +142,7 @@ export default React.memo(function Header({
     showTraySpeedWidget: true,
     hudFontSize: 'medium',
     statsHudCorner: 'top-right',
+    statsHudLayout: 'horizontal',
     netHudCorner: 'bottom-left',
     hudOpacity: 1.0,
     hudToggleHotkey: 'Alt+Shift+O',
@@ -248,6 +270,7 @@ export default React.memo(function Header({
   const activeStatsCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.statsHudCorner)
     ? traySettings.statsHudCorner
     : 'top-right';
+  const activeStatsLayout = traySettings.statsHudLayout === 'vertical' ? 'vertical' : 'horizontal';
   const activeNetCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.netHudCorner)
     ? traySettings.netHudCorner
     : 'bottom-left';
@@ -260,8 +283,8 @@ export default React.memo(function Header({
   const netMetricsRef = useRef(activeNetMetrics);
   statsMetricsRef.current = activeStatsMetrics;
   netMetricsRef.current = activeNetMetrics;
-  const anyStatsMetricTicked = Object.values(activeStatsMetrics).some(Boolean);
-  const anyNetMetricTicked = Object.values(activeNetMetrics).some(Boolean);
+  const anyStatsMetricTicked = Object.entries(activeStatsMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
+  const anyNetMetricTicked = Object.entries(activeNetMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
   const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : 'Alt+Shift+O';
 
   const handleToggleStatsMetric = (key, checked) => {
@@ -667,6 +690,30 @@ export default React.memo(function Header({
                             }`}
                           >
                             {c.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                      OSD Layout
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD layout">
+                      {HUD_LAYOUT_OPTIONS.map((opt) => {
+                        const active = activeStatsLayout === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onUpdateTraySetting?.({ statsHudLayout: opt.id })}
+                            className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-bold cursor-pointer transition ${
+                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
                           </button>
                         );
                       })}

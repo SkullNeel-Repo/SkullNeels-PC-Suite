@@ -11,6 +11,8 @@
     background: transparent;
     overflow: hidden;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
     pointer-events: none;
     display: flex;
     align-items: flex-start;
@@ -18,65 +20,104 @@
   }
   .hud {
     display: inline-flex;
+    flex-direction: row;
     width: max-content;
-    height: var(--hud-height, 26px);
+    min-height: var(--hud-height, 28px);
     background: transparent;
     border: none;
     box-shadow: none;
-    align-items: baseline;
+    align-items: center;
     padding: 2px 6px 2px 10px;
-    color: var(--hud-label, #f1f5f9);
+    color: var(--hud-label, #f8fafc);
     gap: var(--hud-gap, 8px);
     white-space: nowrap;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94);
+    text-shadow:
+      0 1px 1.5px rgba(0, 0, 0, 1),
+      0 0 3px rgba(0, 0, 0, 0.98),
+      0 0 6px rgba(0, 0, 0, 0.82);
+    transition: opacity 220ms ease;
+  }
+  .hud[data-layout="vertical"] {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-height: auto;
+  }
+  .hud[data-layout="vertical"][data-align="right"] {
+    align-items: flex-end;
+  }
+  .hud[data-layout="vertical"] .div {
+    display: none !important;
   }
   .metric {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 5px;
+    white-space: nowrap;
+  }
+  .metric-col {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .metric-row {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    line-height: 1.08;
     white-space: nowrap;
   }
   .part {
     display: inline-flex;
     align-items: baseline;
     gap: 3px;
+    line-height: 1.08;
     white-space: nowrap;
   }
   .lbl {
-    font-size: var(--hud-lbl-size, 11px);
+    font-size: var(--hud-lbl-size, 10.5px);
     font-weight: 800;
-    letter-spacing: 0.05em;
-    color: var(--hud-label, #f1f5f9);
+    letter-spacing: 0.06em;
+    color: var(--hud-label, #f8fafc);
   }
   .sub-lbl {
-    opacity: 0.86;
+    opacity: 0.88;
   }
   .val {
     font-size: var(--hud-val-size, 14px);
     font-weight: 900;
+    font-variant-numeric: tabular-nums;
   }
   .sub-val {
     font-size: var(--hud-temp-size, 13px);
     font-weight: 900;
     color: var(--hud-fps, #22f3c4);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94);
+    text-shadow:
+      0 1px 1.5px rgba(0, 0, 0, 1),
+      0 0 3px rgba(0, 0, 0, 0.98),
+      0 0 6px rgba(0, 0, 0, 0.78);
   }
   .unit {
-    font-size: var(--hud-unit-size, 10.5px);
+    font-size: var(--hud-unit-size, 10px);
     font-weight: 800;
     color: var(--hud-unit, #e2e8f0);
   }
   .fps .val {
     color: var(--hud-fps, #22f3c4);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 4px rgba(0, 0, 0, 0.94), 0 0 7px rgba(0, 0, 0, 0.7);
+    text-shadow:
+      0 1px 1.5px rgba(0, 0, 0, 1),
+      0 0 3px rgba(0, 0, 0, 0.98),
+      0 0 8px rgba(0, 0, 0, 0.82);
   }
   .fps-warn {
     font-size: 9px;
-    font-weight: 700;
+    font-weight: 800;
     color: #fbbf24;
-    letter-spacing: 0.03em;
-    opacity: 0.92;
-    text-shadow: 0 1px 2px rgba(0,0,0,0.98);
+    letter-spacing: 0.04em;
+    opacity: 0.95;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 1), 0 0 4px rgba(0, 0, 0, 0.95);
     display: none;
     align-self: center;
     padding-left: 2px;
@@ -84,24 +125,119 @@
   .temp {
     font-size: var(--hud-temp-size, 13px);
     font-weight: 900;
+    font-variant-numeric: tabular-nums;
+  }
+  .ram-gb {
+    font-size: var(--hud-unit-size, 10px);
+    font-weight: 800;
+    color: var(--hud-ram, #a5f3fc);
+    opacity: 0.94;
+  }
+  .profile-badge {
+    display: none;
+    align-items: baseline;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .profile-star {
+    font-size: var(--hud-lbl-size, 10.5px);
+    font-weight: 900;
+    color: var(--hud-badge, #ff9654);
+  }
+  .profile-name {
+    font-size: var(--hud-lbl-size, 10.5px);
+    font-weight: 900;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--hud-badge, #ff9654);
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .spark-wrap {
+    display: inline-flex;
+    align-items: center;
+    height: var(--hud-spark-h, 14px);
+    flex-shrink: 0;
+  }
+  .spark-svg {
+    width: var(--hud-spark-w, 52px);
+    height: var(--hud-spark-h, 14px);
+    overflow: visible;
+    display: block;
+  }
+  .spark-halo {
+    fill: none;
+    stroke: rgba(0, 0, 0, 0.95);
+    stroke-width: 3.1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .spark-line {
+    fill: none;
+    stroke: var(--hud-spark, #38f8d2);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .spark-baseline {
+    stroke: rgba(255, 255, 255, 0.24);
+    stroke-width: 0.7;
+    stroke-dasharray: 2 2;
+  }
+  .spark-spike {
+    fill: #ff123d;
+    stroke: rgba(0, 0, 0, 0.95);
+    stroke-width: 0.9;
+    display: none;
+  }
+  .micro-bar-track {
+    width: 100%;
+    min-width: 44px;
+    height: var(--hud-bar-h, 2.5px);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.74);
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.98), 0 1px 1.5px rgba(0, 0, 0, 0.95);
+    overflow: hidden;
+  }
+  .micro-bar-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: #39ff14;
+    box-shadow: 0 0 4px rgba(57, 255, 20, 0.65);
+    transition: width 180ms ease, background-color 220ms ease;
   }
   .div {
     width: 1px;
     height: var(--hud-div-h, 12px);
     align-self: center;
-    background: var(--hud-div, rgba(255, 255, 255, 0.38));
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+    background: var(--hud-div, rgba(255, 255, 255, 0.42));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 2px rgba(0, 0, 0, 0.9);
     flex-shrink: 0;
   }
 </style>
 </head>
 <body>
-  <div class="hud" id="hudRoot">
+  <div class="hud" id="hudRoot" data-layout="horizontal" data-align="right">
+    <div class="profile-badge" id="grpProfile">
+      <span class="profile-star">&#9733;</span>
+      <span class="profile-name" id="profileNameVal"></span>
+    </div>
+    <span class="div" id="divProfileFps"></span>
     <div class="metric fps" id="grpFps">
       <span class="part" id="partFps">
         <span class="lbl">FPS</span>
         <span class="val" id="fpsVal">--</span>
         <span class="fps-warn" id="fpsWarn" title="Run as Administrator for standalone ETW FPS">ADM</span>
+      </span>
+      <span class="spark-wrap" id="partSparkline" aria-hidden="true">
+        <svg class="spark-svg" id="fpsSparkSvg" viewBox="0 0 56 14" preserveAspectRatio="none">
+          <line class="spark-baseline" x1="0" y1="12" x2="56" y2="12"></line>
+          <polyline class="spark-halo" id="fpsSparkHalo" points="0,11 56,11"></polyline>
+          <polyline class="spark-line" id="fpsSparkLine" points="0,11 56,11"></polyline>
+          <circle class="spark-spike" id="fpsSparkSpike" cx="0" cy="2" r="1.8"></circle>
+        </svg>
       </span>
       <span class="part sub" id="partFrameTime">
         <span class="val sub-val" id="frameTimeVal">--</span><span class="unit">ms</span>
@@ -116,16 +252,37 @@
       </span>
     </div>
     <span class="div" id="divFpsCpu"></span>
-    <div class="metric cpu" id="grpCpu">
-      <span class="lbl">CPU</span>
-      <span class="val" id="cpuUsageVal">0%</span>
-      <span class="temp" id="cpuTempVal"></span>
+    <div class="metric-col cpu" id="grpCpu">
+      <div class="metric-row">
+        <span class="lbl">CPU</span>
+        <span class="val" id="cpuUsageVal">0%</span>
+        <span class="temp" id="cpuTempVal"></span>
+      </div>
+      <div class="micro-bar-track" id="cpuBarTrack">
+        <div class="micro-bar-fill" id="cpuBarFill"></div>
+      </div>
     </div>
     <span class="div" id="divCpuGpu"></span>
-    <div class="metric gpu" id="grpGpu">
-      <span class="lbl">GPU</span>
-      <span class="val" id="gpuUsageVal">0%</span>
-      <span class="temp" id="gpuTempVal"></span>
+    <div class="metric-col gpu" id="grpGpu">
+      <div class="metric-row">
+        <span class="lbl">GPU</span>
+        <span class="val" id="gpuUsageVal">0%</span>
+        <span class="temp" id="gpuTempVal"></span>
+      </div>
+      <div class="micro-bar-track" id="gpuBarTrack">
+        <div class="micro-bar-fill" id="gpuBarFill"></div>
+      </div>
+    </div>
+    <span class="div" id="divGpuRam"></span>
+    <div class="metric-col ram" id="grpRam">
+      <div class="metric-row">
+        <span class="lbl">RAM</span>
+        <span class="val" id="ramUsageVal">0%</span>
+        <span class="ram-gb" id="ramGbVal"></span>
+      </div>
+      <div class="micro-bar-track" id="ramBarTrack">
+        <div class="micro-bar-fill" id="ramBarFill"></div>
+      </div>
     </div>
   </div>
   <script src="./hud-theme.js"></script>

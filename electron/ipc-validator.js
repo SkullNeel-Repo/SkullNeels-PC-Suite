@@ -875,6 +875,11 @@ const CHANNEL_VALIDATORS = {
         }
       }
     }
+    if (partial.statsHudLayout !== undefined) {
+      if (typeof partial.statsHudLayout !== 'string' || !['horizontal', 'vertical'].includes(partial.statsHudLayout)) {
+        return fail('statsHudLayout must be horizontal or vertical.');
+      }
+    }
     if (partial.hudFontSize !== undefined) {
       if (typeof partial.hudFontSize !== 'string' || !['small', 'medium', 'large', 'xlarge'].includes(partial.hudFontSize)) {
         return fail('hudFontSize must be medium, large, or xlarge.');

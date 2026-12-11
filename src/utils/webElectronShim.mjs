@@ -134,6 +134,7 @@ export function createWebElectronAPI() {
     showStatsOverlay: false,
     hudFontSize: 'medium',
     statsHudCorner: 'top-right',
+    statsHudLayout: 'horizontal',
     netHudCorner: 'bottom-left',
     hudOpacity: 1.0,
     hudToggleHotkey: 'Alt+Shift+O',
@@ -145,12 +146,19 @@ export function createWebElectronAPI() {
       cpuUsage: true,
       cpuTemp: true,
       gpuUsage: true,
-      gpuTemp: true
+      gpuTemp: true,
+      ram: true,
+      gameProfile: true,
+      sparkline: true,
+      microBars: true
     },
     netHudMetrics: {
       download: true,
       upload: true,
-      sessionTotal: true
+      sessionTotal: true,
+      sparkline: true,
+      autoDimIdle: true,
+      ping: false
     },
     enablePerAppBandwidth: false,
     visualMode: 'full_3d',

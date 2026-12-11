@@ -207,10 +207,11 @@ test('Stage 9.1: Live HUD coordinator dynamically stacks, updates on resize/metr
   assert.equal(nb.y, sb.y + sb.height + 8);
   assert.equal(rectsOverlap(sb, nb), false);
 
-  // 4. Untick all Stats HUD metrics (auto-hide) -> Net HUD snaps back cleanly to top-right marginY (4)
+  // 4. Untick all Stats HUD primary metrics (auto-hide) -> Net HUD snaps back cleanly to top-right marginY (4)
   ov.updateOverlayMetrics({
     fps: false, fps1Low: false, fps01Low: false, frameTimeMs: false,
-    cpuUsage: false, cpuTemp: false, gpuUsage: false, gpuTemp: false
+    cpuUsage: false, cpuTemp: false, gpuUsage: false, gpuTemp: false,
+    ram: false, gameProfile: false
   });
   assert.equal(ov.isOverlayVisible(), false);
   assert.equal(netWin.getBounds().y, 4, 'Net HUD must snap back to clean top-right marginY when Stats HUD hides');

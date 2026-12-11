@@ -5,6 +5,8 @@ const path = require('path');
 const fs = require('fs');
 
 const VALID_HUD_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const VALID_HUD_LAYOUTS = ['horizontal', 'vertical'];
+const DEFAULT_STATS_HUD_LAYOUT = 'horizontal';
 const DEFAULT_HUD_OPACITY = 1.0;
 const MIN_HUD_OPACITY = 0.4;
 const MAX_HUD_OPACITY = 1.0;
@@ -24,14 +26,24 @@ const DEFAULT_STATS_HUD_METRICS = {
   cpuUsage: true,
   cpuTemp: true,
   gpuUsage: true,
-  gpuTemp: true
+  gpuTemp: true,
+  ram: true,
+  gameProfile: true,
+  sparkline: true,
+  microBars: true
 };
 
 const DEFAULT_NET_HUD_METRICS = {
   download: true,
   upload: true,
-  sessionTotal: true
+  sessionTotal: true,
+  sparkline: true,
+  autoDimIdle: true,
+  ping: false
 };
+
+// Visual/behavior-only options do not render standalone data when all primary metrics are unticked
+const VISUAL_ONLY_HUD_METRIC_KEYS = new Set(['sparkline', 'microBars', 'autoDimIdle']);
 
 const MODIFIER_ALIASES = new Map([
   ['ctrl', 'Ctrl'],
@@ -83,6 +95,10 @@ function normalizeHudCorner(corner, fallback = 'top-right') {
   return VALID_HUD_CORNERS.includes(corner) ? corner : fallback;
 }
 
+function normalizeHudLayout(layout, fallback = DEFAULT_STATS_HUD_LAYOUT) {
+  return VALID_HUD_LAYOUTS.includes(layout) ? layout : fallback;
+}
+
 function normalizeHudFontSize(val, fallback = 'medium') {
   if (val === 'small') return 'medium';
   return ['medium', 'large', 'xlarge'].includes(val) ? val : fallback;
@@ -122,7 +138,7 @@ function normalizeNetHudMetrics(raw) {
 
 function hasAnyHudMetricEnabled(metrics) {
   if (!metrics || typeof metrics !== 'object') return false;
-  return Object.values(metrics).some((v) => v === true);
+  return Object.entries(metrics).some(([k, v]) => !VISUAL_ONLY_HUD_METRIC_KEYS.has(k) && v === true);
 }
 
 function validateHudHotkey(raw) {
@@ -288,7 +304,7 @@ function computeFittedHudSize(curBounds, size, options = {}) {
     : 960;
   const maxWidth = Math.max(minWidth, Math.min(options.maxWidth || 960, dispMaxW));
   const minHeight = options.minHeight || 28;
-  const maxHeight = options.maxHeight || 72;
+  const maxHeight = options.maxHeight || 260;
   const forceFit = Boolean(options.force || size?.force);
 
   // Reserve 28px invisible padding + snap upward in 24px steps so digit widths never clip or thrash
@@ -795,7 +811,7 @@ function createHudWindowController({
           const fitted = computeFittedHudSize(cur, size, {
             minWidth: 80,
             maxWidth: 960,
-            maxHeight: 72,
+            maxHeight: hudKey === 'stats' ? 260 : 96,
             marginX: margins.marginX,
             display,
             force: Boolean(size && size.force)
@@ -827,7 +843,7 @@ function createHudWindowController({
               ...margins,
               minWidth: 80,
               maxWidth: 960,
-              maxHeight: 72,
+              maxHeight: hudKey === 'stats' ? 260 : 96,
               force: Boolean(size && size.force)
             });
           }
@@ -1159,6 +1175,8 @@ function createHudWindowController({
 
 module.exports = {
   VALID_HUD_CORNERS,
+  VALID_HUD_LAYOUTS,
+  DEFAULT_STATS_HUD_LAYOUT,
   DEFAULT_HUD_OPACITY,
   MIN_HUD_OPACITY,
   MAX_HUD_OPACITY,
@@ -1166,7 +1184,9 @@ module.exports = {
   DEFAULT_HUD_TOGGLE_HOTKEY,
   DEFAULT_STATS_HUD_METRICS,
   DEFAULT_NET_HUD_METRICS,
+  VISUAL_ONLY_HUD_METRIC_KEYS,
   normalizeHudCorner,
+  normalizeHudLayout,
   normalizeHudFontSize,
   normalizeHudOpacity,
   normalizeStatsHudMetrics,
