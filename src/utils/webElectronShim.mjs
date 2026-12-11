@@ -1419,7 +1419,7 @@ export function createWebElectronAPI() {
     listRunningProcesses: async () => ([
       { processName: 'VALORANT-Win64-Shipping.exe', suggestedName: 'Valorant', windowTitle: 'VALORANT', fullPath: 'C:\\Riot Games\\VALORANT\\live\\ShooterGame\\Binaries\\Win64\\VALORANT-Win64-Shipping.exe', hasWindow: true },
       { processName: 'obs64.exe', suggestedName: 'OBS Studio', windowTitle: 'OBS 31.0.2 - Profile: Gaming', fullPath: 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe', hasWindow: true },
-      { processName: 'Discord.exe', suggestedName: 'Discord', windowTitle: 'Discord', fullPath: 'C:\\Users\\User\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', hasWindow: true },
+      { processName: 'Discord.exe', suggestedName: 'Discord', windowTitle: 'Discord', fullPath: 'C:\\Users\\<user>\\AppData\\Local\\Discord\\app-1.0\\Discord.exe', hasWindow: true },
       { processName: 'steam.exe', suggestedName: 'Steam', windowTitle: 'Steam', fullPath: 'C:\\Program Files (x86)\\Steam\\steam.exe', hasWindow: true },
       { processName: 'brave.exe', suggestedName: 'Brave Browser', windowTitle: 'Brave Browser', fullPath: 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', hasWindow: true }
     ]),

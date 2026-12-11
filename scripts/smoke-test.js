@@ -347,15 +347,15 @@ async function runSmokeTest() {
 
     // Walk every tab & subtab
     const routePlan = [
-      { nav: 'Overview', subtabs: [] },
+      { nav: 'Overview', subtabs: ['Cockpit & Health', 'Hardware, Power & Drivers', 'Diagnostics & Triage'] },
       { nav: 'System & Clean', subtabs: ['Quick & Temp Clean', 'Windows System Clean', 'Browser Cache Purge'] },
-      { nav: 'Storage Analyzer', subtabs: ['Large Files', 'Duplicate Hunter', 'Orphans & Links'] },
-      { nav: 'PC Optimization', subtabs: ['RAM & Storage Drives', 'Boot Startup Apps', 'Background Services'] },
-      { nav: 'Game & Debloater', subtabs: [] },
-      { nav: 'Apps & Scheduler', subtabs: ['App Uninstaller', 'App Updates (Winget)', 'Maintenance Scheduler'] },
-      { nav: 'Network & Wi-Fi', subtabs: ['Socket Guard & Inspector', 'Adapter & IP Repairs', 'Wi-Fi Key Viewer'] },
+      { nav: 'Storage Analyzer', subtabs: ['Space Visualizer', 'Large Files', 'Duplicate Hunter', 'Orphans & Links'] },
+      { nav: 'PC Optimization', subtabs: ['RAM & Storage Drives', 'Boot Startup Apps', 'Background Services', 'Windows Debloater'] },
+      { nav: 'Gaming Hub', subtabs: ['Gaming Ultra Mode', 'Game Profiles & Auto-Switch', 'Frame Pacing & HUD'] },
+      { nav: 'Apps & Scheduler', subtabs: ['App Uninstaller', 'App Updates (Winget)', 'Browser Extensions', 'Maintenance Scheduler'] },
+      { nav: 'Network & DNS', subtabs: ['Socket Guard', 'DNS & DoH', 'IP Repairs', 'Route Loss', 'Wi-Fi Keys'] },
       { nav: 'Speedtest', subtabs: [] },
-      { nav: 'DNS & Recovery', subtabs: ['DNS & DoH Shield', 'Restore & Rollback'] }
+      { nav: 'Recovery & Backups', subtabs: [] }
     ];
 
     for (const entry of routePlan) {
@@ -367,8 +367,8 @@ async function runSmokeTest() {
           await clickSubTab(sub);
           await assertActiveViewHealthy(`${entry.nav} -> ${sub}`);
 
-          // Exercise Per-App Bandwidth toggle inside Network -> Socket Guard & Inspector
-          if (entry.nav === 'Network & Wi-Fi' && sub === 'Socket Guard & Inspector') {
+          // Exercise Per-App Bandwidth toggle inside Network & DNS -> Socket Guard
+          if (entry.nav === 'Network & DNS' && sub === 'Socket Guard') {
             const bwToggledOn = await evalRenderer(() => {
               const labels = Array.from(document.querySelectorAll('main label'));
               const lbl = labels.find((l) => /Live Per-App Bandwidth/i.test(l.textContent || ''));
@@ -837,10 +837,11 @@ async function runSmokeTest() {
     );
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+    const totalSubtabs = routePlan.reduce((sum, entry) => sum + entry.subtabs.length, 0);
     console.log(`[test:smoke] PASSED in ${elapsedSec}s:`);
     console.log(`  - Isolated userData: ${canonicalDir}`);
     console.log(`  - Offline fonts loaded: ${fontCheck.loadedFamilies.join(', ')}`);
-    console.log(`  - Walked all 9 tabs & 15 subtabs + per-app bandwidth ETW toggle (0 ErrorBoundary, 0 broken AVIF/assets)`);
+    console.log(`  - Walked all ${routePlan.length} tabs & ${totalSubtabs} subtabs + per-app bandwidth ETW toggle (0 ErrorBoundary, 0 broken AVIF/assets)`);
     console.log(`  - Exercised Ctrl+K Command Palette, Theme Picker (white-ruby -> glass-clear-milk -> forged-carbon), Update Modal & post-update CHANGELOG.json card`);
     console.log(`  - Verified HUD granular ticks + xlarge (${xlargeHud.statsHud.bounds.width}x${xlargeHud.statsHud.bounds.height}) -> medium (${mediumHud.statsHud.bounds.width}x${mediumHud.statsHud.bounds.height}) shrink`);
     console.log(`  - Verified Top (Stats) HUD capturePage(): bounds=${JSON.stringify(pixelProof.statsHud.bounds)}, domTextLen=${pixelProof.statsHud.dom.text.length}, nonTransparentPixels=${pixelProof.statsHud.pixels.nonTransparentPixels}, coloredPixels=${pixelProof.statsHud.pixels.coloredPixels}`);

@@ -143,10 +143,10 @@ test('Recycle Bin & Path Diagnostics: normalizes Windows paths, supports long-pa
   const { normalizeWinDeletePath, toFsLongPath } = require('../electron/engines/tools');
   const { resolveActionDiagnostics } = loadEsmJsModule('src/utils/actionDiagnostics.js');
 
-  assert.equal(normalizeWinDeletePath('  "C:/Users/swapn/Downloads/test/workbox-afac4cd2.js"  '), 'C:\\Users\\swapn\\Downloads\\test\\workbox-afac4cd2.js');
-  assert.equal(normalizeWinDeletePath('\\\\?\\C:\\Users\\swapn\\Downloads\\file.js'), 'C:\\Users\\swapn\\Downloads\\file.js');
+  assert.equal(normalizeWinDeletePath('  "C:/Users/SampleUser/Downloads/test/workbox-afac4cd2.js"  '), 'C:\\Users\\SampleUser\\Downloads\\test\\workbox-afac4cd2.js');
+  assert.equal(normalizeWinDeletePath('\\\\?\\C:\\Users\\SampleUser\\Downloads\\file.js'), 'C:\\Users\\SampleUser\\Downloads\\file.js');
 
-  const longWinPath = 'C:\\Users\\swapn\\Downloads\\' + 'a'.repeat(250) + '\\workbox-afac4cd2.js';
+  const longWinPath = 'C:\\Users\\SampleUser\\Downloads\\' + 'a'.repeat(250) + '\\workbox-afac4cd2.js';
   assert.equal(typeof toFsLongPath(longWinPath), 'string');
 
   const diag = resolveActionDiagnostics({
