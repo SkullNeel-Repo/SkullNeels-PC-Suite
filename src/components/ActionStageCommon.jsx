@@ -74,9 +74,9 @@ export function ActionStageOverlayHud({
   metricLabel = '',
   metricDecimals = 0,
   statusLabel = '',
-  backendLabel = 'WebGPU',
   compact = false,
-  reducedMotion = false
+  reducedMotion = false,
+  isLight = false
 }) {
   const sceneMeta = ACTION_STAGE_SCENES[resolveActionStageType({ actionType })] || ACTION_STAGE_SCENES.clean;
   const resolvedMetric = metricValue !== null && metricValue !== undefined ? Number(metricValue) : Number(progressPct || 0);
@@ -89,58 +89,95 @@ export function ActionStageOverlayHud({
   });
 
   const isSettling = phase === 'settling' || phase === 'completed';
+  const clampedPct = isSettling ? 100 : Math.max(8, Math.min(100, Number(progressPct || 0)));
+  const activeTone = isSettling ? 'var(--th-secondary)' : 'var(--th-accent)';
+
+  const surfaceBg = isLight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(9, 13, 22, 0.82)';
+  const surfaceBorder = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.12)';
+  const primaryText = isLight ? '#0f172a' : '#f8fafc';
+  const mutedText = isLight ? '#475569' : '#94a3b8';
 
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-3.5 z-10">
+      {/* Top Row: Clean Scene Title + Static Status Indicator (no raw WebGL telemetry pills, no backdrop-filter) */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div
+          className="flex items-center gap-2 min-w-0 px-2.5 py-1 rounded-lg border"
+          style={{ backgroundColor: surfaceBg, borderColor: surfaceBorder }}
+        >
           <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{
-              backgroundColor: isSettling ? 'var(--th-secondary)' : 'var(--th-accent)',
-              boxShadow: `0 0 10px ${isSettling ? 'var(--th-secondary)' : 'var(--th-accent)'}`
-            }}
+            className="w-1.5 h-3 rounded-sm shrink-0"
+            style={{ backgroundColor: activeTone }}
           />
-          <span className="text-[10.5px] font-mono font-extrabold tracking-[0.14em] uppercase text-white truncate">
+          <span
+            className="text-[10.5px] font-mono font-extrabold tracking-[0.14em] uppercase truncate"
+            style={{ color: primaryText }}
+          >
             {sceneMeta.name}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase border border-white/15 bg-black/75 text-slate-200">
-            {backendLabel}
-          </span>
-          <span
-            className="px-2 py-0.5 rounded-full text-[9px] font-mono font-extrabold uppercase border bg-black/80"
-            style={{
-              borderColor: isSettling ? 'var(--th-secondary)' : 'var(--th-accent)',
-              color: isSettling ? 'var(--th-secondary)' : 'var(--th-accent)'
-            }}
-          >
-            {isSettling ? 'LOCKED' : (statusLabel || sceneMeta.badge)}
-          </span>
-        </div>
+
+        <span
+          className="px-2.5 py-1 rounded-lg text-[9.5px] font-mono font-extrabold uppercase tracking-[0.12em] border shrink-0"
+          style={{
+            backgroundColor: surfaceBg,
+            borderColor: activeTone,
+            color: activeTone
+          }}
+        >
+          {isSettling ? 'COMPLETE' : (sceneMeta.badge || 'ACTIVE')}
+        </span>
       </div>
 
-      <div className="flex items-end justify-between gap-3">
-        {!compact && (
-          <div className="text-[10px] font-mono text-slate-300/90 max-w-[62%] truncate bg-black/55 px-2 py-1 rounded-lg border border-white/10">
-            {statusLabel || sceneMeta.description}
-          </div>
-        )}
+      {/* Bottom Row: Activity Caption + Bold Tabular Metric Readout + Hairline Progress Track */}
+      <div className="space-y-2">
+        <div className="flex items-end justify-between gap-3">
+          {!compact && (
+            <div
+              className="text-[10.5px] font-mono max-w-[60%] truncate px-2.5 py-1 rounded-lg border"
+              style={{ backgroundColor: surfaceBg, borderColor: surfaceBorder, color: mutedText }}
+            >
+              {statusLabel || sceneMeta.description}
+            </div>
+          )}
 
-        <div className="ml-auto flex items-baseline gap-1.5 bg-black/78 px-2.5 py-1 rounded-xl border border-white/12">
-          <span className="text-[9.5px] font-mono uppercase tracking-wider text-slate-400">
-            {resolvedLabel}
-          </span>
-          <span className="text-base sm:text-lg font-black font-mono tabular-nums text-white leading-none">
-            {animatedText}
-          </span>
-          <span
-            className="text-[10.5px] font-mono font-bold"
-            style={{ color: isSettling ? 'var(--th-secondary)' : 'var(--th-accent)' }}
+          <div
+            className="ml-auto flex items-baseline gap-1.5 px-3 py-1.5 rounded-xl border"
+            style={{ backgroundColor: surfaceBg, borderColor: surfaceBorder }}
           >
-            {resolvedUnit}
-          </span>
+            <span
+              className="text-[9.5px] font-mono font-semibold uppercase tracking-wider"
+              style={{ color: mutedText }}
+            >
+              {resolvedLabel}
+            </span>
+            <span
+              className="text-base sm:text-lg font-black font-mono tabular-nums leading-none"
+              style={{ color: primaryText }}
+            >
+              {animatedText}
+            </span>
+            <span
+              className="text-[10.5px] font-mono font-bold"
+              style={{ color: activeTone }}
+            >
+              {resolvedUnit}
+            </span>
+          </div>
+        </div>
+
+        {/* Sleek bottom progress hairline */}
+        <div
+          className="h-[3px] w-full rounded-full overflow-hidden"
+          style={{ backgroundColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)' }}
+        >
+          <div
+            className="h-full rounded-full transition-all duration-300"
+            style={{
+              width: `${clampedPct}%`,
+              background: 'linear-gradient(90deg, var(--th-accent), var(--th-secondary))'
+            }}
+          />
         </div>
       </div>
     </div>

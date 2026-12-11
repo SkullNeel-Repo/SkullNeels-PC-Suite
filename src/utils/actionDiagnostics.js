@@ -2,6 +2,8 @@ import { formatBytes } from './actionHelpers';
 
 const ADMIN_REGEX = /admin|elevat|privilege|access is denied|unauthorized|requested operation requires|permission|run .* as administrator/i;
 const LOCK_REGEX = /locked|being used by another process|in use|running|sharing violation/i;
+const PATH_PARSE_REGEX = /failed to parse path|enametoolong|259-character|260|long path|recycle bin could not parse|invalid file path/i;
+const MISSING_FILE_REGEX = /no longer exists|enoent|cannot find the file|cannot find the path/i;
 
 /**
  * Generates explicit action status, human-readable reasoning, and an actionable solution
@@ -82,6 +84,12 @@ export function resolveActionDiagnostics({
       solution = !isAdmin
         ? 'Relaunch as Administrator to register or remove scheduled maintenance tasks with elevated privileges.'
         : 'Verify the Windows "Task Scheduler" service is running and check the Execution Stream console for exact schtasks output.';
+    } else if (PATH_PARSE_REGEX.test(rawMsg)) {
+      reasoning = rawMsg;
+      solution = 'Windows Recycle Bin cannot accept paths longer than 259 characters when 8.3 short names are disabled on the drive. Switch Delete Mode to "Permanent Delete" for this item, or rename a parent folder to shorten the path.';
+    } else if (MISSING_FILE_REGEX.test(rawMsg)) {
+      reasoning = rawMsg;
+      solution = 'The file or folder was already moved or removed. Click Refresh / Re-Scan to update the list.';
     } else if (LOCK_REGEX.test(rawMsg)) {
       reasoning = rawMsg;
       solution = 'Close the application currently using that file or restart Windows and retry.';
@@ -89,7 +97,7 @@ export function resolveActionDiagnostics({
       reasoning = rawMsg || `Operation "${name}" returned an unexpected OS/command error.`;
       solution = !isAdmin
         ? 'If this target modifies system-wide files or HKLM registry paths, click ELEVATE ADMIN and retry.'
-        : 'Inspect the message above (and Execution Console if needed) to resolve any external service dependency before retrying.';
+        : 'Inspect the error detail above (and Execution Console if needed) before retrying.';
     }
   } else if (finalStatus === 'ALREADY CLEAN' || finalStatus === 'SKIPPED') {
     reasoning = rawMsg || `No removable temporary files or pending items were present in "${name}".`;

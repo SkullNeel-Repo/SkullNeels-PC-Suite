@@ -2,6 +2,7 @@ import React, { useRef, useState, useCallback } from 'react';
 import ForgedIcon from './ForgedIcon';
 import { useTheme } from '../context/ThemeContext';
 import { getTheme3DProfile } from '../themes/theme3dProfiles.mjs';
+import { computeDynamicThemeIconColors } from '../utils/icon3dPalettes.mjs';
 
 import iconOverviewChassis from '../assets/icons-3d/overview-chassis.avif';
 import iconOverviewCore from '../assets/icons-3d/overview-core.avif';
@@ -64,6 +65,31 @@ import iconDiagExportCore from '../assets/icons-3d/diag_export-core.avif';
 import iconSuiteUpdateChassis from '../assets/icons-3d/suite_update-chassis.avif';
 import iconSuiteUpdateCore from '../assets/icons-3d/suite_update-core.avif';
 
+import iconCpuChipChassis from '../assets/icons-3d/cpu_chip-chassis.avif';
+import iconCpuChipCore from '../assets/icons-3d/cpu_chip-core.avif';
+import iconGpuCardChassis from '../assets/icons-3d/gpu_card-chassis.avif';
+import iconGpuCardCore from '../assets/icons-3d/gpu_card-core.avif';
+import iconMotherboardChassis from '../assets/icons-3d/motherboard-chassis.avif';
+import iconMotherboardCore from '../assets/icons-3d/motherboard-core.avif';
+import iconChassisPowerChassis from '../assets/icons-3d/chassis_power-chassis.avif';
+import iconChassisPowerCore from '../assets/icons-3d/chassis_power-core.avif';
+import iconHealthScoreChassis from '../assets/icons-3d/health_score-chassis.avif';
+import iconHealthScoreCore from '../assets/icons-3d/health_score-core.avif';
+import iconRigStudio3DChassis from '../assets/icons-3d/rig_studio_3d-chassis.avif';
+import iconRigStudio3DCore from '../assets/icons-3d/rig_studio_3d-core.avif';
+import iconSmartDriveChassis from '../assets/icons-3d/smart_drive-chassis.avif';
+import iconSmartDriveCore from '../assets/icons-3d/smart_drive-core.avif';
+import iconTriageScorerChassis from '../assets/icons-3d/triage_scorer-chassis.avif';
+import iconTriageScorerCore from '../assets/icons-3d/triage_scorer-core.avif';
+import iconSemanticMatchChassis from '../assets/icons-3d/semantic_match-chassis.avif';
+import iconSemanticMatchCore from '../assets/icons-3d/semantic_match-core.avif';
+import iconExtensionsChassis from '../assets/icons-3d/extensions-chassis.avif';
+import iconExtensionsCore from '../assets/icons-3d/extensions-core.avif';
+import iconCrashDoctorChassis from '../assets/icons-3d/crash_doctor-chassis.avif';
+import iconCrashDoctorCore from '../assets/icons-3d/crash_doctor-core.avif';
+import iconSettingsChassis from '../assets/icons-3d/settings-chassis.avif';
+import iconSettingsCore from '../assets/icons-3d/settings-core.avif';
+
 export const ICON_3D_ASSETS = {
   overview: { chassis: iconOverviewChassis, core: iconOverviewCore },
   cleaner: { chassis: iconCleanerChassis, core: iconCleanerCore },
@@ -94,19 +120,55 @@ export const ICON_3D_ASSETS = {
   checkpoints: { chassis: iconCheckpointsChassis, core: iconCheckpointsCore },
   ledger_rollback: { chassis: iconLedgerRollbackChassis, core: iconLedgerRollbackCore },
   diag_export: { chassis: iconDiagExportChassis, core: iconDiagExportCore },
-  suite_update: { chassis: iconSuiteUpdateChassis, core: iconSuiteUpdateCore }
+  suite_update: { chassis: iconSuiteUpdateChassis, core: iconSuiteUpdateCore },
+  cpu_chip: { chassis: iconCpuChipChassis, core: iconCpuChipCore },
+  gpu_card: { chassis: iconGpuCardChassis, core: iconGpuCardCore },
+  motherboard: { chassis: iconMotherboardChassis, core: iconMotherboardCore },
+  chassis_power: { chassis: iconChassisPowerChassis, core: iconChassisPowerCore },
+  health_score: { chassis: iconHealthScoreChassis, core: iconHealthScoreCore },
+  rig_studio_3d: { chassis: iconRigStudio3DChassis, core: iconRigStudio3DCore },
+  smart_drive: { chassis: iconSmartDriveChassis, core: iconSmartDriveCore },
+  triage_scorer: { chassis: iconTriageScorerChassis, core: iconTriageScorerCore },
+  semantic_match: { chassis: iconSemanticMatchChassis, core: iconSemanticMatchCore },
+  extensions: { chassis: iconExtensionsChassis, core: iconExtensionsCore },
+  crash_doctor: { chassis: iconCrashDoctorChassis, core: iconCrashDoctorCore },
+  settings: { chassis: iconSettingsChassis, core: iconSettingsCore }
 };
 
 export const ICON_3D_ALIASES = {
   sec_cockpit: 'overview',
   sec_cleaner: 'cleaner',
   sec_perf: 'optimizer',
+  sec_apps: 'apps',
   sec_sec: 'security',
+  sec_network: 'network',
+  sec_hardware: 'cpu_chip',
   memory: 'ram',
   ram_trim: 'ram',
   updates: 'winget',
   tools: 'apps',
-  gaming_ultra: 'gaming'
+  gaming_ultra: 'gaming',
+  battery_health: 'chassis_power',
+  power_wake: 'chassis_power',
+  power: 'chassis_power',
+  hardware: 'cpu_chip',
+  cpu: 'cpu_chip',
+  gpu: 'gpu_card',
+  mobo: 'motherboard',
+  bios: 'motherboard',
+  privilege_admin: 'security',
+  privilege_warn: 'security',
+  os_kernel: 'system',
+  adapter_link: 'network',
+  route_diag: 'network',
+  driver_advisor: 'cpu_chip',
+  frame_pacing: 'speedtest',
+  health: 'health_score',
+  triage: 'triage_scorer',
+  search: 'semantic_match',
+  crash: 'crash_doctor',
+  backup: 'checkpoints',
+  telemetry: 'overview'
 };
 
 export function resolveIcon3DKey(name) {
@@ -133,8 +195,9 @@ function isTiltDisabled() {
 /**
  * 2-Layer Studio-Baked Concept A 512x512 10-bit AVIF 3D Icon:
  *   - Layer 1: Z-neutral brushed metal chassis styled per active THEME_3D_PROFILES finish.
- *   - Layer 2: Depth-occluded 3D core mask composited with live dual-tone theme gradient + glow.
- *   - Falls back cleanly to ForgedIcon SVG when paletteOverride or asset error occurs.
+ *   - Layer 2: Depth-occluded 3D core mask composited with live dual-tone theme gradient + luminous glow.
+ *   - Renders studio 3D AVIF at ALL sizes (sidebar, cards, headers, sub-tabs, modals).
+ *   - Falls back to ForgedIcon SVG only when paletteOverride is passed or an image load error occurs.
  */
 export default React.memo(function Icon3D({
   name,
@@ -152,7 +215,10 @@ export default React.memo(function Icon3D({
   const resolvedKey = resolveIcon3DKey(name);
   const srcPair = resolvedKey ? ICON_3D_ASSETS[resolvedKey] : null;
 
-  const remSize = ((Number(size) || 24) * 1.28) / 16;
+  const numericSize = Number(size) || 24;
+  // Slight optical boost on compact icons (14–22px) so 3D metallic forms & luminous cores stay crystal clear
+  const opticalScale = numericSize <= 18 ? 1.44 : numericSize <= 22 ? 1.36 : 1.28;
+  const remSize = (numericSize * opticalScale) / 16;
   const dim = `${remSize.toFixed(3)}rem`;
 
   const handlePointerMove = useCallback((e) => {
@@ -187,9 +253,6 @@ export default React.memo(function Icon3D({
     el.style.setProperty('--icon3d-sy', '22%');
   }, []);
 
-  const numericSize = Number(size) || 24;
-  const isCompactIcon = numericSize <= 22;
-
   if (paletteOverride) {
     return (
       <ForgedIcon
@@ -202,22 +265,17 @@ export default React.memo(function Icon3D({
     );
   }
 
-  // Crisp sculpted vector rendering inside the interactive 3D tilt & sheen stage for compact UI icons (<=22px)
-  // or dedicated vector-only glyphs (smart_drive, battery_health, triage_scorer, semantic_match, extensions, settings, sec_apps)
-  if (isCompactIcon || !srcPair || imgFailed) {
+  if (!srcPair || imgFailed) {
     const vectorKey = String(name || resolvedKey || 'overview').trim().toLowerCase();
     return (
       <span
         ref={wrapRef}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
-        style={{
-          width: dim,
-          height: dim
-        }}
+        style={{ width: dim, height: dim }}
         data-active={active ? 'true' : 'false'}
         data-icon3d={resolvedKey || vectorKey}
-        data-icon-render="crisp-vector"
+        data-icon-render="fallback-vector"
         data-icon-theme={profile.id}
         className={`icon3d-stage relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
         aria-hidden={alt ? undefined : 'true'}
@@ -236,23 +294,37 @@ export default React.memo(function Icon3D({
     );
   }
 
-  const baseGlow = profile.isLight
-    ? 2
-    : ((profile.coreGlowPx || 7) + (active ? 3 : 0));
+  const isCompact = numericSize <= 22;
+  const palette = computeDynamicThemeIconColors(profile, resolvedKey);
+
+  // Crisp neutral metallic 3D base before masked theme-primary gradient tint (zero muddy sepia wash)
+  const chassisBaseFilter = profile.isLight
+    ? (active
+      ? 'brightness(0.76) contrast(1.48) saturate(0.14) drop-shadow(0 1px 1.4px rgba(15,23,42,0.38))'
+      : 'brightness(0.82) contrast(1.40) saturate(0.12) drop-shadow(0 1px 1.2px rgba(15,23,42,0.30))')
+    : (active
+      ? 'brightness(1.06) contrast(1.40) saturate(0.14) drop-shadow(0 1.5px 2px rgba(0,0,0,0.92))'
+      : 'brightness(0.95) contrast(1.36) saturate(0.10) drop-shadow(0 1.5px 2px rgba(0,0,0,0.85))');
+
+  // Theme-harmonized primary gradient for the icon's metallic body
+  const chassisGradient = `linear-gradient(145deg, ${palette.chassisStart} 0%, ${palette.chassisEnd} 100%)`;
+
+  // Tight, razor-sharp luminous micro-glow anchored to the high-contrast inner drawing color
+  const glowPx = profile.isLight
+    ? (isCompact ? 1.0 : 1.6)
+    : (isCompact ? (active ? 3.0 : 2.1) : (active ? 5.6 : 4.0));
+
   const coreShadow = profile.isLight
-    ? `contrast(1.12) saturate(1.16) drop-shadow(0 1px ${baseGlow}px ${profile.coreEmissive}66)`
-    : `brightness(${active ? 1.24 : 1.16}) contrast(1.12) saturate(1.22) drop-shadow(0 0 ${baseGlow}px ${profile.coreEmissive}${active ? 'dd' : '88'})`;
+    ? `contrast(1.26) saturate(1.48) drop-shadow(0 1px ${glowPx}px ${palette.emissive}66)`
+    : `brightness(${active ? 1.22 : 1.15}) contrast(1.24) saturate(1.52) drop-shadow(0 0 ${glowPx}px ${palette.emissive}${active ? 'dd' : 'aa'})`;
 
-  const chassisStyleFilter = profile.chassisFilter
-    ? (active && !profile.isLight
-      ? `${profile.chassisFilter} brightness(1.06) contrast(1.06)`
-      : profile.chassisFilter)
-    : undefined;
-
-  // Jewel-core 3-stop gradient anchored in core hue to avoid muddy complementary RGB midpoint
+  // Dynamic 3-color distinguishing core gradient:
+  //   Stop 1 (tertiaryRim)   -> crisp luminous specular crown/edge
+  //   Stop 2 (contrastPop)   -> high-contrast hue-shifted secondary color so the inner drawing pops unmistakably
+  //   Stop 3 (themeAnchor)   -> active theme primary accent tying the icon seamlessly into the theme
   const coreGradient = profile.isLight
-    ? `linear-gradient(135deg, ${profile.coreColor} 0%, ${profile.coreEmissive} 68%, ${profile.secondaryColor} 100%)`
-    : `linear-gradient(135deg, color-mix(in srgb, ${profile.coreColor} 74%, #ffffff) 0%, ${profile.coreColor} 46%, ${profile.coreEmissive} 86%, color-mix(in srgb, ${profile.coreEmissive} 72%, ${profile.secondaryColor}) 100%)`;
+    ? `linear-gradient(135deg, ${palette.tertiaryRim} 0%, ${palette.contrastPop} 52%, ${palette.themeAnchor} 100%)`
+    : `linear-gradient(135deg, ${palette.tertiaryRim} 0%, ${palette.contrastPop} 50%, ${palette.themeAnchor} 100%)`;
 
   return (
     <span
@@ -262,28 +334,73 @@ export default React.memo(function Icon3D({
       style={{
         width: dim,
         height: dim,
-        '--icon3d-chassis-filter': profile.chassisFilter || 'none'
+        '--icon3d-chassis-filter': chassisBaseFilter,
+        '--icon3d-accent': palette.contrastPop
       }}
       data-active={active ? 'true' : 'false'}
       data-icon3d={resolvedKey}
+      data-icon-render="studio-3d-avif"
       data-icon-theme={profile.id}
+      data-icon-color={palette.contrastPop}
       className={`icon3d-stage relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
       aria-hidden={alt ? undefined : 'true'}
     >
-      {active && <span className="icon3d-active-halo pointer-events-none" aria-hidden="true" />}
+      {active && !isCompact && <span className="icon3d-active-halo pointer-events-none" aria-hidden="true" />}
       <span className="icon3d-img relative block w-full h-full pointer-events-none">
-        <img
-          src={srcPair.chassis}
-          alt={alt}
-          width={512}
-          height={512}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onError={() => setImgFailed(true)}
-          style={{ filter: chassisStyleFilter }}
-          className="icon3d-chassis-img w-full h-full object-contain pointer-events-none"
-        />
+        {/* Layer 1: Brushed 3D Metallic Chassis tinted cleanly with the active theme's primary gradient */}
+        <span
+          className="icon3d-chassis-layer absolute inset-0 pointer-events-none"
+          style={{ isolation: 'isolate' }}
+        >
+          <img
+            src={srcPair.chassis}
+            alt={alt}
+            width={512}
+            height={512}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            style={{ filter: chassisBaseFilter }}
+            className="icon3d-chassis-img w-full h-full object-contain pointer-events-none"
+          />
+          <span
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: chassisGradient,
+              WebkitMaskImage: `url("${srcPair.chassis}")`,
+              maskImage: `url("${srcPair.chassis}")`,
+              WebkitMaskSize: 'contain',
+              maskSize: 'contain',
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+              WebkitMaskPosition: 'center',
+              maskPosition: 'center',
+              mixBlendMode: profile.isLight ? 'color' : 'soft-light',
+              opacity: active ? Math.min(0.88, palette.chassisTintOpacity + 0.16) : palette.chassisTintOpacity
+            }}
+            aria-hidden="true"
+          />
+          <span
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: chassisGradient,
+              WebkitMaskImage: `url("${srcPair.chassis}")`,
+              maskImage: `url("${srcPair.chassis}")`,
+              WebkitMaskSize: 'contain',
+              maskSize: 'contain',
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+              WebkitMaskPosition: 'center',
+              maskPosition: 'center',
+              mixBlendMode: 'color',
+              opacity: profile.isLight ? 0.34 : (active ? 0.56 : 0.44)
+            }}
+            aria-hidden="true"
+          />
+        </span>
+
+        {/* Layer 2: Distinguishing 3D Inner Drawing composited with Dynamic Tri-Color Contrast Gradient */}
         <span
           className="icon3d-core-layer absolute inset-0 pointer-events-none"
           style={{ isolation: 'isolate', filter: coreShadow }}
@@ -298,7 +415,7 @@ export default React.memo(function Icon3D({
             decoding="async"
             draggable={false}
             onError={() => setImgFailed(true)}
-            style={{ filter: profile.isLight ? 'brightness(1.06) contrast(1.12)' : 'brightness(1.22) contrast(1.16)' }}
+            style={{ filter: profile.isLight ? 'brightness(1.06) contrast(1.24)' : 'brightness(1.22) contrast(1.22)' }}
             className="w-full h-full object-contain pointer-events-none"
           />
           <span
@@ -316,12 +433,12 @@ export default React.memo(function Icon3D({
               mixBlendMode: 'multiply'
             }}
           />
-          {!profile.isLight && (
+          {!profile.isLight && !isCompact && (
             <span
               className="absolute inset-0 pointer-events-none"
               style={{
                 background:
-                  'radial-gradient(circle at var(--icon3d-sx, 32%) var(--icon3d-sy, 22%), rgba(255,255,255,0.62) 0%, rgba(255,255,255,0.16) 28%, transparent 56%)',
+                  'radial-gradient(circle at var(--icon3d-sx, 32%) var(--icon3d-sy, 22%), rgba(255,255,255,0.68) 0%, rgba(255,255,255,0.18) 28%, transparent 56%)',
                 WebkitMaskImage: `url("${srcPair.core}")`,
                 maskImage: `url("${srcPair.core}")`,
                 WebkitMaskSize: 'contain',
@@ -331,7 +448,7 @@ export default React.memo(function Icon3D({
                 WebkitMaskPosition: 'center',
                 maskPosition: 'center',
                 mixBlendMode: 'screen',
-                opacity: active ? 0.85 : 0.55
+                opacity: active ? 0.82 : 0.52
               }}
             />
           )}

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Moon,
   RefreshCw,
   BellRing,
   ShieldAlert,
@@ -8,6 +7,7 @@ import {
   Cpu,
   Timer
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 export default function PowerWakeInspectorPanel({ onLog }) {
@@ -59,7 +59,7 @@ export default function PowerWakeInspectorPanel({ onLog }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Moon className="w-4 h-4 text-cyan-400" />
+            <Icon3D name="chassis_power" size={22} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Sleep, Wake &amp; Power Drain Inspector
             </h3>

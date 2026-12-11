@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Radio,
   Search,
   RefreshCw,
   ShieldCheck,
@@ -16,6 +15,7 @@ import {
 import { safeText, formatEndpoint, TIER_STYLES } from '../../utils/networkHelpers';
 import AppBandwidthTable from './AppBandwidthTable';
 import SafetyTierBadge from '../SafetyTierBadge';
+import Icon3D from '../Icon3D';
 import { useSafetyAndRig } from '../../hooks/useSafetyAndRig';
 
 export default function SocketGuardPanel({
@@ -62,8 +62,8 @@ export default function SocketGuardPanel({
     <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-4 border-t border-t-[#ff5500]/40">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
         <div className="flex items-center space-x-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#ff5500]/15 border border-[#ff5500]/40 flex items-center justify-center text-[#ff5500] shadow-[0_0_12px_rgba(255,85,0,0.25)] shrink-0">
-            <Radio className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl chrono-well border border-white/[0.1] flex items-center justify-center shrink-0">
+            <Icon3D name="sockets" size={22} active />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">

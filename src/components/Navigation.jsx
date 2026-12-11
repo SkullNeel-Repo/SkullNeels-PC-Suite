@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
-  Cpu,
   ScrollText,
   Monitor,
   Activity,
@@ -18,7 +17,7 @@ const NAV_SECTIONS = [
     code: 'COCKPIT',
     secIcon: 'sec_cockpit',
     items: [
-      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Telemetry, Health & Triage' }
+      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Cockpit, Hardware & Triage' }
     ]
   },
   {
@@ -33,24 +32,24 @@ const NAV_SECTIONS = [
     code: 'PERFORMANCE & GAMING',
     secIcon: 'sec_perf',
     items: [
-      { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Startup, Services & Games' },
-      { id: 'debloaters', icon: 'debloaters', label: 'Game & Debloater', desc: 'Gaming Ultra & 10 Tweaks' }
+      { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Startup, Services & Debloat' },
+      { id: 'gaming', icon: 'gaming', label: 'Gaming Hub', desc: 'Gaming Ultra, Profiles & Frame HUD' }
     ]
   },
   {
     code: 'APPS & AUTOMATION',
     secIcon: 'sec_apps',
     items: [
-      { id: 'apps', icon: 'apps', label: 'Apps & Extensions', desc: 'Uninstaller, Winget & Tasks' }
+      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Uninstaller, Winget, Ext & Tasks' }
     ]
   },
   {
-    code: 'NETWORK & SECURITY',
-    secIcon: 'sec_sec',
+    code: 'NETWORK & RECOVERY',
+    secIcon: 'sec_network',
     items: [
-      { id: 'network', icon: 'network', label: 'Network & Wi-Fi', desc: 'Sockets, Repairs, Route & Wi-Fi' },
+      { id: 'network', icon: 'network', label: 'Network & DNS', desc: 'Sockets, DoH DNS, Repairs & Wi-Fi' },
       { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Multi-Node Bench & Ping' },
-      { id: 'security', icon: 'security', label: 'DNS & Recovery', desc: 'DoH Shield & Restore Points' }
+      { id: 'security', icon: 'checkpoints', label: 'Recovery & Backups', desc: 'Restore Points, Rollback & JSON' }
     ]
   }
 ];
@@ -165,7 +164,7 @@ export default React.memo(function Navigation({
         {NAV_SECTIONS.map((sec) => (
           <div key={sec.code} className="space-y-[3px]">
             <div className="px-2 flex items-center gap-1.5">
-              <Icon3D name={sec.secIcon} size={11} />
+              <Icon3D name={sec.secIcon} size={13} active />
               <span className={`text-[8.5px] font-mono font-bold tracking-[0.14em] uppercase whitespace-nowrap ${
                 isLight ? 'text-slate-600' : 'text-slate-400'
               }`}>
@@ -194,7 +193,7 @@ export default React.memo(function Navigation({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
                           isActive
                             ? (isLight
                                 ? 'bg-white border-rose-500/35 shadow-sm'
@@ -204,7 +203,7 @@ export default React.memo(function Navigation({
                                 : 'bg-black/30 border-white/[0.07] group-hover:border-white/[0.16]')
                         }`}
                       >
-                        <Icon3D name={tab.icon || tab.id} size={16} active={isActive} />
+                        <Icon3D name={tab.icon || tab.id} size={18} active={isActive} />
                       </span>
 
                       <div className="flex flex-col min-w-0">
@@ -243,7 +242,7 @@ export default React.memo(function Navigation({
           <div className="hidden [@media(min-height:680px)]:flex flex-col space-y-1.5 chrono-well rounded-xl p-2 border border-white/[0.08]">
             <div className="flex items-center justify-between border-b border-white/[0.06] pb-1 gap-2">
               <div className="flex items-center space-x-1.5 min-w-0">
-                <Cpu className="w-3 h-3 text-[#ff661a] shrink-0" />
+                <Icon3D name="cpu_chip" size={14} active className="shrink-0" />
                 <span className="text-[9.5px] font-mono font-bold text-slate-200 uppercase tracking-wider truncate">
                   {sysStats.hostname || 'WORKSTATION'}
                 </span>

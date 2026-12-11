@@ -34,8 +34,8 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     id: 'gaming-ultra-mode',
     title: 'Gaming Ultra Mode & Game Profiles',
     category: 'Gaming',
-    route: 'optimizer',
-    subTab: 'gaming',
+    route: 'gaming',
+    subTab: 'ultra',
     description: 'High-performance power plan tuning, CPU core unparking, frame-time stability monitoring, and anti-cheat safe game profiles.',
     embedText: 'FPS drops frame stutter gaming performance high performance power plan CPU cores unpark anti-cheat Vanguard EAC BattlEye frame time 1% low'
   },
@@ -79,7 +79,7 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     id: 'dns-doh-shield',
     title: 'DNS Changer & Encrypted DoH Shield',
     category: 'Security & Network',
-    route: 'security',
+    route: 'network',
     subTab: 'dns',
     description: 'Switch between Cloudflare, Quad9, AdGuard, and NextDNS with DNS-over-HTTPS encryption and instant DHCP rollback.',
     embedText: 'DNS lookup failed website not loading slow browsing ad blocking NextDNS Cloudflare 1.1.1.1 Quad9 DNS over HTTPS DoH privacy'
@@ -110,15 +110,6 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     subTab: 'checkpoints',
     description: 'Create Windows restore checkpoints and 1-click revert any optimizer, DNS, service, or debloater tweak from the audit ledger.',
     embedText: 'undo changes rollback tweak system restore point backup config revert settings recovery safe mode'
-  },
-  {
-    id: 'hardware-studio-3d',
-    title: 'Interactive 3D Hardware Rig Studio',
-    category: 'Visualization',
-    route: 'studio3d',
-    subTab: null,
-    description: 'Explore an exploded PBR 3D workstation rig model reflecting live CPU, GPU, and memory thermal telemetry.',
-    embedText: '3D rig view hardware visualizer exploded motherboard GPU cooler thermal visualization workstation model'
   }
 ];
 

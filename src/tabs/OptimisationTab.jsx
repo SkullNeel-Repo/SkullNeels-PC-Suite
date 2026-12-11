@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Cpu, 
-  HardDrive, 
   Trash2, 
   CheckCircle2, 
   Loader2, 
@@ -19,21 +18,20 @@ import StickyActionBar from '../components/StickyActionBar';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
-import FrameTimeAnalyticsCard from '../components/optimizer/FrameTimeAnalyticsCard';
-import GameProfilesPanel from '../components/optimizer/GameProfilesPanel';
+import WindowsDebloaterTab from './WindowsDebloaterTab';
 
-export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
+export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
   const { showToast } = useActionModal();
   const { rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
   const hasHdd = isHddRig(rigProfile);
   const [selectedStartupKeys, setSelectedStartupKeys] = useState(() => new Set());
   const [selectedServiceNames, setSelectedServiceNames] = useState(() => new Set());
   const [subTab, setSubTab] = useState(
-    ['memory', 'startup', 'services', 'gaming'].includes(initialSubTab) ? initialSubTab : 'memory'
+    ['memory', 'startup', 'services', 'debloaters'].includes(initialSubTab) ? initialSubTab : 'memory'
   );
 
   useEffect(() => {
-    if (['memory', 'startup', 'services', 'gaming'].includes(initialSubTab)) {
+    if (['memory', 'startup', 'services', 'debloaters'].includes(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);
@@ -248,7 +246,7 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Memory working set trimmer, drive health visualizer, boot startup apps, and system services.
+                Memory working set trimmer, drive telemetry, boot startup apps, background services, and reversible Windows debloater tweaks.
               </p>
             </div>
           </div>
@@ -269,7 +267,7 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
           { id: 'memory', label: 'RAM & Storage Drives', icon: 'ram', badge: `${drives.length} DRIVES` },
           { id: 'startup', label: 'Boot Startup Apps', icon: 'startup', badge: startupItems.length },
           { id: 'services', label: 'Background Services', icon: 'services', badge: services.length },
-          { id: 'gaming', label: 'Frame & Game Profiles', icon: 'gaming', badge: 'HUD' }
+          { id: 'debloaters', label: 'Windows Debloater', icon: 'debloaters', badge: 'OS TWEAKS' }
         ]}
         activeId={subTab}
         onChange={setSubTab}
@@ -292,8 +290,8 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
           {/* 2. Storage Drive Space Visualizer */}
           <div className="chrono-plate rounded-2xl p-5 shadow-2xl space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center space-x-2">
-                <HardDrive className="w-4 h-4 text-cyan-400" />
+              <div className="flex items-center space-x-2.5">
+                <Icon3D name="storage" size={18} active />
                 <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
                   Drive Storage Telemetry
                 </h3>
@@ -618,12 +616,15 @@ export default function OptimisationTab({ onLog, isAdmin, sysStats, onRefreshSta
         </div>
       )}
 
-      {/* 5. Gaming Frame-Time Analytics & Per-Game Profile Switcher */}
-      {subTab === 'gaming' && (
-        <div className="space-y-4">
-          <FrameTimeAnalyticsCard onLog={onLog} />
-          <GameProfilesPanel onLog={onLog} />
-        </div>
+      {/* 4. Reversible Windows OS Debloater Tweaks (Gaming Ultra & Profiles live in Gaming Hub) */}
+      {subTab === 'debloaters' && (
+        <WindowsDebloaterTab
+          embedded
+          hideGamingBanner
+          onLog={onLog}
+          isAdmin={isAdmin}
+          onRestartAdmin={onRestartAdmin}
+        />
       )}
 
     </div>

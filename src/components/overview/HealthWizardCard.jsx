@@ -1,14 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Sparkles,
   CheckCircle2,
   Loader2,
   RefreshCw,
   Play,
   AlertTriangle,
-  ArrowUpRight,
-  ShieldCheck
+  ArrowUpRight
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 import { useActionModal } from '../../context/ActionModalContext';
 
@@ -189,7 +188,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
 
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#ff661a] shrink-0" />
+              <Icon3D name="health_score" size={24} active className="shrink-0" />
               <h3 className="text-sm font-black uppercase tracking-wider text-white">
                 PC Health Score &amp; Guided Maintenance
               </h3>
@@ -295,7 +294,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                         className="w-3.5 h-3.5 rounded cursor-pointer shrink-0"
                       />
                     ) : (
-                      <ShieldCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <Icon3D name="security" size={14} active className="shrink-0" />
                     )}
                     <span className="text-xs font-bold text-white leading-tight truncate" title={action.title}>
                       {action.title}

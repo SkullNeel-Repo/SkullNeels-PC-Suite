@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Stethoscope,
   RefreshCw,
   AlertTriangle,
   ShieldAlert,
@@ -9,6 +8,7 @@ import {
   ChevronUp,
   CheckCircle2
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 function getGradeTone(grade) {
@@ -66,7 +66,7 @@ export default function CrashDoctorPanel({ onLog }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-rose-400" />
+            <Icon3D name="crash_doctor" size={22} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               BSOD &amp; Crash Doctor (Plain-English Event Analyzer)
             </h3>

@@ -5,12 +5,13 @@ import { safeText, normalizeConnClassification } from '../utils/networkHelpers';
 
 export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const validTabs = ['sockets', 'dns', 'repair', 'route', 'wifi'];
   const [subTab, setSubTab] = useState(
-    ['sockets', 'repair', 'route', 'wifi'].includes(initialSubTab) ? initialSubTab : 'sockets'
+    validTabs.includes(initialSubTab) ? initialSubTab : 'sockets'
   );
 
   useEffect(() => {
-    if (['sockets', 'repair', 'route', 'wifi'].includes(initialSubTab)) {
+    if (validTabs.includes(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);

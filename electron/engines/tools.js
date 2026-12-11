@@ -804,10 +804,131 @@ async function revealWifiKey(ssid, options = {}) {
   }
 }
 
+const WIN_DRIVE_PREFIX_RE = /^[A-Za-z]:[\\/]/;
+const RECYCLE_PATH_PARSE_ERR_RE = /failed to parse path|enametoolong|exceed|206|0x800700ce|invalid arg|shcreateitem|cannot find the path/i;
+
+/**
+ * Normalizes a file path for Windows Shell / Node fs operations:
+ * - Strips outer whitespace and accidental surrounding quotes
+ * - Strips leading `\\?\` extended-length prefix for Shell APIs
+ * - Resolves clean native separators (`\` for Windows drive paths) so SHCreateItemFromParsingName never fails on mixed slashes
+ */
+function normalizeWinDeletePath(rawPath, platform = process.platform) {
+  if (!rawPath || typeof rawPath !== 'string') return '';
+  let cleaned = rawPath.trim();
+  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return '';
+
+  // Strip extended-length prefix for canonical comparison & Shell APIs
+  if (cleaned.startsWith('\\\\?\\UNC\\')) {
+    cleaned = '\\\\' + cleaned.slice(8);
+  } else if (cleaned.startsWith('\\\\?\\')) {
+    cleaned = cleaned.slice(4);
+  }
+
+  const isWinDrive = WIN_DRIVE_PREFIX_RE.test(cleaned);
+  if (platform === 'win32' || isWinDrive) {
+    return path.win32.resolve(cleaned.replace(/\//g, '\\'));
+  }
+  return path.resolve(cleaned);
+}
+
+/**
+ * Returns an extended-length `\\?\` path for Node `fs` calls on Windows when path length >= 248 chars.
+ */
+function toFsLongPath(resolvedPath, platform = process.platform) {
+  if (platform !== 'win32' || !resolvedPath) return resolvedPath;
+  if (resolvedPath.startsWith('\\\\?\\')) return resolvedPath;
+  if (resolvedPath.length >= 248 && WIN_DRIVE_PREFIX_RE.test(resolvedPath)) {
+    return `\\\\?\\${resolvedPath}`;
+  }
+  return resolvedPath;
+}
+
+/**
+ * Resolves a Windows 8.3 short path via 100% user-mode Win32 GetShortPathNameW (PowerShell/.NET)
+ * passing the path strictly through an environment variable (zero command injection).
+ */
+function resolveWindowsShortPath(resolvedPath) {
+  if (process.platform !== 'win32' || !resolvedPath) return Promise.resolve('');
+  const { execFile } = require('child_process');
+  const extended = toFsLongPath(resolvedPath, 'win32');
+  const psScript = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -TypeDefinition @"',
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'public static class SnShortPath {',
+    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
+    '  public static extern uint GetShortPathNameW(string lpszLongPath, StringBuilder lpszShortPath, uint cchBuffer);',
+    '}',
+    '"@',
+    '$sb = New-Object System.Text.StringBuilder 32768',
+    '$len = [SnShortPath]::GetShortPathNameW($env:SN_LONG_PATH, $sb, [uint32]$sb.Capacity)',
+    'if ($len -gt 0) { [Console]::Out.Write($sb.ToString()) }'
+  ].join('\n');
+
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      {
+        windowsHide: true,
+        timeout: 8000,
+        env: { ...process.env, SN_LONG_PATH: extended }
+      },
+      (err, stdout) => {
+        if (err || !stdout) return resolve('');
+        let shortOut = String(stdout).trim();
+        if (shortOut.startsWith('\\\\?\\')) shortOut = shortOut.slice(4);
+        resolve(shortOut);
+      }
+    );
+  });
+}
+
+/**
+ * User-mode Windows Recycle Bin fallback via Microsoft.VisualBasic.FileIO.FileSystem::DeleteFile.
+ * Passes target strictly via environment variable (no shell interpolation, 100% user-mode).
+ */
+function recycleViaDotNetFallback(targetPath) {
+  if (process.platform !== 'win32' || !targetPath) {
+    return Promise.reject(new Error('Windows Recycle Bin fallback is only available on Windows.'));
+  }
+  const { execFile } = require('child_process');
+  const psScript = [
+    "$ErrorActionPreference = 'Stop'",
+    'Add-Type -AssemblyName Microsoft.VisualBasic',
+    "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:SN_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+  ].join('\n');
+
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      {
+        windowsHide: true,
+        timeout: 15000,
+        env: { ...process.env, SN_TRASH_PATH: targetPath }
+      },
+      (err, _stdout, stderr) => {
+        if (err) {
+          return reject(new Error(String(stderr || err.message || 'Recycle Bin fallback failed.').trim()));
+        }
+        resolve();
+      }
+    );
+  });
+}
+
 /**
  * Safely deletes a user file by moving it to the OS Recycle Bin by default (`mode: 'recycle'`),
  * or permanently unlinking only when explicitly requested (`mode: 'permanent'`).
- * Enforces both OS protected path checks and anti-cheat path guards.
+ * Enforces both OS protected path checks and anti-cheat path guards, and recovers cleanly from
+ * Windows SHFileOperation / SHCreateItemFromParsingName "Failed to parse path" and >259 char paths.
  */
 async function deleteFileSafely(filePath, options = {}) {
   if (!filePath || typeof filePath !== 'string') {
@@ -815,7 +936,12 @@ async function deleteFileSafely(filePath, options = {}) {
   }
 
   const mode = options?.mode === 'permanent' ? 'permanent' : 'recycle';
-  const resolved = path.resolve(filePath);
+  const platform = options?.platform || process.platform;
+  const resolved = normalizeWinDeletePath(filePath, platform);
+  if (!resolved) {
+    return { success: false, error: 'Invalid file path.' };
+  }
+
   const { isProtectedPath } = require('./anticheat-guard');
   const { suiteLogger } = require('./engine-utils');
 
@@ -824,16 +950,20 @@ async function deleteFileSafely(filePath, options = {}) {
     return { success: false, error: 'Refused: System-protected or anti-cheat file cannot be deleted here.' };
   }
 
+  const fsPath = toFsLongPath(resolved, platform);
+
   try {
-    if (!fs.existsSync(resolved)) {
+    if (!fs.existsSync(fsPath)) {
       return { success: false, error: 'File no longer exists on disk.' };
     }
-    const stat = fs.lstatSync(resolved);
+    const stat = fs.lstatSync(fsPath);
     if (stat.isSymbolicLink() || !stat.isFile()) {
       return { success: false, error: 'Target is not a regular file.' };
     }
 
     const sizeBytes = stat.size;
+    const baseName = WIN_DRIVE_PREFIX_RE.test(resolved) ? path.win32.basename(resolved) : path.basename(resolved);
+
     if (mode === 'recycle') {
       let trashFn = typeof options?.trashItemFn === 'function' ? options.trashItemFn : null;
       if (!trashFn) {
@@ -850,11 +980,67 @@ async function deleteFileSafely(filePath, options = {}) {
           error: 'Recycle Bin API is unavailable outside Electron desktop runtime. Switch to Permanent Delete only if intended.'
         };
       }
-      await trashFn(resolved);
-      suiteLogger.info('storage-delete', `Moved file to Recycle Bin: ${path.basename(resolved)} (${sizeBytes} bytes).`);
+
+      const shortPathResolver = typeof options?.resolveShortPathFn === 'function'
+        ? options.resolveShortPathFn
+        : resolveWindowsShortPath;
+      const dotNetTrashFn = typeof options?.dotNetTrashFn === 'function'
+        ? options.dotNetTrashFn
+        : recycleViaDotNetFallback;
+
+      let recycled = false;
+      let primaryErr = null;
+      try {
+        await trashFn(resolved);
+        recycled = true;
+      } catch (err) {
+        primaryErr = err;
+      }
+
+      if (!recycled && (platform === 'win32' || RECYCLE_PATH_PARSE_ERR_RE.test(String(primaryErr?.message || '')))) {
+        // Attempt 1: Resolve 8.3 short path (fixes Windows MAX_PATH >259 chars & special path parsing in SHCreateItemFromParsingName)
+        let candidateShort = '';
+        try {
+          candidateShort = await shortPathResolver(resolved);
+        } catch {}
+
+        if (candidateShort && candidateShort !== resolved && !isProtectedFileSystemPath(candidateShort) && !isProtectedPath(candidateShort)) {
+          try {
+            await trashFn(candidateShort);
+            recycled = true;
+          } catch {}
+        }
+
+        // Attempt 2: User-mode .NET Microsoft.VisualBasic FileSystem.DeleteFile(..., SendToRecycleBin)
+        if (!recycled && platform === 'win32') {
+          const fallbackTarget = (candidateShort && candidateShort.length < resolved.length) ? candidateShort : resolved;
+          if (fallbackTarget.length < 260) {
+            try {
+              await dotNetTrashFn(fallbackTarget);
+              recycled = true;
+            } catch {}
+          }
+        }
+      }
+
+      if (!recycled) {
+        const errMsg = String(primaryErr?.message || 'Failed to move file to Recycle Bin.');
+        const isLongPath = resolved.length >= 255 || RECYCLE_PATH_PARSE_ERR_RE.test(errMsg);
+        if (isLongPath) {
+          return {
+            success: false,
+            code: 'RECYCLE_LONG_PATH',
+            pathLength: resolved.length,
+            error: `Windows Recycle Bin could not parse this file path (${resolved.length} chars — Windows Shell Recycle Bin enforces a 259-character path limit when 8.3 short names are disabled). Switch Delete Mode to "Permanent Delete" to remove it directly, or shorten a parent folder name.`
+          };
+        }
+        throw primaryErr;
+      }
+
+      suiteLogger.info('storage-delete', `Moved file to Recycle Bin: ${baseName} (${sizeBytes} bytes).`);
     } else {
-      fs.unlinkSync(resolved);
-      suiteLogger.info('storage-delete', `Permanently deleted file: ${path.basename(resolved)} (${sizeBytes} bytes).`);
+      fs.unlinkSync(fsPath);
+      suiteLogger.info('storage-delete', `Permanently deleted file: ${baseName} (${sizeBytes} bytes).`);
     }
 
     return {
@@ -862,16 +1048,18 @@ async function deleteFileSafely(filePath, options = {}) {
       mode,
       recycled: mode === 'recycle',
       path: resolved,
-      name: path.basename(resolved),
+      name: baseName,
       freedBytes: sizeBytes,
       freedMB: Math.round(sizeBytes / (1024 * 1024))
     };
   } catch (e) {
     return {
       success: false,
-      error: e.code === 'EBUSY' || e.code === 'EPERM'
-        ? 'File is locked or requires elevated Administrator rights.'
-        : e.message
+      error: e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES'
+        ? 'File is locked by a running application or requires elevated Administrator rights.'
+        : e.code === 'ENAMETOOLONG'
+          ? 'File path exceeds Windows path limits. Use Permanent Delete or shorten the parent folder name.'
+          : (e.message || 'File deletion failed.')
     };
   }
 }
@@ -898,6 +1086,8 @@ module.exports = {
   cleanEmptyDirsAndBrokenShortcuts,
   collectEmptyDirsAsync,
   isProtectedFileSystemPath,
+  normalizeWinDeletePath,
+  toFsLongPath,
   getLargeFiles,
   deleteFileSafely,
   deleteFilePermanently,

@@ -5,7 +5,7 @@ import Navigation from './components/Navigation';
 import LogDrawer from './components/LogDrawer';
 import { ForgedIconDefs } from './components/ForgedIcon';
 import { ActionModalProvider, useActionModal } from './context/ActionModalContext';
-import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { ThemeProvider } from './context/ThemeContext';
 import ActionExecutionModal from './components/ActionExecutionModal';
 import CommandPaletteModal from './components/CommandPaletteModal';
 import UpdateModal from './components/UpdateModal';
@@ -14,13 +14,12 @@ import SystemOverviewTab from './tabs/SystemOverviewTab';
 import { patchTabCache } from './utils/tabDataCache';
 
 const ThemePickerModal = lazy(() => import('./components/ThemePickerModal'));
-const HardwareStudio3DModal = lazy(() => import('./components/studio/HardwareStudio3DModal'));
 const CleanerHub = lazy(() => import('./tabs/CleanerHub'));
 const OptimisationTab = lazy(() => import('./tabs/OptimisationTab'));
+const GamingHubTab = lazy(() => import('./tabs/GamingHubTab'));
 const NetworkTroubleshootTab = lazy(() => import('./tabs/NetworkTroubleshootTab'));
 const SpeedtestTab = lazy(() => import('./tabs/SpeedtestTab'));
 const SecurityHub = lazy(() => import('./tabs/SecurityHub'));
-const WindowsDebloaterTab = lazy(() => import('./tabs/WindowsDebloaterTab'));
 const AdvancedToolsTab = lazy(() => import('./tabs/AdvancedToolsTab'));
 
 class ErrorBoundary extends React.Component {
@@ -101,7 +100,6 @@ export default function App() {
 
 function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdmin }) {
   const { showToast } = useActionModal();
-  const { themeId } = useTheme();
   const [activeTab, setActiveTab] = useState('overview'); // default to system overview flight controls
   const [subTabNav, setSubTabNav] = useState({ target: null, seq: 0 });
   const [searchFocus, setSearchFocus] = useState({ targetId: null, seq: 0 });
@@ -109,7 +107,12 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
 
   const navigateTo = useCallback((tabOrAlias, explicitSubTab = null, focusTargetId = null) => {
     const routeMap = {
-      overview: ['overview', null],
+      overview: ['overview', 'cockpit'],
+      cockpit: ['overview', 'cockpit'],
+      hardware: ['overview', 'hardware'],
+      power: ['overview', 'hardware'],
+      triage: ['overview', 'triage'],
+      diagnostics: ['overview', 'triage'],
       cleaner: ['cleaner', 'general'],
       general: ['cleaner', 'general'],
       system: ['cleaner', 'system'],
@@ -123,8 +126,11 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       memory: ['optimizer', 'memory'],
       startup: ['optimizer', 'startup'],
       services: ['optimizer', 'services'],
-      gaming: ['optimizer', 'gaming'],
-      debloaters: ['debloaters', null],
+      debloaters: ['optimizer', 'debloaters'],
+      gaming: ['gaming', 'ultra'],
+      ultra: ['gaming', 'ultra'],
+      profiles: ['gaming', 'profiles'],
+      framepacing: ['gaming', 'framepacing'],
       apps: ['apps', 'uninstaller'],
       extensions: ['apps', 'extensions'],
       tools: ['apps', 'uninstaller'],
@@ -135,12 +141,14 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       'tools:scheduler': ['apps', 'scheduler'],
       network: ['network', 'sockets'],
       sockets: ['network', 'sockets'],
+      dns: ['network', 'dns'],
       repair: ['network', 'repair'],
+      route: ['network', 'route'],
       wifi: ['network', 'wifi'],
       speedtest: ['speedtest', null],
-      security: ['security', 'dns'],
-      dns: ['security', 'dns'],
-      checkpoints: ['security', 'checkpoints']
+      security: ['security', 'checkpoints'],
+      checkpoints: ['security', 'checkpoints'],
+      recovery: ['security', 'checkpoints']
     };
     let resolvedTab = null;
     let defaultSub = null;
@@ -204,7 +212,6 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
   const [isLogOpen, setIsLogOpen] = useState(false);
   const [isOverlayEnabled, setIsOverlayEnabled] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
-  const [isStudio3DOpen, setIsStudio3DOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [isOneClickUpdating, setIsOneClickUpdating] = useState(false);
@@ -997,8 +1004,13 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                     subTabKey={subTabNav.seq}
                   />
                 )}
-                {activeTab === 'debloaters' && (
-                  <WindowsDebloaterTab onLog={addLog} isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin} />
+                {activeTab === 'gaming' && (
+                  <GamingHubTab
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    initialSubTab={subTabNav.target || 'ultra'}
+                    subTabKey={subTabNav.seq}
+                  />
                 )}
                 {activeTab === 'apps' && (
                   <AdvancedToolsTab
@@ -1014,6 +1026,7 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                   <NetworkTroubleshootTab
                     onLog={addLog}
                     isAdmin={isAdmin}
+                    onRestartAdmin={handleRestartAdmin}
                     initialSubTab={subTabNav.target || 'sockets'}
                     subTabKey={subTabNav.seq}
                   />
@@ -1046,7 +1059,8 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
                     onRestartAdmin={handleRestartAdmin}
                     onLog={addLog}
                     onRefreshStats={fetchStats}
-                    onOpenStudio3D={() => setIsStudio3DOpen(true)}
+                    initialSubTab={subTabNav.target || 'cockpit'}
+                    subTabKey={subTabNav.seq}
                   />
                 )}
               </Suspense>
@@ -1086,16 +1100,6 @@ function AppShell({ isAdmin, setIsAdmin, logs, setLogs, addLog, handleRestartAdm
       {isThemePickerOpen && (
         <Suspense fallback={null}>
           <ThemePickerModal isOpen={isThemePickerOpen} onClose={() => setIsThemePickerOpen(false)} />
-        </Suspense>
-      )}
-      {isStudio3DOpen && (
-        <Suspense fallback={null}>
-          <HardwareStudio3DModal
-            isOpen={isStudio3DOpen}
-            onClose={() => setIsStudio3DOpen(false)}
-            initialFinish={themeId}
-            sysStats={sysStats}
-          />
         </Suspense>
       )}
     </div>

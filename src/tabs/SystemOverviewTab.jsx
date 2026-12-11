@@ -1,31 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Cpu, 
-  HardDrive, 
-  ShieldCheck, 
-  ShieldAlert, 
-  Sparkles, 
-  Server, 
-  Globe, 
-  Gauge, 
-  Network,
-  Gamepad2,
-  Flame,
-  Wrench,
-  History,
+import {
   Loader2,
-  CheckCircle2,
-  Monitor,
-  MemoryStick,
-  Laptop,
-  CircuitBoard,
   FileDown,
   Copy,
   RefreshCw,
-  Box
+  ArrowUpRight
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
+import SubTabBar from '../components/SubTabBar';
 import ActionStageHost from '../components/ActionStageHost';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
@@ -34,10 +17,40 @@ import HealthWizardCard from '../components/overview/HealthWizardCard';
 import HardwareHealthCards from '../components/overview/HardwareHealthCards';
 import DecisionsTriagePanel from '../components/overview/DecisionsTriagePanel';
 import SemanticMatchPanel from '../components/overview/SemanticMatchPanel';
+import PowerWakeInspectorPanel from '../components/checkpoints/PowerWakeInspectorPanel';
+import UpdateDriverAdvisorPanel from '../components/checkpoints/UpdateDriverAdvisorPanel';
+import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
 
-export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRestartAdmin, onLog, onRefreshStats, onOpenStudio3D }) {
+const OVERVIEW_SUBTABS = [
+  { id: 'cockpit', label: 'Cockpit & Health', icon: 'overview' },
+  { id: 'hardware', label: 'Hardware, Power & Drivers', icon: 'cpu_chip' },
+  { id: 'triage', label: 'Diagnostics & Triage', icon: 'triage_scorer' }
+];
+
+const VALID_OVERVIEW_SUBTABS = new Set(['cockpit', 'hardware', 'triage']);
+
+export default function SystemOverviewTab({
+  sysStats,
+  isAdmin,
+  onSelectTab,
+  onRestartAdmin,
+  onLog,
+  onRefreshStats,
+  initialSubTab = 'cockpit',
+  subTabKey = 0
+}) {
   const { showToast } = useActionModal();
   const { rigProfile, refreshRigProfile } = useSafetyAndRig();
+  const [subTab, setSubTab] = useState(
+    VALID_OVERVIEW_SUBTABS.has(initialSubTab) ? initialSubTab : 'cockpit'
+  );
+
+  useEffect(() => {
+    if (VALID_OVERVIEW_SUBTABS.has(initialSubTab)) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab, subTabKey]);
+
   const [gamingStatus, setGamingStatus] = useState(() => getTabCache('overview')?.gamingStatus || { active: false, powerPlan: 'Balanced' });
   const [drives, setDrives] = useState(() => getTabCache('overview')?.drives || []);
   const [debloaterStats, setDebloaterStats] = useState(() => getTabCache('overview')?.debloaterStats || { applied: 0, total: 10, percent: 0 });
@@ -73,7 +86,6 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
       let hasDebloat = false;
       let hasAdapters = false;
 
-      // Single batched IPC call cuts cold-start PowerShell round-trips
       if (typeof window.electronAPI?.getOverviewSnapshot === 'function') {
         const snap = await window.electronAPI.getOverviewSnapshot().catch(() => null);
         if (snap && typeof snap === 'object') {
@@ -198,7 +210,7 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
       metricUnit: 'MB',
       metricLabel: 'Purging Caches',
       metricDecimals: 1,
-      statusLabel: 'Magnetic flux sweeping %TEMP% & Recycle Bin...'
+      statusLabel: 'Sweeping %TEMP% & Recycle Bin safely...'
     });
     onLog?.({
       title: 'Quick Clean Cache Sweep',
@@ -396,478 +408,496 @@ export default function SystemOverviewTab({ sysStats, isAdmin, onSelectTab, onRe
   const hddCount = storageList.filter(d => d.mediaType === 'HDD').length;
 
   return (
-    <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
-      
-      {/* 1. Primary Trio of Circular Chronograph Telemetry Pods (Exact Concept A Layout) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1">
-        {/* Pod 1: RAM Working Set with Overlapping [ TRIM ] Pill */}
-        <ChronoGaugeCard
-          label="RAM"
-          valueText={`${ramPercent}%`}
-          subLabel={ramFlashBadge ? `FREED ${ramFlashBadge}` : (sysStats ? `${sysStats.usedMemGB} / ${sysStats.totalMemGB} GB` : 'Reading RAM...')}
-          percent={ramPercent}
-          accentColor={ramPercent > 85 ? '#ef4444' : '#ff661a'}
-          actionLabel={isFlushingRam ? 'TRIMMING' : ramFlashBadge ? ramFlashBadge : 'TRIM'}
-          actionLoading={isFlushingRam}
-          onAction={handleTrimRam}
-          size="lg"
-        />
-
-        {/* Pod 2: Primary System Drive (Disk C:) */}
-        <ChronoGaugeCard
-          label={`DISK ${diskRoot}`}
-          valueText={`${diskPercent}%`}
-          subLabel={primaryDrive ? `${primaryDrive.freeFormatted} FREE` : 'Scanning drives...'}
-          percent={diskPercent}
-          accentColor={diskPercent > 88 ? '#ef4444' : '#ff661a'}
-          secondaryPill="DRIVES →"
-          onClick={() => onSelectTab('optimizer')}
-          size="lg"
-        />
-
-        {/* Pod 3: Kernel Debloat Optimization Gauge */}
-        <ChronoGaugeCard
-          label="DEBLOAT"
-          valueText={`${debloaterStats.percent}%`}
-          subLabel={`${debloaterStats.applied}/${debloaterStats.total} OPTIMIZED`}
-          percent={debloaterStats.percent}
-          accentColor="#22f3c4"
-          secondaryPill="TWEAKS →"
-          onClick={() => onSelectTab('debloaters')}
-          size="lg"
+    <div className="w-full max-w-[104rem] mx-auto space-y-5 font-sans">
+      {/* Structured Overview Navigation Bar — Eliminates vertical dumping */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <SubTabBar
+          tabs={OVERVIEW_SUBTABS}
+          activeId={subTab}
+          onChange={setSubTab}
+          ariaLabel="System overview sections"
         />
       </div>
 
-      {/* Live 4K OLED 3D Action Stage (Only mounted during active quick actions + 1.2s settle) */}
-      <ActionStageHost
-        active={isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns}
-        actionType={quickStage.actionType}
-        progressPct={(isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns) ? 68 : 100}
-        metricValue={quickStage.metricValue}
-        metricUnit={quickStage.metricUnit}
-        metricLabel={quickStage.metricLabel}
-        metricDecimals={quickStage.metricDecimals}
-        statusLabel={quickStage.statusLabel}
-        compact
-      />
+      {/* SUB-TAB 1: EXECUTIVE COCKPIT & HEALTH */}
+      {subTab === 'cockpit' && (
+        <div className="space-y-5">
+          {/* Primary Trio of Circular Chronograph Telemetry Pods */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-0.5">
+            <ChronoGaugeCard
+              label="RAM"
+              valueText={`${ramPercent}%`}
+              subLabel={ramFlashBadge ? `FREED ${ramFlashBadge}` : (sysStats ? `${sysStats.usedMemGB} / ${sysStats.totalMemGB} GB` : 'Reading RAM...')}
+              percent={ramPercent}
+              accentColor={ramPercent > 85 ? '#ef4444' : '#ff661a'}
+              actionLabel={isFlushingRam ? 'TRIMMING' : ramFlashBadge ? ramFlashBadge : 'TRIM'}
+              actionLoading={isFlushingRam}
+              onAction={handleTrimRam}
+              size="lg"
+            />
 
-      {/* 2. Raised 3D Frosted Glass Quick Action Pads */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
-        {/* Tile 1: QUICK CLEAN */}
-        <button
-          onClick={handleQuickCleanCache}
-          disabled={isQuickCleaning}
-          className="glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
-        >
-          <div className="w-11 h-11 flex items-center justify-center">
-            {isQuickCleaning ? (
-              <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
-            ) : (
-              <Icon3D name="general" size={34} active className="group-hover:scale-110 transition-transform" />
-            )}
-          </div>
-          <div>
-            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
-              {isQuickCleaning ? 'CLEANING...' : quickCleanBadge ? quickCleanBadge : 'QUICK CLEAN'}
-            </div>
-            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-              Temp & Cache Sweep
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#ff621a]/80 to-transparent" />
-        </button>
+            <ChronoGaugeCard
+              label={`DISK ${diskRoot}`}
+              valueText={`${diskPercent}%`}
+              subLabel={primaryDrive ? `${primaryDrive.freeFormatted} FREE` : 'Scanning drives...'}
+              percent={diskPercent}
+              accentColor={diskPercent > 88 ? '#ef4444' : '#ff661a'}
+              secondaryPill="STORAGE →"
+              onClick={() => onSelectTab('storage', 'visualizer')}
+              size="lg"
+            />
 
-        {/* Tile 2: GAMING ULTRA */}
-        <button
-          onClick={handleToggleGamingUltra}
-          disabled={isTogglingGaming}
-          className={`glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden ${
-            gamingStatus.active ? 'border-[#ff661a]/60 bg-[#ff5500]/[0.08]' : ''
-          }`}
-        >
-          <div className="w-11 h-11 flex items-center justify-center">
-            {isTogglingGaming ? (
-              <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
-            ) : (
-              <Icon3D name="gaming" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
-            )}
+            <ChronoGaugeCard
+              label="DEBLOAT"
+              valueText={`${debloaterStats.percent}%`}
+              subLabel={`${debloaterStats.applied}/${debloaterStats.total} OPTIMIZED`}
+              percent={debloaterStats.percent}
+              accentColor="#22f3c4"
+              secondaryPill="TWEAKS →"
+              onClick={() => onSelectTab('debloaters')}
+              size="lg"
+            />
           </div>
-          <div>
-            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase flex items-center justify-center space-x-1.5">
-              <span>GAMING ULTRA</span>
-              {gamingStatus.active && (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#ff661a] shadow-[0_0_8px_#ff5500]" />
-              )}
-            </div>
-            <div className={`text-[10px] font-mono mt-0.5 ${gamingStatus.active ? 'text-[#ff7a2f] font-bold' : 'text-slate-400'}`}>
-              {gamingStatus.active ? 'ENGAGED • 0% PARK' : '1-Click Boost Mode'}
-            </div>
-          </div>
-          <div className={`absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent ${gamingStatus.active ? 'via-[#ff5500]' : 'via-[#ff621a]/75'} to-transparent`} />
-        </button>
 
-        {/* Tile 3: REVERT DNS */}
-        <button
-          onClick={handleQuickRevertDns}
-          disabled={isRevertingDns}
-          className="glass-action-tile glass-action-cyan rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
-        >
-          <div className="w-11 h-11 flex items-center justify-center">
-            {isRevertingDns ? (
-              <Loader2 className="w-7 h-7 animate-spin text-cyan-300" />
-            ) : (
-              <Icon3D name="dns" size={34} className="group-hover:scale-110 transition-transform" />
-            )}
-          </div>
-          <div>
-            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
-              {isRevertingDns ? 'RESETTING...' : dnsBadge ? dnsBadge : 'REVERT DNS'}
-            </div>
-            <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate w-full">
-              {adapters[0]?.Name || 'Adapter'} DHCP Reset
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
-        </button>
+          {/* Live 3D Action Stage (Mounted only during active quick actions + settle) */}
+          <ActionStageHost
+            active={isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns}
+            actionType={quickStage.actionType}
+            progressPct={(isFlushingRam || isQuickCleaning || isTogglingGaming || isRevertingDns) ? 68 : 100}
+            metricValue={quickStage.metricValue}
+            metricUnit={quickStage.metricUnit}
+            metricLabel={quickStage.metricLabel}
+            metricDecimals={quickStage.metricDecimals}
+            statusLabel={quickStage.statusLabel}
+            compact
+          />
 
-        {/* Tile 4: RESTORE POINT */}
-        <button
-          onClick={() => onSelectTab('checkpoints')}
-          className="glass-action-tile glass-action-mint rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
-        >
-          <div className="w-11 h-11 flex items-center justify-center">
-            <Icon3D name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
-          </div>
-          <div>
-            <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
-              RESTORE POINT
-            </div>
-            <div className="text-[10px] font-mono text-[#22f3c4]/90 mt-0.5">
-              Snapshots & Rollback
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#22f3c4]/80 to-transparent" />
-        </button>
-      </div>
-
-      {/* 3. Compact Hardware Spec & Access Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs tabular-nums">
-        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-slate-400">
-            <span className="font-bold tracking-wider">PRIVILEGE</span>
-            {isAdmin ? <ShieldCheck className="w-3.5 h-3.5 text-[#22f3c4]" /> : <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />}
-          </div>
-          <div className="font-bold text-white text-[11px] truncate">
-            {isAdmin ? 'ADMINISTRATOR' : 'STANDARD USER'}
-          </div>
-          {isAdmin ? (
-            <div className="text-[10px] text-slate-400 truncate">
-              Elevated UAC Session
-            </div>
-          ) : (
-            <button onClick={onRestartAdmin} className="text-[10px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
-              Elevate Access
-            </button>
-          )}
-        </div>
-
-        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-slate-400">
-            <span className="font-bold tracking-wider">PROCESSOR</span>
-            <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-          </div>
-          <div className="font-bold text-white text-[11px] truncate" title={sysStats?.cpuModel}>
-            {sysStats?.cpuModel || 'Windows CPU'}
-          </div>
-          <div className="text-[10px] text-slate-400 truncate">
-            {sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}
-          </div>
-        </div>
-
-        <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-slate-400">
-            <span className="font-bold tracking-wider">OS KERNEL</span>
-            <HardDrive className="w-3.5 h-3.5 text-[#ff661a]" />
-          </div>
-          <div className="font-bold text-white text-[11px] truncate">
-            WINDOWS {sysStats?.arch?.toUpperCase() || 'X64'}
-          </div>
-          <div className="text-[10px] text-slate-400 truncate" title={`Build ${sysStats?.osRelease || '...'} (${sysStats?.uptimeHours || 0}h uptime)`}>
-            Build {sysStats?.osRelease || '...'} · {sysStats?.uptimeHours || 0}h up
-          </div>
-        </div>
-
-        <div className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 cursor-pointer" onClick={() => onSelectTab('dns')}>
-          <div className="flex items-center justify-between text-[10px] text-slate-400">
-            <span className="font-bold tracking-wider">ACTIVE ADAPTER</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-          </div>
-          <div className="font-bold text-white text-[11px] truncate">
-            {adapters[0]?.Name || 'Detecting...'}
-          </div>
-          <div className="text-[10px] text-cyan-300 truncate">
-            Configure DoH &amp; DNS →
-          </div>
-        </div>
-      </div>
-
-      {/* 3b. Verified Hardware Rig Profile & Sanitized Diagnostic Export */}
-      <div className="chrono-plate rounded-2xl p-4 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
-          <div className="flex items-center space-x-2.5">
-            <Icon3D name="diag_export" size={26} active />
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-extrabold text-white uppercase tracking-[0.14em] font-mono">
-                  Verified Rig Specs
-                </h3>
-                {rigProfile?.chassis?.formFactor && (
-                  <span className="chrono-badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
-                    {rigProfile.chassis.formFactor.toUpperCase()}
-                    {rigProfile.power?.hasBattery
-                      ? ` • ${rigProfile.power.onBattery ? 'BATTERY' : 'AC'}${rigProfile.power.estimatedChargeRemaining !== null ? ` ${rigProfile.power.estimatedChargeRemaining}%` : ''}`
-                      : ''}
-                  </span>
+          {/* 4 Studio Quick Action Pads */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={handleQuickCleanCache}
+              disabled={isQuickCleaning}
+              className="glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+            >
+              <div className="w-11 h-11 flex items-center justify-center">
+                {isQuickCleaning ? (
+                  <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
+                ) : (
+                  <Icon3D name="general" size={34} active className="group-hover:scale-110 transition-transform" />
                 )}
               </div>
-              <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
-                100% user-mode WMI/CIM hardware inventory &amp; privacy-redacted diagnostics export.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300 px-2 py-1 rounded-lg chrono-well cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includePublicIpInDiag}
-                onChange={(e) => setIncludePublicIpInDiag(e.target.checked)}
-                className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
-              />
-              <span>Include Public IP</span>
-            </label>
-
-            <button
-              type="button"
-              onClick={handleRefreshRig}
-              disabled={isRefreshingRig}
-              title="Re-scan WMI/CIM rig specs"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3 h-3 ${isRefreshingRig ? 'animate-spin text-[#ff661a]' : ''}`} />
-              <span>RESCAN</span>
+              <div>
+                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+                  {isQuickCleaning ? 'CLEANING...' : quickCleanBadge ? quickCleanBadge : 'QUICK CLEAN'}
+                </div>
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                  Temp &amp; Cache Sweep
+                </div>
+              </div>
+              <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#ff621a]/80 to-transparent" />
             </button>
 
             <button
               type="button"
-              onClick={handleCopyDiagnosticReport}
-              disabled={isExportingDiag}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+              onClick={handleToggleGamingUltra}
+              disabled={isTogglingGaming}
+              className={`glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden ${
+                gamingStatus.active ? 'border-[#ff661a]/60 bg-[#ff5500]/[0.08]' : ''
+              }`}
             >
-              <Copy className="w-3 h-3" />
-              <span>COPY DIAGNOSTIC MD</span>
+              <div className="w-11 h-11 flex items-center justify-center">
+                {isTogglingGaming ? (
+                  <Loader2 className="w-7 h-7 animate-spin text-[#ff7029]" />
+                ) : (
+                  <Icon3D name="gaming" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase flex items-center justify-center space-x-1.5">
+                  <span>GAMING ULTRA</span>
+                  {gamingStatus.active && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff661a] shadow-[0_0_8px_#ff5500]" />
+                  )}
+                </div>
+                <div className={`text-[10px] font-mono mt-0.5 ${gamingStatus.active ? 'text-[#ff7a2f] font-bold' : 'text-slate-400'}`}>
+                  {gamingStatus.active ? 'ENGAGED • 0% PARK' : '1-Click Boost Mode'}
+                </div>
+              </div>
+              <div className={`absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent ${gamingStatus.active ? 'via-[#ff5500]' : 'via-[#ff621a]/75'} to-transparent`} />
             </button>
-
-            {onOpenStudio3D && (
-              <button
-                type="button"
-                onClick={onOpenStudio3D}
-                aria-label="Open 3D Rig Studio"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-[#ff7a33] hover:text-white border border-[#ff661a]/40 transition cursor-pointer"
-              >
-                <Box className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>3D RIG STUDIO</span>
-              </button>
-            )}
 
             <button
               type="button"
-              onClick={() => handleSaveDiagnosticReport('markdown')}
-              disabled={isExportingDiag}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn text-[10.5px] font-mono font-extrabold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+              onClick={handleQuickRevertDns}
+              disabled={isRevertingDns}
+              className="glass-action-tile glass-action-cyan rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
             >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>EXPORT REPORT</span>
+              <div className="w-11 h-11 flex items-center justify-center">
+                {isRevertingDns ? (
+                  <Loader2 className="w-7 h-7 animate-spin text-cyan-300" />
+                ) : (
+                  <Icon3D name="dns" size={34} className="group-hover:scale-110 transition-transform" />
+                )}
+              </div>
+              <div>
+                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+                  {isRevertingDns ? 'RESETTING...' : dnsBadge ? dnsBadge : 'REVERT DNS'}
+                </div>
+                <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate w-full">
+                  {adapters[0]?.Name || 'Adapter'} DHCP Reset
+                </div>
+              </div>
+              <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-cyan-400/50 to-transparent" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('checkpoints')}
+              className="glass-action-tile glass-action-mint rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+            >
+              <div className="w-11 h-11 flex items-center justify-center">
+                <Icon3D name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
+              </div>
+              <div>
+                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+                  RESTORE POINT
+                </div>
+                <div className="text-[10px] font-mono text-[#22f3c4]/90 mt-0.5">
+                  Snapshots &amp; Rollback
+                </div>
+              </div>
+              <div className="absolute bottom-0 inset-x-4 h-[2px] bg-gradient-to-r from-transparent via-[#22f3c4]/80 to-transparent" />
             </button>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 font-mono text-xs">
-          {/* CPU */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">CPU</span>
-              <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-            </div>
-            <div className="font-bold text-white text-[11px] truncate" title={rigProfile?.cpu?.name || sysStats?.cpuModel}>
-              {rigProfile?.cpu?.name || sysStats?.cpuModel || 'Detecting CPU...'}
-            </div>
-            <div className="text-[10px] text-slate-400">
-              {rigProfile?.cpu
-                ? `${rigProfile.cpu.cores} Cores / ${rigProfile.cpu.logicalProcessors} Threads • ${rigProfile.cpu.architecture}`
-                : (sysStats ? `${sysStats.cpuCores} Logical Threads` : 'Loading...')}
-            </div>
-          </div>
-
-          {/* GPU */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">GPU</span>
-              <Monitor className="w-3.5 h-3.5 text-[#ff661a]" />
-            </div>
-            <div className="font-bold text-white text-[11px] truncate" title={primaryGpu?.name}>
-              {primaryGpu?.name || 'Detecting Display Adapter...'}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {primaryGpu
-                ? `${primaryGpu.vendor}${primaryGpu.isDiscrete ? ' (Discrete)' : primaryGpu.isIntegrated ? ' (Integrated)' : ''}${primaryGpu.driverVersion ? ` • Drv ${primaryGpu.driverVersion}` : ''}${secondaryGpu ? ` + ${secondaryGpu.name}` : ''}`
-                : 'Querying WMI VideoController...'}
-            </div>
-          </div>
-
-          {/* RAM */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">MEMORY (RAM)</span>
-              <MemoryStick className="w-3.5 h-3.5 text-emerald-400" />
-            </div>
-            <div className="font-bold text-white text-[11px]">
-              {rigProfile?.ram?.totalGB
-                ? `${rigProfile.ram.totalGB} GB ${rigProfile.ram.memoryType && rigProfile.ram.memoryType !== 'Unknown' ? rigProfile.ram.memoryType : ''}`
-                : (sysStats?.totalMemGB ? `${sysStats.totalMemGB} GB` : 'Detecting RAM...')}
-            </div>
-            <div className="text-[10px] text-slate-400">
-              {rigProfile?.ram
-                ? `${rigProfile.ram.speedMHz ? `${rigProfile.ram.speedMHz} MHz` : 'Clock N/A'} • ${rigProfile.ram.moduleCount || 0} DIMM(s)`
-                : 'Reading SMBIOS memory table...'}
-            </div>
-          </div>
-
-          {/* Storage NVMe/SSD vs HDD */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">STORAGE MEDIA</span>
-              <HardDrive className="w-3.5 h-3.5 text-[#22f3c4]" />
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {nvmeCount > 0 && (
-                <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{nvmeCount} NVMe</span>
-              )}
-              {ssdCount > 0 && (
-                <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{ssdCount} SSD</span>
-              )}
-              {hddCount > 0 && (
-                <span className="safety-chip rounded-full border font-bold" data-chip-tone="warning">{hddCount} HDD</span>
-              )}
-              {storageList.length === 0 && (
-                <span className="font-bold text-white text-[11px]">Detecting Physical Disks...</span>
+          {/* 4 Compact Live Status KPI Cards — All Studio-Baked 3D Icons */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs tabular-nums">
+            <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span className="font-bold tracking-wider">PRIVILEGE</span>
+                <Icon3D name="security" size={18} active={isAdmin} />
+              </div>
+              <div className="font-bold text-white text-[11px] truncate">
+                {isAdmin ? 'ADMINISTRATOR' : 'STANDARD USER'}
+              </div>
+              {isAdmin ? (
+                <div className="text-[10px] text-slate-400 truncate">
+                  Elevated UAC Session
+                </div>
+              ) : (
+                <button type="button" onClick={onRestartAdmin} className="text-[10px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
+                  Elevate Access
+                </button>
               )}
             </div>
-            <div className="text-[10px] text-slate-400 truncate" title={storageList.map(d => `${d.friendlyName} (${d.mediaType}, ${d.sizeGB} GB)`).join(' • ')}>
-              {storageList.length > 0
-                ? storageList.map(d => `${d.friendlyName} (${d.mediaType} ${d.sizeGB}G)`).join(' · ')
-                : 'NVMe / SSD / HDD classification'}
+
+            <button
+              type="button"
+              onClick={() => setSubTab('hardware')}
+              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 text-left cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span className="font-bold tracking-wider">PROCESSOR</span>
+                <Icon3D name="cpu_chip" size={18} active />
+              </div>
+              <div className="font-bold text-white text-[11px] truncate" title={sysStats?.cpuModel}>
+                {sysStats?.cpuModel || 'Windows CPU'}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate flex items-center justify-between">
+                <span>{sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}</span>
+                <span className="text-cyan-300">Specs →</span>
+              </div>
+            </button>
+
+            <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span className="font-bold tracking-wider">OS KERNEL</span>
+                <Icon3D name="system" size={18} active />
+              </div>
+              <div className="font-bold text-white text-[11px] truncate">
+                WINDOWS {sysStats?.arch?.toUpperCase() || 'X64'}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate" title={`Build ${sysStats?.osRelease || '...'} (${sysStats?.uptimeHours || 0}h uptime)`}>
+                Build {sysStats?.osRelease || '...'} · {sysStats?.uptimeHours || 0}h up
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('dns')}
+              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 text-left cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span className="font-bold tracking-wider">ACTIVE ADAPTER</span>
+                <Icon3D name="network" size={18} active />
+              </div>
+              <div className="font-bold text-white text-[11px] truncate">
+                {adapters[0]?.Name || 'Detecting...'}
+              </div>
+              <div className="text-[10px] text-cyan-300 truncate">
+                Configure DoH &amp; DNS →
+              </div>
+            </button>
           </div>
 
-          {/* Motherboard & BIOS */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">MOTHERBOARD &amp; BIOS</span>
-              <CircuitBoard className="w-3.5 h-3.5 text-purple-400" />
-            </div>
-            <div className="font-bold text-white text-[11px] truncate" title={`${rigProfile?.motherboard?.vendor || ''} ${rigProfile?.motherboard?.product || ''}`}>
-              {rigProfile?.motherboard
-                ? `${rigProfile.motherboard.vendor} ${rigProfile.motherboard.product}`
-                : 'Detecting BaseBoard...'}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {rigProfile?.bios
-                ? `BIOS ${rigProfile.bios.version}${rigProfile.bios.releaseDate ? ` (${rigProfile.bios.releaseDate})` : ''}`
-                : 'Reading SMBIOS BIOS...'}
-            </div>
-          </div>
+          {/* Guided PC Health Score & Maintenance Checklist */}
+          <HealthWizardCard
+            onLog={onLog}
+            onSelectTab={onSelectTab}
+            onRefreshOverview={() => {
+              loadOverviewTelemetry();
+              if (onRefreshStats) onRefreshStats();
+            }}
+          />
 
-          {/* Form Factor & Power */}
-          <div className="chrono-well rounded-xl p-3 space-y-1">
-            <div className="flex items-center justify-between text-[10px] text-slate-400">
-              <span className="font-bold tracking-wider">CHASSIS &amp; POWER</span>
-              <Laptop className="w-3.5 h-3.5 text-amber-400" />
-            </div>
-            <div className="font-bold text-white text-[11px]">
-              {rigProfile?.chassis?.formFactor || 'Detecting Chassis...'}
-            </div>
-            <div className="text-[10px] text-slate-400">
-              {rigProfile
-                ? (rigProfile.power?.hasBattery
-                    ? `${rigProfile.power.onBattery ? 'On Battery' : 'AC Plugged In'}${rigProfile.power.estimatedChargeRemaining !== null ? ` (${rigProfile.power.estimatedChargeRemaining}%)` : ''}`
-                    : 'Desktop AC Power (No Battery)')
-                : 'Inspecting enclosure & power...'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3.5 Guided Health Wizard & Hardware Health Telemetry */}
-      <HealthWizardCard
-        onLog={onLog}
-        onSelectTab={onSelectTab}
-        onRefreshOverview={() => {
-          loadOverviewTelemetry();
-          if (onRefreshStats) onRefreshStats();
-        }}
-      />
-
-      <HardwareHealthCards />
-
-      {/* 3.75 Calibrated Triage (gemini-decision-1) & Semantic Search (gemini-embedding-2) */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
-        <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
-        <SemanticMatchPanel
-          onSelectTab={onSelectTab}
-          onOpenStudio3D={onOpenStudio3D}
-          onLog={onLog}
-        />
-      </div>
-
-      {/* 4. Suite Modules Glass Matrix */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-[0.18em]">
-            SUITE WORKSTATIONS
-          </span>
-          <span className="text-[10px] font-mono text-slate-500">CLICK TO LAUNCH MODULE</span>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[
-            { route: 'cleaner', sub: 'general', icon: 'general', title: 'Quick & Temp Clean', desc: 'Temp, Recycle & Logs' },
-            { route: 'cleaner', sub: 'system', icon: 'system', title: 'Windows OS Clean', desc: 'DISM, Updates & Prefetch' },
-            { route: 'storage', sub: 'visualizer', icon: 'storage', title: 'Storage Analyzer', desc: 'Sunburst, Large Files & Duplicates' },
-            { route: 'optimizer', sub: 'memory', icon: 'optimizer', title: 'PC Optimization', desc: 'RAM, Startup & Services' },
-            { route: 'debloaters', sub: null, icon: 'debloaters', title: 'Game & Debloater', desc: '10 Kernel Speed Tweaks' },
-            { route: 'apps', sub: 'uninstaller', icon: 'apps', title: 'Apps & Scheduler', desc: 'Uninstaller & Scheduler' },
-            { route: 'network', sub: 'sockets', icon: 'network', title: 'Network & Wi-Fi', desc: 'Sockets, Resets & Wi-Fi' },
-            { route: 'security', sub: 'dns', icon: 'dns', title: 'DNS & Recovery', desc: 'DoH Shield & Rollback' }
-          ].map(mod => (
-              <button
-                key={mod.title}
-                onClick={() => onSelectTab(mod.route, mod.sub)}
-                className="chrono-plate chrono-plate-hover p-3.5 rounded-2xl text-left cursor-pointer flex items-center space-x-3 group"
-              >
-                <Icon3D name={mod.icon} size={30} className="group-hover:scale-110 transition-transform shrink-0" />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="font-bold text-xs text-white group-hover:text-[#ff7029] transition truncate">
-                    {mod.title}
+          {/* Compact Jump Strip to Hardware & Diagnostics Sub-Views */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setSubTab('hardware')}
+              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer group"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Icon3D name="smart_drive" size={26} active />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-white uppercase tracking-wider truncate">
+                    Hardware Inventory, SMART &amp; Power Report
                   </div>
-                  <p className="text-[10px] text-slate-400 leading-snug font-sans truncate">
-                    {mod.desc}
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Rig Specs, NVMe Wear, Battery Health, Sleep/Wake Drain &amp; Driver Age
+                  </div>
+                </div>
+              </div>
+              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#ff7029] shrink-0 transition" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('triage')}
+              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer group"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Icon3D name="triage_scorer" size={26} active />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-white uppercase tracking-wider truncate">
+                    AI Triage, Semantic Search &amp; Crash Doctor
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Score crash/startup/extension logs, match symptoms &amp; inspect BSOD minidumps
+                  </div>
+                </div>
+              </div>
+              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#ff7029] shrink-0 transition" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: HARDWARE, POWER & DRIVERS */}
+      {subTab === 'hardware' && (
+        <div className="space-y-5">
+          {/* Verified Hardware Rig Profile & Sanitized Diagnostic Export */}
+          <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+              <div className="flex items-center space-x-3">
+                <Icon3D name="diag_export" size={28} active />
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-xs font-extrabold text-white uppercase tracking-[0.14em] font-mono">
+                      Verified Rig Specs
+                    </h3>
+                    {rigProfile?.chassis?.formFactor && (
+                      <span className="chrono-badge bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+                        {rigProfile.chassis.formFactor.toUpperCase()}
+                        {rigProfile.power?.hasBattery
+                          ? ` • ${rigProfile.power.onBattery ? 'BATTERY' : 'AC'}${rigProfile.power.estimatedChargeRemaining !== null ? ` ${rigProfile.power.estimatedChargeRemaining}%` : ''}`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 font-sans mt-0.5">
+                    100% user-mode WMI/CIM hardware inventory &amp; privacy-redacted diagnostics export.
                   </p>
                 </div>
-              </button>
-          ))}
-        </div>
-      </div>
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300 px-2 py-1 rounded-lg chrono-well cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includePublicIpInDiag}
+                    onChange={(e) => setIncludePublicIpInDiag(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
+                  />
+                  <span>Include Public IP</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleRefreshRig}
+                  disabled={isRefreshingRig}
+                  title="Re-scan WMI/CIM rig specs"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshingRig ? 'animate-spin text-[#ff661a]' : ''}`} />
+                  <span>RESCAN</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyDiagnosticReport}
+                  disabled={isExportingDiag}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>COPY DIAGNOSTIC MD</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveDiagnosticReport('markdown')}
+                  disabled={isExportingDiag}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn text-[10.5px] font-mono font-extrabold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>EXPORT REPORT</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 font-mono text-xs">
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">CPU</span>
+                  <Icon3D name="cpu_chip" size={20} active />
+                </div>
+                <div className="font-bold text-white text-[11px] truncate" title={rigProfile?.cpu?.name || sysStats?.cpuModel}>
+                  {rigProfile?.cpu?.name || sysStats?.cpuModel || 'Detecting CPU...'}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {rigProfile?.cpu
+                    ? `${rigProfile.cpu.cores} Cores / ${rigProfile.cpu.logicalProcessors} Threads • ${rigProfile.cpu.architecture}`
+                    : (sysStats ? `${sysStats.cpuCores} Logical Threads` : 'Loading...')}
+                </div>
+              </div>
+
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">GPU</span>
+                  <Icon3D name="gpu_card" size={20} active />
+                </div>
+                <div className="font-bold text-white text-[11px] truncate" title={primaryGpu?.name}>
+                  {primaryGpu?.name || 'Detecting Display Adapter...'}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {primaryGpu
+                    ? `${primaryGpu.vendor}${primaryGpu.isDiscrete ? ' (Discrete)' : primaryGpu.isIntegrated ? ' (Integrated)' : ''}${primaryGpu.driverVersion ? ` • Drv ${primaryGpu.driverVersion}` : ''}${secondaryGpu ? ` + ${secondaryGpu.name}` : ''}`
+                    : 'Querying WMI VideoController...'}
+                </div>
+              </div>
+
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">MEMORY (RAM)</span>
+                  <Icon3D name="ram" size={20} active />
+                </div>
+                <div className="font-bold text-white text-[11px]">
+                  {rigProfile?.ram?.totalGB
+                    ? `${rigProfile.ram.totalGB} GB ${rigProfile.ram.memoryType && rigProfile.ram.memoryType !== 'Unknown' ? rigProfile.ram.memoryType : ''}`
+                    : (sysStats?.totalMemGB ? `${sysStats.totalMemGB} GB` : 'Detecting RAM...')}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {rigProfile?.ram
+                    ? `${rigProfile.ram.speedMHz ? `${rigProfile.ram.speedMHz} MHz` : 'Clock N/A'} • ${rigProfile.ram.moduleCount || 0} DIMM(s)`
+                    : 'Reading SMBIOS memory table...'}
+                </div>
+              </div>
+
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">STORAGE MEDIA</span>
+                  <Icon3D name="storage" size={20} active />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {nvmeCount > 0 && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{nvmeCount} NVMe</span>
+                  )}
+                  {ssdCount > 0 && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="keep">{ssdCount} SSD</span>
+                  )}
+                  {hddCount > 0 && (
+                    <span className="safety-chip rounded-full border font-bold" data-chip-tone="warning">{hddCount} HDD</span>
+                  )}
+                  {storageList.length === 0 && (
+                    <span className="font-bold text-white text-[11px]">Detecting Physical Disks...</span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate" title={storageList.map(d => `${d.friendlyName} (${d.mediaType}, ${d.sizeGB} GB)`).join(' • ')}>
+                  {storageList.length > 0
+                    ? storageList.map(d => `${d.friendlyName} (${d.mediaType} ${d.sizeGB}G)`).join(' · ')
+                    : 'NVMe / SSD / HDD classification'}
+                </div>
+              </div>
+
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">MOTHERBOARD &amp; BIOS</span>
+                  <Icon3D name="motherboard" size={20} active />
+                </div>
+                <div className="font-bold text-white text-[11px] truncate" title={`${rigProfile?.motherboard?.vendor || ''} ${rigProfile?.motherboard?.product || ''}`}>
+                  {rigProfile?.motherboard
+                    ? `${rigProfile.motherboard.vendor} ${rigProfile.motherboard.product}`
+                    : 'Detecting BaseBoard...'}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {rigProfile?.bios
+                    ? `BIOS ${rigProfile.bios.version}${rigProfile.bios.releaseDate ? ` (${rigProfile.bios.releaseDate})` : ''}`
+                    : 'Reading SMBIOS BIOS...'}
+                </div>
+              </div>
+
+              <div className="chrono-well rounded-xl p-3.5 space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-bold tracking-wider">CHASSIS &amp; POWER</span>
+                  <Icon3D name="chassis_power" size={20} active />
+                </div>
+                <div className="font-bold text-white text-[11px]">
+                  {rigProfile?.chassis?.formFactor || 'Detecting Chassis...'}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {rigProfile
+                    ? (rigProfile.power?.hasBattery
+                        ? `${rigProfile.power.onBattery ? 'On Battery' : 'AC Plugged In'}${rigProfile.power.estimatedChargeRemaining !== null ? ` (${rigProfile.power.estimatedChargeRemaining}%)` : ''}`
+                        : 'Desktop AC Power (No Battery)')
+                    : 'Inspecting enclosure & power...'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* NVMe SMART Health & Laptop Battery Report */}
+          <HardwareHealthCards />
+
+          {/* Sleep / Wake Drain Inspector & Windows Driver Age Advisor */}
+          <PowerWakeInspectorPanel onLog={onLog} />
+          <UpdateDriverAdvisorPanel onLog={onLog} />
+        </div>
+      )}
+
+      {/* SUB-TAB 3: DIAGNOSTICS, AI TRIAGE & CRASH DOCTOR */}
+      {subTab === 'triage' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+            <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
+            <SemanticMatchPanel
+              onSelectTab={onSelectTab}
+              onLog={onLog}
+            />
+          </div>
+          <CrashDoctorPanel onLog={onLog} />
+        </div>
+      )}
     </div>
   );
 }

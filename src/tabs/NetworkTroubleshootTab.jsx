@@ -9,8 +9,9 @@ import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import NetworkRepairPanel from '../components/network/NetworkRepairPanel';
 import SocketGuardPanel from '../components/network/SocketGuardPanel';
 import RouteDiagnosticsPanel from '../components/network/RouteDiagnosticsPanel';
+import DNSChangerTab from './DNSChangerTab';
 
-export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
+export default function NetworkTroubleshootTab({ onLog, isAdmin, onRestartAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const net = useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab, subTabKey });
   const { resolveSafety } = useSafetyAndRig();
 
@@ -38,14 +39,14 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
-                  Network &amp; Socket Defense
+                  Network, DNS &amp; Socket Defense
                 </h2>
                 <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40">
-                  KERNEL NET
+                  NET &amp; DOH SHIELD
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Low-level TCP/IP stack resets, active socket guard, and saved Wi-Fi profile security.
+                Unified Socket Guard, encrypted DNS-over-HTTPS (DoH), TCP/IP repairs, route loss diagnostics, and Wi-Fi key vault.
               </p>
             </div>
           </div>
@@ -83,14 +84,15 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
 
       <SubTabBar
         tabs={[
-          { id: 'sockets', label: 'Socket Guard & Inspector', icon: 'sockets', badge: `${net.filteredConnections.length} ACTIVE` },
-          { id: 'repair', label: 'Adapter & IP Repairs', icon: 'repair', badge: '5 FIXES' },
-          { id: 'route', label: 'Route & Packet Loss', icon: 'network', badge: 'MTR-LITE' },
-          { id: 'wifi', label: 'Wi-Fi Key Viewer', icon: 'wifi' }
+          { id: 'sockets', label: 'Socket Guard', icon: 'sockets', badge: net.filteredConnections.length },
+          { id: 'dns', label: 'DNS & DoH', icon: 'dns', badge: 'DOH' },
+          { id: 'repair', label: 'IP Repairs', icon: 'repair', badge: '5' },
+          { id: 'route', label: 'Route Loss', icon: 'network', badge: 'MTR' },
+          { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi' }
         ]}
         activeId={net.subTab}
         onChange={net.setSubTab}
-        ariaLabel="Network security and repair views"
+        ariaLabel="Network, DNS, and repair views"
       />
 
       {net.subTab === 'repair' && (
@@ -147,6 +149,10 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, initialSubTab =
           onSortAppBw={net.handleSortAppBw}
           onEnableStandaloneEtw={net.handleEnableStandaloneEtw}
         />
+      )}
+
+      {net.subTab === 'dns' && (
+        <DNSChangerTab embedded onLog={onLog} isAdmin={isAdmin} onRestartAdmin={onRestartAdmin} />
       )}
 
       {net.subTab === 'route' && (

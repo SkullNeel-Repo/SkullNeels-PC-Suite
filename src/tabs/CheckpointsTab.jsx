@@ -10,14 +10,10 @@ import {
   Calendar, 
   CheckCircle2, 
   Loader2, 
-  Plus, 
-  History,
+  Plus,
   RotateCcw,
   AlertTriangle,
-  Database,
-  Check,
-  Moon,
-  Cpu
+  Check
 } from 'lucide-react';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
@@ -744,7 +740,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <History className="w-3.5 h-3.5" />
+          <Icon3D name="checkpoints" size={14} active={activeView === 'timeline'} />
           <span>WINDOWS RESTORE POINTS ({points.length})</span>
         </button>
 
@@ -760,7 +756,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <Database className="w-3.5 h-3.5" />
+          <Icon3D name="ledger_rollback" size={14} active={activeView === 'ledger'} />
           <span>SUITE CONFIG LEDGER ({ledger.activeCount}/{ledger.totalCount})</span>
         </button>
 
@@ -776,24 +772,8 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <ShieldCheck className="w-3.5 h-3.5" />
+          <Icon3D name="overview" size={14} active={activeView === 'actions'} />
           <span>ACTION TIMELINE ({actionHistory.length})</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-crash-doctor"
-          aria-selected={activeView === 'crashdoctor'}
-          onClick={() => setActiveView('crashdoctor')}
-          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
-            activeView === 'crashdoctor'
-              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
-              : 'chrono-btn-subtle text-slate-400'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>BSOD &amp; CRASH DOCTOR</span>
         </button>
 
         <button
@@ -808,8 +788,24 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <HardDrive className="w-3.5 h-3.5" />
+          <Icon3D name="diag_export" size={14} active={activeView === 'backup'} />
           <span>SUITE PROFILE BACKUP</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          id="tab-crash-doctor"
+          aria-selected={activeView === 'crashdoctor'}
+          onClick={() => setActiveView('crashdoctor')}
+          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
+            activeView === 'crashdoctor'
+              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
+              : 'chrono-btn-subtle text-slate-400'
+          }`}
+        >
+          <Icon3D name="crash_doctor" size={14} active={activeView === 'crashdoctor'} />
+          <span>BSOD &amp; CRASH DOCTOR</span>
         </button>
 
         <button
@@ -824,7 +820,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <Moon className="w-3.5 h-3.5" />
+          <Icon3D name="chassis_power" size={14} active={activeView === 'powerwake'} />
           <span>POWER &amp; WAKE INSPECTOR</span>
         </button>
 
@@ -840,7 +836,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
               : 'chrono-btn-subtle text-slate-400'
           }`}
         >
-          <Cpu className="w-3.5 h-3.5" />
+          <Icon3D name="cpu_chip" size={14} active={activeView === 'drivers'} />
           <span>DRIVER &amp; UPDATE ADVISOR</span>
         </button>
       </div>

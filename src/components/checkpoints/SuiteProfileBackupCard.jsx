@@ -4,9 +4,9 @@ import {
   Upload,
   Copy,
   CheckCircle2,
-  ShieldCheck,
   AlertTriangle
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import { useActionModal } from '../../context/ActionModalContext';
 
 export default function SuiteProfileBackupCard({ onLog }) {
@@ -103,8 +103,8 @@ export default function SuiteProfileBackupCard({ onLog }) {
     <div data-search-target="checkpoints-profile-backup" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-emerald-400/40">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <div className="flex items-center gap-2.5">
+            <Icon3D name="diag_export" size={22} active />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Exportable / Syncable Suite Profile Backup (JSON)
             </h3>

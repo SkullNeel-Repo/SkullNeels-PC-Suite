@@ -11,9 +11,7 @@ import {
   Check,
   Power,
   Monitor,
-  Settings,
   Gauge,
-  Search,
   ArrowUpCircle,
   ArrowDownToLine
 } from 'lucide-react';
@@ -365,7 +363,7 @@ export default React.memo(function Header({
             title="Command Palette (Ctrl+K)"
             className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-full chrono-btn-subtle text-slate-300 hover:text-white transition cursor-pointer"
           >
-            <Search className="w-3.5 h-3.5 text-[#ff661a]" aria-hidden="true" />
+            <Icon3D name="semantic_match" size={14} active />
             <span className="hidden lg:inline text-[10.5px] font-mono font-bold">Palette</span>
             <kbd className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/50 border border-white/15 text-slate-300">
               Ctrl+K
@@ -445,7 +443,7 @@ export default React.memo(function Header({
                 : 'chrono-btn-subtle text-slate-200 hover:text-white'
             }`}
           >
-            <Settings className={`w-4 h-4 transition-transform duration-300 ${isSettingsOpen ? 'rotate-45' : ''}`} />
+            <Icon3D name="settings" size={16} active={isSettingsOpen} className={`transition-transform duration-300 ${isSettingsOpen ? 'rotate-45' : ''}`} />
             {!isAdmin && (
               <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400" />
             )}

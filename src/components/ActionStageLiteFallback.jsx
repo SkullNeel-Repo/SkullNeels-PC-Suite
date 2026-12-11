@@ -2,6 +2,9 @@ import React from 'react';
 import Icon3D from './Icon3D';
 import { ActionStageOverlayHud } from './ActionStageCommon';
 import { ACTION_STAGE_SCENES, resolveActionStageType } from '../utils/actionStageRegistry.mjs';
+import { useTheme } from '../context/ThemeContext';
+import { getTheme3DProfile } from '../themes/theme3dProfiles.mjs';
+import { computeStageBackdropStyle } from '../utils/stage3d/stageEnvironment.mjs';
 
 const HOROLOGY_TICKS = Array.from({ length: 36 }, (_, idx) => {
   const angle = (idx * 10 * Math.PI) / 180;
@@ -36,6 +39,8 @@ export default function ActionStageLiteFallback({
   reducedMotion = false,
   className = ''
 }) {
+  const { themeId } = useTheme();
+  const profile = getTheme3DProfile(themeId);
   const resolvedType = resolveActionStageType({ actionType });
   const sceneMeta = ACTION_STAGE_SCENES[resolvedType] || ACTION_STAGE_SCENES.clean;
   const isSettling = phase === 'settling' || phase === 'completed';
@@ -45,33 +50,32 @@ export default function ActionStageLiteFallback({
   const effectivePct = isSettling ? 100 : Math.max(12, clampedPct);
   const arcOffset = arcCircumference * (1 - effectivePct / 100);
   const activeStroke = isSettling ? 'var(--th-secondary)' : 'var(--th-accent)';
+  const backdropStyle = computeStageBackdropStyle(profile, isSettling);
+  const tickMajorStroke = profile.isLight ? 'rgba(15,23,42,0.44)' : 'rgba(255,255,255,0.44)';
+  const tickMinorStroke = profile.isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.16)';
 
   return (
     <div
       data-stage-type={resolvedType}
       data-stage-backend="css-lite"
-      className={`action-stage-oled relative w-full ${compact ? 'h-36' : 'h-44 sm:h-48'} rounded-2xl bg-[#04060a] border border-white/[0.13] overflow-hidden select-none shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_0_34px_rgba(0,0,0,0.92)] ${className}`}
+      style={{
+        background: backdropStyle.background,
+        borderColor: backdropStyle.borderColor,
+        boxShadow: backdropStyle.boxShadow
+      }}
+      className={`action-stage-oled relative w-full ${compact ? 'h-40' : 'h-48 sm:h-52'} rounded-2xl border overflow-hidden select-none ${className}`}
     >
       {/* Precision micro-dot architectural blueprint grid */}
       <div
-        className="absolute inset-0 pointer-events-none opacity-35"
+        className="absolute inset-0 pointer-events-none"
         style={{
-          backgroundImage:
-            'radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px)',
+          opacity: profile.isLight ? 0.24 : 0.30,
+          backgroundImage: profile.isLight
+            ? 'radial-gradient(rgba(15,23,42,0.16) 1px, transparent 1px)'
+            : 'radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px)',
           backgroundSize: '18px 18px',
           maskImage: 'radial-gradient(ellipse 68% 72% at 50% 50%, black 20%, transparent 100%)',
           WebkitMaskImage: 'radial-gradient(ellipse 68% 72% at 50% 50%, black 20%, transparent 100%)'
-        }}
-      />
-
-      {/* Ambient studio radial aura */}
-      <div
-        className="absolute inset-0 pointer-events-none transition-opacity duration-500"
-        style={{
-          opacity: isSettling ? 0.42 : 0.36,
-          background: isSettling
-            ? 'radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--th-secondary) 34%, transparent), transparent 64%)'
-            : 'radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--th-accent) 34%, transparent), transparent 64%)'
         }}
       />
 
@@ -101,7 +105,7 @@ export default function ActionStageLiteFallback({
               cy="100"
               r="95"
               fill="none"
-              stroke="rgba(255,255,255,0.08)"
+              stroke={tickMinorStroke}
               strokeWidth="1"
             />
             {HOROLOGY_TICKS.map((tick) => (
@@ -111,7 +115,7 @@ export default function ActionStageLiteFallback({
                 y1={tick.y1}
                 x2={tick.x2}
                 y2={tick.y2}
-                stroke={tick.isMajor ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.16)'}
+                stroke={tick.isMajor ? tickMajorStroke : tickMinorStroke}
                 strokeWidth={tick.isMajor ? '1.6' : '1'}
                 strokeLinecap="round"
               />
@@ -125,7 +129,7 @@ export default function ActionStageLiteFallback({
               cy="100"
               r={arcRadius}
               fill="none"
-              stroke="rgba(255,255,255,0.07)"
+              stroke={tickMinorStroke}
               strokeWidth="3.5"
             />
             <circle
@@ -140,8 +144,7 @@ export default function ActionStageLiteFallback({
               strokeDashoffset={arcOffset}
               transform="rotate(-90 100 100)"
               style={{
-                transition: reducedMotion ? 'none' : 'stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 260ms ease',
-                filter: `drop-shadow(0 0 6px ${activeStroke})`
+                transition: reducedMotion ? 'none' : 'stroke-dashoffset 320ms cubic-bezier(0.16, 1, 0.3, 1), stroke 260ms ease'
               }}
             />
             <g className={!reducedMotion && !isSettling ? 'stage-lite-ring-ccw' : ''} style={{ transformOrigin: '100px 100px' }}>
@@ -160,14 +163,17 @@ export default function ActionStageLiteFallback({
                 cy="40"
                 r="2.6"
                 fill={activeStroke}
-                style={{ filter: `drop-shadow(0 0 5px ${activeStroke})` }}
               />
             </g>
           </svg>
 
-          {/* Recessed center obsidian bezel housing the 3D icon */}
+          {/* Recessed center bezel housing the 3D icon */}
           <div
-            className={`relative z-10 flex items-center justify-center rounded-full border border-white/[0.12] bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.12),rgba(9,13,22,0.92)_68%)] shadow-[0_8px_24px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.16)] ${
+            className={`relative z-10 flex items-center justify-center rounded-full border ${
+              profile.isLight
+                ? 'border-slate-900/15 bg-white/90 shadow-lg'
+                : 'border-white/[0.14] bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.14),rgba(9,13,22,0.92)_68%)] shadow-[0_8px_24px_rgba(0,0,0,0.75)]'
+            } ${
               compact ? 'w-16 h-16' : 'w-20 h-20'
             } ${!reducedMotion && !isSettling ? 'stage-lite-float' : ''}`}
           >
@@ -185,9 +191,9 @@ export default function ActionStageLiteFallback({
         metricLabel={metricLabel}
         metricDecimals={metricDecimals}
         statusLabel={statusLabel}
-        backendLabel="CHRONO STAGE"
         compact={compact}
         reducedMotion={reducedMotion}
+        isLight={Boolean(profile.isLight)}
       />
     </div>
   );

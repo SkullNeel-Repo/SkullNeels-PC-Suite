@@ -28,7 +28,7 @@ const safeText = (v, fallback = '') => {
   return s === '[object Object]' ? fallback : s;
 };
 
-export default function WindowsDebloaterTab({ onLog, isAdmin }) {
+export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, hideGamingBanner = false }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
   const { safetyMetadata, rigProfile, refreshRigProfile, resolveSafety } = useSafetyAndRig();
   const [selectedDebloatIds, setSelectedDebloatIds] = useState(() => new Set());
@@ -408,21 +408,23 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
     <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
       
       {/* Header Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+      <div className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${embedded ? 'pb-2' : 'border-b border-white/[0.08] pb-4'}`}>
         <div>
           <div className="flex items-center space-x-3">
-            <Icon3D name="debloaters" size={34} active />
+            {!embedded && <Icon3D name="debloaters" size={34} active />}
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
-                  Windows Kernel & Gaming Optimizer
+                <h2 className={`${embedded ? 'text-sm' : 'text-base'} font-extrabold text-white tracking-wider uppercase font-sans`}>
+                  {hideGamingBanner ? 'Windows OS Debloater & Privacy Tweaks' : 'Windows Kernel & Gaming Optimizer'}
                 </h2>
                 <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono">
                   {activeCount} / {debloaters.length} OPTIMIZED
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Targeted debloaters engineered to accelerate Windows responsiveness, cut latency, and unthrottle hardware.
+                {hideGamingBanner
+                  ? 'Reversible Windows privacy, telemetry, indexing, and UI responsiveness tweaks with optional restore checkpoints.'
+                  : 'Targeted debloaters engineered to accelerate Windows responsiveness, cut latency, and unthrottle hardware.'}
               </p>
             </div>
           </div>
@@ -476,7 +478,8 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
         </div>
       </div>
 
-      {/* 1. One-Click Gaming Ultra Mode Banner */}
+      {/* 1. One-Click Gaming Ultra Mode Banner (hidden when embedded in PC Optimization; lives in Gaming Hub) */}
+      {!hideGamingBanner && (
       <div className={`chrono-plate rounded-2xl p-6 shadow-2xl border transition-all relative overflow-hidden ${
         gamingMode.active 
           ? 'border-[#ff5500] shadow-[0_0_30px_rgba(255,85,0,0.25)]' 
@@ -564,6 +567,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin }) {
           </button>
         </div>
       </div>
+      )}
 
       {/* 2. Debloaters Performance Grid */}
       <div className="space-y-3">

@@ -54,7 +54,19 @@ export const ICON_NAMES = [
   'checkpoints',
   'ledger_rollback',
   'diag_export',
-  'suite_update'
+  'suite_update',
+  'cpu_chip',
+  'gpu_card',
+  'motherboard',
+  'chassis_power',
+  'health_score',
+  'rig_studio_3d',
+  'smart_drive',
+  'triage_scorer',
+  'semantic_match',
+  'extensions',
+  'crash_doctor',
+  'settings'
 ];
 
 const MIME_TYPES = {
@@ -98,7 +110,7 @@ import * as THREE from 'three/webgpu';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createTextureBank } from '/src/utils/stage3d/textures.mjs';
 import { createThemeStageMaterials } from '/src/utils/stage3d/materials.mjs';
-import { BAKED_ICON_IDS, buildBakeIconRig } from '/scripts/bake-3d-icons-rigs.mjs';
+import { ALL_BAKED_ICON_IDS as BAKED_ICON_IDS, buildBakeIconRig } from '/scripts/bake-3d-icons-rigs.mjs';
 
 function disposeObjectTree(root) {
   if (!root) return;

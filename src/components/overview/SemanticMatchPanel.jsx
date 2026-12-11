@@ -17,7 +17,7 @@ const QUICK_SYMPTOMS = [
   'High ping and latency spikes during online matches'
 ];
 
-export default function SemanticMatchPanel({ onSelectTab, onOpenStudio3D, onLog }) {
+export default function SemanticMatchPanel({ onSelectTab, onLog }) {
   const [query, setQuery] = useState('');
   const [imageFile, setImageFile] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -115,10 +115,6 @@ export default function SemanticMatchPanel({ onSelectTab, onOpenStudio3D, onLog 
   };
 
   const handleLaunchMatch = (match) => {
-    if (match.route === 'studio3d') {
-      onOpenStudio3D?.();
-      return;
-    }
     onSelectTab?.(match.route, match.subTab);
   };
 

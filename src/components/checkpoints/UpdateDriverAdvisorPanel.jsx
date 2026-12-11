@@ -2,11 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   RefreshCw,
-  Cpu,
   AlertTriangle,
   CheckCircle2,
   Download
 } from 'lucide-react';
+import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 function getAgeBadgeClasses(status) {
@@ -82,7 +82,7 @@ export default function UpdateDriverAdvisorPanel({ onLog }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#22f3c4]" />
+            <Icon3D name="cpu_chip" size={22} active className="shrink-0" />
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
               Windows Update &amp; Driver Age Advisor
             </h3>

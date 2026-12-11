@@ -63,10 +63,11 @@ test('validateSemanticSearchRequest validates text-only, multimodal image, and r
   assert.equal(badMime.valid, false);
 });
 
-test('SUITE_KNOWLEDGE_CORPUS has unique ids and includes hardware-studio-3d', () => {
+test('SUITE_KNOWLEDGE_CORPUS has unique ids and excludes removed 3D Rig Studio', () => {
   assert.ok(Array.isArray(mod.SUITE_KNOWLEDGE_CORPUS));
   assert.ok(mod.SUITE_KNOWLEDGE_CORPUS.length >= 10);
   const ids = new Set(mod.SUITE_KNOWLEDGE_CORPUS.map((c) => c.id));
   assert.equal(ids.size, mod.SUITE_KNOWLEDGE_CORPUS.length);
-  assert.ok(ids.has('hardware-studio-3d'));
+  assert.ok(!ids.has('hardware-studio-3d'));
+  assert.ok(ids.has('gaming-ultra-mode'));
 });

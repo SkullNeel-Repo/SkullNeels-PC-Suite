@@ -9,6 +9,7 @@ import {
   CylinderGeometry,
   Group,
   Mesh,
+  OctahedronGeometry,
   SphereGeometry,
   TorusGeometry,
   TubeGeometry,
@@ -66,6 +67,23 @@ export const BAKED_ICON_IDS = [
   'diag_export',
   'suite_update'
 ];
+
+export const EXTRA_BAKED_ICON_IDS = [
+  'cpu_chip',
+  'gpu_card',
+  'motherboard',
+  'chassis_power',
+  'health_score',
+  'rig_studio_3d',
+  'smart_drive',
+  'triage_scorer',
+  'semantic_match',
+  'extensions',
+  'crash_doctor',
+  'settings'
+];
+
+export const ALL_BAKED_ICON_IDS = [...BAKED_ICON_IDS, ...EXTRA_BAKED_ICON_IDS];
 
 function buildDimmModule(mat) {
   const dimm = new Group();
@@ -904,6 +922,313 @@ export function buildBakeIconRig(iconId, mat) {
 
       g.add(board, clip, sheet, exportArrow);
       g.rotation.set(0.18, -0.26, 0);
+      break;
+    }
+
+    // 31. CPU CHIP — Machined Desktop Processor IHS + Silicon Core Die + Gold Pin Perimeter
+    case 'cpu_chip': {
+      const substrate = createConceptPart(new RoundedBoxGeometry(1.48, 1.48, 0.16, 4, 0.04), mat, 'secondary');
+      const ihs = createConceptPart(new RoundedBoxGeometry(1.16, 1.16, 0.24, 4, 0.06), mat, 'body');
+      ihs.position.z = 0.14;
+      const coreFrame = createConceptPart(new RoundedBoxGeometry(0.64, 0.64, 0.10, 3, 0.03), mat, 'trim');
+      coreFrame.position.z = 0.26;
+      const coreDie = createConceptPart(new RoundedBoxGeometry(0.46, 0.46, 0.12, 3, 0.025), mat, 'heroCore');
+      coreDie.position.z = 0.29;
+      g.add(substrate, ihs, coreFrame, coreDie);
+
+      for (let i = -2; i <= 2; i++) {
+        const offset = i * 0.24;
+        const pinTop = createConceptPart(new RoundedBoxGeometry(0.08, 0.20, 0.09, 2, 0.015), mat, 'heroTrim');
+        pinTop.position.set(offset, 0.80, -0.02);
+        const pinBot = createConceptPart(new RoundedBoxGeometry(0.08, 0.20, 0.09, 2, 0.015), mat, 'heroTrim');
+        pinBot.position.set(offset, -0.80, -0.02);
+        const pinLeft = createConceptPart(new RoundedBoxGeometry(0.20, 0.08, 0.09, 2, 0.015), mat, 'heroTrim');
+        pinLeft.position.set(-0.80, offset, -0.02);
+        const pinRight = createConceptPart(new RoundedBoxGeometry(0.20, 0.08, 0.09, 2, 0.015), mat, 'heroTrim');
+        pinRight.position.set(0.80, offset, -0.02);
+        g.add(pinTop, pinBot, pinLeft, pinRight);
+      }
+      g.rotation.set(0.24, -0.28, 0.08);
+      break;
+    }
+
+    // 32. GPU CARD — Flagship Dual-Fan Graphics Card Shroud + Luminous Edge Bar + PCIe Pins
+    case 'gpu_card': {
+      const shroud = createConceptPart(new RoundedBoxGeometry(1.88, 0.94, 0.34, 5, 0.08), mat, 'body');
+      const backplate = createConceptPart(new RoundedBoxGeometry(1.82, 0.88, 0.12, 3, 0.03), mat, 'secondary');
+      backplate.position.z = -0.16;
+      const edgeBar = createConceptPart(new RoundedBoxGeometry(1.36, 0.09, 0.10, 2, 0.02), mat, 'heroCore');
+      edgeBar.position.set(0.05, 0.44, 0.14);
+      const bracket = createConceptPart(new RoundedBoxGeometry(0.10, 1.12, 0.32, 2, 0.02), mat, 'trim');
+      bracket.position.set(-0.96, -0.04, 0);
+      const pcieSlot = createConceptPart(new RoundedBoxGeometry(0.96, 0.14, 0.08, 2, 0.015), mat, 'heroTrim');
+      pcieSlot.position.set(-0.14, -0.52, -0.04);
+      g.add(shroud, backplate, edgeBar, bracket, pcieSlot);
+
+      for (const fx of [-0.38, 0.42]) {
+        const ring = createConceptPart(new TorusGeometry(0.32, 0.045, 16, 36), mat, 'trim');
+        ring.position.set(fx, -0.02, 0.18);
+        const well = createConceptPart(new CylinderGeometry(0.29, 0.29, 0.06, 24), mat, 'secondary');
+        well.rotation.x = Math.PI / 2;
+        well.position.set(fx, -0.02, 0.15);
+        const hub = createConceptPart(new CylinderGeometry(0.11, 0.11, 0.10, 20), mat, 'heroCore');
+        hub.rotation.x = Math.PI / 2;
+        hub.position.set(fx, -0.02, 0.20);
+        g.add(ring, well, hub);
+        for (let b = 0; b < 7; b++) {
+          const a = (b / 7) * Math.PI * 2;
+          const blade = createConceptPart(new RoundedBoxGeometry(0.18, 0.06, 0.03, 1, 0.008), mat, 'trim');
+          blade.position.set(fx + Math.cos(a) * 0.18, -0.02 + Math.sin(a) * 0.18, 0.19);
+          blade.rotation.z = a + 0.35;
+          g.add(blade);
+        }
+      }
+      g.rotation.set(0.22, -0.30, 0.04);
+      break;
+    }
+
+    // 33. MOTHERBOARD — Workstation ATX Board + VRM Armor + Socket Core + DIMM & PCIe Rails
+    case 'motherboard': {
+      const pcb = createConceptPart(new RoundedBoxGeometry(1.56, 1.66, 0.14, 4, 0.04), mat, 'secondary');
+      const ioArmor = createConceptPart(new RoundedBoxGeometry(0.32, 0.84, 0.24, 3, 0.04), mat, 'body');
+      ioArmor.position.set(-0.56, 0.30, 0.14);
+      const topVrm = createConceptPart(new RoundedBoxGeometry(0.68, 0.22, 0.22, 3, 0.03), mat, 'body');
+      topVrm.position.set(-0.02, 0.64, 0.14);
+      const socketFrame = createConceptPart(new RoundedBoxGeometry(0.56, 0.56, 0.14, 3, 0.03), mat, 'trim');
+      socketFrame.position.set(-0.08, 0.14, 0.12);
+      const socketCore = createConceptPart(new RoundedBoxGeometry(0.34, 0.34, 0.16, 2, 0.02), mat, 'heroCore');
+      socketCore.position.set(-0.08, 0.14, 0.16);
+      const chipset = createConceptPart(new RoundedBoxGeometry(0.48, 0.44, 0.18, 3, 0.04), mat, 'body');
+      chipset.position.set(0.40, -0.46, 0.14);
+      const chipsetGlow = createConceptPart(new OctahedronGeometry(0.14, 0), mat, 'heroCore');
+      chipsetGlow.position.set(0.40, -0.46, 0.26);
+      g.add(pcb, ioArmor, topVrm, socketFrame, socketCore, chipset, chipsetGlow);
+
+      for (let i = 0; i < 3; i++) {
+        const dimmSlot = createConceptPart(new RoundedBoxGeometry(0.08, 0.72, 0.14, 2, 0.015), mat, 'heroTrim');
+        dimmSlot.position.set(0.38 + i * 0.14, 0.16, 0.14);
+        g.add(dimmSlot);
+      }
+      for (let i = 0; i < 2; i++) {
+        const pcie = createConceptPart(new RoundedBoxGeometry(0.86, 0.10, 0.14, 2, 0.015), mat, 'trim');
+        pcie.position.set(-0.26, -0.34 - i * 0.24, 0.13);
+        g.add(pcie);
+      }
+      g.rotation.set(0.24, -0.28, 0.04);
+      break;
+    }
+
+    // 34. CHASSIS & POWER — Armored Power Cell & Energy Core Prism
+    case 'chassis_power': {
+      const shell = createConceptPart(new RoundedBoxGeometry(1.52, 1.06, 0.56, 5, 0.10), mat, 'body');
+      const terminal = createConceptPart(new RoundedBoxGeometry(0.22, 0.48, 0.38, 3, 0.05), mat, 'trim');
+      terminal.position.set(0.82, 0, 0);
+      const bezel = createConceptPart(new RoundedBoxGeometry(1.16, 0.72, 0.18, 3, 0.05), mat, 'secondary');
+      bezel.position.z = 0.24;
+      // Sculpted 3D lightning core (two angled prisms)
+      const boltTop = createConceptPart(new ConeGeometry(0.22, 0.56, 4), mat, 'heroCore');
+      boltTop.position.set(-0.06, 0.12, 0.36);
+      boltTop.rotation.z = -0.34;
+      const boltBot = createConceptPart(new ConeGeometry(0.22, 0.56, 4), mat, 'heroCore');
+      boltBot.position.set(0.08, -0.12, 0.36);
+      boltBot.rotation.z = Math.PI - 0.34;
+      const meterBar = createConceptPart(new RoundedBoxGeometry(0.96, 0.08, 0.08, 2, 0.02), mat, 'heroTrim');
+      meterBar.position.set(0, -0.44, 0.28);
+      g.add(shell, terminal, bezel, boltTop, boltBot, meterBar);
+      g.rotation.set(0.20, -0.26, 0);
+      break;
+    }
+
+    // 35. HEALTH SCORE — Precision Vitality Medallion + Luminous Core Star + Calibrated Halo
+    case 'health_score': {
+      const outerRing = createConceptPart(new TorusGeometry(0.80, 0.12, 20, 48), mat, 'body');
+      const innerBezel = createConceptPart(new TorusGeometry(0.60, 0.05, 14, 40), mat, 'trim');
+      innerBezel.position.z = 0.05;
+      const backPlate = createConceptPart(new CylinderGeometry(0.64, 0.68, 0.18, 36), mat, 'secondary');
+      backPlate.rotation.x = Math.PI / 2;
+      backPlate.position.z = -0.06;
+      const progressArc = createConceptPart(new TorusGeometry(0.80, 0.075, 16, 44, Math.PI * 1.45), mat, 'heroTrim');
+      progressArc.position.z = 0.11;
+      progressArc.rotation.z = -Math.PI * 0.2;
+      const star = createConceptPart(extrudeShape(makeSparkStarShape(0.46, 0.19), { depth: 0.20 }), mat, 'heroCore');
+      star.position.z = 0.10;
+      g.add(outerRing, innerBezel, backPlate, progressArc, star);
+      g.rotation.set(0.18, -0.24, 0);
+      break;
+    }
+
+    // 36. 3D RIG STUDIO — Spatial Isometric Machined Cube + Suspended Luminous Core Octahedron
+    case 'rig_studio_3d': {
+      const s = 0.56;
+      const barR = 0.085;
+      const barLen = s * 2 + barR;
+      const edges = [
+        [0, -s, -s, 0, 0, Math.PI / 2],
+        [0, s, -s, 0, 0, Math.PI / 2],
+        [0, -s, s, 0, 0, Math.PI / 2],
+        [0, s, s, 0, 0, Math.PI / 2],
+        [-s, 0, -s, 0, 0, 0],
+        [s, 0, -s, 0, 0, 0],
+        [-s, 0, s, 0, 0, 0],
+        [s, 0, s, 0, 0, 0],
+        [-s, -s, 0, Math.PI / 2, 0, 0],
+        [s, -s, 0, Math.PI / 2, 0, 0],
+        [-s, s, 0, Math.PI / 2, 0, 0],
+        [s, s, 0, Math.PI / 2, 0, 0]
+      ];
+      for (const [x, y, z, rx, ry, rz] of edges) {
+        const strut = createConceptPart(new CylinderGeometry(barR, barR, barLen, 14), mat, 'body');
+        strut.position.set(x, y, z);
+        strut.rotation.set(rx, ry, rz);
+        g.add(strut);
+      }
+      for (const sx of [-s, s]) {
+        for (const sy of [-s, s]) {
+          for (const sz of [-s, s]) {
+            const node = createConceptPart(new SphereGeometry(0.115, 16, 14), mat, 'trim');
+            node.position.set(sx, sy, sz);
+            g.add(node);
+          }
+        }
+      }
+      const coreCrystal = createConceptPart(new OctahedronGeometry(0.42, 0), mat, 'heroCore');
+      const orbitRing = createConceptPart(new TorusGeometry(0.56, 0.04, 14, 36), mat, 'heroTrim');
+      orbitRing.rotation.set(Math.PI / 3, Math.PI / 5, 0);
+      g.add(coreCrystal, orbitRing);
+      g.rotation.set(0.42, -0.58, 0.08);
+      break;
+    }
+
+    // 37. SMART DRIVE — Finned NVMe M.2 Silicon Blade + Telemetry Pulse Core + Gold Fingers
+    case 'smart_drive': {
+      const blade = createConceptPart(new RoundedBoxGeometry(1.80, 0.78, 0.16, 4, 0.04), mat, 'secondary');
+      const heatsink = createConceptPart(new RoundedBoxGeometry(1.42, 0.66, 0.22, 4, 0.05), mat, 'body');
+      heatsink.position.set(-0.08, 0, 0.10);
+      for (let i = -2; i <= 2; i++) {
+        const rib = createConceptPart(new RoundedBoxGeometry(1.30, 0.06, 0.08, 2, 0.015), mat, 'trim');
+        rib.position.set(-0.08, i * 0.12, 0.22);
+        g.add(rib);
+      }
+      const controllerCore = createConceptPart(new RoundedBoxGeometry(0.36, 0.36, 0.16, 3, 0.03), mat, 'heroCore');
+      controllerCore.position.set(0.28, 0, 0.22);
+      const statusBar = createConceptPart(new RoundedBoxGeometry(0.64, 0.09, 0.09, 2, 0.02), mat, 'heroCore');
+      statusBar.position.set(-0.34, 0, 0.24);
+      for (let i = -2; i <= 2; i++) {
+        const pin = createConceptPart(new RoundedBoxGeometry(0.18, 0.08, 0.08, 1, 0.01), mat, 'heroTrim');
+        pin.position.set(0.92, i * 0.13, -0.02);
+        g.add(pin);
+      }
+      g.add(blade, heatsink, controllerCore, statusBar);
+      g.rotation.set(0.24, -0.28, 0.18);
+      break;
+    }
+
+    // 38. TRIAGE SCORER — Precision Calibrated Balance Beam + Twin Pans + Luminous Fulcrum Prism
+    case 'triage_scorer': {
+      const base = createConceptPart(new CylinderGeometry(0.54, 0.66, 0.18, 32), mat, 'body');
+      base.position.y = -0.70;
+      const pillar = createConceptPart(new CylinderGeometry(0.11, 0.15, 1.32, 20), mat, 'body');
+      pillar.position.y = -0.04;
+      const beam = createConceptPart(new RoundedBoxGeometry(1.62, 0.14, 0.16, 3, 0.04), mat, 'trim');
+      beam.position.y = 0.44;
+      const fulcrum = createConceptPart(new OctahedronGeometry(0.24, 0), mat, 'heroCore');
+      fulcrum.position.set(0, 0.62, 0.08);
+
+      for (const sx of [-0.68, 0.68]) {
+        const stem = createConceptPart(new CylinderGeometry(0.035, 0.035, 0.56, 12), mat, 'trim');
+        stem.position.set(sx, 0.14, 0);
+        const pan = createConceptPart(new CylinderGeometry(0.32, 0.20, 0.14, 24), mat, 'body');
+        pan.position.set(sx, -0.16, 0);
+        const panCore = createConceptPart(new CylinderGeometry(0.24, 0.24, 0.06, 24), mat, 'heroTrim');
+        panCore.position.set(sx, -0.08, 0);
+        g.add(stem, pan, panCore);
+      }
+      g.add(base, pillar, beam, fulcrum);
+      g.rotation.set(0.18, -0.22, 0);
+      break;
+    }
+
+    // 39. SEMANTIC MATCH — Optical Vector Magnifier Lens + Machined Handle + Luminous 4-Point Star
+    case 'semantic_match': {
+      const lensRing = createConceptPart(new TorusGeometry(0.62, 0.13, 20, 44), mat, 'body');
+      lensRing.position.set(-0.16, 0.18, 0);
+      const innerRim = createConceptPart(new TorusGeometry(0.49, 0.04, 14, 36), mat, 'trim');
+      innerRim.position.set(-0.16, 0.18, 0.07);
+      const lensBack = createConceptPart(new CylinderGeometry(0.50, 0.50, 0.08, 32), mat, 'secondary');
+      lensBack.rotation.x = Math.PI / 2;
+      lensBack.position.set(-0.16, 0.18, -0.05);
+      const collar = createConceptPart(new CylinderGeometry(0.13, 0.15, 0.22, 16), mat, 'trim');
+      collar.position.set(0.30, -0.28, 0);
+      collar.rotation.z = Math.PI / 4;
+      const handle = createConceptPart(new CylinderGeometry(0.12, 0.16, 0.78, 18), mat, 'body');
+      handle.position.set(0.62, -0.60, 0);
+      handle.rotation.z = Math.PI / 4;
+      const star = createConceptPart(extrudeShape(makeSparkStarShape(0.34, 0.14), { depth: 0.18 }), mat, 'heroCore');
+      star.position.set(-0.16, 0.18, 0.10);
+      g.add(lensRing, innerRim, lensBack, collar, handle, star);
+      g.rotation.set(0.18, -0.26, 0);
+      break;
+    }
+
+    // 40. EXTENSIONS — Chamfered Interlocking Expansion Cartridge + Glowing Energy Core
+    case 'extensions': {
+      const bodyBlock = createConceptPart(new RoundedBoxGeometry(1.18, 1.18, 0.34, 5, 0.09), mat, 'body');
+      const topLobe = createConceptPart(new CylinderGeometry(0.24, 0.24, 0.32, 24), mat, 'body');
+      topLobe.rotation.x = Math.PI / 2;
+      topLobe.position.set(0, 0.68, 0);
+      const rightLobe = createConceptPart(new CylinderGeometry(0.24, 0.24, 0.32, 24), mat, 'body');
+      rightLobe.rotation.x = Math.PI / 2;
+      rightLobe.position.set(0.68, 0, 0);
+      const coreWell = createConceptPart(new RoundedBoxGeometry(0.68, 0.68, 0.14, 3, 0.05), mat, 'secondary');
+      coreWell.position.z = 0.14;
+      const coreDiamond = createConceptPart(new OctahedronGeometry(0.30, 0), mat, 'heroCore');
+      coreDiamond.position.z = 0.24;
+      const accentRing = createConceptPart(new TorusGeometry(0.38, 0.04, 14, 32), mat, 'heroTrim');
+      accentRing.position.z = 0.20;
+      g.add(bodyBlock, topLobe, rightLobe, coreWell, coreDiamond, accentRing);
+      g.rotation.set(0.20, -0.28, 0.06);
+      break;
+    }
+
+    // 41. CRASH DOCTOR — Armored Diagnostic Cross + Glowing EKG Pulse Wave
+    case 'crash_doctor': {
+      const vBar = createConceptPart(new RoundedBoxGeometry(0.58, 1.58, 0.32, 4, 0.08), mat, 'body');
+      const hBar = createConceptPart(new RoundedBoxGeometry(1.58, 0.58, 0.32, 4, 0.08), mat, 'body');
+      const bezel = createConceptPart(new RoundedBoxGeometry(1.18, 0.42, 0.16, 3, 0.05), mat, 'secondary');
+      bezel.position.z = 0.14;
+      const pulsePts = [
+        new Vector3(-0.62, 0, 0.26),
+        new Vector3(-0.28, 0, 0.26),
+        new Vector3(-0.12, 0.36, 0.28),
+        new Vector3(0.08, -0.34, 0.28),
+        new Vector3(0.24, 0.16, 0.26),
+        new Vector3(0.38, 0, 0.26),
+        new Vector3(0.62, 0, 0.26)
+      ];
+      const pulseCurve = new CatmullRomCurve3(pulsePts);
+      const pulseTube = createConceptPart(new TubeGeometry(pulseCurve, 36, 0.065, 12, false), mat, 'heroCore');
+      const centerOrb = createConceptPart(new SphereGeometry(0.14, 18, 16), mat, 'heroTrim');
+      centerOrb.position.set(0, 0, 0.18);
+      g.add(vBar, hBar, bezel, pulseTube, centerOrb);
+      g.rotation.set(0.18, -0.24, 0);
+      break;
+    }
+
+    // 42. SETTINGS — Machined 10-Tooth Aerospace Precision Cogwheel + Luminous Bearing Core
+    case 'settings': {
+      const gearBody = createConceptPart(
+        extrudeShape(makeGearShape(0.84, 0.62, 10, 0.28), { depth: 0.34, bevelThickness: 0.05, bevelSize: 0.04 }),
+        mat,
+        'body'
+      );
+      const raceRing = createConceptPart(new TorusGeometry(0.46, 0.055, 16, 36), mat, 'trim');
+      raceRing.position.z = 0.20;
+      const coreRing = createConceptPart(new TorusGeometry(0.30, 0.075, 16, 36), mat, 'heroCore');
+      coreRing.position.z = 0.22;
+      const axle = createConceptPart(new SphereGeometry(0.18, 20, 16), mat, 'heroCore');
+      axle.position.z = 0.20;
+      g.add(gearBody, raceRing, coreRing, axle);
+      g.rotation.set(0.22, -0.26, 0);
       break;
     }
 
