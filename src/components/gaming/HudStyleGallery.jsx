@@ -172,7 +172,14 @@ const HUD_STYLE_OPTIONS = [
   }
 ];
 
-function HudPreviewStage({ styleId }) {
+const SIMULATED_LOAD_PRESETS = {
+  low: { label: 'Low Load', fps: 240, low1: 224, low01: 206, ms: '4.2ms', cpu: 28, cpuTemp: '46°C', gpu: 42, gpuTemp: '51°C', ram: 34, ramText: '10.9G' },
+  gaming: { label: 'Gaming', fps: 164, low1: 141, low01: 122, ms: '6.1ms', cpu: 44, cpuTemp: '56°C', gpu: 76, gpuTemp: '65°C', ram: 54, ramText: '17.3G' },
+  heavy: { label: 'Heavy 4K', fps: 112, low1: 89, low01: 74, ms: '8.9ms', cpu: 86, cpuTemp: '74°C', gpu: 95, gpuTemp: '78°C', ram: 88, ramText: '28.2G' }
+};
+
+function HudPreviewStage({ styleId, simLoad }) {
+  const s = SIMULATED_LOAD_PRESETS[simLoad] || SIMULATED_LOAD_PRESETS.gaming;
   const captionPos =
     styleId === 'side-stack'
       ? 'top-2.5 left-2.5 text-left'
@@ -209,12 +216,12 @@ function HudPreviewStage({ styleId }) {
         >
           <div className="flex items-baseline gap-1 font-mono tabular-nums leading-none">
             <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">164</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% 141</span>
+            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
+            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
           </div>
-          <CapacityMicroBar label="CPU" pct={38} temp="54°C" widthClass="w-24" />
-          <CapacityMicroBar label="GPU" pct={78} temp="63°C" widthClass="w-24" />
-          <CapacityMicroBar label="RAM" pct={52} extraText="16.6G" widthClass="w-24" />
+          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp} widthClass="w-24" />
+          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp} widthClass="w-24" />
+          <CapacityMicroBar label="RAM" pct={s.ram} extraText={s.ramText} widthClass="w-24" />
         </div>
       )}
 
@@ -222,16 +229,16 @@ function HudPreviewStage({ styleId }) {
         <div className="absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-end gap-2.5 px-2 py-1 font-mono tabular-nums">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">164</span>
+            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
             <svg viewBox="0 0 42 12" className="w-9 h-3 self-center">
               <polyline fill="none" stroke="#22f3c4" strokeWidth="1.5" points="0,8 6,7 12,8 18,5 24,8 30,7 36,6 42,7" />
             </svg>
-            <span className="text-[9.5px] font-bold text-cyan-200">6.1ms</span>
+            <span className="text-[9.5px] font-bold text-cyan-200">{s.ms}</span>
           </div>
           <span className="w-px h-4 bg-white/25" />
-          <CapacityMicroBar label="CPU" pct={38} temp="54°" widthClass="w-16" />
-          <CapacityMicroBar label="GPU" pct={78} temp="63°" widthClass="w-16" />
-          <CapacityMicroBar label="RAM" pct={52} widthClass="w-14" />
+          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp.replace('C', '')} widthClass="w-16" />
+          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp.replace('C', '')} widthClass="w-16" />
+          <CapacityMicroBar label="RAM" pct={s.ram} widthClass="w-14" />
         </div>
       )}
 
@@ -239,15 +246,15 @@ function HudPreviewStage({ styleId }) {
         <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center gap-2.5 px-2 py-1 font-mono tabular-nums">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[9px] font-bold text-amber-300">★ VALORANT</span>
-            <span className="text-sm font-black text-[#22f3c4]">240</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% 218</span>
-            <span className="text-[9px] font-bold text-amber-300">0.1% 194</span>
+            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
+            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
+            <span className="text-[9px] font-bold text-amber-300">0.1% {s.low01}</span>
           </div>
           <svg viewBox="0 0 54 14" className="w-12 h-3.5">
             <polyline fill="none" stroke="#22f3c4" strokeWidth="1.6" points="0,9 9,8 18,9 27,8 36,6 45,8 54,8" />
           </svg>
-          <CapacityMicroBar label="CPU" pct={44} widthClass="w-16" />
-          <CapacityMicroBar label="GPU" pct={88} widthClass="w-16" />
+          <CapacityMicroBar label="CPU" pct={s.cpu} widthClass="w-16" />
+          <CapacityMicroBar label="GPU" pct={s.gpu} widthClass="w-16" />
         </div>
       )}
 
@@ -255,21 +262,21 @@ function HudPreviewStage({ styleId }) {
         <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1.5 px-1.5 py-1">
           <div className="flex items-baseline gap-1.5 font-mono tabular-nums leading-none">
             <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">164</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% 141</span>
+            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
+            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
           </div>
-          <CapacityMicroBar label="CPU" pct={38} temp="54°C" widthClass="w-24" />
-          <CapacityMicroBar label="GPU" pct={78} temp="63°C" widthClass="w-24" />
-          <CapacityMicroBar label="RAM" pct={52} extraText="16.6G" widthClass="w-24" />
+          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp} widthClass="w-24" />
+          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp} widthClass="w-24" />
+          <CapacityMicroBar label="RAM" pct={s.ram} extraText={s.ramText} widthClass="w-24" />
         </div>
       )}
 
       {styleId === 'minimal-fps' && (
         <div className="absolute top-3 right-3 flex items-baseline gap-2.5 font-mono tabular-nums px-2 py-1">
           <span className="text-[10px] font-bold text-slate-300">FPS</span>
-          <span className="text-base font-black text-[#22f3c4]">164</span>
-          <span className="text-[10px] font-bold text-cyan-200">1% 141</span>
-          <span className="text-[10px] font-bold text-slate-300">6.1ms</span>
+          <span className="text-base font-black text-[#22f3c4]">{s.fps}</span>
+          <span className="text-[10px] font-bold text-cyan-200">1% {s.low1}</span>
+          <span className="text-[10px] font-bold text-slate-300">{s.ms}</span>
         </div>
       )}
     </div>
@@ -280,6 +287,7 @@ export default function HudStyleGallery({ onLog }) {
   const { showToast } = useActionModal();
   const [selectedStyleId, setSelectedStyleId] = useState('side-stack');
   const [applyingId, setApplyingId] = useState('');
+  const [simLoad, setSimLoad] = useState('gaming');
 
   useEffect(() => {
     let active = true;
@@ -338,10 +346,26 @@ export default function HudStyleGallery({ onLog }) {
             Compare live browser-rendered HUD layouts below — every CPU, GPU, and RAM micro-bar shows exact % color-coded load against remaining available capacity. Click any style to apply.
           </p>
         </div>
-        <div className="flex items-center gap-3 text-[10px] font-mono text-slate-300 shrink-0">
-          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-emerald-500 inline-block" /> &lt;60%</span>
-          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-amber-500 inline-block" /> 60–84%</span>
-          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-rose-500 inline-block" /> 85%+</span>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="chrono-well p-1 rounded-xl border border-white/10 flex items-center gap-1" role="group" aria-label="Simulate hardware load">
+            {Object.entries(SIMULATED_LOAD_PRESETS).map(([key, cfg]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSimLoad(key)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
+                  simLoad === key ? 'chrono-btn' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {cfg.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2.5 text-[10px] font-mono text-slate-300">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-emerald-500 inline-block" /> &lt;60%</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-amber-500 inline-block" /> 60–84%</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-rose-500 inline-block" /> 85%+</span>
+          </div>
         </div>
       </div>
 
@@ -361,7 +385,7 @@ export default function HudStyleGallery({ onLog }) {
               }`}
             >
               <div className="space-y-2.5">
-                <HudPreviewStage styleId={option.id} />
+                <HudPreviewStage styleId={option.id} simLoad={simLoad} />
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-mono font-bold text-cyan-300 tracking-wider">{option.code}</span>

@@ -2654,6 +2654,286 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   border-radius: 1rem;
 }
 
+/* =========================================================================
+   FULL-APP THEME-SPECIFIC CHROME: HEADERS, BORDERS, TABS, SUB-TABS & CARDS
+   Every collector world transforms the entire UI chrome without layout jank.
+   ========================================================================= */
+:root[data-theme] header {
+  border-bottom: 1px solid var(--border-header, rgba(255, 255, 255, 0.12));
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(var(--th-accent-rgb), 0.24);
+}
+
+:root[data-theme] [role="tablist"] {
+  border-color: var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(var(--th-accent-rgb), 0.16);
+}
+
+:root[data-theme] [role="tablist"] [role="tab"][aria-selected="true"] {
+  box-shadow: 0 6px 18px -4px rgba(var(--th-accent-rgb), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Iron Man Mark 85 — Crimson Titanium Armor Plates + Arc Reactor Cyan Rim */
+:root[data-theme="ironman-mark85"] header {
+  border-bottom: 2px solid rgba(251, 191, 36, 0.58);
+  box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.85), inset 0 -1px 0 rgba(56, 189, 248, 0.52);
+}
+:root[data-theme="ironman-mark85"] .chrono-plate {
+  border-color: rgba(251, 191, 36, 0.34);
+  border-top: 2px solid rgba(56, 189, 248, 0.72);
+}
+:root[data-theme="ironman-mark85"] .glass-dock {
+  border-right: 2px solid rgba(251, 191, 36, 0.42);
+}
+:root[data-theme="ironman-mark85"] [role="tablist"] {
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: linear-gradient(90deg, rgba(64, 12, 16, 0.84) 0%, rgba(18, 8, 12, 0.90) 100%);
+}
+:root[data-theme="ironman-mark85"] .glass-nav-pill-active {
+  border-left: 3px solid #38bdf8;
+}
+
+/* J.A.R.V.I.S. HUD — Holographic Cyan Visor Rail & Gold Telemetry Dividers */
+:root[data-theme="ironman-jarvis"] header {
+  border-bottom: 1.5px solid rgba(34, 211, 238, 0.55);
+  box-shadow: 0 8px 26px -10px rgba(34, 211, 238, 0.25), inset 0 -1px 0 rgba(251, 191, 36, 0.35);
+}
+:root[data-theme="ironman-jarvis"] .chrono-plate {
+  border-color: rgba(34, 211, 238, 0.32);
+  border-top: 1.5px solid rgba(34, 211, 238, 0.72);
+  box-shadow: var(--shadow-card), inset 0 0 0 1px rgba(251, 191, 36, 0.08);
+}
+:root[data-theme="ironman-jarvis"] [role="tablist"] {
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  border-radius: 0.75rem;
+}
+:root[data-theme="ironman-jarvis"] .glass-nav-pill-active {
+  border-left: 3px solid #fbbf24;
+}
+
+/* Stark Workshop — Malibu Cobalt CAD Drafting Hairlines */
+:root[data-theme="ironman-stark"] header {
+  border-bottom: 1.5px dashed rgba(96, 165, 250, 0.55);
+}
+:root[data-theme="ironman-stark"] .chrono-plate {
+  border: 1px solid rgba(96, 165, 250, 0.34);
+  border-top: 2px solid rgba(147, 197, 253, 0.72);
+}
+:root[data-theme="ironman-stark"] [role="tablist"] {
+  border: 1px solid rgba(96, 165, 250, 0.40);
+  border-radius: 0.65rem;
+}
+:root[data-theme="ironman-stark"] .glass-nav-pill-active {
+  border-left: 3px solid #93c5fd;
+}
+
+/* Dr. Doom Latveria — Forged Iron Riveted Bevels & Emerald Runic Hairlines */
+:root[data-theme="doomsday-latveria"] header {
+  border-bottom: 2px solid rgba(16, 185, 129, 0.56);
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.92), inset 0 -1px 0 rgba(203, 213, 225, 0.26);
+}
+:root[data-theme="doomsday-latveria"] .chrono-plate {
+  border: 1.5px solid rgba(148, 163, 184, 0.30);
+  border-top: 2px solid rgba(16, 185, 129, 0.78);
+  border-radius: 0.75rem;
+}
+:root[data-theme="doomsday-latveria"] .glass-dock {
+  border-right: 2px solid rgba(16, 185, 129, 0.38);
+}
+:root[data-theme="doomsday-latveria"] [role="tablist"] {
+  border: 1.5px solid rgba(16, 185, 129, 0.42);
+  border-radius: 0.65rem;
+}
+:root[data-theme="doomsday-latveria"] .glass-nav-pill-active {
+  border-left: 3px solid #34d399;
+}
+
+/* Doomsday Volcanic — Obsidian Basalt Slab & Molten Magma Top Edge */
+:root[data-theme="doomsday-volcanic"] header {
+  border-bottom: 2px solid rgba(249, 115, 22, 0.58);
+}
+:root[data-theme="doomsday-volcanic"] .chrono-plate {
+  border: 1px solid rgba(239, 68, 68, 0.30);
+  border-top: 2px solid rgba(249, 115, 22, 0.76);
+}
+:root[data-theme="doomsday-volcanic"] [role="tablist"] {
+  border: 1px solid rgba(249, 115, 22, 0.38);
+}
+:root[data-theme="doomsday-volcanic"] .glass-nav-pill-active {
+  border-left: 3px solid #f97316;
+}
+
+/* Doomsday Bunker — Armored Tungsten Bulkhead & Amber Hazard Trim */
+:root[data-theme="doomsday-bunker"] header {
+  border-bottom: 2px solid rgba(245, 158, 11, 0.55);
+}
+:root[data-theme="doomsday-bunker"] .chrono-plate {
+  border: 1.5px solid rgba(168, 85, 247, 0.34);
+  border-top: 2px solid rgba(245, 158, 11, 0.72);
+  border-radius: 0.65rem;
+}
+:root[data-theme="doomsday-bunker"] [role="tablist"] {
+  border: 1px solid rgba(245, 158, 11, 0.40);
+  border-radius: 0.55rem;
+}
+:root[data-theme="doomsday-bunker"] .glass-nav-pill-active {
+  border-left: 3px solid #f59e0b;
+}
+
+/* Matrix — Phosphor Green CRT Terminal Frame & Crisp Sharp Corners */
+:root[data-theme="matrix"] header {
+  border-bottom: 1.5px solid rgba(34, 255, 102, 0.65);
+  box-shadow: 0 8px 24px -10px rgba(34, 255, 102, 0.24);
+}
+:root[data-theme="matrix"] .chrono-plate,
+:root[data-theme="matrix"] .chrono-well,
+:root[data-theme="matrix"] [role="tablist"] {
+  border-radius: 0.5rem;
+}
+:root[data-theme="matrix"] .chrono-plate {
+  border: 1px solid rgba(34, 255, 102, 0.38);
+  border-top: 2px solid #22ff66;
+}
+:root[data-theme="matrix"] .glass-dock {
+  border-right: 1.5px solid rgba(34, 255, 102, 0.42);
+}
+:root[data-theme="matrix"] .glass-nav-pill-active {
+  border-left: 3px solid #22ff66;
+}
+
+/* Cyberpunk — Dual Neon Magenta/Cyan Night-City Chrome */
+:root[data-theme="cyberpunk"] header {
+  border-bottom: 2px solid rgba(255, 42, 133, 0.62);
+  box-shadow: 0 8px 26px -10px rgba(0, 240, 255, 0.26);
+}
+:root[data-theme="cyberpunk"] .chrono-plate {
+  border: 1px solid rgba(0, 240, 255, 0.36);
+  border-top: 2px solid rgba(255, 42, 133, 0.80);
+  border-radius: 0.65rem;
+}
+:root[data-theme="cyberpunk"] [role="tablist"] {
+  border: 1px solid rgba(0, 240, 255, 0.42);
+  border-radius: 0.55rem;
+}
+:root[data-theme="cyberpunk"] .glass-nav-pill-active {
+  border-left: 3px solid #00f0ff;
+}
+
+/* Spider-Man Classic — Heroic Crimson Header + Royal Cobalt Suit Borders */
+:root[data-theme="spiderman-classic"] header {
+  border-bottom: 2px solid rgba(239, 68, 68, 0.72);
+}
+:root[data-theme="spiderman-classic"] .chrono-plate {
+  border: 1px solid rgba(96, 165, 250, 0.38);
+  border-top: 2px solid rgba(239, 68, 68, 0.80);
+}
+:root[data-theme="spiderman-classic"] .glass-nav-pill-active {
+  border-left: 3px solid #ef4444;
+}
+
+/* Spider-Man Symbiote — High-Contrast Liquid Obsidian & Stark White Razor Trim */
+:root[data-theme="spiderman-symbiote"] header {
+  border-bottom: 2px solid rgba(255, 255, 255, 0.42);
+}
+:root[data-theme="spiderman-symbiote"] .chrono-plate {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-top: 2px solid rgba(255, 255, 255, 0.74);
+}
+:root[data-theme="spiderman-symbiote"] .glass-nav-pill-active {
+  border-left: 3px solid #ffffff;
+}
+
+/* Spider-Verse — Comic-Book Chromatic Offset Borders (Magenta + Cyan) */
+:root[data-theme="spiderman-spiderverse"] header {
+  border-bottom: 2px solid #ff1744;
+  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.48), 0 12px 28px rgba(0, 0, 0, 0.86);
+}
+:root[data-theme="spiderman-spiderverse"] .chrono-plate {
+  border: 1.5px solid rgba(255, 23, 68, 0.48);
+  border-top: 2px solid #00e5ff;
+  box-shadow: -2px 2px 0 rgba(0, 229, 255, 0.26), 2px -2px 0 rgba(255, 23, 68, 0.26), 0 18px 40px rgba(0, 0, 0, 0.86);
+}
+:root[data-theme="spiderman-spiderverse"] [role="tablist"] {
+  border: 1.5px solid rgba(0, 229, 255, 0.46);
+  box-shadow: -2px 2px 0 rgba(255, 23, 68, 0.34);
+}
+:root[data-theme="spiderman-spiderverse"] .glass-nav-pill-active {
+  border-left: 3px solid #00e5ff;
+}
+
+/* Gold Bronze (Swiss Tourbillon) & Sovereign 24K — Horology Metallic Bevels */
+:root[data-theme="gold-bronze"] header {
+  border-bottom: 1.5px solid rgba(217, 147, 82, 0.56);
+}
+:root[data-theme="gold-bronze"] .chrono-plate {
+  border: 1px solid rgba(217, 147, 82, 0.34);
+  border-top: 2px solid rgba(250, 224, 195, 0.62);
+}
+:root[data-theme="gold-bronze"] .glass-nav-pill-active {
+  border-left: 3px solid #d99352;
+}
+
+:root[data-theme="gold-sovereign"] header {
+  border-bottom: 2px solid rgba(250, 204, 21, 0.54);
+}
+:root[data-theme="gold-sovereign"] .chrono-plate {
+  border: 1px solid rgba(250, 204, 21, 0.32);
+  border-top: 2px solid rgba(254, 240, 138, 0.66);
+}
+:root[data-theme="gold-sovereign"] .glass-nav-pill-active {
+  border-left: 3px solid #facc15;
+}
+
+/* White & Ruby Red — Porcelain Luxury Platinum Trim + Pigeon-Blood Ruby Edge */
+:root[data-theme="white-ruby"] header {
+  border-bottom: 2px solid rgba(225, 29, 72, 0.42);
+}
+:root[data-theme="white-ruby"] .chrono-plate {
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  border-top: 2px solid rgba(225, 29, 72, 0.68);
+}
+:root[data-theme="white-ruby"] .glass-nav-pill-active {
+  border-left: 3px solid #e11d48;
+}
+
+/* Glass Collection — Frosted Prism, Smoked Satin & Mica Cobalt Trim */
+:root[data-theme="glass-clear-milk"] header {
+  border-bottom: 1.5px solid rgba(2, 132, 199, 0.36);
+}
+:root[data-theme="glass-clear-milk"] .chrono-plate {
+  border-top: 2px solid rgba(2, 132, 199, 0.55);
+}
+:root[data-theme="glass-clear-milk"] .glass-nav-pill-active {
+  border-left: 3px solid #0284c7;
+}
+
+:root[data-theme="glass-smoked-satin"] header {
+  border-bottom: 1.5px solid rgba(186, 230, 253, 0.32);
+}
+:root[data-theme="glass-smoked-satin"] .chrono-plate {
+  border-top: 2px solid rgba(203, 213, 225, 0.56);
+}
+:root[data-theme="glass-smoked-satin"] .glass-nav-pill-active {
+  border-left: 3px solid #bae6fd;
+}
+
+:root[data-theme="glass-mica-milk"] header {
+  border-bottom: 1.5px solid rgba(37, 99, 235, 0.38);
+}
+:root[data-theme="glass-mica-milk"] .chrono-plate {
+  border-top: 2px solid rgba(37, 99, 235, 0.58);
+}
+:root[data-theme="glass-mica-milk"] .glass-nav-pill-active {
+  border-left: 3px solid #2563eb;
+}
+
+/* Forged Carbon — Signature Ember Titanium Accent */
+:root[data-theme="forged-carbon"] header {
+  border-bottom: 1.5px solid rgba(255, 85, 0, 0.42);
+}
+:root[data-theme="forged-carbon"] .glass-nav-pill-active {
+  border-left: 3px solid #ff661a;
+}
+
 :root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .stage-lite-lock-burst, .icon3d-active-halo, .sn-tab-enter, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .theme-switch-wave, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .s1-emblem-breathe) {
   animation-play-state: paused !important;
 }

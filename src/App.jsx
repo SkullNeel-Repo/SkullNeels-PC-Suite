@@ -21,6 +21,7 @@ const loadNetworkTroubleshootTab = () => import('./tabs/NetworkTroubleshootTab')
 const loadSpeedtestTab = () => import('./tabs/SpeedtestTab');
 const loadSecurityHub = () => import('./tabs/SecurityHub');
 const loadAdvancedToolsTab = () => import('./tabs/AdvancedToolsTab');
+const loadSmartHealthTab = () => import('./tabs/SmartHealthTab');
 
 const ThemePickerModal = lazy(loadThemePickerModal);
 const CleanerHub = lazy(loadCleanerHub);
@@ -30,9 +31,11 @@ const NetworkTroubleshootTab = lazy(loadNetworkTroubleshootTab);
 const SpeedtestTab = lazy(loadSpeedtestTab);
 const SecurityHub = lazy(loadSecurityHub);
 const AdvancedToolsTab = lazy(loadAdvancedToolsTab);
+const SmartHealthTab = lazy(loadSmartHealthTab);
 
 const IDLE_PRELOAD_QUEUE = [
   loadCleanerHub,
+  loadSmartHealthTab,
   loadOptimisationTab,
   loadGamingHubTab,
   loadNetworkTroubleshootTab,
@@ -1126,6 +1129,9 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
                     initialSubTab={subTabNav.target || 'visualizer'}
                     subTabKey={subTabNav.seq}
                   />
+                )}
+                {activeTab === 'smart' && (
+                  <SmartHealthTab onLog={addLog} />
                 )}
                 {activeTab === 'optimizer' && (
                   <OptimisationTab 

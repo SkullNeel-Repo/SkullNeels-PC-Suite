@@ -113,9 +113,37 @@ test('Stage 14: Option C Side-Edge HUD layout, alignment, empty-capacity % micro
 
   const gamingTabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'GamingHubTab.jsx'), 'utf8');
   assert.ok(!gamingTabSrc.includes('Preview Zero-Drop FPS HUDs'), 'GamingHubTab must remove Preview Zero-Drop FPS HUDs button');
+  assert.ok(gamingTabSrc.includes("id: 'hudstyles'") && gamingTabSrc.includes('HudStyleGallery'), 'GamingHubTab must expose dedicated HUD Styles & Preview sub-tab');
 
   const frameCardSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'optimizer', 'FrameTimeAnalyticsCard.jsx'), 'utf8');
   assert.ok(frameCardSrc.includes('HudStyleGallery'), 'FrameTimeAnalyticsCard must embed interactive HudStyleGallery');
+});
+
+test('Stage 14: Pure collector backdrops have zero legacy wireframe SVG overlap & full-app theme chrome is wired', () => {
+  const backdropSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ThemeSignatureBackdrop.jsx'), 'utf8');
+  assert.ok(backdropSrc.includes('data-pure-collector="true"'), 'ThemeSignatureBackdrop must render pure collector plates');
+  assert.ok(!backdropSrc.includes('<Renderer '), 'ThemeSignatureBackdrop must NOT stack legacy wireframe SVG Renderer over collector artwork');
+
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
+  assert.ok(cssSrc.includes(':root[data-theme="ironman-mark85"] header'), 'Full-app theme-specific header chrome must be present');
+  assert.ok(cssSrc.includes(':root[data-theme="doomsday-latveria"] [role="tablist"]'), 'Full-app theme-specific sub-tab chrome must be present');
+  assert.ok(cssSrc.includes(':root[data-theme="spiderman-spiderverse"] .chrono-plate'), 'Full-app theme-specific card chrome must be present');
+});
+
+test('Stage 14: Dedicated SSD / NVMe SMART Health & Wear Monitor tab is wired into Navigation and App', () => {
+  const smartTabPath = path.join(ROOT, 'src', 'tabs', 'SmartHealthTab.jsx');
+  assert.ok(fs.existsSync(smartTabPath), 'SmartHealthTab.jsx must exist');
+  const smartSrc = fs.readFileSync(smartTabPath, 'utf8');
+  assert.ok(smartSrc.includes('TBW Wear Level'), 'SmartHealthTab must display TBW wear level');
+  assert.ok(smartSrc.includes('Power-On Hours'), 'SmartHealthTab must display power-on hours');
+  assert.ok(smartSrc.includes('Early Failure Warning'), 'SmartHealthTab must display early failure warnings');
+  assert.ok(smartSrc.includes('NVMe / SSD Operating Temperature'), 'SmartHealthTab must display NVMe temperatures');
+
+  const navSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Navigation.jsx'), 'utf8');
+  assert.ok(navSrc.includes("id: 'smart'"), 'Navigation must expose SSD / NVMe SMART tab');
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'App.jsx'), 'utf8');
+  assert.ok(appSrc.includes("activeTab === 'smart'") && appSrc.includes('<SmartHealthTab'), 'App.jsx must route activeTab === smart to SmartHealthTab');
 });
 
 test('Stage 14: telemetry_native.cs implements PresentMon-style no-op filtering and per-SwapChain lock', () => {

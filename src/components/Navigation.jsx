@@ -25,7 +25,8 @@ const NAV_SECTIONS = [
     secIcon: 'sec_cleaner',
     items: [
       { id: 'cleaner', icon: 'cleaner', label: 'System & Clean', desc: 'Temp, OS & Browser Purge' },
-      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Sunburst, Large Files & Dupes' }
+      { id: 'storage', icon: 'storage', label: 'Storage Analyzer', desc: 'Sunburst, Large Files & Dupes' },
+      { id: 'smart', icon: 'smart_drive', label: 'SSD / NVMe SMART', desc: 'Health %, TBW Wear & Temp' }
     ]
   },
   {

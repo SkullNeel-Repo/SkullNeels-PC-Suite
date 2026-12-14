@@ -4,17 +4,19 @@ import SubTabBar from '../components/SubTabBar';
 import GamingUltraModePanel from '../components/optimizer/GamingUltraModePanel';
 import GameProfilesPanel from '../components/optimizer/GameProfilesPanel';
 import FrameTimeAnalyticsCard from '../components/optimizer/FrameTimeAnalyticsCard';
+import HudStyleGallery from '../components/gaming/HudStyleGallery';
 import RigBenchmarkPanel from '../components/gaming/RigBenchmarkPanel';
 
 const GAMING_SUBTABS = [
   { id: 'ultra', label: 'Gaming Ultra Mode', icon: 'gaming', badge: 'BOOST' },
-  { id: 'profiles', label: 'Game Profiles & Auto-Switch', icon: 'apps', badge: 'EXE' },
+  { id: 'hudstyles', label: 'HUD Styles & Preview', icon: 'overview', badge: '5 PREVIEWS' },
   { id: 'framepacing', label: 'Frame Pacing & HUD', icon: 'speedtest', badge: '1% LOW' },
+  { id: 'profiles', label: 'Game Profiles & Auto-Switch', icon: 'apps', badge: 'EXE' },
   { id: 'benchmark', label: 'Rig Benchmark', icon: 'overview', badge: 'BEFORE/AFTER' }
 ];
 
 export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', subTabKey = 0 }) {
-  const validSubTabs = ['ultra', 'profiles', 'framepacing', 'benchmark'];
+  const validSubTabs = ['ultra', 'hudstyles', 'framepacing', 'profiles', 'benchmark'];
   const [subTab, setSubTab] = useState(validSubTabs.includes(initialSubTab) ? initialSubTab : 'ultra');
 
   useEffect(() => {
@@ -31,14 +33,14 @@ export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', 
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-extrabold text-white tracking-wider uppercase font-sans">
-                Gaming Hub, Frame Pacing &amp; Rig Benchmark
+                Gaming Hub, HUD Previews &amp; Rig Benchmark
               </h2>
               <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono">
                 ALL GAMING CONFIGS
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Unified Gaming Ultra Mode boost, per-game executable auto-switch profiles, ETW frame-pacing telemetry, and before-vs-after rig benchmarks.
+              Unified Gaming Ultra Mode boost, interactive browser-rendered HUD style previews, per-game executable profiles, ETW frame-pacing telemetry, and rig benchmarks.
             </p>
           </div>
         </div>
@@ -52,6 +54,7 @@ export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', 
       />
 
       {subTab === 'ultra' && <GamingUltraModePanel onLog={onLog} isAdmin={isAdmin} />}
+      {subTab === 'hudstyles' && <HudStyleGallery onLog={onLog} />}
       {subTab === 'profiles' && <GameProfilesPanel onLog={onLog} />}
       {subTab === 'framepacing' && <FrameTimeAnalyticsCard onLog={onLog} />}
       {subTab === 'benchmark' && <RigBenchmarkPanel onLog={onLog} />}
