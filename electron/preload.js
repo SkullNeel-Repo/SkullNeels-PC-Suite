@@ -267,7 +267,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   configureGameWatcher: (patch) => ipcRenderer.invoke('gaming:configureGameWatcher', patch),
   engageGameProfileNow: (profileId) => ipcRenderer.invoke('gaming:engageProfileNow', profileId),
   disengageActiveGameProfile: () => ipcRenderer.invoke('gaming:disengageActiveProfile'),
-  disengageActiveProfile: () => ipcRenderer.invoke('gaming:disengageActiveProfile'),
   getGameSessionDigests: () => ipcRenderer.invoke('gaming:getGameSessionDigests'),
   clearGameSessionDigests: () => ipcRenderer.invoke('gaming:clearGameSessionDigests'),
   onGameWatcherStatus: (callback) => {

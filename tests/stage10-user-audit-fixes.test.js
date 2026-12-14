@@ -63,8 +63,19 @@ test('Auto-Detect Games accurately finds real game executables and rejects crash
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(redistDir, { recursive: true });
 
-    // Non-game traps (larger than 200KB to test denylist + scoring)
-    const bigBuf = Buffer.alloc(320 * 1024, 0x41);
+    // Non-game traps (valid PE32+ GUI stubs > 200KB to test denylist + scoring)
+    const makePeStub = (bytes) => {
+      const buf = Buffer.alloc(Math.max(256, bytes), 0);
+      buf.write('MZ', 0, 'ascii');
+      buf.writeUInt32LE(0x80, 0x3C);
+      buf.write('PE\0\0', 0x80, 'ascii');
+      buf.writeUInt16LE(0x8664, 0x84);
+      buf.writeUInt16LE(0x00F0, 0x94);
+      buf.writeUInt16LE(0x020B, 0x98);
+      buf.writeUInt16LE(2, 0xDC);
+      return buf;
+    };
+    const bigBuf = makePeStub(320 * 1024);
     fs.writeFileSync(path.join(gameDir, 'UnityCrashHandler64.exe'), bigBuf);
     fs.writeFileSync(path.join(gameDir, 'REDprelauncher.exe'), bigBuf);
     fs.writeFileSync(path.join(redistDir, 'vcredist_x64.exe'), bigBuf);
@@ -72,7 +83,7 @@ test('Auto-Detect Games accurately finds real game executables and rejects crash
 
     // Real game executable
     const realExe = path.join(binDir, 'Cyberpunk2077.exe');
-    fs.writeFileSync(realExe, Buffer.alloc(600 * 1024, 0x42));
+    fs.writeFileSync(realExe, makePeStub(600 * 1024));
 
     const found = gameProfiles.findPrimaryGameExe(gameDir, 'Cyberpunk 2077');
     assert.ok(found, 'Should resolve primary game executable');

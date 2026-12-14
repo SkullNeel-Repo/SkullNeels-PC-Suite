@@ -2233,11 +2233,11 @@ export function createWebElectronAPI() {
     scanGameCaptures: async () => {
       if (!window.__snMockCaptures) {
         window.__snMockCaptures = [
-          { id: 'cap-1', name: 'Cyberpunk2077_2026_12_10_4K60_DVR.mp4', path: 'C:\\Users\\User\\Videos\\NVIDIA\\Cyberpunk 2077\\Cyberpunk2077_2026_12_10_4K60_DVR.mp4', folder: 'C:\\Users\\User\\Videos\\NVIDIA\\Cyberpunk 2077', sizeBytes: 4.82 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 2).toISOString(), mediaType: 'video', ext: 'MP4', source: 'NVIDIA ShadowPlay' },
-          { id: 'cap-2', name: 'Valorant_Clutch_Ace_1440p.mp4', path: 'C:\\Users\\User\\Videos\\Captures\\Valorant_Clutch_Ace_1440p.mp4', folder: 'C:\\Users\\User\\Videos\\Captures', sizeBytes: 1.64 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 4).toISOString(), mediaType: 'video', ext: 'MP4', source: 'Xbox Game Bar' },
-          { id: 'cap-3', name: '2026-12-06 21-14-08_OBS_Stream_VOD.mkv', path: 'C:\\Users\\User\\Videos\\OBS\\2026-12-06 21-14-08_OBS_Stream_VOD.mkv', folder: 'C:\\Users\\User\\Videos\\OBS', sizeBytes: 6.35 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 7).toISOString(), mediaType: 'video', ext: 'MKV', source: 'OBS Studio' },
+          { id: 'cap-1', name: 'Cyberpunk2077_2026_12_10_4K60_DVR.mp4', path: 'C:\\Users\\<user>\\Videos\\NVIDIA\\Cyberpunk 2077\\Cyberpunk2077_2026_12_10_4K60_DVR.mp4', folder: 'C:\\Users\\<user>\\Videos\\NVIDIA\\Cyberpunk 2077', sizeBytes: 4.82 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 2).toISOString(), mediaType: 'video', ext: 'MP4', source: 'NVIDIA ShadowPlay' },
+          { id: 'cap-2', name: 'Valorant_Clutch_Ace_1440p.mp4', path: 'C:\\Users\\<user>\\Videos\\Captures\\Valorant_Clutch_Ace_1440p.mp4', folder: 'C:\\Users\\<user>\\Videos\\Captures', sizeBytes: 1.64 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 4).toISOString(), mediaType: 'video', ext: 'MP4', source: 'Xbox Game Bar' },
+          { id: 'cap-3', name: '2026-12-06 21-14-08_OBS_Stream_VOD.mkv', path: 'C:\\Users\\<user>\\Videos\\OBS\\2026-12-06 21-14-08_OBS_Stream_VOD.mkv', folder: 'C:\\Users\\<user>\\Videos\\OBS', sizeBytes: 6.35 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 7).toISOString(), mediaType: 'video', ext: 'MKV', source: 'OBS Studio' },
           { id: 'cap-4', name: 'CS2_Mirage_Highlights_Replay.mp4', path: 'C:\\Program Files (x86)\\Steam\\userdata\\1024\\gamerecordings\\CS2_Mirage_Highlights_Replay.mp4', folder: 'C:\\Program Files (x86)\\Steam\\userdata\\1024\\gamerecordings', sizeBytes: 940 * 1024 ** 2, modifiedAt: new Date(Date.now() - 86400000 * 9).toISOString(), mediaType: 'video', ext: 'MP4', source: 'Steam Captures' },
-          { id: 'cap-5', name: 'EldenRing_Boss_Victory_4K.png', path: 'C:\\Users\\User\\Pictures\\Screenshots\\EldenRing_Boss_Victory_4K.png', folder: 'C:\\Users\\User\\Pictures\\Screenshots', sizeBytes: 6.4 * 1024 ** 2, modifiedAt: new Date(Date.now() - 86400000 * 11).toISOString(), mediaType: 'screenshot', ext: 'PNG', source: 'Game Capture' }
+          { id: 'cap-5', name: 'EldenRing_Boss_Victory_4K.png', path: 'C:\\Users\\<user>\\Pictures\\Screenshots\\EldenRing_Boss_Victory_4K.png', folder: 'C:\\Users\\<user>\\Pictures\\Screenshots', sizeBytes: 6.4 * 1024 ** 2, modifiedAt: new Date(Date.now() - 86400000 * 11).toISOString(), mediaType: 'screenshot', ext: 'PNG', source: 'Game Capture' }
         ];
       }
       const clips = window.__snMockCaptures;
@@ -2248,7 +2248,7 @@ export function createWebElectronAPI() {
         ok: true,
         scannedAt: new Date().toISOString(),
         durationMs: 185,
-        scannedRoots: ['C:\\Users\\User\\Videos\\Captures', 'C:\\Users\\User\\Videos', 'C:\\Program Files (x86)\\Steam\\userdata'],
+        scannedRoots: ['C:\\Users\\<user>\\Videos\\Captures', 'C:\\Users\\<user>\\Videos', 'C:\\Program Files (x86)\\Steam\\userdata'],
         totalCount: clips.length,
         totalBytes,
         bySource,

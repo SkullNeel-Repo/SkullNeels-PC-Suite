@@ -167,14 +167,26 @@ test('Game executable discovery parses Steam/Epic manifests, formats titles, and
   assert.equal(gameProfiles.suggestGameNameFromExe('VALORANT-Win64-Shipping.exe'), 'Valorant');
   assert.equal(gameProfiles.suggestGameNameFromExe('Cyberpunk2077.exe'), 'Cyberpunk 2077');
 
+  const makePeStub = (bytes = 256) => {
+    const buf = Buffer.alloc(Math.max(256, bytes), 0);
+    buf.write('MZ', 0, 'ascii');
+    buf.writeUInt32LE(0x80, 0x3C);
+    buf.write('PE\0\0', 0x80, 'ascii');
+    buf.writeUInt16LE(0x8664, 0x84);
+    buf.writeUInt16LE(0x00F0, 0x94);
+    buf.writeUInt16LE(0x020B, 0x98);
+    buf.writeUInt16LE(2, 0xDC);
+    return buf;
+  };
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-game-test-'));
   try {
     const steamApps = path.join(tmpDir, 'Steam', 'steamapps');
     const gameDir = path.join(steamApps, 'common', 'Counter-Strike Global Offensive', 'game', 'bin', 'win64');
     fs.mkdirSync(gameDir, { recursive: true });
-    fs.writeFileSync(path.join(gameDir, 'cs2.exe'), 'MZ', 'utf8');
+    fs.writeFileSync(path.join(gameDir, 'cs2.exe'), makePeStub(256));
     // Protected anti-cheat binary placed inside game folder must never be chosen
-    fs.writeFileSync(path.join(gameDir, 'EasyAntiCheat.exe'), 'MZ'.repeat(5000), 'utf8');
+    fs.writeFileSync(path.join(gameDir, 'EasyAntiCheat.exe'), makePeStub(10 * 1024));
     fs.writeFileSync(
       path.join(steamApps, 'libraryfolders.vdf'),
       `"libraryfolders"\n{\n  "0"\n  {\n    "path" "${path.join(tmpDir, 'Steam').replace(/\\/g, '\\\\')}"\n  }\n}`,
@@ -190,7 +202,7 @@ test('Game executable discovery parses Steam/Epic manifests, formats titles, and
     const epicGameDir = path.join(tmpDir, 'EpicGames', 'RocketLeague', 'Binaries', 'Win64');
     fs.mkdirSync(epicManifests, { recursive: true });
     fs.mkdirSync(epicGameDir, { recursive: true });
-    fs.writeFileSync(path.join(epicGameDir, 'RocketLeague.exe'), 'MZ', 'utf8');
+    fs.writeFileSync(path.join(epicGameDir, 'RocketLeague.exe'), makePeStub(256));
     fs.writeFileSync(
       path.join(epicManifests, 'rocket.item'),
       JSON.stringify({
