@@ -1999,348 +1999,631 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   backdrop-filter: blur(13px) saturate(145%);
 }
 
-/* 1. FORGED CARBON — Supercar Carbon-Twill Weave & Ember Caliper Stripe */
-:root[data-theme="forged-carbon"] .chrono-plate,
-:root[data-theme="forged-carbon"] .glass-dock {
-  background-color: rgba(11, 14, 21, 0.74);
-  background-image:
-    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.024) 0 2px, transparent 2px 9px),
-    linear-gradient(155deg, rgba(22, 27, 38, 0.76) 0%, rgba(10, 13, 20, 0.78) 100%);
-  border-left: 2px solid rgba(255, 85, 0, 0.55);
+/* Directional Edge-Matched Framing Base (Top goes with Top, Left goes with Left — ZERO border-width reflow) */
+:root[data-theme] .sn-app-header {
+  contain: layout style;
+  border-bottom: 1px solid var(--border-header, rgba(255, 255, 255, 0.14));
+  background-repeat: no-repeat, no-repeat;
+  background-position: center, center top;
+  background-size: 100% 100%, 100% auto;
 }
-:root[data-theme="forged-carbon"] .sn-app-header {
-  border-bottom: 1px solid rgba(255, 85, 0, 0.34);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(255, 102, 26, 0.25);
+:root[data-theme] .glass-dock {
+  contain: layout style;
+  border-width: 1px;
+  border-style: solid;
+}
+:root[data-theme] .chrono-plate {
+  border-width: 1px;
+  border-style: solid;
 }
 
-/* 2. WHITE RUBY — Carrara Marble Porcelain & Faceted Pigeon-Blood Ruby Corner */
-:root[data-theme="white-ruby"] .chrono-plate,
-:root[data-theme="white-ruby"] .glass-dock {
-  background-color: rgba(255, 255, 255, 0.78);
+/* 1. FORGED CARBON — Supercar Carbon-Twill Weave, Dual-Vent Ember Rim & Machined Corner Studs */
+:root[data-theme="forged-carbon"] .chrono-plate {
+  background-color: rgba(11, 14, 21, 0.74);
   background-image:
-    linear-gradient(135deg, rgba(225, 29, 72, 0.16) 0 12px, transparent 12.5px),
-    linear-gradient(160deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 241, 244, 0.76) 100%);
-  border-top: 2px solid rgba(225, 29, 72, 0.52);
-  box-shadow: 0 14px 34px -12px rgba(136, 19, 55, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    radial-gradient(circle at 10px 10px, rgba(255, 138, 71, 0.72) 0 1.8px, rgba(10, 13, 20, 0.92) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(255, 138, 71, 0.72) 0 1.8px, rgba(10, 13, 20, 0.92) 2.2px 3.6px, transparent 4px),
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.024) 0 2px, transparent 2px 9px),
+    linear-gradient(155deg, rgba(22, 27, 38, 0.78) 0%, rgba(10, 13, 20, 0.82) 100%);
+  border-color: rgba(255, 102, 26, 0.30);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 0 2px 0 rgba(255, 102, 26, 0.62), inset 2px 0 0 rgba(255, 85, 0, 0.45);
+}
+:root[data-theme="forged-carbon"] .glass-dock {
+  background-color: rgba(10, 13, 20, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(10, 13, 20, 0.70) 0%, rgba(11, 14, 21, 0.86) 55%, rgba(9, 12, 18, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(255, 102, 26, 0.32);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(255, 85, 0, 0.65), inset -1px 0 0 rgba(255, 102, 26, 0.32);
+}
+:root[data-theme="forged-carbon"] .sn-app-header {
+  background-color: rgba(9, 12, 18, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(9, 12, 18, 0.62) 0%, rgba(9, 12, 18, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(255, 85, 0, 0.44);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.76), inset 0 -2px 0 rgba(255, 102, 26, 0.42);
+}
+
+/* 2. WHITE RUBY — Carrara Marble Porcelain, Gold Fillet Rim & Faceted Pigeon-Blood Ruby Corner */
+:root[data-theme="white-ruby"] .chrono-plate {
+  background-color: rgba(255, 255, 255, 0.80);
+  background-image:
+    linear-gradient(135deg, rgba(225, 29, 72, 0.22) 0 11px, transparent 11.5px),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 241, 244, 0.78) 100%);
+  border-color: rgba(225, 29, 72, 0.28);
+  box-shadow: 0 14px 34px -12px rgba(136, 19, 55, 0.18), inset 0 2px 0 rgba(225, 29, 72, 0.56), inset 0 0 0 1px rgba(217, 179, 130, 0.26);
+}
+:root[data-theme="white-ruby"] .glass-dock {
+  background-color: rgba(255, 252, 253, 0.82);
+  background-image:
+    linear-gradient(90deg, rgba(255, 252, 253, 0.72) 0%, rgba(255, 248, 250, 0.88) 65%, rgba(255, 252, 253, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(225, 29, 72, 0.26);
+  box-shadow: 0 14px 34px -12px rgba(136, 19, 55, 0.16), inset 2px 0 0 rgba(225, 29, 72, 0.48);
 }
 :root[data-theme="white-ruby"] .sn-app-header {
-  background: rgba(255, 252, 253, 0.84);
-  border-bottom: 1px solid rgba(225, 29, 72, 0.26);
-  box-shadow: 0 6px 24px rgba(136, 19, 55, 0.10);
+  background-color: rgba(255, 252, 253, 0.84);
+  background-image:
+    linear-gradient(180deg, rgba(255, 252, 253, 0.68) 0%, rgba(255, 247, 249, 0.88) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(225, 29, 72, 0.34);
+  box-shadow: 0 6px 24px rgba(136, 19, 55, 0.12), inset 0 -2px 0 rgba(225, 29, 72, 0.38);
 }
 
 /* 3. GOLD BRONZE — Swiss Guilloche Watchmaker Sunburst & Rose-Bronze Double Bezel */
-:root[data-theme="gold-bronze"] .chrono-plate,
-:root[data-theme="gold-bronze"] .glass-dock {
-  background-color: rgba(22, 16, 11, 0.75);
+:root[data-theme="gold-bronze"] .chrono-plate {
+  background-color: rgba(22, 16, 11, 0.76);
   background-image:
-    radial-gradient(circle at 92% 10%, rgba(217, 155, 67, 0.14) 0%, transparent 48%),
-    linear-gradient(155deg, rgba(36, 25, 16, 0.78) 0%, rgba(16, 11, 8, 0.78) 100%);
-  border-top: 2px solid rgba(232, 185, 102, 0.62);
-  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(217, 155, 67, 0.18);
+    radial-gradient(circle at 10px 10px, rgba(250, 224, 195, 0.66) 0 1.8px, rgba(22, 16, 11, 0.9) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(250, 224, 195, 0.66) 0 1.8px, rgba(22, 16, 11, 0.9) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at 92% 10%, rgba(217, 155, 67, 0.15) 0%, transparent 48%),
+    linear-gradient(155deg, rgba(36, 25, 16, 0.80) 0%, rgba(16, 11, 8, 0.82) 100%);
+  border-color: rgba(217, 147, 82, 0.36);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), inset 0 2px 0 rgba(250, 224, 195, 0.58), inset 0 0 0 1px rgba(217, 155, 67, 0.18);
+}
+:root[data-theme="gold-bronze"] .glass-dock {
+  background-color: rgba(20, 14, 9, 0.80);
+  background-image:
+    linear-gradient(90deg, rgba(20, 14, 9, 0.72) 0%, rgba(20, 14, 9, 0.88) 60%, rgba(15, 10, 7, 0.94) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(217, 147, 82, 0.34);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), inset 2px 0 0 rgba(217, 147, 82, 0.52);
 }
 :root[data-theme="gold-bronze"] .sn-app-header {
-  background: rgba(20, 14, 9, 0.84);
-  border-bottom: 1px solid rgba(217, 155, 67, 0.36);
+  background-color: rgba(20, 14, 9, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(20, 14, 9, 0.62) 0%, rgba(16, 11, 8, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(217, 155, 67, 0.44);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.82), inset 0 -2px 0 rgba(250, 224, 195, 0.38);
 }
 
-/* 4. GOLD SOVEREIGN — Art-Deco 24K Stepped Gilded Corner Brackets */
-:root[data-theme="gold-sovereign"] .chrono-plate,
-:root[data-theme="gold-sovereign"] .glass-dock {
-  background-color: rgba(14, 11, 6, 0.74);
+/* 4. GOLD SOVEREIGN — Art-Deco 24K Stepped Gilded Corner Brackets & Bullion Edge */
+:root[data-theme="gold-sovereign"] .chrono-plate {
+  background-color: rgba(14, 11, 6, 0.76);
   background-image:
-    linear-gradient(90deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
-    linear-gradient(180deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
-    linear-gradient(270deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
-    linear-gradient(0deg, rgba(251, 191, 36, 0.55) 14px, transparent 14px),
-    linear-gradient(160deg, rgba(28, 22, 10, 0.76) 0%, rgba(10, 8, 5, 0.78) 100%);
+    linear-gradient(90deg, rgba(251, 191, 36, 0.80) 18px, transparent 18px),
+    linear-gradient(180deg, rgba(251, 191, 36, 0.80) 18px, transparent 18px),
+    linear-gradient(270deg, rgba(251, 191, 36, 0.80) 18px, transparent 18px),
+    linear-gradient(0deg, rgba(251, 191, 36, 0.60) 16px, transparent 16px),
+    linear-gradient(160deg, rgba(28, 22, 10, 0.78) 0%, rgba(10, 8, 5, 0.82) 100%);
   background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
   background-position: top left, top left, bottom right, bottom right, center;
   background-repeat: no-repeat;
+  border-color: rgba(250, 204, 21, 0.36);
   border-radius: 12px;
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(253, 224, 71, 0.28);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 0 2px 0 rgba(254, 240, 138, 0.56);
+}
+:root[data-theme="gold-sovereign"] .glass-dock {
+  background-color: rgba(12, 10, 5, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(12, 10, 5, 0.62) 0%, rgba(14, 11, 6, 0.86) 56%, rgba(10, 8, 5, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(250, 204, 21, 0.40);
+  border-radius: 12px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(250, 204, 21, 0.62);
 }
 :root[data-theme="gold-sovereign"] .sn-app-header {
-  background: rgba(15, 11, 6, 0.84);
-  border-bottom: 2px solid rgba(251, 191, 36, 0.45);
+  background-color: rgba(14, 10, 5, 0.80);
+  background-image:
+    linear-gradient(180deg, rgba(14, 10, 5, 0.56) 0%, rgba(12, 9, 4, 0.84) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(251, 191, 36, 0.52);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.86), inset 0 -2px 0 rgba(250, 204, 21, 0.48);
 }
 
 /* 5. GLASS CLEAR MILK — Crystal Alpine Frosted Glass & Prismatic Rim */
-:root[data-theme="glass-clear-milk"] .chrono-plate,
-:root[data-theme="glass-clear-milk"] .glass-dock {
-  background-color: rgba(255, 255, 255, 0.68);
+:root[data-theme="glass-clear-milk"] .chrono-plate {
+  background-color: rgba(255, 255, 255, 0.72);
   background-image:
-    linear-gradient(90deg, rgba(56, 189, 248, 0.25) 0%, rgba(168, 85, 247, 0.16) 50%, rgba(244, 114, 182, 0.22) 100%),
-    linear-gradient(165deg, rgba(255, 255, 255, 0.78) 0%, rgba(241, 247, 255, 0.66) 100%);
+    linear-gradient(90deg, rgba(56, 189, 248, 0.35) 0%, rgba(168, 85, 247, 0.20) 50%, rgba(244, 114, 182, 0.28) 100%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.82) 0%, rgba(241, 247, 255, 0.70) 100%);
   background-size: 100% 2px, 100% 100%;
   background-position: top, center;
   background-repeat: no-repeat;
   backdrop-filter: blur(20px) saturate(185%);
-  box-shadow: 0 14px 36px -14px rgba(14, 116, 144, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.95);
+  border-color: rgba(2, 132, 199, 0.26);
+  box-shadow: 0 14px 36px -14px rgba(14, 116, 144, 0.18), inset 0 2px 0 rgba(2, 132, 199, 0.48);
+}
+:root[data-theme="glass-clear-milk"] .glass-dock {
+  background-color: rgba(248, 252, 255, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(244, 249, 255, 0.68) 0%, rgba(248, 252, 255, 0.86) 62%, rgba(255, 255, 255, 0.90) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(20px) saturate(185%);
+  border-color: rgba(2, 132, 199, 0.28);
+  box-shadow: 0 14px 36px -14px rgba(14, 116, 144, 0.18), inset 2px 0 0 rgba(56, 189, 248, 0.55);
 }
 :root[data-theme="glass-clear-milk"] .sn-app-header {
-  background: rgba(248, 252, 255, 0.76);
-  border-bottom: 1px solid rgba(14, 165, 233, 0.24);
+  background-color: rgba(248, 252, 255, 0.76);
+  background-image:
+    linear-gradient(180deg, rgba(248, 252, 255, 0.62) 0%, rgba(242, 248, 255, 0.84) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(14, 165, 233, 0.34);
   backdrop-filter: blur(22px) saturate(190%);
+  box-shadow: 0 6px 24px rgba(14, 116, 144, 0.10), inset 0 -2px 0 rgba(2, 132, 199, 0.34);
 }
 
 /* 6. GLASS SMOKED SATIN — Architectural Fluted Ribbed Glass & Moonstone Sheen */
-:root[data-theme="glass-smoked-satin"] .chrono-plate,
-:root[data-theme="glass-smoked-satin"] .glass-dock {
-  background-color: rgba(16, 20, 30, 0.70);
+:root[data-theme="glass-smoked-satin"] .chrono-plate {
+  background-color: rgba(16, 20, 30, 0.72);
   background-image:
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.032) 0 2px, transparent 2px 11px),
-    linear-gradient(165deg, rgba(30, 37, 52, 0.72) 0%, rgba(13, 17, 26, 0.75) 100%);
+    linear-gradient(165deg, rgba(30, 37, 52, 0.74) 0%, rgba(13, 17, 26, 0.78) 100%);
   backdrop-filter: blur(18px) saturate(155%);
-  border-top: 1px solid rgba(196, 214, 240, 0.36);
+  border-color: rgba(196, 214, 240, 0.30);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.86), inset 0 2px 0 rgba(203, 213, 225, 0.52);
+}
+:root[data-theme="glass-smoked-satin"] .glass-dock {
+  background-color: rgba(14, 18, 28, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(14, 18, 28, 0.66) 0%, rgba(16, 20, 30, 0.86) 60%, rgba(12, 16, 24, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(18px) saturate(155%);
+  border-color: rgba(196, 214, 240, 0.30);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.86), inset 2px 0 0 rgba(186, 230, 253, 0.45);
 }
 :root[data-theme="glass-smoked-satin"] .sn-app-header {
-  background: rgba(15, 19, 28, 0.78);
-  border-bottom: 1px solid rgba(186, 208, 235, 0.22);
+  background-color: rgba(15, 19, 28, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(15, 19, 28, 0.58) 0%, rgba(12, 16, 24, 0.84) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(186, 208, 235, 0.34);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.80), inset 0 -2px 0 rgba(186, 230, 253, 0.34);
 }
 
 /* 7. GLASS MICA MILK — Pearlescent Mica Iridescent Sheen & Cobalt Bevel */
-:root[data-theme="glass-mica-milk"] .chrono-plate,
-:root[data-theme="glass-mica-milk"] .glass-dock {
-  background-color: rgba(246, 249, 255, 0.74);
+:root[data-theme="glass-mica-milk"] .chrono-plate {
+  background-color: rgba(246, 249, 255, 0.76);
   background-image:
-    radial-gradient(circle at 12% 0%, rgba(59, 130, 246, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 12% 0%, rgba(59, 130, 246, 0.16) 0%, transparent 45%),
     radial-gradient(circle at 88% 100%, rgba(139, 92, 246, 0.12) 0%, transparent 45%),
-    linear-gradient(160deg, rgba(255, 255, 255, 0.82) 0%, rgba(236, 242, 252, 0.74) 100%);
+    linear-gradient(160deg, rgba(255, 255, 255, 0.84) 0%, rgba(236, 242, 252, 0.76) 100%);
   backdrop-filter: blur(18px) saturate(165%);
-  border-top: 2px solid rgba(37, 99, 235, 0.38);
+  border-color: rgba(37, 99, 235, 0.28);
+  box-shadow: 0 14px 36px -14px rgba(30, 64, 175, 0.16), inset 0 2px 0 rgba(37, 99, 235, 0.52);
+}
+:root[data-theme="glass-mica-milk"] .glass-dock {
+  background-color: rgba(244, 248, 255, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(240, 246, 255, 0.68) 0%, rgba(246, 249, 255, 0.86) 62%, rgba(252, 253, 255, 0.90) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(18px) saturate(165%);
+  border-color: rgba(37, 99, 235, 0.28);
+  box-shadow: 0 14px 36px -14px rgba(30, 64, 175, 0.16), inset 2px 0 0 rgba(37, 99, 235, 0.52);
 }
 :root[data-theme="glass-mica-milk"] .sn-app-header {
-  background: rgba(245, 248, 255, 0.80);
-  border-bottom: 1px solid rgba(37, 99, 235, 0.22);
+  background-color: rgba(245, 248, 255, 0.80);
+  background-image:
+    linear-gradient(180deg, rgba(245, 248, 255, 0.62) 0%, rgba(238, 244, 255, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(37, 99, 235, 0.34);
+  box-shadow: 0 6px 24px rgba(30, 64, 175, 0.10), inset 0 -2px 0 rgba(37, 99, 235, 0.36);
 }
 
-/* 8. DOOMSDAY LATVERIA — Forged Iron Armor Plates, 4 Metallic Rivets & Emerald Arcane Rim */
-:root[data-theme="doomsday-latveria"] .chrono-plate,
-:root[data-theme="doomsday-latveria"] .glass-dock {
+/* 8. DOOMSDAY LATVERIA — Forged Iron Armor Plates, 4 Metallic Rivets, Top/Left Runic Bezel & Emerald LED Rim */
+:root[data-theme="doomsday-latveria"] .chrono-plate {
   background-color: rgba(8, 16, 13, 0.74);
   background-image:
-    radial-gradient(circle at 10px 10px, rgba(167, 243, 208, 0.62) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
-    radial-gradient(circle at calc(100% - 10px) 10px, rgba(167, 243, 208, 0.62) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
-    radial-gradient(circle at 10px calc(100% - 10px), rgba(148, 163, 184, 0.5) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
-    radial-gradient(circle at calc(100% - 10px) calc(100% - 10px), rgba(148, 163, 184, 0.5) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
-    linear-gradient(160deg, rgba(16, 30, 24, 0.76) 0%, rgba(7, 13, 11, 0.78) 100%);
-  border: 1px solid rgba(34, 197, 94, 0.30);
-  border-top: 2px solid rgba(52, 211, 153, 0.72);
+    radial-gradient(circle at 10px 10px, rgba(167, 243, 208, 0.72) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(167, 243, 208, 0.72) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at 10px calc(100% - 10px), rgba(148, 163, 184, 0.58) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 10px) calc(100% - 10px), rgba(148, 163, 184, 0.58) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    linear-gradient(160deg, rgba(16, 30, 24, 0.76) 0%, rgba(7, 13, 11, 0.80) 100%);
+  border-color: rgba(16, 185, 129, 0.36);
   border-radius: 10px;
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(34, 197, 94, 0.35);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(16, 185, 129, 0.42), inset 0 2px 0 rgba(52, 211, 153, 0.78), inset 1px 0 0 rgba(16, 185, 129, 0.30);
+}
+:root[data-theme="doomsday-latveria"] .glass-dock {
+  background-color: rgba(7, 14, 11, 0.76);
+  background-image:
+    radial-gradient(circle at 10px 10px, rgba(167, 243, 208, 0.72) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(167, 243, 208, 0.72) 0 2px, rgba(15, 23, 42, 0.92) 2.5px 4px, transparent 4.5px),
+    linear-gradient(90deg, rgba(6, 14, 11, 0.56) 0%, rgba(8, 16, 13, 0.84) 52%, rgba(6, 12, 10, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, 100% 100%, 100% 100%, auto 100%;
+  background-position: center, center, center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(16, 185, 129, 0.42);
+  border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(52, 211, 153, 0.70), inset -2px 0 0 rgba(16, 185, 129, 0.36);
 }
 :root[data-theme="doomsday-latveria"] .sn-app-header {
-  background: rgba(7, 15, 12, 0.84);
-  border-bottom: 2px solid rgba(34, 197, 94, 0.45);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.85), 0 2px 18px rgba(34, 197, 94, 0.16);
+  background-color: rgba(6, 14, 11, 0.76);
+  background-image:
+    linear-gradient(180deg, rgba(5, 12, 9, 0.46) 0%, rgba(6, 14, 11, 0.82) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(16, 185, 129, 0.56);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.88), 0 2px 18px rgba(16, 185, 129, 0.22), inset 0 -2px 0 rgba(52, 211, 153, 0.54);
 }
 
-/* 9. DOOMSDAY VOLCANIC — Charred Basalt Plates & Molten Magma Corner Fissures */
-:root[data-theme="doomsday-volcanic"] .chrono-plate,
-:root[data-theme="doomsday-volcanic"] .glass-dock {
+/* 9. DOOMSDAY VOLCANIC — Charred Basalt Plates, Molten Top/Left Caldera Edge & Corner Ember Fissures */
+:root[data-theme="doomsday-volcanic"] .chrono-plate {
   background-color: rgba(20, 9, 8, 0.74);
   background-image:
-    radial-gradient(circle at 0% 0%, rgba(255, 87, 34, 0.28) 0%, transparent 24%),
+    radial-gradient(circle at 0% 0%, rgba(255, 87, 34, 0.30) 0%, transparent 24%),
     radial-gradient(circle at 100% 100%, rgba(239, 68, 68, 0.24) 0%, transparent 26%),
-    linear-gradient(160deg, rgba(34, 14, 12, 0.76) 0%, rgba(14, 7, 7, 0.78) 100%);
-  border: 1px solid rgba(251, 113, 56, 0.30);
-  border-top: 2px solid rgba(255, 106, 43, 0.74);
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 87, 34, 0.34);
+    linear-gradient(160deg, rgba(34, 14, 12, 0.78) 0%, rgba(14, 7, 7, 0.82) 100%);
+  border-color: rgba(251, 113, 56, 0.34);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 87, 34, 0.38), inset 0 2px 0 rgba(249, 115, 22, 0.76);
+}
+:root[data-theme="doomsday-volcanic"] .glass-dock {
+  background-color: rgba(18, 8, 7, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(16, 7, 6, 0.58) 0%, rgba(20, 9, 8, 0.86) 54%, rgba(14, 6, 6, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(249, 115, 22, 0.36);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(249, 115, 22, 0.68);
 }
 :root[data-theme="doomsday-volcanic"] .sn-app-header {
-  background: rgba(18, 8, 7, 0.84);
-  border-bottom: 2px solid rgba(255, 92, 38, 0.48);
+  background-color: rgba(18, 8, 7, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(16, 6, 5, 0.52) 0%, rgba(18, 8, 7, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(249, 115, 22, 0.54);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.88), inset 0 -2px 0 rgba(249, 115, 22, 0.52);
 }
 
 /* 10. DOOMSDAY BUNKER — Tungsten Vault Plates & Caution-Amber Hazard Chevron Rail */
-:root[data-theme="doomsday-bunker"] .chrono-plate,
-:root[data-theme="doomsday-bunker"] .glass-dock {
-  background-color: rgba(13, 13, 22, 0.75);
+:root[data-theme="doomsday-bunker"] .chrono-plate {
+  background-color: rgba(13, 13, 22, 0.76);
   background-image:
-    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.55) 0 7px, rgba(15, 23, 42, 0.85) 7px 14px),
-    linear-gradient(160deg, rgba(22, 21, 38, 0.78) 0%, rgba(10, 11, 19, 0.80) 100%);
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.60) 0 7px, rgba(15, 23, 42, 0.88) 7px 14px),
+    linear-gradient(160deg, rgba(22, 21, 38, 0.78) 0%, rgba(10, 11, 19, 0.82) 100%);
   background-size: 100% 3px, 100% 100%;
   background-position: top, center;
   background-repeat: no-repeat;
-  border: 1px solid rgba(168, 85, 247, 0.34);
+  border-color: rgba(168, 85, 247, 0.36);
   border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 0 2px 0 rgba(245, 158, 11, 0.64);
+}
+:root[data-theme="doomsday-bunker"] .glass-dock {
+  background-color: rgba(12, 12, 21, 0.78);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.52) 0 7px, rgba(15, 23, 42, 0.86) 7px 14px),
+    linear-gradient(90deg, rgba(12, 12, 21, 0.60) 0%, rgba(13, 13, 22, 0.86) 54%, rgba(10, 11, 19, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 3px, 100% 100%, auto 100%;
+  background-position: top, center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(168, 85, 247, 0.36);
+  border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(245, 158, 11, 0.56);
 }
 :root[data-theme="doomsday-bunker"] .sn-app-header {
-  background-color: rgba(12, 12, 22, 0.86);
-  background-image: repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.45) 0 8px, transparent 8px 16px);
-  background-size: 100% 3px;
-  background-position: bottom;
+  background-color: rgba(12, 12, 22, 0.82);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.48) 0 8px, transparent 8px 16px),
+    linear-gradient(180deg, rgba(12, 12, 22, 0.56) 0%, rgba(12, 12, 22, 0.86) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 3px, 100% 100%, 100% auto;
+  background-position: bottom, center, center top;
   background-repeat: no-repeat;
-  border-bottom: 1px solid rgba(168, 85, 247, 0.45);
+  border-bottom-color: rgba(245, 158, 11, 0.52);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.88), inset 0 -1px 0 rgba(168, 85, 247, 0.48);
 }
 
-/* 11. MATRIX — Sharp Construct Terminal [ ] Brackets & CRT Phosphor Scanlines */
-:root[data-theme="matrix"] .chrono-plate,
-:root[data-theme="matrix"] .glass-dock {
-  background-color: rgba(2, 12, 6, 0.70);
+/* 11. MATRIX — Sharp Construct Terminal [ ] Brackets, CRT Phosphor Scanlines & Side Rain Edge */
+:root[data-theme="matrix"] .chrono-plate {
+  background-color: rgba(2, 12, 6, 0.72);
   background-image:
     repeating-linear-gradient(0deg, rgba(34, 255, 102, 0.036) 0 1px, transparent 1px 4px),
     linear-gradient(90deg, #22ff66 14px, transparent 14px),
     linear-gradient(180deg, #22ff66 14px, transparent 14px),
     linear-gradient(270deg, #22ff66 14px, transparent 14px),
     linear-gradient(0deg, #22ff66 14px, transparent 14px),
-    linear-gradient(165deg, rgba(4, 20, 10, 0.72) 0%, rgba(2, 9, 4, 0.75) 100%);
+    linear-gradient(165deg, rgba(4, 20, 10, 0.74) 0%, rgba(2, 9, 4, 0.78) 100%);
   background-size: 100% 100%, 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
   background-position: center, top left, top left, bottom right, bottom right, center;
   background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  border: 1px solid rgba(34, 255, 102, 0.28);
+  border-color: rgba(34, 255, 102, 0.36);
   border-radius: 6px;
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(34, 255, 102, 0.32);
+  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(34, 255, 102, 0.36), inset 0 2px 0 rgba(34, 255, 102, 0.75);
+}
+:root[data-theme="matrix"] .glass-dock {
+  background-color: rgba(2, 12, 6, 0.74);
+  background-image:
+    linear-gradient(90deg, rgba(2, 12, 6, 0.56) 0%, rgba(2, 12, 6, 0.84) 52%, rgba(2, 10, 5, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(34, 255, 102, 0.40);
+  border-radius: 6px;
+  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(34, 255, 102, 0.65), inset -1px 0 0 rgba(34, 255, 102, 0.38);
 }
 :root[data-theme="matrix"] .sn-app-header {
-  background: rgba(2, 13, 6, 0.82);
-  border-bottom: 1px solid rgba(34, 255, 102, 0.48);
-  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.85), 0 0 18px rgba(34, 255, 102, 0.16);
+  background-color: rgba(2, 13, 6, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(2, 12, 6, 0.50) 0%, rgba(2, 13, 6, 0.84) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(34, 255, 102, 0.62);
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.88), 0 0 18px rgba(34, 255, 102, 0.22), inset 0 -2px 0 rgba(34, 255, 102, 0.55);
 }
 
 /* 12. CYBERPUNK — Night City Notched Cyberdeck & Dual Magenta/Cyan Neon Trim */
-:root[data-theme="cyberpunk"] .chrono-plate,
-:root[data-theme="cyberpunk"] .glass-dock {
-  background-color: rgba(15, 7, 29, 0.72);
+:root[data-theme="cyberpunk"] .chrono-plate {
+  background-color: rgba(15, 7, 29, 0.74);
   background-image:
-    linear-gradient(90deg, rgba(255, 42, 133, 0.78) 0%, rgba(253, 224, 71, 0.55) 50%, rgba(0, 240, 255, 0.82) 100%),
-    linear-gradient(160deg, rgba(26, 11, 48, 0.74) 0%, rgba(11, 5, 22, 0.78) 100%);
+    linear-gradient(90deg, rgba(255, 42, 133, 0.84) 0%, rgba(253, 224, 71, 0.58) 50%, rgba(0, 240, 255, 0.88) 100%),
+    linear-gradient(160deg, rgba(26, 11, 48, 0.76) 0%, rgba(11, 5, 22, 0.80) 100%);
   background-size: 100% 2px, 100% 100%;
   background-position: top, center;
   background-repeat: no-repeat;
-  border: 1px solid rgba(0, 240, 255, 0.28);
-  border-bottom: 1px solid rgba(255, 42, 133, 0.42);
+  border-color: rgba(0, 240, 255, 0.34);
+  border-bottom-color: rgba(255, 42, 133, 0.48);
   border-radius: 14px 4px 14px 4px;
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 42, 133, 0.34);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 42, 133, 0.38);
+}
+:root[data-theme="cyberpunk"] .glass-dock {
+  background-color: rgba(14, 6, 26, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(14, 6, 26, 0.56) 0%, rgba(15, 7, 29, 0.84) 54%, rgba(10, 4, 20, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(0, 240, 255, 0.36);
+  border-radius: 14px 4px 14px 4px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(255, 42, 133, 0.65), inset -1px 0 0 rgba(0, 240, 255, 0.45);
 }
 :root[data-theme="cyberpunk"] .sn-app-header {
-  background: rgba(14, 6, 26, 0.84);
-  border-bottom: 2px solid rgba(0, 240, 255, 0.45);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.85), 0 2px 20px rgba(255, 42, 133, 0.22);
+  background-color: rgba(14, 6, 26, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(14, 6, 26, 0.52) 0%, rgba(14, 6, 26, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(255, 42, 133, 0.62);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.88), 0 2px 20px rgba(0, 240, 255, 0.24), inset 0 -2px 0 rgba(0, 240, 255, 0.48);
 }
 
 /* 13. SPIDER-MAN CLASSIC — Scarlet-to-Royal Suit Bar & Radial Corner Silk Webs */
-:root[data-theme="spiderman-classic"] .chrono-plate,
-:root[data-theme="spiderman-classic"] .glass-dock {
-  background-color: rgba(10, 14, 30, 0.73);
+:root[data-theme="spiderman-classic"] .chrono-plate {
+  background-color: rgba(10, 14, 30, 0.74);
   background-image:
-    linear-gradient(90deg, rgba(239, 35, 60, 0.85) 0%, rgba(239, 35, 60, 0.55) 55%, rgba(37, 99, 235, 0.85) 100%),
+    linear-gradient(90deg, rgba(239, 35, 60, 0.88) 0%, rgba(239, 35, 60, 0.58) 55%, rgba(37, 99, 235, 0.88) 100%),
     repeating-radial-gradient(circle at 100% 0%, transparent 0 11px, rgba(255, 255, 255, 0.055) 11px 12px),
-    linear-gradient(155deg, rgba(22, 14, 30, 0.75) 0%, rgba(8, 16, 38, 0.77) 100%);
+    linear-gradient(155deg, rgba(22, 14, 30, 0.76) 0%, rgba(8, 16, 38, 0.80) 100%);
   background-size: 100% 2.5px, 90px 90px, 100% 100%;
   background-position: top, top right, center;
   background-repeat: no-repeat;
-  border: 1px solid rgba(239, 35, 60, 0.30);
-  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.9), 0 0 22px -10px rgba(239, 35, 60, 0.30);
+  border-color: rgba(96, 165, 250, 0.36);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), 0 0 22px -10px rgba(239, 35, 60, 0.34);
+}
+:root[data-theme="spiderman-classic"] .glass-dock {
+  background-color: rgba(9, 14, 32, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(9, 14, 32, 0.62) 0%, rgba(10, 15, 34, 0.86) 56%, rgba(8, 12, 28, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(239, 68, 68, 0.38);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 2px 0 0 rgba(239, 68, 68, 0.68);
 }
 :root[data-theme="spiderman-classic"] .sn-app-header {
-  background: linear-gradient(90deg, rgba(28, 9, 18, 0.88) 0%, rgba(9, 15, 36, 0.88) 100%);
-  border-bottom: 2px solid rgba(239, 35, 60, 0.55);
+  background-color: rgba(24, 9, 18, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(28, 9, 18, 0.56) 0%, rgba(9, 15, 36, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(239, 68, 68, 0.66);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.86), inset 0 -2px 0 rgba(239, 68, 68, 0.56);
 }
 
 /* 14. SPIDER-MAN SYMBIOTE — Liquid Obsidian Oil Gloss & Stark Razor-White Gleam */
-:root[data-theme="spiderman-symbiote"] .chrono-plate,
-:root[data-theme="spiderman-symbiote"] .glass-dock {
-  background-color: rgba(7, 7, 10, 0.72);
+:root[data-theme="spiderman-symbiote"] .chrono-plate {
+  background-color: rgba(7, 7, 10, 0.74);
   background-image:
     linear-gradient(112deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 22%, transparent 45%),
-    linear-gradient(165deg, rgba(16, 16, 22, 0.76) 0%, rgba(4, 4, 6, 0.80) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-top: 2px solid rgba(248, 250, 252, 0.78);
-  box-shadow: 0 22px 46px -12px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    linear-gradient(165deg, rgba(16, 16, 22, 0.78) 0%, rgba(4, 4, 6, 0.82) 100%);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 22px 46px -12px rgba(0, 0, 0, 0.96), inset 0 2px 0 rgba(248, 250, 252, 0.76);
+}
+:root[data-theme="spiderman-symbiote"] .glass-dock {
+  background-color: rgba(6, 6, 9, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(6, 6, 9, 0.58) 0%, rgba(7, 7, 10, 0.86) 54%, rgba(4, 4, 6, 0.94) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow: 0 22px 46px -12px rgba(0, 0, 0, 0.96), inset 2px 0 0 rgba(255, 255, 255, 0.62);
 }
 :root[data-theme="spiderman-symbiote"] .sn-app-header {
-  background: rgba(6, 6, 9, 0.86);
-  border-bottom: 2px solid rgba(248, 250, 252, 0.45);
+  background-color: rgba(6, 6, 9, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(6, 6, 9, 0.56) 0%, rgba(5, 5, 8, 0.88) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(248, 250, 252, 0.46);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.92), inset 0 -2px 0 rgba(248, 250, 252, 0.42);
 }
 
 /* 15. SPIDER-MAN SPIDER-VERSE — Ben-Day Halftone Dots & RGB Chromatic Split Frame */
-:root[data-theme="spiderman-spiderverse"] .chrono-plate,
-:root[data-theme="spiderman-spiderverse"] .glass-dock {
-  background-color: rgba(11, 10, 22, 0.73);
+:root[data-theme="spiderman-spiderverse"] .chrono-plate {
+  background-color: rgba(11, 10, 22, 0.74);
   background-image:
     radial-gradient(rgba(0, 229, 255, 0.16) 1.2px, transparent 1.4px),
     radial-gradient(rgba(255, 23, 68, 0.16) 1.2px, transparent 1.4px),
-    linear-gradient(160deg, rgba(20, 12, 34, 0.76) 0%, rgba(9, 10, 22, 0.78) 100%);
+    linear-gradient(160deg, rgba(20, 12, 34, 0.78) 0%, rgba(9, 10, 22, 0.82) 100%);
   background-size: 10px 10px, 10px 10px, 100% 100%;
   background-position: top right, bottom left, center;
   background-repeat: no-repeat;
-  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 23, 68, 0.46);
   box-shadow:
-    -2px -1px 0 rgba(0, 229, 255, 0.44),
-    2px 1px 0 rgba(255, 23, 68, 0.52),
+    -2px 2px 0 rgba(0, 229, 255, 0.34),
+    2px -2px 0 rgba(255, 23, 68, 0.38),
+    inset 0 2px 0 #00e5ff,
     0 20px 44px -12px rgba(0, 0, 0, 0.92);
 }
+:root[data-theme="spiderman-spiderverse"] .glass-dock {
+  background-color: rgba(11, 9, 22, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(11, 9, 22, 0.56) 0%, rgba(12, 10, 24, 0.86) 54%, rgba(9, 8, 20, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(0, 229, 255, 0.44);
+  box-shadow: -2px 0 0 rgba(0, 229, 255, 0.35), inset 2px 0 0 #ff1744, 0 20px 44px -12px rgba(0, 0, 0, 0.92);
+}
 :root[data-theme="spiderman-spiderverse"] .sn-app-header {
-  background: rgba(12, 9, 22, 0.85);
-  border-bottom: 2px solid rgba(255, 23, 68, 0.65);
-  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.40), 0 10px 30px rgba(0, 0, 0, 0.86);
+  background-color: rgba(12, 9, 22, 0.80);
+  background-image:
+    linear-gradient(180deg, rgba(12, 9, 22, 0.50) 0%, rgba(12, 9, 22, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: #ff1744;
+  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.44), 0 10px 30px rgba(0, 0, 0, 0.88), inset 0 -2px 0 rgba(255, 23, 68, 0.65);
 }
 
-/* 16. IRON MAN MARK 85 — Crimson/Gold Nanotech Armor & Glowing Arc Reactor Core Bar */
-:root[data-theme="ironman-mark85"] .chrono-plate,
-:root[data-theme="ironman-mark85"] .glass-dock {
-  background-color: rgba(24, 9, 12, 0.73);
+/* 16. IRON MAN MARK 85 — Crimson/Gold Nanotech Armor, Corner Studs & Glowing Arc Reactor Core Bar */
+:root[data-theme="ironman-mark85"] .chrono-plate {
+  background-color: rgba(24, 9, 12, 0.74);
   background-image:
-    linear-gradient(90deg, transparent 15%, rgba(250, 204, 21, 0.75) 32%, rgba(56, 228, 255, 0.96) 50%, rgba(250, 204, 21, 0.75) 68%, transparent 85%),
+    linear-gradient(90deg, transparent 12%, rgba(250, 204, 21, 0.78) 30%, rgba(56, 228, 255, 0.96) 50%, rgba(250, 204, 21, 0.78) 70%, transparent 88%),
     repeating-linear-gradient(60deg, rgba(250, 204, 21, 0.025) 0 1px, transparent 1px 12px),
     repeating-linear-gradient(-60deg, rgba(239, 68, 68, 0.03) 0 1px, transparent 1px 12px),
-    linear-gradient(155deg, rgba(46, 12, 16, 0.75) 0%, rgba(16, 7, 10, 0.78) 100%);
+    linear-gradient(155deg, rgba(46, 12, 16, 0.78) 0%, rgba(16, 7, 10, 0.82) 100%);
   background-size: 100% 2.5px, 100% 100%, 100% 100%, 100% 100%;
   background-position: top, center, center, center;
   background-repeat: no-repeat, repeat, repeat, no-repeat;
-  border: 1px solid rgba(250, 204, 21, 0.34);
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(56, 228, 255, 0.30);
+  border-color: rgba(250, 204, 21, 0.38);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(56, 228, 255, 0.34), inset 0 1px 0 rgba(251, 191, 36, 0.42);
+}
+:root[data-theme="ironman-mark85"] .glass-dock {
+  background-color: rgba(24, 8, 11, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(28, 8, 11, 0.56) 0%, rgba(24, 9, 12, 0.86) 54%, rgba(16, 6, 9, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(250, 204, 21, 0.40);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(251, 191, 36, 0.62), inset -2px 0 0 rgba(56, 189, 248, 0.36);
 }
 :root[data-theme="ironman-mark85"] .sn-app-header {
-  background: linear-gradient(90deg, rgba(38, 10, 14, 0.88) 0%, rgba(24, 9, 13, 0.88) 50%, rgba(38, 10, 14, 0.88) 100%);
-  border-bottom: 2px solid rgba(250, 204, 21, 0.56);
-  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.86), 0 2px 18px rgba(56, 228, 255, 0.20);
+  background-color: rgba(30, 9, 13, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(36, 9, 13, 0.50) 0%, rgba(22, 8, 11, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(250, 204, 21, 0.58);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.88), 0 2px 18px rgba(56, 228, 255, 0.24), inset 0 -2px 0 rgba(56, 189, 248, 0.52);
 }
 
 /* 17. IRON MAN J.A.R.V.I.S. — Inside-Helmet Holographic Cyan HUD & Targeting Reticle Brackets */
-:root[data-theme="ironman-jarvis"] .chrono-plate,
-:root[data-theme="ironman-jarvis"] .glass-dock {
-  background-color: rgba(3, 21, 38, 0.66);
+:root[data-theme="ironman-jarvis"] .chrono-plate {
+  background-color: rgba(3, 21, 38, 0.68);
   background-image:
     linear-gradient(90deg, #38e8ff 16px, transparent 16px),
     linear-gradient(180deg, #38e8ff 16px, transparent 16px),
     linear-gradient(270deg, #fbbf24 16px, transparent 16px),
     linear-gradient(0deg, #fbbf24 16px, transparent 16px),
-    linear-gradient(160deg, rgba(6, 36, 62, 0.68) 0%, rgba(3, 16, 30, 0.72) 100%);
+    linear-gradient(160deg, rgba(6, 36, 62, 0.70) 0%, rgba(3, 16, 30, 0.76) 100%);
   background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
   background-position: top left, top left, bottom right, bottom right, center;
   background-repeat: no-repeat;
-  border: 1px solid rgba(56, 232, 255, 0.34);
+  border-color: rgba(56, 232, 255, 0.38);
   backdrop-filter: blur(13px) saturate(165%);
-  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.86), 0 0 26px -10px rgba(56, 232, 255, 0.38);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), 0 0 26px -10px rgba(56, 232, 255, 0.42), inset 0 2px 0 rgba(34, 211, 238, 0.68);
+}
+:root[data-theme="ironman-jarvis"] .glass-dock {
+  background-color: rgba(3, 19, 34, 0.74);
+  background-image:
+    linear-gradient(90deg, rgba(3, 18, 32, 0.56) 0%, rgba(3, 21, 38, 0.84) 54%, rgba(2, 13, 24, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(56, 232, 255, 0.38);
+  backdrop-filter: blur(13px) saturate(165%);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), inset 2px 0 0 rgba(34, 211, 238, 0.66);
 }
 :root[data-theme="ironman-jarvis"] .sn-app-header {
-  background-color: rgba(3, 20, 36, 0.82);
-  background-image: repeating-linear-gradient(90deg, rgba(56, 232, 255, 0.28) 0 1px, transparent 1px 18px);
-  background-size: 100% 5px;
-  background-position: bottom;
+  background-color: rgba(3, 20, 36, 0.78);
+  background-image:
+    repeating-linear-gradient(90deg, rgba(56, 232, 255, 0.32) 0 1px, transparent 1px 18px),
+    linear-gradient(180deg, rgba(3, 18, 32, 0.50) 0%, rgba(3, 20, 36, 0.86) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 5px, 100% 100%, 100% auto;
+  background-position: bottom, center, center top;
   background-repeat: no-repeat;
-  border-bottom: 1px solid rgba(56, 232, 255, 0.52);
+  border-bottom-color: rgba(56, 232, 255, 0.56);
+  box-shadow: 0 8px 26px -10px rgba(34, 211, 238, 0.30), inset 0 -2px 0 rgba(251, 191, 36, 0.36);
 }
 
 /* 18. IRON MAN STARK — Malibu Stark Workshop CAD Blueprint Grid & Titanium-Gold Drafting Rules */
-:root[data-theme="ironman-stark"] .chrono-plate,
-:root[data-theme="ironman-stark"] .glass-dock {
-  background-color: rgba(10, 18, 30, 0.73);
+:root[data-theme="ironman-stark"] .chrono-plate {
+  background-color: rgba(10, 18, 30, 0.74);
   background-image:
     linear-gradient(rgba(56, 189, 248, 0.055) 1px, transparent 1px),
     linear-gradient(90deg, rgba(56, 189, 248, 0.055) 1px, transparent 1px),
-    linear-gradient(160deg, rgba(16, 28, 44, 0.74) 0%, rgba(9, 15, 26, 0.78) 100%);
+    linear-gradient(160deg, rgba(16, 28, 44, 0.76) 0%, rgba(9, 15, 26, 0.82) 100%);
   background-size: 24px 24px, 24px 24px, 100% 100%;
-  border: 1px solid rgba(234, 179, 8, 0.30);
-  border-top: 2px solid rgba(245, 208, 122, 0.68);
-  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 0 1px 0 rgba(56, 189, 248, 0.22);
+  border-color: rgba(96, 165, 250, 0.36);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 0 2px 0 rgba(147, 197, 253, 0.68);
+}
+:root[data-theme="ironman-stark"] .glass-dock {
+  background-color: rgba(10, 17, 29, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(10, 17, 29, 0.58) 0%, rgba(10, 18, 30, 0.84) 54%, rgba(8, 14, 24, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(96, 165, 250, 0.38);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 2px 0 0 rgba(96, 165, 250, 0.62);
 }
 :root[data-theme="ironman-stark"] .sn-app-header {
-  background: rgba(10, 17, 29, 0.84);
-  border-bottom: 2px solid rgba(245, 208, 122, 0.45);
+  background-color: rgba(10, 17, 29, 0.80);
+  background-image:
+    linear-gradient(180deg, rgba(10, 17, 29, 0.52) 0%, rgba(10, 17, 29, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(96, 165, 250, 0.54);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.86), inset 0 -2px 0 rgba(147, 197, 253, 0.44);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2481,11 +2764,62 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
     transform-origin: center;
     animation: a1TendrilSway 6.4s ease-in-out infinite;
   }
-  /* Static Option S1: Calm opacity-only breathing glow restricted to iconic signature emblems */
+  /* Static Option S1: Pixel-Exact Emissive Breathing Glow ONLY (zero random corner blobs) */
   :root[data-theme-motion="static"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .s1-emblem-breathe,
   :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-static .s1-emblem-breathe {
     will-change: opacity;
-    animation: s1EmblemBreathe 5.4s ease-in-out infinite;
+    animation: s1EmblemBreathe 4.6s ease-in-out infinite;
+  }
+
+  /* Animated Option A1: Living Pixel-Exact Emission Base + Directional Energy Surges */
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .a1-emit-base,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .a1-emit-base {
+    will-change: opacity;
+    animation: a1EmitBase 4.0s ease-in-out infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-magma-flow,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-magma-flow {
+    -webkit-mask-image: linear-gradient(0deg, transparent 0%, rgba(255,255,255,0.95) 36%, rgba(255,255,255,1) 50%, rgba(255,255,255,0.95) 64%, transparent 100%);
+    mask-image: linear-gradient(0deg, transparent 0%, rgba(255,255,255,0.95) 36%, rgba(255,255,255,1) 50%, rgba(255,255,255,0.95) 64%, transparent 100%);
+    -webkit-mask-size: 100% 240%;
+    mask-size: 100% 240%;
+    animation: a1SurgeMagma 4.2s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-perimeter-orbit,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-perimeter-orbit {
+    -webkit-mask-image: linear-gradient(125deg, transparent 15%, rgba(255,255,255,0.95) 48%, rgba(255,255,255,1) 52%, transparent 85%);
+    mask-image: linear-gradient(125deg, transparent 15%, rgba(255,255,255,0.95) 48%, rgba(255,255,255,1) 52%, transparent 85%);
+    -webkit-mask-size: 260% 260%;
+    mask-size: 260% 260%;
+    animation: a1SurgeDiagonal 5.0s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-crt-refresh,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-crt-refresh {
+    -webkit-mask-image: linear-gradient(180deg, transparent 12%, rgba(255,255,255,1) 48%, transparent 82%);
+    mask-image: linear-gradient(180deg, transparent 12%, rgba(255,255,255,1) 48%, transparent 82%);
+    -webkit-mask-size: 100% 240%;
+    mask-size: 100% 240%;
+    animation: a1SurgeDown 3.6s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-neon-flicker,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-neon-flicker {
+    animation: a1NeonFlicker 3.8s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-comic-glitch,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-comic-glitch {
+    animation: a1ComicPulse 2.4s steps(4, end) infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-orbital-sweep,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-crystal-shimmer,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-pulse-dual-vent,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-web-pulse,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-vertical-glide,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated :is(.theme-emit-surge-orbital-sweep, .theme-emit-surge-crystal-shimmer, .theme-emit-surge-pulse-dual-vent, .theme-emit-surge-web-pulse, .theme-emit-surge-vertical-glide) {
+    -webkit-mask-image: linear-gradient(105deg, transparent 18%, rgba(255,255,255,0.98) 50%, transparent 82%);
+    mask-image: linear-gradient(105deg, transparent 18%, rgba(255,255,255,0.98) 50%, transparent 82%);
+    -webkit-mask-size: 250% 100%;
+    mask-size: 250% 100%;
+    animation: a1SurgeHorizontal 4.6s ease-in-out infinite;
   }
 }
 
@@ -2502,7 +2836,28 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   filter: none !important;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-emission-plate {
+  contain: strict;
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+.theme-emission-screen {
+  mix-blend-mode: screen;
+}
+
+.theme-emission-light {
+  mix-blend-mode: screen;
+}
+
+.theme-kinetic-canvas {
+  contain: strict;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
 }
 
 .theme-kinetic-hero-layer,
@@ -2511,7 +2866,8 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   backface-visibility: hidden;
 }
 
-:root[data-visual-sleep="true"] .s1-emblem-breathe {
+:root[data-visual-sleep="true"] .s1-emblem-breathe,
+:root[data-visual-sleep="true"] .a1-emit-base {
   will-change: auto;
 }
 
@@ -2522,8 +2878,41 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
 }
 
 @keyframes s1EmblemBreathe {
-  0%, 100% { opacity: 0.42; }
+  0%, 100% { opacity: 0.16; }
   50% { opacity: 1; }
+}
+@keyframes a1EmitBase {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.92; }
+}
+@keyframes a1SurgeMagma {
+  0% { -webkit-mask-position: 0% 100%; mask-position: 0% 100%; opacity: 0.95; }
+  100% { -webkit-mask-position: 0% 0%; mask-position: 0% 0%; opacity: 0.95; }
+}
+@keyframes a1SurgeDown {
+  0% { -webkit-mask-position: 0% 0%; mask-position: 0% 0%; opacity: 0.92; }
+  100% { -webkit-mask-position: 0% 100%; mask-position: 0% 100%; opacity: 0.92; }
+}
+@keyframes a1SurgeDiagonal {
+  0% { -webkit-mask-position: 0% 0%; mask-position: 0% 0%; opacity: 0.95; }
+  100% { -webkit-mask-position: 100% 100%; mask-position: 100% 100%; opacity: 0.95; }
+}
+@keyframes a1SurgeHorizontal {
+  0% { -webkit-mask-position: 100% 0%; mask-position: 100% 0%; opacity: 0.92; }
+  100% { -webkit-mask-position: 0% 0%; mask-position: 0% 0%; opacity: 0.92; }
+}
+@keyframes a1NeonFlicker {
+  0%, 18%, 22%, 62%, 66%, 100% { opacity: 0.88; }
+  19% { opacity: 0.36; }
+  20% { opacity: 0.96; }
+  63% { opacity: 0.42; }
+  65% { opacity: 1; }
+}
+@keyframes a1ComicPulse {
+  0%, 100% { opacity: 0.48; transform: translate3d(0, 0, 0); }
+  25% { opacity: 0.96; transform: translate3d(-2px, 1px, 0); }
+  50% { opacity: 0.72; transform: translate3d(2px, -1px, 0); }
+  75% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes a1SpinCw {
   from { transform: rotate(0deg); }
@@ -2615,8 +3004,8 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   display: none;
 }
 
-:root[data-theme-motion="static"] .theme-signature-backdrop :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway),
-.theme-preview-static :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway) {
+:root[data-theme-motion="static"] .theme-signature-backdrop :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .a1-emit-base, .theme-emit-surge),
+.theme-preview-static :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .a1-emit-base, .theme-emit-surge) {
   animation: none !important;
 }
 
@@ -2655,285 +3044,140 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
 }
 
 /* =========================================================================
-   FULL-APP THEME-SPECIFIC CHROME: HEADERS, BORDERS, TABS, SUB-TABS & CARDS
-   Every collector world transforms the entire UI chrome without layout jank.
+   ZERO-REFLOW FULL-APP THEME CHROME: SUB-TABS, NAV PILLS & DIRECTIONAL RAILS
+   All per-theme border accents use paint-only border-color & inset box-shadow
+   (NEVER border-width) so theme switches trigger 0 layout recalculations.
    ========================================================================= */
-:root[data-theme] header {
-  border-bottom: 1px solid var(--border-header, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(var(--th-accent-rgb), 0.24);
-}
-
 :root[data-theme] [role="tablist"] {
-  border-color: var(--border-subtle);
-  box-shadow: inset 0 1px 0 rgba(var(--th-accent-rgb), 0.16);
+  border-width: 1px;
+  border-style: solid;
+  border-color: rgba(var(--th-accent-rgb), 0.38);
+  box-shadow: inset 0 1px 0 rgba(var(--th-accent-rgb), 0.24), 0 10px 26px -14px rgba(0, 0, 0, 0.72);
 }
 
 :root[data-theme] [role="tablist"] [role="tab"][aria-selected="true"] {
-  box-shadow: 0 6px 18px -4px rgba(var(--th-accent-rgb), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: 0 6px 18px -4px rgba(var(--th-accent-rgb), 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.30);
 }
 
-/* Iron Man Mark 85 — Crimson Titanium Armor Plates + Arc Reactor Cyan Rim */
-:root[data-theme="ironman-mark85"] header {
-  border-bottom: 2px solid rgba(251, 191, 36, 0.58);
-  box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.85), inset 0 -1px 0 rgba(56, 189, 248, 0.52);
+/* Universal paint-only active sidebar rail (zero border-left-width layout shift) */
+:root[data-theme] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 var(--th-accent), var(--shadow-nav-pill-active);
 }
-:root[data-theme="ironman-mark85"] .chrono-plate {
-  border-color: rgba(251, 191, 36, 0.34);
-  border-top: 2px solid rgba(56, 189, 248, 0.72);
-}
-:root[data-theme="ironman-mark85"] .glass-dock {
-  border-right: 2px solid rgba(251, 191, 36, 0.42);
-}
+
+/* Theme-specific sub-tab & active nav rail color flourishes (100% paint-only) */
 :root[data-theme="ironman-mark85"] [role="tablist"] {
-  border: 1px solid rgba(251, 191, 36, 0.36);
+  border-color: rgba(251, 191, 36, 0.42);
   background: linear-gradient(90deg, rgba(64, 12, 16, 0.84) 0%, rgba(18, 8, 12, 0.90) 100%);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.45), 0 10px 24px -12px rgba(0, 0, 0, 0.82);
 }
 :root[data-theme="ironman-mark85"] .glass-nav-pill-active {
-  border-left: 3px solid #38bdf8;
+  box-shadow: inset 3px 0 0 #38bdf8, var(--shadow-nav-pill-active);
 }
 
-/* J.A.R.V.I.S. HUD — Holographic Cyan Visor Rail & Gold Telemetry Dividers */
-:root[data-theme="ironman-jarvis"] header {
-  border-bottom: 1.5px solid rgba(34, 211, 238, 0.55);
-  box-shadow: 0 8px 26px -10px rgba(34, 211, 238, 0.25), inset 0 -1px 0 rgba(251, 191, 36, 0.35);
-}
-:root[data-theme="ironman-jarvis"] .chrono-plate {
-  border-color: rgba(34, 211, 238, 0.32);
-  border-top: 1.5px solid rgba(34, 211, 238, 0.72);
-  box-shadow: var(--shadow-card), inset 0 0 0 1px rgba(251, 191, 36, 0.08);
-}
 :root[data-theme="ironman-jarvis"] [role="tablist"] {
-  border: 1px solid rgba(34, 211, 238, 0.42);
+  border-color: rgba(34, 211, 238, 0.44);
   border-radius: 0.75rem;
 }
 :root[data-theme="ironman-jarvis"] .glass-nav-pill-active {
-  border-left: 3px solid #fbbf24;
+  box-shadow: inset 3px 0 0 #fbbf24, var(--shadow-nav-pill-active);
 }
 
-/* Stark Workshop — Malibu Cobalt CAD Drafting Hairlines */
-:root[data-theme="ironman-stark"] header {
-  border-bottom: 1.5px dashed rgba(96, 165, 250, 0.55);
-}
-:root[data-theme="ironman-stark"] .chrono-plate {
-  border: 1px solid rgba(96, 165, 250, 0.34);
-  border-top: 2px solid rgba(147, 197, 253, 0.72);
-}
 :root[data-theme="ironman-stark"] [role="tablist"] {
-  border: 1px solid rgba(96, 165, 250, 0.40);
+  border-color: rgba(96, 165, 250, 0.42);
   border-radius: 0.65rem;
 }
 :root[data-theme="ironman-stark"] .glass-nav-pill-active {
-  border-left: 3px solid #93c5fd;
+  box-shadow: inset 3px 0 0 #93c5fd, var(--shadow-nav-pill-active);
 }
 
-/* Dr. Doom Latveria — Forged Iron Riveted Bevels & Emerald Runic Hairlines */
-:root[data-theme="doomsday-latveria"] header {
-  border-bottom: 2px solid rgba(16, 185, 129, 0.56);
-  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.92), inset 0 -1px 0 rgba(203, 213, 225, 0.26);
-}
-:root[data-theme="doomsday-latveria"] .chrono-plate {
-  border: 1.5px solid rgba(148, 163, 184, 0.30);
-  border-top: 2px solid rgba(16, 185, 129, 0.78);
-  border-radius: 0.75rem;
-}
-:root[data-theme="doomsday-latveria"] .glass-dock {
-  border-right: 2px solid rgba(16, 185, 129, 0.38);
-}
 :root[data-theme="doomsday-latveria"] [role="tablist"] {
-  border: 1.5px solid rgba(16, 185, 129, 0.42);
+  border-color: rgba(16, 185, 129, 0.46);
   border-radius: 0.65rem;
+  box-shadow: inset 0 1px 0 rgba(52, 211, 153, 0.48), 0 10px 24px -12px rgba(0, 0, 0, 0.86);
 }
 :root[data-theme="doomsday-latveria"] .glass-nav-pill-active {
-  border-left: 3px solid #34d399;
+  box-shadow: inset 3px 0 0 #34d399, var(--shadow-nav-pill-active);
 }
 
-/* Doomsday Volcanic — Obsidian Basalt Slab & Molten Magma Top Edge */
-:root[data-theme="doomsday-volcanic"] header {
-  border-bottom: 2px solid rgba(249, 115, 22, 0.58);
-}
-:root[data-theme="doomsday-volcanic"] .chrono-plate {
-  border: 1px solid rgba(239, 68, 68, 0.30);
-  border-top: 2px solid rgba(249, 115, 22, 0.76);
-}
 :root[data-theme="doomsday-volcanic"] [role="tablist"] {
-  border: 1px solid rgba(249, 115, 22, 0.38);
+  border-color: rgba(249, 115, 22, 0.44);
 }
 :root[data-theme="doomsday-volcanic"] .glass-nav-pill-active {
-  border-left: 3px solid #f97316;
+  box-shadow: inset 3px 0 0 #f97316, var(--shadow-nav-pill-active);
 }
 
-/* Doomsday Bunker — Armored Tungsten Bulkhead & Amber Hazard Trim */
-:root[data-theme="doomsday-bunker"] header {
-  border-bottom: 2px solid rgba(245, 158, 11, 0.55);
-}
-:root[data-theme="doomsday-bunker"] .chrono-plate {
-  border: 1.5px solid rgba(168, 85, 247, 0.34);
-  border-top: 2px solid rgba(245, 158, 11, 0.72);
-  border-radius: 0.65rem;
-}
 :root[data-theme="doomsday-bunker"] [role="tablist"] {
-  border: 1px solid rgba(245, 158, 11, 0.40);
+  border-color: rgba(245, 158, 11, 0.44);
   border-radius: 0.55rem;
 }
 :root[data-theme="doomsday-bunker"] .glass-nav-pill-active {
-  border-left: 3px solid #f59e0b;
+  box-shadow: inset 3px 0 0 #f59e0b, var(--shadow-nav-pill-active);
 }
 
-/* Matrix — Phosphor Green CRT Terminal Frame & Crisp Sharp Corners */
-:root[data-theme="matrix"] header {
-  border-bottom: 1.5px solid rgba(34, 255, 102, 0.65);
-  box-shadow: 0 8px 24px -10px rgba(34, 255, 102, 0.24);
-}
-:root[data-theme="matrix"] .chrono-plate,
 :root[data-theme="matrix"] .chrono-well,
 :root[data-theme="matrix"] [role="tablist"] {
   border-radius: 0.5rem;
 }
-:root[data-theme="matrix"] .chrono-plate {
-  border: 1px solid rgba(34, 255, 102, 0.38);
-  border-top: 2px solid #22ff66;
-}
-:root[data-theme="matrix"] .glass-dock {
-  border-right: 1.5px solid rgba(34, 255, 102, 0.42);
+:root[data-theme="matrix"] [role="tablist"] {
+  border-color: rgba(34, 255, 102, 0.46);
 }
 :root[data-theme="matrix"] .glass-nav-pill-active {
-  border-left: 3px solid #22ff66;
+  box-shadow: inset 3px 0 0 #22ff66, var(--shadow-nav-pill-active);
 }
 
-/* Cyberpunk — Dual Neon Magenta/Cyan Night-City Chrome */
-:root[data-theme="cyberpunk"] header {
-  border-bottom: 2px solid rgba(255, 42, 133, 0.62);
-  box-shadow: 0 8px 26px -10px rgba(0, 240, 255, 0.26);
-}
-:root[data-theme="cyberpunk"] .chrono-plate {
-  border: 1px solid rgba(0, 240, 255, 0.36);
-  border-top: 2px solid rgba(255, 42, 133, 0.80);
-  border-radius: 0.65rem;
-}
 :root[data-theme="cyberpunk"] [role="tablist"] {
-  border: 1px solid rgba(0, 240, 255, 0.42);
+  border-color: rgba(0, 240, 255, 0.46);
   border-radius: 0.55rem;
+  box-shadow: inset 0 1px 0 rgba(255, 42, 133, 0.42), 0 10px 24px -12px rgba(0, 0, 0, 0.86);
 }
 :root[data-theme="cyberpunk"] .glass-nav-pill-active {
-  border-left: 3px solid #00f0ff;
+  box-shadow: inset 3px 0 0 #00f0ff, var(--shadow-nav-pill-active);
 }
 
-/* Spider-Man Classic — Heroic Crimson Header + Royal Cobalt Suit Borders */
-:root[data-theme="spiderman-classic"] header {
-  border-bottom: 2px solid rgba(239, 68, 68, 0.72);
-}
-:root[data-theme="spiderman-classic"] .chrono-plate {
-  border: 1px solid rgba(96, 165, 250, 0.38);
-  border-top: 2px solid rgba(239, 68, 68, 0.80);
-}
 :root[data-theme="spiderman-classic"] .glass-nav-pill-active {
-  border-left: 3px solid #ef4444;
+  box-shadow: inset 3px 0 0 #ef4444, var(--shadow-nav-pill-active);
 }
 
-/* Spider-Man Symbiote — High-Contrast Liquid Obsidian & Stark White Razor Trim */
-:root[data-theme="spiderman-symbiote"] header {
-  border-bottom: 2px solid rgba(255, 255, 255, 0.42);
-}
-:root[data-theme="spiderman-symbiote"] .chrono-plate {
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-top: 2px solid rgba(255, 255, 255, 0.74);
-}
 :root[data-theme="spiderman-symbiote"] .glass-nav-pill-active {
-  border-left: 3px solid #ffffff;
+  box-shadow: inset 3px 0 0 #ffffff, var(--shadow-nav-pill-active);
 }
 
-/* Spider-Verse — Comic-Book Chromatic Offset Borders (Magenta + Cyan) */
-:root[data-theme="spiderman-spiderverse"] header {
-  border-bottom: 2px solid #ff1744;
-  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.48), 0 12px 28px rgba(0, 0, 0, 0.86);
-}
-:root[data-theme="spiderman-spiderverse"] .chrono-plate {
-  border: 1.5px solid rgba(255, 23, 68, 0.48);
-  border-top: 2px solid #00e5ff;
-  box-shadow: -2px 2px 0 rgba(0, 229, 255, 0.26), 2px -2px 0 rgba(255, 23, 68, 0.26), 0 18px 40px rgba(0, 0, 0, 0.86);
-}
 :root[data-theme="spiderman-spiderverse"] [role="tablist"] {
-  border: 1.5px solid rgba(0, 229, 255, 0.46);
-  box-shadow: -2px 2px 0 rgba(255, 23, 68, 0.34);
+  border-color: rgba(0, 229, 255, 0.48);
+  box-shadow: -2px 2px 0 rgba(255, 23, 68, 0.36);
 }
 :root[data-theme="spiderman-spiderverse"] .glass-nav-pill-active {
-  border-left: 3px solid #00e5ff;
+  box-shadow: inset 3px 0 0 #00e5ff, var(--shadow-nav-pill-active);
 }
 
-/* Gold Bronze (Swiss Tourbillon) & Sovereign 24K — Horology Metallic Bevels */
-:root[data-theme="gold-bronze"] header {
-  border-bottom: 1.5px solid rgba(217, 147, 82, 0.56);
-}
-:root[data-theme="gold-bronze"] .chrono-plate {
-  border: 1px solid rgba(217, 147, 82, 0.34);
-  border-top: 2px solid rgba(250, 224, 195, 0.62);
-}
 :root[data-theme="gold-bronze"] .glass-nav-pill-active {
-  border-left: 3px solid #d99352;
+  box-shadow: inset 3px 0 0 #d99352, var(--shadow-nav-pill-active);
 }
 
-:root[data-theme="gold-sovereign"] header {
-  border-bottom: 2px solid rgba(250, 204, 21, 0.54);
-}
-:root[data-theme="gold-sovereign"] .chrono-plate {
-  border: 1px solid rgba(250, 204, 21, 0.32);
-  border-top: 2px solid rgba(254, 240, 138, 0.66);
-}
 :root[data-theme="gold-sovereign"] .glass-nav-pill-active {
-  border-left: 3px solid #facc15;
+  box-shadow: inset 3px 0 0 #facc15, var(--shadow-nav-pill-active);
 }
 
-/* White & Ruby Red — Porcelain Luxury Platinum Trim + Pigeon-Blood Ruby Edge */
-:root[data-theme="white-ruby"] header {
-  border-bottom: 2px solid rgba(225, 29, 72, 0.42);
-}
-:root[data-theme="white-ruby"] .chrono-plate {
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  border-top: 2px solid rgba(225, 29, 72, 0.68);
-}
 :root[data-theme="white-ruby"] .glass-nav-pill-active {
-  border-left: 3px solid #e11d48;
+  box-shadow: inset 3px 0 0 #e11d48, var(--shadow-nav-pill-active);
 }
 
-/* Glass Collection — Frosted Prism, Smoked Satin & Mica Cobalt Trim */
-:root[data-theme="glass-clear-milk"] header {
-  border-bottom: 1.5px solid rgba(2, 132, 199, 0.36);
-}
-:root[data-theme="glass-clear-milk"] .chrono-plate {
-  border-top: 2px solid rgba(2, 132, 199, 0.55);
-}
 :root[data-theme="glass-clear-milk"] .glass-nav-pill-active {
-  border-left: 3px solid #0284c7;
+  box-shadow: inset 3px 0 0 #0284c7, var(--shadow-nav-pill-active);
 }
 
-:root[data-theme="glass-smoked-satin"] header {
-  border-bottom: 1.5px solid rgba(186, 230, 253, 0.32);
-}
-:root[data-theme="glass-smoked-satin"] .chrono-plate {
-  border-top: 2px solid rgba(203, 213, 225, 0.56);
-}
 :root[data-theme="glass-smoked-satin"] .glass-nav-pill-active {
-  border-left: 3px solid #bae6fd;
+  box-shadow: inset 3px 0 0 #bae6fd, var(--shadow-nav-pill-active);
 }
 
-:root[data-theme="glass-mica-milk"] header {
-  border-bottom: 1.5px solid rgba(37, 99, 235, 0.38);
-}
-:root[data-theme="glass-mica-milk"] .chrono-plate {
-  border-top: 2px solid rgba(37, 99, 235, 0.58);
-}
 :root[data-theme="glass-mica-milk"] .glass-nav-pill-active {
-  border-left: 3px solid #2563eb;
+  box-shadow: inset 3px 0 0 #2563eb, var(--shadow-nav-pill-active);
 }
 
-/* Forged Carbon — Signature Ember Titanium Accent */
-:root[data-theme="forged-carbon"] header {
-  border-bottom: 1.5px solid rgba(255, 85, 0, 0.42);
-}
 :root[data-theme="forged-carbon"] .glass-nav-pill-active {
-  border-left: 3px solid #ff661a;
+  box-shadow: inset 3px 0 0 #ff661a, var(--shadow-nav-pill-active);
 }
 
-:root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .stage-lite-lock-burst, .icon3d-active-halo, .sn-tab-enter, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .theme-switch-wave, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .s1-emblem-breathe) {
+:root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .stage-lite-lock-burst, .icon3d-active-halo, .sn-tab-enter, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .theme-switch-wave, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .s1-emblem-breathe, .a1-emit-base, .theme-emit-surge) {
   animation-play-state: paused !important;
 }

@@ -125,9 +125,108 @@ test('Stage 14: Pure collector backdrops have zero legacy wireframe SVG overlap 
   assert.ok(!backdropSrc.includes('<Renderer '), 'ThemeSignatureBackdrop must NOT stack legacy wireframe SVG Renderer over collector artwork');
 
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
-  assert.ok(cssSrc.includes(':root[data-theme="ironman-mark85"] header'), 'Full-app theme-specific header chrome must be present');
+  assert.ok(cssSrc.includes(':root[data-theme="ironman-mark85"] .sn-app-header'), 'Full-app theme-specific header chrome must be present');
   assert.ok(cssSrc.includes(':root[data-theme="doomsday-latveria"] [role="tablist"]'), 'Full-app theme-specific sub-tab chrome must be present');
   assert.ok(cssSrc.includes(':root[data-theme="spiderman-spiderverse"] .chrono-plate'), 'Full-app theme-specific card chrome must be present');
+});
+
+test('Stage 14: all 18 themes ship pixel-exact emission maps, kinetic canvas, and zero-reflow synchronous DOM token applier', async () => {
+  const APP_THEMES = await loadAppThemes();
+  const { THEME_COLLECTOR_CONFIG } = await import(pathToFileURL(path.join(ROOT, 'src', 'themes', 'themeCollectorConfig.mjs')).href);
+  const {
+    THEME_CSS_VAR_KEYS,
+    buildThemeCssVariables,
+    applyThemeDomTokens,
+    applyThemeMotionDomAttrs
+  } = await import(pathToFileURL(path.join(ROOT, 'src', 'themes', 'themeDomApplier.mjs')).href);
+
+  // 1. Every theme must reference an on-disk pixel-exact emission map & emitSurgeMode
+  for (const theme of APP_THEMES) {
+    const cfg = THEME_COLLECTOR_CONFIG[theme.id];
+    assert.ok(cfg.emitFile && typeof cfg.emitFile === 'string', `Missing emitFile for ${theme.id}`);
+    assert.ok(cfg.emitSurgeMode && typeof cfg.emitSurgeMode === 'string', `Missing emitSurgeMode for ${theme.id}`);
+    const emitPath = path.join(ROOT, 'src', 'assets', 'images', cfg.emitFile);
+    assert.ok(fs.existsSync(emitPath), `Emission map missing on disk: ${emitPath}`);
+  }
+
+  // 2. Unit-test zero-reflow synchronous DOM token engine
+  const attrs = new Map();
+  const styles = new Map();
+  const fakeRoot = {
+    getAttribute: (k) => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, v),
+    style: {
+      getPropertyValue: (k) => styles.get(k) || '',
+      setProperty: (k, v) => styles.set(k, v)
+    }
+  };
+
+  const latveria = APP_THEMES.find((t) => t.id === 'doomsday-latveria');
+  const vars = buildThemeCssVariables(latveria, {
+    artUrl: '/assets/doomsday_latveria.jpg',
+    emitUrl: '/assets/emit_doomsday_latveria.jpg'
+  });
+  for (const key of THEME_CSS_VAR_KEYS) {
+    assert.ok(typeof vars[key] === 'string' && vars[key].length > 0, `Missing CSS var ${key}`);
+  }
+  assert.equal(vars['--th-art-url'], 'url("/assets/doomsday_latveria.jpg")');
+  assert.equal(vars['--th-emit-url'], 'url("/assets/emit_doomsday_latveria.jpg")');
+
+  const firstApply = applyThemeDomTokens(fakeRoot, latveria, {
+    artUrl: '/assets/doomsday_latveria.jpg',
+    emitUrl: '/assets/emit_doomsday_latveria.jpg'
+  });
+  assert.equal(firstApply, true, 'First synchronous theme apply should write tokens');
+  assert.equal(attrs.get('data-theme'), 'doomsday-latveria');
+  assert.equal(styles.get('--th-accent'), latveria.accentHex);
+
+  const redundantApply = applyThemeDomTokens(fakeRoot, latveria, {
+    artUrl: '/assets/doomsday_latveria.jpg',
+    emitUrl: '/assets/emit_doomsday_latveria.jpg'
+  });
+  assert.equal(redundantApply, false, 'Identical theme apply must skip redundant DOM writes');
+
+  const motionFirst = applyThemeMotionDomAttrs(fakeRoot, {
+    effectiveVisualMode: 'full_3d',
+    visualSleep: false,
+    effectiveThemeMotion: 'animated',
+    themeMotionMode: 'animated'
+  });
+  assert.equal(motionFirst, true);
+  assert.equal(attrs.get('data-theme-motion'), 'animated');
+  const motionSecond = applyThemeMotionDomAttrs(fakeRoot, {
+    effectiveVisualMode: 'full_3d',
+    visualSleep: false,
+    effectiveThemeMotion: 'animated',
+    themeMotionMode: 'animated'
+  });
+  assert.equal(motionSecond, false, 'Identical motion attrs must skip redundant DOM writes');
+
+  // 3. Verify pixel-exact emission + kinetic canvas wiring & synchronous useLayoutEffect
+  const heroSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ThemeKineticHeroLayer.jsx'), 'utf8');
+  assert.ok(heroSrc.includes('data-emission-map'), 'Static S1 must use pixel-exact emission maps');
+  assert.ok(heroSrc.includes('ThemeKineticCanvas'), 'Animated A1 must mount bespoke ThemeKineticCanvas');
+  assert.ok(!heroSrc.includes('radial-gradient(circle at 86% 24%'), 'Legacy corner radial spotlight blobs must be removed');
+
+  const ctxSrc = fs.readFileSync(path.join(ROOT, 'src', 'context', 'ThemeContext.jsx'), 'utf8');
+  assert.ok(ctxSrc.includes('useLayoutEffect'), 'ThemeContext must sync CSS variables pre-paint via useLayoutEffect');
+  assert.ok(ctxSrc.includes('applyThemeDomTokens'), 'ThemeContext must apply theme variables synchronously via themeDomApplier');
+
+  // 4. Verify zero layout-mutating border-width/box-model rules in per-theme CSS blocks
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
+  const blocks = cssSrc.split('}');
+  for (const block of blocks) {
+    const [sel, body] = block.split('{');
+    if (!sel || !body || !/\[data-theme="[^"]+"\]/.test(sel)) continue;
+    const decls = body.split(';').map((s) => s.trim()).filter(Boolean);
+    for (const decl of decls) {
+      if (/^(border(-top|-bottom|-left|-right)?-width|border(-top|-bottom|-left|-right)?|padding|margin|width|height)\s*:/.test(decl)) {
+        if (!/border(-top|-bottom|-left|-right)?-color/.test(decl) && !/border-radius/.test(decl)) {
+          assert.match(decl, /^border(-top|-bottom|-left|-right)?\s*:\s*(1px|none)/, `Per-theme CSS rule must not mutate layout geometry: ${sel.trim()} { ${decl} }`);
+        }
+      }
+    }
+  }
 });
 
 test('Stage 14: Dedicated SSD / NVMe SMART Health & Wear Monitor tab is wired into Navigation and App', () => {

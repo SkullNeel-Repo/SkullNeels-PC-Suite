@@ -1,38 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../context/ThemeContext';
 import { getThemeCollectorConfig } from '../themes/themeCollectorConfig.mjs';
-import { getThemeCollectorArtUrl } from '../themes/themeCollectorArt';
+import {
+  getThemeCollectorArtUrl,
+  getThemeCollectorEmissionUrl
+} from '../themes/themeCollectorArt';
 import ThemeKineticHeroLayer, { ThemeStaticEmblemGlow } from './ThemeKineticHeroLayer';
 
 /**
  * Pure 18-Theme Collector Backdrop Manifest.
- * Replaces all legacy flat wireframe SVG backdrops so every theme stands on its
- * own bespoke pre-rendered collector artwork plate with zero old-theme mixing.
+ * Every theme stands on its own bespoke pre-rendered collector artwork plate paired
+ * 1:1 with its pixel-exact emission bloom map (zero legacy SVG mixing, zero corner blobs).
  */
 const COLLECTOR_BACKDROP_PROFILES = {
-  'forged-carbon': { staticOpacity: 0.72, animatedOpacity: 0.80, focalX: '84%', focalY: '26%' },
-  'white-ruby': { staticOpacity: 0.66, animatedOpacity: 0.74, focalX: '84%', focalY: '24%' },
-  'gold-bronze': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '84%', focalY: '28%' },
-  'gold-sovereign': { staticOpacity: 0.74, animatedOpacity: 0.82, focalX: '84%', focalY: '26%' },
-  'glass-clear-milk': { staticOpacity: 0.64, animatedOpacity: 0.72, focalX: '82%', focalY: '24%' },
-  'glass-smoked-satin': { staticOpacity: 0.74, animatedOpacity: 0.82, focalX: '82%', focalY: '30%' },
-  'glass-mica-milk': { staticOpacity: 0.66, animatedOpacity: 0.74, focalX: '82%', focalY: '26%' },
-  'doomsday-latveria': { staticOpacity: 0.78, animatedOpacity: 0.86, focalX: '84%', focalY: '32%' },
-  'doomsday-volcanic': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '82%', focalY: '72%' },
-  'doomsday-bunker': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '84%', focalY: '34%' },
-  'matrix': { staticOpacity: 0.74, animatedOpacity: 0.82, focalX: '50%', focalY: '48%' },
-  'cyberpunk': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '82%', focalY: '32%' },
-  'spiderman-classic': { staticOpacity: 0.74, animatedOpacity: 0.82, focalX: '84%', focalY: '28%' },
-  'spiderman-symbiote': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '84%', focalY: '28%' },
-  'spiderman-spiderverse': { staticOpacity: 0.78, animatedOpacity: 0.86, focalX: '84%', focalY: '28%' },
-  'ironman-mark85': { staticOpacity: 0.80, animatedOpacity: 0.88, focalX: '86%', focalY: '24%' },
-  'ironman-jarvis': { staticOpacity: 0.78, animatedOpacity: 0.86, focalX: '82%', focalY: '28%' },
-  'ironman-stark': { staticOpacity: 0.76, animatedOpacity: 0.84, focalX: '82%', focalY: '30%' }
+  'forged-carbon': { staticOpacity: 0.74, animatedOpacity: 0.82 },
+  'white-ruby': { staticOpacity: 0.68, animatedOpacity: 0.76 },
+  'gold-bronze': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'gold-sovereign': { staticOpacity: 0.76, animatedOpacity: 0.84 },
+  'glass-clear-milk': { staticOpacity: 0.66, animatedOpacity: 0.74 },
+  'glass-smoked-satin': { staticOpacity: 0.76, animatedOpacity: 0.84 },
+  'glass-mica-milk': { staticOpacity: 0.68, animatedOpacity: 0.76 },
+  'doomsday-latveria': { staticOpacity: 0.80, animatedOpacity: 0.88 },
+  'doomsday-volcanic': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'doomsday-bunker': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'matrix': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'cyberpunk': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'spiderman-classic': { staticOpacity: 0.76, animatedOpacity: 0.84 },
+  'spiderman-symbiote': { staticOpacity: 0.78, animatedOpacity: 0.86 },
+  'spiderman-spiderverse': { staticOpacity: 0.80, animatedOpacity: 0.88 },
+  'ironman-mark85': { staticOpacity: 0.82, animatedOpacity: 0.90 },
+  'ironman-jarvis': { staticOpacity: 0.80, animatedOpacity: 0.88 },
+  'ironman-stark': { staticOpacity: 0.78, animatedOpacity: 0.86 }
 };
 
 /**
  * Pure GPU-composited card preview used inside Themes Studio.
- * Displays the fresh bespoke collector artwork plate directly with zero legacy SVG clutter.
+ * Uses the exact 1:1 pixel-matched emission map instead of fake corner gradients.
  */
 export const ThemeBackdropPreview = React.memo(function ThemeBackdropPreview({
   themeId,
@@ -40,8 +43,8 @@ export const ThemeBackdropPreview = React.memo(function ThemeBackdropPreview({
 }) {
   const collectorCfg = getThemeCollectorConfig(themeId);
   const artUrl = getThemeCollectorArtUrl(themeId);
-  const accent = collectorCfg.gaugeAccent || '#ff661a';
-  const secondary = collectorCfg.gaugeSecondary || '#fb923c';
+  const emitUrl = getThemeCollectorEmissionUrl(themeId);
+  const surgeMode = collectorCfg.emitSurgeMode || 'orbital-sweep';
 
   return (
     <div
@@ -58,40 +61,26 @@ export const ThemeBackdropPreview = React.memo(function ThemeBackdropPreview({
           className="absolute inset-0 w-full h-full object-cover"
         />
       )}
+      {emitUrl && (
+        <img
+          src={emitUrl}
+          alt=""
+          decoding="async"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className={`theme-emission-plate absolute inset-0 w-full h-full object-cover ${
+            collectorCfg.isLight ? 'theme-emission-light' : 'theme-emission-screen'
+          } ${animated ? `a1-emit-base theme-emit-surge-${surgeMode}` : 's1-emblem-breathe'}`}
+        />
+      )}
       <div
         className="absolute inset-0"
         style={{
           background: collectorCfg.isLight
-            ? 'linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(15,23,42,0.18) 100%)'
-            : 'linear-gradient(180deg, rgba(4,6,12,0.08) 0%, rgba(4,6,12,0.48) 100%)'
+            ? 'linear-gradient(180deg, rgba(255,255,255,0.04) 0%, rgba(15,23,42,0.16) 100%)'
+            : 'linear-gradient(180deg, rgba(4,6,12,0.06) 0%, rgba(4,6,12,0.46) 100%)'
         }}
       />
-      {animated ? (
-        <>
-          <div
-            aria-hidden="true"
-            className="a1-breathe-strong absolute -top-4 -right-4 w-24 h-24 rounded-full pointer-events-none"
-            style={{
-              background: `radial-gradient(circle, ${accent}77 0%, ${secondary}30 46%, transparent 72%)`
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="a1-sweep-x absolute inset-y-0 left-0 w-16 pointer-events-none"
-            style={{
-              background: `linear-gradient(90deg, transparent, ${secondary}44, transparent)`
-            }}
-          />
-        </>
-      ) : (
-        <div
-          aria-hidden="true"
-          className="s1-emblem-breathe absolute -top-3 -right-3 w-20 h-20 rounded-full pointer-events-none"
-          style={{
-            background: `radial-gradient(circle, ${accent}70 0%, ${secondary}28 48%, transparent 72%)`
-          }}
-        />
-      )}
     </div>
   );
 });
@@ -119,7 +108,7 @@ export default React.memo(function ThemeSignatureBackdrop() {
     prevThemeRef.current = themeId;
     if (!isKineticAnimated) return undefined;
     setThemePulse(true);
-    const timer = window.setTimeout(() => setThemePulse(false), 580);
+    const timer = window.setTimeout(() => setThemePulse(false), 540);
     return () => window.clearTimeout(timer);
   }, [themeId, isKineticAnimated]);
 
@@ -189,6 +178,7 @@ export default React.memo(function ThemeSignatureBackdrop() {
   const collectorCfg = getThemeCollectorConfig(themeId);
   const profile = COLLECTOR_BACKDROP_PROFILES[themeId] || COLLECTOR_BACKDROP_PROFILES['forged-carbon'];
   const artUrl = getThemeCollectorArtUrl(themeId);
+  const showStaticGlow = !isKineticAnimated && !visualSleep && !prefersReducedMotion && effectiveVisualMode !== 'reduced_motion';
 
   return (
     <div
@@ -200,7 +190,7 @@ export default React.memo(function ThemeSignatureBackdrop() {
       data-pure-collector="true"
       className="theme-signature-backdrop absolute inset-0 pointer-events-none overflow-hidden z-[1] select-none"
     >
-      {/* Layer 1: Fresh Pre-Rendered Collector Artwork Plate (zero legacy SVG mixing, zero CSS filters) */}
+      {/* Layer 1: Unified Parallax Stage pairing Collector Artwork 1:1 with Pixel-Exact Emission & Kinetic FX */}
       <div className={isKineticAnimated ? 'theme-parallax-layer absolute inset-0' : 'absolute inset-0'}>
         {artUrl && (
           <img
@@ -214,9 +204,16 @@ export default React.memo(function ThemeSignatureBackdrop() {
             }}
           />
         )}
+
+        {/* Pixel-Exact Emission + Kinetic Canvas live inside the same parallax stage so alignment is 100% locked */}
+        {isKineticAnimated ? (
+          <ThemeKineticHeroLayer themeId={themeId} />
+        ) : showStaticGlow ? (
+          <ThemeStaticEmblemGlow themeId={themeId} />
+        ) : null}
       </div>
 
-      {/* Layer 2: Edge-Preserving Readability Vignette Scrim (keeps collector border & emblems crisp) */}
+      {/* Layer 2: Edge-Preserving Readability Scrim (keeps perimeter border & emblems bright, center readable) */}
       <div
         className="absolute inset-0"
         style={{ background: collectorCfg.scrimGradient }}
@@ -224,13 +221,6 @@ export default React.memo(function ThemeSignatureBackdrop() {
 
       {/* Layer 3: Subtle Cursor Luminance Aura (Animated A1 only) */}
       {isKineticAnimated && <div className="theme-interactive-aura" />}
-
-      {/* Layer 4: Animated A1 character/origin kinetic overhaul OR Static S1 emblem-only breathing glow */}
-      {isKineticAnimated ? (
-        <ThemeKineticHeroLayer themeId={themeId} />
-      ) : (!visualSleep && !prefersReducedMotion && effectiveVisualMode !== 'reduced_motion' ? (
-        <ThemeStaticEmblemGlow themeId={themeId} />
-      ) : null)}
 
       <div className="theme-switch-wave" />
     </div>

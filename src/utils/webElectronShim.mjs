@@ -142,7 +142,14 @@ export function createWebElectronAPI() {
     hudFontSize: 'medium',
     statsHudCorner: 'middle-right',
     statsHudLayout: 'side-stack',
-    themeMotionMode: 'animated',
+    themeMotionMode: (() => {
+      try {
+        const stored = globalThis.localStorage?.getItem('skullneel_theme_motion');
+        return stored === 'static' || stored === 'animated' ? stored : 'animated';
+      } catch {
+        return 'animated';
+      }
+    })(),
     statsHudOffsetX: 6,
     statsHudOffsetY: 0,
     netHudCorner: 'middle-left',
@@ -1263,6 +1270,11 @@ export function createWebElectronAPI() {
           ...(partial.statsHudMetrics ? { statsHudMetrics: { ...traySettings.statsHudMetrics, ...partial.statsHudMetrics } } : {}),
           ...(partial.netHudMetrics ? { netHudMetrics: { ...traySettings.netHudMetrics, ...partial.netHudMetrics } } : {})
         };
+        if (partial.themeMotionMode === 'static' || partial.themeMotionMode === 'animated') {
+          try {
+            globalThis.localStorage?.setItem('skullneel_theme_motion', partial.themeMotionMode);
+          } catch {}
+        }
         if (typeof partial.showStatsOverlay === 'boolean') {
           overlayEnabled = partial.showStatsOverlay;
           overlayEmitter.emit(overlayEnabled);

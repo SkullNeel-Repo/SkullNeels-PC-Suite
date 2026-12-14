@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { APP_THEMES, getThemeById } from '../themes/themes';
 import {
   DEFAULT_VISUAL_MODE,
@@ -10,6 +10,15 @@ import {
   normalizeThemeMotionMode,
   resolveEffectiveThemeMotion
 } from '../themes/themeCollectorConfig.mjs';
+import {
+  getThemeCollectorArtUrl,
+  getThemeCollectorEmissionUrl,
+  preloadThemeArtAssets
+} from '../themes/themeCollectorArt';
+import {
+  applyThemeDomTokens,
+  applyThemeMotionDomAttrs
+} from '../themes/themeDomApplier.mjs';
 
 const ThemeContext = createContext(null);
 
@@ -19,6 +28,14 @@ function readInitialReducedMotion() {
   } catch {
     return false;
   }
+}
+
+function syncThemeToDomImmediate(themeObj) {
+  if (typeof document === 'undefined' || !themeObj) return;
+  const artUrl = getThemeCollectorArtUrl(themeObj.id);
+  const emitUrl = getThemeCollectorEmissionUrl(themeObj.id);
+  preloadThemeArtAssets(themeObj.id);
+  applyThemeDomTokens(document.documentElement, themeObj, { artUrl, emitUrl });
 }
 
 export function ThemeProvider({ children }) {
@@ -65,6 +82,29 @@ export function ThemeProvider({ children }) {
     visualSleep: visualSleep || effectiveVisualMode === 'reduced_motion'
   });
 
+  // Synchronous pre-paint DOM CSS variable sync (zero post-paint flash, zero layout recalculation)
+  useLayoutEffect(() => {
+    syncThemeToDomImmediate(theme);
+    try {
+      localStorage.setItem('skullneel_theme', theme.id);
+    } catch {}
+  }, [theme]);
+
+  useLayoutEffect(() => {
+    if (typeof document !== 'undefined') {
+      applyThemeMotionDomAttrs(document.documentElement, {
+        effectiveVisualMode,
+        visualSleep,
+        effectiveThemeMotion,
+        themeMotionMode
+      });
+    }
+    try {
+      localStorage.setItem('skullneel_visual_mode', visualMode);
+      localStorage.setItem('skullneel_theme_motion', themeMotionMode);
+    } catch {}
+  }, [visualMode, effectiveVisualMode, visualSleep, themeMotionMode, effectiveThemeMotion]);
+
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -76,7 +116,9 @@ export function ThemeProvider({ children }) {
         ]);
         if (!mounted) return;
         if (storedTheme) {
-          setThemeId(storedTheme);
+          const resolved = getThemeById(storedTheme);
+          syncThemeToDomImmediate(resolved);
+          setThemeId(resolved.id);
         }
         if (storedTray?.visualMode) {
           setVisualMode(normalizeVisualMode(storedTray.visualMode, DEFAULT_VISUAL_MODE));
@@ -93,7 +135,9 @@ export function ThemeProvider({ children }) {
     const unsubTray = window.electronAPI?.onTraySettingsChanged?.((next) => {
       if (!mounted || !next) return;
       if (next.theme) {
-        setThemeId(next.theme);
+        const resolved = getThemeById(next.theme);
+        syncThemeToDomImmediate(resolved);
+        setThemeId(resolved.id);
       }
       if (next.visualMode) {
         setVisualMode(normalizeVisualMode(next.visualMode, DEFAULT_VISUAL_MODE));
@@ -145,36 +189,16 @@ export function ThemeProvider({ children }) {
     };
   }, []);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme.id);
-    root.style.setProperty('--th-accent', theme.accentHex);
-    root.style.setProperty('--th-accent-soft', theme.accentSoft);
-    root.style.setProperty('--th-accent-rgb', theme.accentRgb);
-    root.style.setProperty('--th-secondary', theme.secondaryHex);
-    root.style.setProperty('--th-btn-text', theme.btnText);
-    try {
-      localStorage.setItem('skullneel_theme', theme.id);
-    } catch {}
-  }, [theme]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-visual-mode', effectiveVisualMode);
-    root.setAttribute('data-visual-sleep', visualSleep ? 'true' : 'false');
-    root.setAttribute('data-theme-motion', effectiveThemeMotion);
-    root.setAttribute('data-theme-motion-pref', themeMotionMode);
-    try {
-      localStorage.setItem('skullneel_visual_mode', visualMode);
-      localStorage.setItem('skullneel_theme_motion', themeMotionMode);
-    } catch {}
-  }, [visualMode, effectiveVisualMode, visualSleep, themeMotionMode, effectiveThemeMotion]);
-
+  // Apply CSS variables & data-theme synchronously inside click handler before React reconciles
   const selectTheme = useCallback(async (nextId) => {
-    const resolved = getThemeById(nextId).id;
-    setThemeId(resolved);
+    const resolvedTheme = getThemeById(nextId);
+    syncThemeToDomImmediate(resolvedTheme);
     try {
-      await window.electronAPI?.setAppTheme?.(resolved);
+      localStorage.setItem('skullneel_theme', resolvedTheme.id);
+    } catch {}
+    setThemeId(resolvedTheme.id);
+    try {
+      await window.electronAPI?.setAppTheme?.(resolvedTheme.id);
     } catch {}
   }, []);
 
@@ -188,17 +212,30 @@ export function ThemeProvider({ children }) {
 
   const selectThemeMotionMode = useCallback(async (nextMode) => {
     const resolved = normalizeThemeMotionMode(nextMode, DEFAULT_THEME_MOTION_MODE);
+    const nextEffective = resolveEffectiveThemeMotion(resolved, {
+      prefersReducedMotion,
+      visualSleep: visualSleep || effectiveVisualMode === 'reduced_motion'
+    });
+    if (typeof document !== 'undefined') {
+      applyThemeMotionDomAttrs(document.documentElement, {
+        effectiveVisualMode,
+        visualSleep,
+        effectiveThemeMotion: nextEffective,
+        themeMotionMode: resolved
+      });
+    }
     setThemeMotionMode(resolved);
     try {
       await window.electronAPI?.updateTraySettings?.({ themeMotionMode: resolved });
     } catch {}
-  }, []);
+  }, [prefersReducedMotion, visualSleep, effectiveVisualMode]);
 
   const contextValue = useMemo(() => ({
     themeId: theme.id,
     theme,
     themes: APP_THEMES,
     selectTheme,
+    preloadTheme: preloadThemeArtAssets,
     visualMode,
     effectiveVisualMode,
     themeMotionMode,
@@ -233,6 +270,7 @@ export function useTheme() {
     theme: APP_THEMES[0],
     themes: APP_THEMES,
     selectTheme: () => {},
+    preloadTheme: () => {},
     visualMode: DEFAULT_VISUAL_MODE,
     effectiveVisualMode: DEFAULT_VISUAL_MODE,
     themeMotionMode: DEFAULT_THEME_MOTION_MODE,
