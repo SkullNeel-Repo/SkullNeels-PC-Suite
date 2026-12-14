@@ -37,10 +37,10 @@ test('Stage 14: all 18 themes have unique collector gauge variants, artwork plat
     assert.ok(cfg.kineticLabel && cfg.kineticLabel.length > 3, `Missing kineticLabel for ${theme.id}`);
     assert.ok(cfg.kineticFxType && cfg.kineticFxType.length > 2, `Missing kineticFxType for ${theme.id}`);
 
-    if (cfg.artFile) {
-      const artPath = path.join(ROOT, 'src', 'assets', 'images', cfg.artFile);
-      assert.ok(fs.existsSync(artPath), `Collector artwork missing on disk: ${artPath}`);
-    }
+    assert.ok(cfg.artFile && typeof cfg.artFile === 'string', `Missing native collector artFile for ${theme.id}`);
+    assert.equal(cfg.artFilter, 'none', `Theme ${theme.id} must use native art with artFilter="none" (zero CSS filter overhead)`);
+    const artPath = path.join(ROOT, 'src', 'assets', 'images', cfg.artFile);
+    assert.ok(fs.existsSync(artPath), `Collector artwork missing on disk: ${artPath}`);
 
     assert.deepEqual(getThemeCollectorConfig(theme.id), cfg);
   }
@@ -55,6 +55,11 @@ test('Stage 14: all 18 themes have unique collector gauge variants, artwork plat
   assert.equal(resolveEffectiveThemeMotion('animated', { visualSleep: true, prefersReducedMotion: false }), 'static');
   assert.equal(resolveEffectiveThemeMotion('animated', { visualSleep: false, prefersReducedMotion: true }), 'static');
   assert.equal(resolveEffectiveThemeMotion('static', { visualSleep: false, prefersReducedMotion: false }), 'static');
+
+  // GPU compositor isolation & zero-filter rules in index.css
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
+  assert.ok(cssSrc.includes('.theme-collector-art-plate') && cssSrc.includes('filter: none !important'), 'CSS must lock art plates to filter:none');
+  assert.ok(cssSrc.includes('.theme-signature-backdrop') && cssSrc.includes('contain: strict'), 'CSS must isolate backdrop paint via contain:strict');
 });
 
 test('Stage 14: ThemePickerModal enforces organized Static/Animated tabs and click-only selection (no hover apply)', () => {
@@ -65,7 +70,7 @@ test('Stage 14: ThemePickerModal enforces organized Static/Animated tabs and cli
   assert.ok(pickerSrc.includes('data-theme-catalog={catalogEdition}'), 'ThemePickerModal must render edition-organized catalog panel');
 });
 
-test('Stage 14: Option C Side-Edge HUD layout, alignment, GPU micro-bars, and validator support', () => {
+test('Stage 14: Option C Side-Edge HUD layout, alignment, empty-capacity % micro-bars, HUD gallery, and validator support', () => {
   const hudLayout = require('../electron/hud-layout.js');
   const ipcValidator = require('../electron/ipc-validator.js');
 
@@ -101,6 +106,16 @@ test('Stage 14: Option C Side-Edge HUD layout, alignment, GPU micro-bars, and va
   assert.ok(overlayHtml.includes('[data-layout="side-stack"]'), 'overlay.html must style side-stack layout');
   assert.ok(!/backdrop-filter/i.test(overlayHtml), 'overlay.html must have zero DWM backdrop-filter blur');
   assert.ok(overlayHtml.includes('contain: strict'), 'overlay.html must isolate micro-bar layout via contain: strict');
+  assert.ok(overlayHtml.includes('repeating-linear-gradient'), 'overlay.html micro-bars must visibly render available empty capacity slots');
+
+  const overlayRenderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
+  assert.ok(overlayRenderer.includes('freePct') && overlayRenderer.includes('% available'), 'overlay-renderer.js must expose filled % vs available empty %');
+
+  const gamingTabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'GamingHubTab.jsx'), 'utf8');
+  assert.ok(!gamingTabSrc.includes('Preview Zero-Drop FPS HUDs'), 'GamingHubTab must remove Preview Zero-Drop FPS HUDs button');
+
+  const frameCardSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'optimizer', 'FrameTimeAnalyticsCard.jsx'), 'utf8');
+  assert.ok(frameCardSrc.includes('HudStyleGallery'), 'FrameTimeAnalyticsCard must embed interactive HudStyleGallery');
 });
 
 test('Stage 14: telemetry_native.cs implements PresentMon-style no-op filtering and per-SwapChain lock', () => {

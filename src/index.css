@@ -2484,12 +2484,45 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   /* Static Option S1: Calm opacity-only breathing glow restricted to iconic signature emblems */
   :root[data-theme-motion="static"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .s1-emblem-breathe,
   :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-static .s1-emblem-breathe {
+    will-change: opacity;
     animation: s1EmblemBreathe 5.4s ease-in-out infinite;
   }
 }
 
+/* Zero-Frame-Drop GPU Compositor Layer Isolation for All 18 Collector Themes */
+.theme-signature-backdrop {
+  contain: strict;
+  isolation: isolate;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+.theme-collector-art-plate {
+  contain: strict;
+  filter: none !important;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-kinetic-hero-layer,
+.theme-static-emblem-glow {
+  contain: strict;
+  backface-visibility: hidden;
+}
+
+:root[data-visual-sleep="true"] .s1-emblem-breathe {
+  will-change: auto;
+}
+
+[data-theme-card] {
+  contain: layout style paint;
+  transform: translate3d(0, 0, 0);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, box-shadow 160ms ease;
+}
+
 @keyframes s1EmblemBreathe {
-  0%, 100% { opacity: 0.48; }
+  0%, 100% { opacity: 0.42; }
   50% { opacity: 1; }
 }
 @keyframes a1SpinCw {

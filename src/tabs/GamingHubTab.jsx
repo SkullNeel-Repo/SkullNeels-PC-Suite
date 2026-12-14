@@ -1,12 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Eye } from 'lucide-react';
 import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import GamingUltraModePanel from '../components/optimizer/GamingUltraModePanel';
 import GameProfilesPanel from '../components/optimizer/GameProfilesPanel';
 import FrameTimeAnalyticsCard from '../components/optimizer/FrameTimeAnalyticsCard';
 import RigBenchmarkPanel from '../components/gaming/RigBenchmarkPanel';
-import DesignPreviewStudioModal from '../components/DesignPreviewStudioModal';
 
 const GAMING_SUBTABS = [
   { id: 'ultra', label: 'Gaming Ultra Mode', icon: 'gaming', badge: 'BOOST' },
@@ -18,7 +16,6 @@ const GAMING_SUBTABS = [
 export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', subTabKey = 0 }) {
   const validSubTabs = ['ultra', 'profiles', 'framepacing', 'benchmark'];
   const [subTab, setSubTab] = useState(validSubTabs.includes(initialSubTab) ? initialSubTab : 'ultra');
-  const [showHudPreview, setShowHudPreview] = useState(false);
 
   useEffect(() => {
     if (validSubTabs.includes(initialSubTab)) {
@@ -45,15 +42,6 @@ export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', 
             </p>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowHudPreview(true)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl chrono-btn-subtle border border-cyan-400/40 text-xs font-mono font-bold text-cyan-200 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Eye className="w-3.5 h-3.5 text-cyan-300" />
-          <span>Preview Zero-Drop FPS HUDs</span>
-        </button>
       </div>
 
       <SubTabBar
@@ -67,12 +55,6 @@ export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', 
       {subTab === 'profiles' && <GameProfilesPanel onLog={onLog} />}
       {subTab === 'framepacing' && <FrameTimeAnalyticsCard onLog={onLog} />}
       {subTab === 'benchmark' && <RigBenchmarkPanel onLog={onLog} />}
-
-      <DesignPreviewStudioModal
-        isOpen={showHudPreview}
-        initialTab="hud"
-        onClose={() => setShowHudPreview(false)}
-      />
     </div>
   );
 }

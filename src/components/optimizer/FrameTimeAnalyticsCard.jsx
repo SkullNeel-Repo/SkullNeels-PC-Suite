@@ -8,6 +8,7 @@ import {
   Thermometer
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
+import HudStyleGallery from '../gaming/HudStyleGallery';
 import { useActionModal } from '../../context/ActionModalContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -129,7 +130,8 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
   const throttlePoints = points.filter((p) => p.throttled);
 
   return (
-    <div data-search-target="optimizer-frametime" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-cyan-400/40">
+    <div className="space-y-5">
+      <div data-search-target="optimizer-frametime" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-cyan-400/40">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +338,10 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
             </svg>
           </div>
         )}
+        </div>
       </div>
+
+      <HudStyleGallery onLog={onLog} />
     </div>
   );
 }

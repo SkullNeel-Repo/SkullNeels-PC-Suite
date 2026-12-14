@@ -92,49 +92,89 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
     };
   }, []);
 
+  const cpuPct = Math.max(0, Math.min(100, Math.round(Number(hwStats.cpuUsage ?? 0))));
+  const gpuPct = Math.max(0, Math.min(100, Math.round(Number(hwStats.gpuUsage ?? 0))));
+  const cpuColor = getLevelTextColor(cpuPct, 'usage', isLight);
+  const gpuColor = getLevelTextColor(gpuPct, 'usage', isLight);
+
   return (
     <div className="grid grid-cols-2 gap-1.5 font-mono text-[9.5px] tabular-nums">
       <div
-        className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1 flex items-center justify-between gap-1"
+        className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1.5 flex flex-col gap-1"
         title={
           hwStats.cpuTemp != null
-            ? `CPU Core / Package Temperature: ${hwStats.cpuTemp}°C`
-            : 'Zero-driver anti-cheat safe mode active (reads Windows ACPI / optional MSI Afterburner shared memory when open — no kernel drivers)'
+            ? `CPU ${cpuPct}% used · ${100 - cpuPct}% available (${hwStats.cpuTemp}°C)`
+            : `CPU ${cpuPct}% used · ${100 - cpuPct}% available — Zero-driver anti-cheat safe mode`
         }
       >
-        <div className="flex flex-col leading-tight">
-          <span className="text-[8.5px] text-slate-400 font-bold">CPU</span>
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-baseline gap-1 leading-tight">
+            <span className="text-[8.5px] text-slate-400 font-bold">CPU</span>
+            <span className="font-extrabold text-[10.5px]" style={{ color: cpuColor }}>
+              {cpuPct}%
+            </span>
+          </div>
           <span
-            className="font-extrabold text-[10.5px]"
-            style={{ color: getLevelTextColor(hwStats.cpuUsage ?? 0, 'usage', isLight) }}
+            className="font-bold text-[9.5px] text-slate-300"
+            style={{ color: hwStats.cpuTemp != null ? getLevelTextColor(hwStats.cpuTemp, 'temp', isLight) : undefined }}
           >
-            {hwStats.cpuUsage ?? 0}%
+            {hwStats.cpuTemp !== null && hwStats.cpuTemp !== undefined ? `${hwStats.cpuTemp}°C` : '--°C'}
           </span>
         </div>
-        <span
-          className="font-bold text-[9.5px] text-slate-300"
-          style={{ color: hwStats.cpuTemp != null ? getLevelTextColor(hwStats.cpuTemp, 'temp', isLight) : undefined }}
+        <div
+          className="h-1.5 w-full rounded-full border border-white/20 bg-slate-950/90 overflow-hidden"
+          role="progressbar"
+          aria-label="CPU usage"
+          aria-valuenow={cpuPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
         >
-          {hwStats.cpuTemp !== null && hwStats.cpuTemp !== undefined ? `${hwStats.cpuTemp}°C` : '--°C'}
-        </span>
+          <div
+            className="h-full transition-[width,background-color] duration-200"
+            style={{
+              width: `${cpuPct}%`,
+              backgroundColor: cpuColor,
+              borderRight: cpuPct > 0 && cpuPct < 100 ? '1px solid rgba(255,255,255,0.8)' : 'none'
+            }}
+          />
+        </div>
       </div>
 
-      <div className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1 flex items-center justify-between gap-1">
-        <div className="flex flex-col leading-tight">
-          <span className="text-[8.5px] text-slate-400 font-bold">GPU</span>
+      <div
+        className="bg-black/45 border border-white/[0.07] rounded-lg px-2 py-1.5 flex flex-col gap-1"
+        title={`GPU ${gpuPct}% used · ${100 - gpuPct}% available${hwStats.gpuTemp != null ? ` (${hwStats.gpuTemp}°C)` : ''}`}
+      >
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-baseline gap-1 leading-tight">
+            <span className="text-[8.5px] text-slate-400 font-bold">GPU</span>
+            <span className="font-extrabold text-[10.5px]" style={{ color: gpuColor }}>
+              {gpuPct}%
+            </span>
+          </div>
           <span
-            className="font-extrabold text-[10.5px]"
-            style={{ color: getLevelTextColor(hwStats.gpuUsage ?? 0, 'usage', isLight) }}
+            className="font-bold text-[9.5px] text-slate-300"
+            style={{ color: hwStats.gpuTemp != null ? getLevelTextColor(hwStats.gpuTemp, 'temp', isLight) : undefined }}
           >
-            {hwStats.gpuUsage ?? 0}%
+            {hwStats.gpuTemp !== null && hwStats.gpuTemp !== undefined ? `${hwStats.gpuTemp}°C` : '--°C'}
           </span>
         </div>
-        <span
-          className="font-bold text-[9.5px] text-slate-300"
-          style={{ color: hwStats.gpuTemp != null ? getLevelTextColor(hwStats.gpuTemp, 'temp', isLight) : undefined }}
+        <div
+          className="h-1.5 w-full rounded-full border border-white/20 bg-slate-950/90 overflow-hidden"
+          role="progressbar"
+          aria-label="GPU usage"
+          aria-valuenow={gpuPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
         >
-          {hwStats.gpuTemp !== null && hwStats.gpuTemp !== undefined ? `${hwStats.gpuTemp}°C` : '--°C'}
-        </span>
+          <div
+            className="h-full transition-[width,background-color] duration-200"
+            style={{
+              width: `${gpuPct}%`,
+              backgroundColor: gpuColor,
+              borderRight: gpuPct > 0 && gpuPct < 100 ? '1px solid rgba(255,255,255,0.8)' : 'none'
+            }}
+          />
+        </div>
       </div>
     </div>
   );

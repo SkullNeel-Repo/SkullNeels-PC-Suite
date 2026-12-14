@@ -144,10 +144,19 @@
       bestTone = tTone;
     }
 
-    fillEl.style.width = Math.max(pct > 0 ? 4 : 0, Math.round(pct)) + '%';
+    var roundedPct = Math.round(pct);
+    var freePct = Math.max(0, 100 - roundedPct);
+    fillEl.style.width = Math.max(pct > 0 ? 4 : 0, roundedPct) + '%';
     fillEl.style.backgroundColor = bestTone.color;
-    fillEl.style.boxShadow = '0 0 4px ' + bestTone.glow;
+    fillEl.style.boxShadow = '0 0 5px ' + bestTone.glow;
     fillEl.dataset.tier = bestTone.tier;
+    fillEl.dataset.pct = String(roundedPct);
+    fillEl.dataset.freePct = String(freePct);
+    if (fillEl.parentElement) {
+      fillEl.parentElement.dataset.pct = String(roundedPct);
+      fillEl.parentElement.dataset.freePct = String(freePct);
+      fillEl.parentElement.title = roundedPct + '% used · ' + freePct + '% available';
+    }
   }
 
   function applyMetricVisibility(data) {

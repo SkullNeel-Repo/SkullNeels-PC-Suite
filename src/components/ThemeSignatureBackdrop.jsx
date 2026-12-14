@@ -1432,42 +1432,59 @@ export const ThemeBackdropPreview = React.memo(function ThemeBackdropPreview({
   themeId = 'forged-carbon',
   animated = false
 }) {
-  const Renderer = BACKDROP_RENDERERS[themeId] || ForgedCarbonBackdrop;
   const collectorCfg = getThemeCollectorConfig(themeId);
   const artUrl = getThemeCollectorArtUrl(themeId);
+  const accent = collectorCfg.gaugeAccent || '#ff661a';
+  const secondary = collectorCfg.gaugeSecondary || '#22f3c4';
 
   return (
-    <div className={`relative w-full h-full overflow-hidden ${animated ? 'theme-preview-animated' : 'theme-preview-static'}`}>
+    <div
+      className={`relative w-full h-full overflow-hidden ${animated ? 'theme-preview-animated' : 'theme-preview-static'}`}
+      style={{ contain: 'strict' }}
+    >
       {artUrl && (
         <img
           src={artUrl}
           alt=""
           decoding="async"
           loading="lazy"
+          referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"
-          style={{
-            opacity: animated
-              ? Math.min(0.88, collectorCfg.artOpacityAnimated + 0.34)
-              : Math.min(0.82, collectorCfg.artOpacityStatic + 0.32),
-            filter: collectorCfg.artFilter || 'none'
-          }}
         />
       )}
       <div
         className="absolute inset-0"
-        style={{ background: collectorCfg.scrimGradient }}
+        style={{
+          background: collectorCfg.isLight
+            ? 'linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(15,23,42,0.16) 100%)'
+            : 'linear-gradient(180deg, rgba(4,6,12,0.10) 0%, rgba(4,6,12,0.52) 100%)'
+        }}
       />
-      <div className="relative w-full h-full">
-        <Renderer uid={`pv-${animated ? 'a1' : 's1'}-${themeId}`} />
-      </div>
       {animated ? (
-        <div className="absolute inset-0 opacity-85">
-          <ThemeKineticHeroLayer themeId={themeId} />
-        </div>
+        <>
+          <div
+            aria-hidden="true"
+            className="a1-breathe-strong absolute -top-4 -right-4 w-24 h-24 rounded-full pointer-events-none"
+            style={{
+              background: `radial-gradient(circle, ${accent}66 0%, ${secondary}28 45%, transparent 72%)`
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="a1-sweep-x absolute inset-y-0 left-0 w-16 pointer-events-none"
+            style={{
+              background: `linear-gradient(90deg, transparent, ${secondary}44, transparent)`
+            }}
+          />
+        </>
       ) : (
-        <div className="absolute inset-0 opacity-90">
-          <ThemeStaticEmblemGlow themeId={themeId} />
-        </div>
+        <div
+          aria-hidden="true"
+          className="s1-emblem-breathe absolute -top-3 -right-3 w-20 h-20 rounded-full pointer-events-none"
+          style={{
+            background: `radial-gradient(circle, ${accent}66 0%, ${secondary}22 48%, transparent 72%)`
+          }}
+        />
       )}
     </div>
   );
@@ -1576,28 +1593,31 @@ export default React.memo(function ThemeSignatureBackdrop() {
       data-theme-pulse={themePulse ? 'true' : 'false'}
       className="theme-signature-backdrop absolute inset-0 pointer-events-none overflow-hidden z-[1] select-none"
     >
-      {/* Layer 1: S1 Pre-Rendered Collector Artwork Plate */}
+      {/* Layer 1: Native S1 Pre-Rendered Collector Artwork Plate (zero CSS filter cost) */}
       {artUrl && (
         <img
           src={artUrl}
           alt=""
           decoding="async"
+          referrerPolicy="no-referrer"
           className="theme-collector-art-plate absolute inset-0 w-full h-full object-cover"
           style={{
-            opacity: isKineticAnimated ? collectorCfg.artOpacityAnimated : collectorCfg.artOpacityStatic,
-            filter: collectorCfg.artFilter || 'none'
+            opacity: isKineticAnimated ? collectorCfg.artOpacityAnimated : collectorCfg.artOpacityStatic
           }}
         />
       )}
-      {/* Layer 2: Calibrated Readability Vignette Scrim */}
+      {/* Layer 2: Edge-Preserving Readability Vignette Scrim */}
       <div
         className="absolute inset-0"
         style={{ background: collectorCfg.scrimGradient }}
       />
       {/* Layer 3: Interactive Aura (Animated A1 only) */}
       {isKineticAnimated && <div className="theme-interactive-aura" />}
-      {/* Layer 4: Bespoke 18-Theme Architectural World SVG */}
-      <div className="theme-parallax-layer relative w-full h-full">
+      {/* Layer 4: Bespoke 18-Theme Architectural World SVG (subtle accent layer in S1, parallax in A1) */}
+      <div
+        className="theme-parallax-layer relative w-full h-full"
+        style={{ opacity: isKineticAnimated ? 0.88 : 0.46 }}
+      >
         <Renderer uid={`bg-${themeId}`} />
       </div>
       {/* Layer 5: Animated A1 full kinetic world OR Static S1 iconic emblem breathing glow only */}
