@@ -574,7 +574,9 @@ async function runSmokeTest() {
     // Untick all Stats HUD checkboxes -> verify auto-hide -> tick FPS back ON
     await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const statsBlock = pop?.querySelector('[aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      const statsBlock =
+        pop?.querySelector('[data-testid="stats-hud-settings-block"]') ||
+        pop?.querySelector('[aria-label="Stats HUD 8-zone anchor"], [aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
       for (const cb of Array.from(statsBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
         if (cb.checked) cb.click();
       }
@@ -586,7 +588,9 @@ async function runSmokeTest() {
 
     await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const statsBlock = pop?.querySelector('[aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      const statsBlock =
+        pop?.querySelector('[data-testid="stats-hud-settings-block"]') ||
+        pop?.querySelector('[aria-label="Stats HUD 8-zone anchor"], [aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
       const fpsLabel = Array.from(statsBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').trim() === 'FPS');
       const cb = fpsLabel?.querySelector('input[type="checkbox"]');
       if (cb && !cb.checked) cb.click();
@@ -599,7 +603,9 @@ async function runSmokeTest() {
     // Untick all Net HUD checkboxes -> verify auto-hide -> tick Download back ON
     await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const netBlock = pop?.querySelector('[aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      const netBlock =
+        pop?.querySelector('[data-testid="net-hud-settings-block"]') ||
+        pop?.querySelector('[aria-label="Net HUD 8-zone anchor"], [aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
       for (const cb of Array.from(netBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
         if (cb.checked) cb.click();
       }
@@ -611,7 +617,9 @@ async function runSmokeTest() {
 
     await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const netBlock = pop?.querySelector('[aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      const netBlock =
+        pop?.querySelector('[data-testid="net-hud-settings-block"]') ||
+        pop?.querySelector('[aria-label="Net HUD 8-zone anchor"], [aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
       const dlLabel = Array.from(netBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').includes('Download'));
       const cb = dlLabel?.querySelector('input[type="checkbox"]');
       if (cb && !cb.checked) cb.click();

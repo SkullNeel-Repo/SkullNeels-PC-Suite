@@ -748,7 +748,7 @@ export default React.memo(function Header({
                 </div>
 
                 {/* Stats HUD Block */}
-                <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
+                <div data-testid="stats-hud-settings-block" className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -880,7 +880,7 @@ export default React.memo(function Header({
                 </div>
 
                 {/* Live Net Traffic HUD Block */}
-                <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
+                <div data-testid="net-hud-settings-block" className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"

@@ -344,4 +344,8 @@ test('Stage 9 regression: Header settings popover and smoke-test agree on open-t
   const smokeSrc = readText('scripts/smoke-test.js');
   assert.match(headerSrc, /id="app-settings-popover"[\s\S]*data-testid="open-theme-studio"/);
   assert.match(smokeSrc, /data-testid="open-theme-studio"/);
+  assert.match(headerSrc, /data-testid="stats-hud-settings-block"/);
+  assert.match(headerSrc, /data-testid="net-hud-settings-block"/);
+  assert.match(smokeSrc, /data-testid="stats-hud-settings-block"/);
+  assert.match(smokeSrc, /data-testid="net-hud-settings-block"/);
 });
