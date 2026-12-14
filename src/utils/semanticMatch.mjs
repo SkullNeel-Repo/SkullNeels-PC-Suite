@@ -110,8 +110,209 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     subTab: 'checkpoints',
     description: 'Create Windows restore checkpoints and 1-click revert any optimizer, DNS, service, or debloater tweak from the audit ledger.',
     embedText: 'undo changes rollback tweak system restore point backup config revert settings recovery safe mode'
+  },
+  {
+    id: 'lan-device-scanner',
+    title: 'LAN Wi-Fi Device Scanner',
+    category: 'Network & Security',
+    route: 'network',
+    subTab: 'lan',
+    description: 'Discover every phone, PC, smart TV, and router on your local Wi-Fi/LAN with IP, MAC address, vendor lookup, and ping latency.',
+    embedText: 'who is on my wifi unknown device router network scan lan arp mac address intruder local network devices ip scan'
+  },
+  {
+    id: 'startup-watchdog',
+    title: 'Startup Watchdog & Persistence Guard',
+    category: 'Optimizer & Security',
+    route: 'optimizer',
+    subTab: 'startup',
+    description: 'Snapshot Windows startup entries and flag any newly added program sneaking into login persistence.',
+    embedText: 'new startup app sneaking into boot watchdog startup alert persistence monitor registry run newly installed startup'
+  },
+  {
+    id: 'battery-power-intelligence',
+    title: 'Battery Health & Windows Power Plans',
+    category: 'Hardware Health',
+    route: 'overview',
+    subTab: 'hardware',
+    description: 'Inspect laptop battery wear %, full-charge vs design capacity, cycle counts, and switch Windows power plans in 1 click.',
+    embedText: 'battery draining fast laptop battery wear capacity power plan balanced high performance ultimate performance powercfg ac power'
+  },
+  {
+    id: 'quick-rig-benchmark',
+    title: 'Quick Rig Benchmark (Before vs After)',
+    category: 'Gaming & Performance',
+    route: 'gaming',
+    subTab: 'benchmark',
+    description: 'Run a 10-second CPU, RAM bandwidth, and SSD read/write benchmark and compare before-vs-after optimization deltas.',
+    embedText: 'benchmark pc speed test cpu score ram bandwidth ssd read write compare before after optimization performance gain'
+  },
+  {
+    id: 'game-clips-manager',
+    title: 'Game Clips & Captures Manager',
+    category: 'Storage & Gaming',
+    route: 'storage',
+    subTab: 'captures',
+    description: 'Find huge Xbox Game Bar, NVIDIA ShadowPlay, OBS Studio, and Steam recordings to preview, open, or reclaim gigabytes safely.',
+    embedText: 'game clips recordings shadowplay xbox game bar obs videos huge captures mp4 mkv reclaim disk space screenshots'
   }
 ];
+
+const SYNONYM_GROUPS = [
+  ['bsod', 'crash', 'blue', 'screen', 'bugcheck', 'minidump', 'freeze', 'reboot', 'restart', 'tdr', 'nvlddmkm', 'amdkmdag', 'driver', 'resetting'],
+  ['fps', 'stutter', 'lag', 'frame', 'gaming', 'drop', 'drops', 'jitter', 'microstutter', 'gpu', 'vanguard', 'anticheat'],
+  ['boot', 'startup', 'slow', 'login', 'background', 'apps', 'programs', 'launch', 'watchdog'],
+  ['disk', 'space', 'storage', 'full', 'drive', 'gb', 'gigabytes', 'captures', 'clips', 'videos', 'shadowplay', 'obs', 'clean', 'junk'],
+  ['ssd', 'nvme', 'hdd', 'smart', 'wear', 'temperature', 'temp', 'failing', 'sector', 'tbw', 'health'],
+  ['ping', 'latency', 'internet', 'wifi', 'network', 'packet', 'loss', 'bufferbloat', 'speed', 'speedtest', 'router', 'lan', 'devices'],
+  ['dns', 'doh', 'cloudflare', 'nextdns', 'quad9', 'adguard', 'website', 'browsing', 'ads'],
+  ['ram', 'memory', 'leak', 'paging', 'flush', 'trim', 'working'],
+  ['browser', 'chrome', 'edge', 'firefox', 'brave', 'extension', 'popup', 'redirect', 'adware', 'cookies', 'cache'],
+  ['battery', 'laptop', 'drain', 'charge', 'power', 'plan', 'watt', 'wear'],
+  ['benchmark', 'score', 'before', 'after', 'compare', 'cpu', 'bandwidth'],
+  ['undo', 'revert', 'rollback', 'restore', 'backup', 'checkpoint'],
+  ['windows', 'update', 'corrupt', 'dism', 'sfc', 'winsxs', 'shader']
+];
+
+function tokenizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2);
+}
+
+function expandTokens(tokens) {
+  const weighted = new Map();
+  for (const tok of tokens) {
+    weighted.set(tok, (weighted.get(tok) || 0) + 1.0);
+    for (const group of SYNONYM_GROUPS) {
+      if (group.includes(tok)) {
+        for (const syn of group) {
+          if (syn !== tok) {
+            weighted.set(syn, Math.max(weighted.get(syn) || 0, 0.45));
+          }
+        }
+      }
+    }
+  }
+  return weighted;
+}
+
+/**
+ * 100% Free Offline Semantic & Screenshot Matcher (Zero API Key).
+ * Uses weighted synonym-expanded cosine TF-IDF similarity over SUITE_KNOWLEDGE_CORPUS
+ * plus local filename/context signal extraction for attached screenshots.
+ */
+export function rankLocalSemanticMatches({ query = '', imageName = '', imageBase64 = '', topK = 5 } = {}) {
+  const safeTopK = Math.max(1, Math.min(10, Math.floor(Number(topK) || 5)));
+  const cleanQuery = String(query || '').trim();
+  const cleanImgName = String(imageName || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  const combinedInput = [cleanQuery, cleanImgName].filter(Boolean).join(' ');
+
+  const queryTokens = tokenizeText(combinedInput);
+  const queryVec = expandTokens(queryTokens);
+
+  // If only an anonymous screenshot without filename hints was attached, surface diagnostics/visual triage tools first
+  const imageOnlyFallback = !cleanQuery && Boolean(imageBase64) && queryTokens.length === 0;
+
+  // Build IDF across corpus
+  const docCount = SUITE_KNOWLEDGE_CORPUS.length;
+  const df = new Map();
+  const docTokensList = SUITE_KNOWLEDGE_CORPUS.map((item) => {
+    const titleToks = tokenizeText(item.title);
+    const catToks = tokenizeText(item.category);
+    const bodyToks = tokenizeText(`${item.description} ${item.embedText}`);
+    const unique = new Set([...titleToks, ...catToks, ...bodyToks]);
+    for (const t of unique) {
+      df.set(t, (df.get(t) || 0) + 1);
+    }
+    return { item, titleToks, catToks, bodyToks };
+  });
+
+  const scored = docTokensList.map(({ item, titleToks, catToks, bodyToks }) => {
+    if (imageOnlyFallback) {
+      const visualBonus = ['crash-doctor', 'disk-smart-health', 'network-repair-sockets', 'browser-clean-ext', 'windows-os-clean'].indexOf(item.id);
+      const sim = visualBonus >= 0 ? Number((0.86 - visualBonus * 0.08).toFixed(4)) : 0.35;
+      return {
+        id: item.id,
+        title: item.title,
+        category: item.category,
+        route: item.route,
+        subTab: item.subTab ?? null,
+        description: item.description,
+        similarity: sim,
+        matchPercent: Math.round(sim * 100),
+        matchedTerms: ['screenshot']
+      };
+    }
+
+    const docVec = new Map();
+    const addTerms = (arr, boost) => {
+      for (const tok of arr) {
+        const idf = Math.log(1 + docCount / (1 + (df.get(tok) || 1))) + 0.5;
+        docVec.set(tok, (docVec.get(tok) || 0) + boost * idf);
+      }
+    };
+    addTerms(titleToks, 2.2);
+    addTerms(catToks, 1.4);
+    addTerms(bodyToks, 1.0);
+
+    let dot = 0;
+    let normQ = 0;
+    let normD = 0;
+    const matchedTerms = [];
+
+    for (const [term, qWeight] of queryVec.entries()) {
+      const idf = Math.log(1 + docCount / (1 + (df.get(term) || 1))) + 0.5;
+      const qw = qWeight * idf;
+      normQ += qw * qw;
+      const dw = docVec.get(term) || 0;
+      if (dw > 0) {
+        dot += qw * dw;
+        if (qWeight >= 0.9 && !matchedTerms.includes(term)) matchedTerms.push(term);
+      } else {
+        // Substring match for partial words/stop codes (e.g. "0x116", "stutter")
+        for (const [dTerm, dVal] of docVec.entries()) {
+          if (term.length >= 4 && (dTerm.includes(term) || term.includes(dTerm))) {
+            dot += qw * dVal * 0.65;
+            if (qWeight >= 0.9 && !matchedTerms.includes(term)) matchedTerms.push(term);
+            break;
+          }
+        }
+      }
+    }
+    for (const dw of docVec.values()) {
+      normD += dw * dw;
+    }
+
+    const rawCos = (normQ > 0 && normD > 0) ? (dot / (Math.sqrt(normQ) * Math.sqrt(normD))) : 0;
+    // Calibrate into intuitive 0..0.98 confidence range
+    const calibrated = Math.max(0.08, Math.min(0.98, Math.pow(Math.max(0, rawCos), 0.58) * 1.18));
+    return {
+      id: item.id,
+      title: item.title,
+      category: item.category,
+      route: item.route,
+      subTab: item.subTab ?? null,
+      description: item.description,
+      similarity: Number(calibrated.toFixed(4)),
+      matchPercent: Math.round(calibrated * 100),
+      matchedTerms: matchedTerms.slice(0, 5)
+    };
+  });
+
+  scored.sort((a, b) => (b.similarity !== a.similarity ? b.similarity - a.similarity : a.title.localeCompare(b.title)));
+  const mode = cleanQuery && imageBase64 ? 'local-multimodal' : imageBase64 ? 'local-screenshot' : 'local-semantic';
+
+  return {
+    ok: true,
+    engine: 'local-offline',
+    mode,
+    dimensions: SUITE_KNOWLEDGE_CORPUS.length * 16,
+    matches: scored.slice(0, safeTopK)
+  };
+}
 
 export function cosineSimilarity(vecA, vecB) {
   if (!Array.isArray(vecA) || !Array.isArray(vecB) || vecA.length === 0 || vecA.length !== vecB.length) {
@@ -162,6 +363,7 @@ export function validateSemanticSearchRequest(body) {
   const query = typeof body.query === 'string' ? body.query.trim() : '';
   const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
   const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim().toLowerCase() : '';
+  const imageName = typeof body.imageName === 'string' ? body.imageName.trim().slice(0, 180) : '';
   const topKRaw = Number(body.topK);
   const topK = Number.isFinite(topKRaw) ? Math.max(1, Math.min(10, Math.floor(topKRaw))) : 5;
 
@@ -189,7 +391,9 @@ export function validateSemanticSearchRequest(body) {
       query,
       imageBase64,
       imageMimeType,
+      imageName,
       topK
     }
   };
 }
+

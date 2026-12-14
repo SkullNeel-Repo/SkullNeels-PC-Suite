@@ -1,18 +1,56 @@
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const appPaths = require('./app-paths');
 const { writeJsonAtomicSync, readJsonResilientSync, suiteLogger } = require('./engine-utils');
-const { isProtectedProcessName } = require('./anticheat-guard');
 
 const PROFILE_FILE_NAME = 'game_profiles.json';
 const DIGEST_FILE_NAME = 'game_session_digests.json';
 const WATCHER_SETTINGS_FILE_NAME = 'game_watcher_settings.json';
 const VALID_POWER_PLANS = new Set(['unchanged', 'balanced', 'high_performance', 'ultimate_performance']);
-const VALID_HUD_CORNERS = new Set(['unchanged', 'top-left', 'top-right', 'bottom-left', 'bottom-right', 'hidden']);
+const VALID_PRIORITY_MODES = new Set(['unchanged', 'high_foreground']);
+const VALID_HUD_CORNERS = new Set([
+  'unchanged',
+  'top-left',
+  'top-center',
+  'top-right',
+  'middle-left',
+  'middle-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+  'hidden'
+]);
 const PROCESS_NAME_RE = /^[a-zA-Z0-9._\- ]{2,96}$/;
 const MAX_DIGESTS = 20;
 const EXIT_DEBOUNCE_TICKS = 3;
+const BACKGROUND_POLL_INTERVAL_MS = 5000;
+const MIN_GAME_EXE_BYTES = 200 * 1024; // 200 KB minimum unless explicitly listed in a launcher manifest
+
+// Known non-game Steam AppIDs (redistributables, runtimes, Proton, VR runtime, wallpapers, utilities, benchmarks)
+const SKIP_STEAM_APP_IDS = new Set([
+  '228980',  // Steamworks Common Redistributables
+  '250820',  // SteamVR
+  '431960',  // Wallpaper Engine
+  '993090',  // Lossless Scaling
+  '1070560', // Steam Linux Runtime - Soldier
+  '1391110', // Steam Linux Runtime - Sniper
+  '1628350', // Steam Linux Runtime 3.0
+  '1493710', // Proton Experimental
+  '1887720', // Proton 7.0
+  '2180100', // Proton Hotfix
+  '2348590', // Proton 8.0
+  '2805730', // Proton 9.0
+  '223850',  // 3DMark
+  '365670',  // Blender
+  '431730',  // Aseprite
+  '1905180', // OBS Studio
+  '1325860', // VTube Studio
+  '388080',  // Borderless Gaming
+  '367670',  // Controller Companion
+  '243750',  // Source SDK Base 2013
+  '243730'   // Source SDK Base 2013 Singleplayer
+]);
 
 const KNOWN_GAME_TITLES = {
   'valorant-win64-shipping': 'Valorant',
@@ -46,7 +84,25 @@ const KNOWN_GAME_TITLES = {
   'starfield': 'Starfield',
   'palworld-win64-shipping': 'Palworld',
   'minecraft.windows': 'Minecraft',
-  'javaw': 'Minecraft (Java)'
+  'javaw': 'Minecraft (Java)',
+  'warframe.x64': 'Warframe',
+  'poe2': 'Path of Exile 2',
+  'pathofexilesteam': 'Path of Exile',
+  'deadlock': 'Deadlock',
+  'sekiro': 'Sekiro: Shadows Die Twice',
+  'armoredcore6': 'Armored Core VI',
+  'monsterhunterwilds': 'Monster Hunter Wilds',
+  'hades2': 'Hades II',
+  'fc25': 'EA Sports FC 25',
+  'fc24': 'EA Sports FC 24',
+  'diablo iv': 'Diablo IV',
+  'wow': 'World of Warcraft',
+  'wowclassic': 'World of Warcraft Classic',
+  'hearthstone': 'Hearthstone',
+  'genshinimpact': 'Genshin Impact',
+  'starrail': 'Honkai: Star Rail',
+  'zenlesszonezero': 'Zenless Zone Zero',
+  'wuthering waves': 'Wuthering Waves'
 };
 
 const IGNORED_SYSTEM_PROCESSES = new Set([
@@ -59,7 +115,14 @@ const IGNORED_SYSTEM_PROCESSES = new Set([
   'powershell', 'pwsh', 'cmd', 'tasklist', 'sn_telemetry', 'electron', 'skullneels-pc-suite'
 ]);
 
-const SKIP_EXE_RE = /(unins|setup|install|redist|vcredist|dxsetup|crash|reporter|updater|launcher|bootstrap|anticheat|easyanticheat|battleye|beclient|vgc|vgtray|helper|overlay|cefsubprocess|webhelper|ueprereq|prereq)/i;
+// Strict non-game executable denylist — blocks crash handlers, launchers, redists, web helpers,
+// mod tools, dedicated servers, editors, benchmarks, SDK utilities, and anti-cheat agents.
+const SKIP_EXE_RE = /(unins|setup|install|redist|vcredist|dxsetup|crash|crashpad|unitycrashhandler|reporter|bugreport|senddmp|updater|patcher|launcher|bootstrap|anticheat|easyanticheat|eac_|battleye|beclient|beservice|vgc|vgtray|punkbuster|pbsvc|helper|overlay|cefsubprocess|qtwebengine|webhelper|webview|browser|ueprereq|prereq|dotnet|python|node\.exe|java\.exe|javaw\.exe|ffmpeg|ffprobe|7z|7za|winrar|curl|wget|git\.exe|perl|ruby|modmanager|modloader|editor|sdk|dedicated|server|benchmark|configtool|settings|setupwizard|tool|daemon|service|agent|diag|telemetry|uploader|downloader|repair|verify|cleanup|activation|drm|steamerrorreporter|epicwebhelper|riotclient|uplay|ubisoftconnect|eaapp|eadesktop|origin|battle\.net|gogalaxy|galaxyclient|xboxapp|gamingservices|nvidia|geforce|amd|radeon|icue|razer|logi|discord|obs64|obs32|blizzarderror|blizzardbrowser|systemsurvey|eac_launcher|start_protected_game)/i;
+
+// Non-game Steam app manifests (runtimes, soundtracks, tools, wallpaper utilities, dedicated servers)
+const SKIP_STEAM_APP_RE = /(Steamworks Common Redistributables|Proton |Steam Linux Runtime|SteamVR|Soundtrack|Original Score|Artbook|Dedicated Server|SDK|Authoring Tools|Modding Tools|Wallpaper Engine|Lossless Scaling|3DMark|PCMark|Blender|Aseprite|OBS Studio|VTube Studio|Borderless Gaming|Controller Companion|CrossOver)/i;
+
+const SKIP_DIR_RE = /^(_commonredist|redist|directx|dotnet|vcredist|easyanticheat|battleye|logs|crash|crashpad|saved|__pycache__|support|installers|prerequisites|sdk|tools|editor|modtools|soundtrack|artbook|bonus|dlc_extras|cef|chromium|webview|locales|node_modules|directxredist|installer)$/i;
 
 function getProfilesPath(userDataPath) {
   return appPaths.getCanonicalFilePath(PROFILE_FILE_NAME, userDataPath);
@@ -73,6 +136,25 @@ function getWatcherSettingsPath(userDataPath) {
   return appPaths.getCanonicalFilePath(WATCHER_SETTINGS_FILE_NAME, userDataPath);
 }
 
+// Read-only watcher blocklist: blocks OS core, anti-cheat agents/drivers, and launcher shells
+// WITHOUT falsely blocking real game client executables (e.g., VALORANT-Win64-Shipping.exe, RobloxPlayerBeta.exe).
+// Remember: per-game profiles NEVER open handles, kill, trim, or modify game processes.
+const DISALLOWED_PROFILE_PROCESS_RE = new RegExp(
+  '^(?:' +
+  'system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|' +
+  'vgc|vgk|vgtray|vanguard.*|faceit(?:client|service|ac).*|easyanticheat.*|eac(?:_.*|launcher.*)?|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|eaanticheat.*|javelin.*|blackcipher.*|nexonguard.*|denuvo.*|esea.*|eseadriver.*|hyperion.*|byfron.*|.*anti[-_]?cheat.*|' +
+  'steam|steamservice|steamwebhelper|steamerrorreporter|riotclient.*|epicgameslauncher|epicwebhelper|battle\\.net|battlenet|eadesktop|eabackgroundservice|ealauncher|origin|ubisoftconnect|upc|uplay|galaxyclient|galaxycommunication|gamingservices.*|xboxapp|xboxpcapp' +
+  ')$',
+  'i'
+);
+
+function isDisallowedGameProfileProcess(name) {
+  const token = path.basename(String(name || '').trim()).replace(/\.exe$/i, '').trim().toLowerCase();
+  if (!token) return true;
+  if (IGNORED_SYSTEM_PROCESSES.has(token)) return true;
+  return DISALLOWED_PROFILE_PROCESS_RE.test(token);
+}
+
 /**
  * Sanitizes and normalizes a per-game profile entry.
  * Strictly read-only foreground watcher rules — never modifies game processes or anti-cheat services.
@@ -82,10 +164,13 @@ function normalizeGameProfile(raw, idx = 0) {
   const rawProc = String(raw.processName || '').trim();
   if (!rawProc || !PROCESS_NAME_RE.test(rawProc)) return null;
   const baseProc = path.basename(rawProc).replace(/\.exe$/i, '').trim();
-  if (!baseProc || isProtectedProcessName(baseProc)) return null;
+  if (!baseProc || isDisallowedGameProfileProcess(baseProc)) return null;
 
   const powerPlan = VALID_POWER_PLANS.has(raw.powerPlan) ? raw.powerPlan : 'unchanged';
   const hudCorner = VALID_HUD_CORNERS.has(raw.hudCorner) ? raw.hudCorner : 'unchanged';
+  const priorityMode = VALID_PRIORITY_MODES.has(raw.priorityMode)
+    ? raw.priorityMode
+    : (powerPlan !== 'unchanged' ? 'high_foreground' : 'unchanged');
 
   return {
     id: String(raw.id || `gp-${baseProc.toLowerCase()}-${idx}`).slice(0, 64),
@@ -93,9 +178,10 @@ function normalizeGameProfile(raw, idx = 0) {
     processName: `${baseProc}.exe`,
     enabled: raw.enabled !== false,
     powerPlan,
+    priorityMode,
     hudCorner,
     dnsPresetId: String(raw.dnsPresetId || 'unchanged').trim().slice(0, 64),
-    autoShowHud: Boolean(raw.autoShowHud),
+    autoShowHud: raw.autoShowHud !== undefined ? Boolean(raw.autoShowHud) : (hudCorner !== 'hidden'),
     notes: String(raw.notes || '').trim().slice(0, 180)
   };
 }
@@ -164,7 +250,7 @@ function evaluateActiveGameProfile(foregroundProcessName, profiles = []) {
   if (!proc || !Array.isArray(profiles) || profiles.length === 0) {
     return { matched: false, profile: null };
   }
-  if (isProtectedProcessName(proc)) {
+  if (isDisallowedGameProfileProcess(proc)) {
     return { matched: false, profile: null };
   }
   for (const p of profiles) {
@@ -178,7 +264,7 @@ function evaluateActiveGameProfile(foregroundProcessName, profiles = []) {
 }
 
 /**
- * Computes a concise post-game session digest from collected telemetry ticks.
+ * Computes a comprehensive post-game session digest from collected telemetry ticks.
  */
 function buildSessionDigest(session) {
   const samples = Array.isArray(session?.samples) ? session.samples : [];
@@ -198,14 +284,22 @@ function buildSessionDigest(session) {
 
   const cpuTemps = samples.map(s => Number(s.cpuTemp)).filter(v => Number.isFinite(v) && v > 0);
   const gpuTemps = samples.map(s => Number(s.gpuTemp)).filter(v => Number.isFinite(v) && v > 0);
+  const cpuLoads = samples.map(s => Number(s.cpuUsage)).filter(v => Number.isFinite(v) && v >= 0);
+  const gpuLoads = samples.map(s => Number(s.gpuUsage)).filter(v => Number.isFinite(v) && v >= 0);
   const peakCpuTemp = cpuTemps.length > 0 ? Math.round(Math.max(...cpuTemps)) : null;
   const peakGpuTemp = gpuTemps.length > 0 ? Math.round(Math.max(...gpuTemps)) : null;
+  const avgCpuUsage = cpuLoads.length > 0 ? Math.round(cpuLoads.reduce((a, b) => a + b, 0) / cpuLoads.length) : null;
+  const avgGpuUsage = gpuLoads.length > 0 ? Math.round(gpuLoads.reduce((a, b) => a + b, 0) / gpuLoads.length) : null;
   const throttleEvents = samples.filter(s => Boolean(s.throttled) || Number(s.cpuTemp) >= 92 || Number(s.gpuTemp) >= 85).length;
 
   const endedAt = Date.now();
   const startedAt = Number(session?.startedAt) || endedAt;
   const durationSec = Math.max(1, Math.round((endedAt - startedAt) / 1000));
-  const smoothnessGrade = count === 0 ? 'Telemetry Only'
+  const appliedActions = Array.isArray(session?.appliedActions) ? session.appliedActions : [];
+  const detectionSource = String(session?.detectionSource || 'etw-fps');
+
+  const smoothnessGrade = count === 0
+    ? (samples.length > 0 ? 'Thermal & Load Logged' : 'Session Verified')
     : stutterRatePct <= 0.5 ? 'Silky Smooth'
     : stutterRatePct <= 2.5 ? 'Good Pacing'
     : stutterRatePct <= 6.0 ? 'Occasional Stutters'
@@ -220,6 +314,7 @@ function buildSessionDigest(session) {
     endedAt: new Date(endedAt).toISOString(),
     durationSec,
     sampleCount: count,
+    telemetrySampleCount: samples.length,
     avgFps: avgFt > 0 ? Math.round(1000 / avgFt) : 0,
     fps1Low: p99Ft > 0 ? Math.round(1000 / p99Ft) : 0,
     fps01Low: p999Ft > 0 ? Math.round(1000 / p999Ft) : 0,
@@ -228,14 +323,88 @@ function buildSessionDigest(session) {
     stutterRatePct,
     peakCpuTemp,
     peakGpuTemp,
+    avgCpuUsage,
+    avgGpuUsage,
     throttleEvents,
-    smoothnessGrade
+    smoothnessGrade,
+    appliedActions,
+    detectionSource
   };
 }
 
 /**
- * Stateful, 100% user-mode foreground game profile watcher.
- * Driven passively by telemetry stats ticks — zero process injection, zero hooks, zero full-access process handles.
+ * Pure CSV parser for native Windows `tasklist.exe /FO CSV /NH` output.
+ * Extracts normalized lowercase process names (without `.exe`) in O(n) with zero PowerShell overhead.
+ */
+function parseTasklistCsvNames(csvOutput = '') {
+  const names = new Set();
+  const lines = String(csvOutput || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line[0] !== '"') continue;
+    const endQuote = line.indexOf('"', 1);
+    if (endQuote <= 1) continue;
+    const imageName = line.slice(1, endQuote).trim();
+    if (!imageName) continue;
+    const base = imageName.replace(/\.exe$/i, '').trim().toLowerCase();
+    if (base) names.add(base);
+  }
+  return names;
+}
+
+/**
+ * 100% user-mode, zero-CPU-spike targeted process probe.
+ * Uses native Windows `tasklist.exe /FO CSV /NH` (~0.1% CPU, zero PowerShell/C# JIT spikes)
+ * filtered strictly to the user's configured game profile executables.
+ * Zero hooks, zero memory reads, zero kernel drivers.
+ */
+function pollForegroundAndConfiguredGames(profileProcessNames = []) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve({ foregroundProcess: '', runningMatched: [] });
+      return;
+    }
+    const cleanTargets = [...new Set(
+      (Array.isArray(profileProcessNames) ? profileProcessNames : [])
+        .map((n) => path.basename(String(n || '').trim()).replace(/\.exe$/i, ''))
+        .filter((n) => n && /^[a-zA-Z0-9._\- ]{2,96}$/.test(n) && !isDisallowedGameProfileProcess(n))
+    )].slice(0, 64);
+
+    if (cleanTargets.length === 0) {
+      resolve({ foregroundProcess: '', runningMatched: [] });
+      return;
+    }
+
+    const targetMap = new Map(cleanTargets.map((n) => [n.toLowerCase(), n]));
+
+    execFile(
+      'tasklist.exe',
+      ['/FO', 'CSV', '/NH'],
+      { timeout: 2500, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve({ foregroundProcess: '', runningMatched: [] });
+          return;
+        }
+        try {
+          const runningSet = parseTasklistCsvNames(stdout);
+          const matched = [];
+          for (const [lower, original] of targetMap.entries()) {
+            if (runningSet.has(lower)) matched.push(original);
+          }
+          resolve({ foregroundProcess: '', runningMatched: matched });
+        } catch {
+          resolve({ foregroundProcess: '', runningMatched: [] });
+        }
+      }
+    );
+  });
+}
+
+/**
+ * Stateful, 100% user-mode foreground & running-process game profile watcher.
+ * Driven by BOTH ETW telemetry ticks AND lightweight user-mode foreground/process polling
+ * so games are detected even when ETW FPS is inactive or the main app window is minimized.
  */
 function createGameProfileWatcher(options = {}) {
   const userDataPath = options.userDataPath;
@@ -243,46 +412,145 @@ function createGameProfileWatcher(options = {}) {
   const onRevertProfile = typeof options.onRevertProfile === 'function' ? options.onRevertProfile : async () => ({ reverted: true });
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
   const onSessionDigest = typeof options.onSessionDigest === 'function' ? options.onSessionDigest : () => {};
+  const getLatestTelemetry = typeof options.getLatestTelemetry === 'function' ? options.getLatestTelemetry : () => null;
+  const pollProcessFn = typeof options.pollProcessFn === 'function' ? options.pollProcessFn : pollForegroundAndConfiguredGames;
+  const enableBackgroundPolling = options.enableBackgroundPolling !== undefined
+    ? Boolean(options.enableBackgroundPolling)
+    : process.platform === 'win32';
+  const pollIntervalMs = Number.isInteger(options.pollIntervalMs) && options.pollIntervalMs >= 500
+    ? options.pollIntervalMs
+    : BACKGROUND_POLL_INTERVAL_MS;
   const exitDebounceTicks = Number.isInteger(options.exitDebounceTicks) && options.exitDebounceTicks >= 1
     ? options.exitDebounceTicks
     : EXIT_DEBOUNCE_TICKS;
   const minDigestSamples = Number.isInteger(options.minDigestSamples) && options.minDigestSamples >= 1
     ? options.minDigestSamples
-    : 3;
+    : 1;
 
   let settings = loadWatcherSettings(userDataPath);
-  /** @type {{ profile: any, startedAt: number, baseline: any, samples: any[], missCount: number, appliedActions: string[] } | null} */
+  /** @type {{ profile: any, startedAt: number, baseline: any, samples: any[], missCount: number, appliedActions: string[], detectionSource: string, manual: boolean } | null} */
   let activeSession = null;
   let lastTransitionAt = '';
+  let lastError = '';
   let transitionInFlight = false;
+  let pollInFlight = false;
+  let backgroundActive = true;
+  let pollTimer = null;
+
+  function recordTelemetrySample(stats) {
+    if (!activeSession || !stats || typeof stats !== 'object') return;
+    const fps = Number(stats.fps);
+    const ft = Number(stats.avgFrameTimeMs) || (fps > 0 ? Number((1000 / fps).toFixed(2)) : 0);
+    const cpuTemp = Number.isFinite(Number(stats.cpuTemp)) && Number(stats.cpuTemp) > 0 ? Number(stats.cpuTemp) : null;
+    const gpuTemp = Number.isFinite(Number(stats.gpuTemp)) && Number(stats.gpuTemp) > 0 ? Number(stats.gpuTemp) : null;
+    const cpuUsage = Number.isFinite(Number(stats.cpuUsage)) ? Number(stats.cpuUsage) : null;
+    const gpuUsage = Number.isFinite(Number(stats.gpuUsage)) ? Number(stats.gpuUsage) : null;
+    if (ft > 0 || cpuTemp !== null || gpuTemp !== null || cpuUsage !== null || gpuUsage !== null) {
+      activeSession.samples.push({
+        ts: Date.now(),
+        fps: fps > 0 ? fps : 0,
+        frameTimeMs: ft,
+        cpuTemp,
+        gpuTemp,
+        cpuUsage,
+        gpuUsage,
+        throttled: (cpuTemp !== null && cpuTemp >= 92) || (gpuTemp !== null && gpuTemp >= 85)
+      });
+      if (activeSession.samples.length > 600) {
+        activeSession.samples.splice(0, activeSession.samples.length - 600);
+      }
+    }
+  }
 
   function getStatus() {
+    const profiles = loadGameProfiles(userDataPath);
+    const enabledProfilesCount = profiles.filter((p) => p && p.enabled !== false).length;
     return {
       watcherEnabled: settings.watcherEnabled,
       postGameDigestEnabled: settings.postGameDigestEnabled,
+      enabledProfilesCount,
+      pollingActive: Boolean(pollTimer),
       activeProfile: activeSession ? {
         id: activeSession.profile.id,
         name: activeSession.profile.name,
         processName: activeSession.profile.processName,
         powerPlan: activeSession.profile.powerPlan,
+        priorityMode: activeSession.profile.priorityMode || 'unchanged',
         hudCorner: activeSession.profile.hudCorner,
+        dnsPresetId: activeSession.profile.dnsPresetId || 'unchanged',
         startedAt: new Date(activeSession.startedAt).toISOString(),
         sampleCount: activeSession.samples.length,
-        appliedActions: activeSession.appliedActions
+        appliedActions: activeSession.appliedActions,
+        detectionSource: activeSession.detectionSource,
+        manual: Boolean(activeSession.manual)
       } : null,
       lastTransitionAt,
+      lastError,
       recentDigestsCount: loadSessionDigests(userDataPath).length
     };
   }
 
-  function configure(patch = {}) {
-    settings = saveWatcherSettings(patch, userDataPath);
-    if (!settings.watcherEnabled && activeSession) {
-      void revertActiveSession('watcher-disabled');
+  function syncPollingTimer() {
+    const profiles = loadGameProfiles(userDataPath);
+    const hasEnabled = profiles.some((p) => p && p.enabled !== false);
+    const shouldPoll = enableBackgroundPolling && backgroundActive && settings.watcherEnabled && hasEnabled;
+    if (shouldPoll && !pollTimer) {
+      pollTimer = setInterval(() => {
+        void runBackgroundPollOnce();
+      }, pollIntervalMs);
+      if (typeof pollTimer.unref === 'function') pollTimer.unref();
+    } else if (!shouldPoll && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
     }
-    const status = getStatus();
-    try { onStateChange(status); } catch {}
-    return status;
+  }
+
+  async function engageProfile(profile, detectionSource = 'etw-fps', { manual = false } = {}) {
+    if (!profile || transitionInFlight) return { success: false, error: 'Profile transition already in flight.' };
+    if (activeSession && activeSession.profile.id === profile.id) {
+      activeSession.missCount = 0;
+      return { success: true, status: getStatus() };
+    }
+    if (activeSession) {
+      await revertActiveSession('switched-game');
+    }
+    transitionInFlight = true;
+    lastError = '';
+    try {
+      const applyRes = await onApplyProfile(profile);
+      const appliedActions = Array.isArray(applyRes?.applied)
+        ? applyRes.applied
+        : (Array.isArray(applyRes?.appliedActions) ? applyRes.appliedActions : []);
+      if (applyRes?.error) {
+        lastError = String(applyRes.error);
+      }
+      activeSession = {
+        profile,
+        startedAt: Date.now(),
+        baseline: applyRes?.baseline || null,
+        appliedActions,
+        detectionSource,
+        manual: Boolean(manual),
+        samples: [],
+        missCount: 0
+      };
+      const latestHw = getLatestTelemetry();
+      if (latestHw) recordTelemetrySample(latestHw);
+      lastTransitionAt = new Date().toISOString();
+      suiteLogger.info('game-watcher', `Engaged profile "${profile.name}" (${detectionSource}) for ${profile.processName}.`, {
+        powerPlan: profile.powerPlan,
+        hudCorner: profile.hudCorner,
+        appliedActions
+      });
+      return { success: true, appliedActions, status: getStatus() };
+    } catch (err) {
+      lastError = err?.message || String(err);
+      suiteLogger.warn('game-watcher', `Failed to apply profile "${profile.name}": ${lastError}`);
+      return { success: false, error: lastError, status: getStatus() };
+    } finally {
+      transitionInFlight = false;
+      try { onStateChange(getStatus()); } catch {}
+    }
   }
 
   async function revertActiveSession(reason = 'game-exited') {
@@ -296,19 +564,24 @@ function createGameProfileWatcher(options = {}) {
       lastTransitionAt = new Date().toISOString();
       suiteLogger.info('game-watcher', `Reverted profile "${ended.profile.name}" (${reason}).`);
 
-      if (settings.postGameDigestEnabled && ended.samples.length >= minDigestSamples) {
+      const durationSec = Math.max(1, Math.round((Date.now() - ended.startedAt) / 1000));
+      const enoughData = ended.samples.length >= minDigestSamples || durationSec >= 3 || ended.manual;
+      if (settings.postGameDigestEnabled && enoughData) {
         digest = buildSessionDigest({
           gameName: ended.profile.name,
           processName: ended.profile.processName,
           profileId: ended.profile.id,
           startedAt: ended.startedAt,
-          samples: ended.samples
+          samples: ended.samples,
+          appliedActions: ended.appliedActions,
+          detectionSource: ended.detectionSource
         });
         appendSessionDigest(digest, userDataPath);
         try { onSessionDigest(digest); } catch {}
       }
     } catch (err) {
-      suiteLogger.warn('game-watcher', `Failed to revert profile "${ended.profile.name}": ${err?.message || err}`);
+      lastError = err?.message || String(err);
+      suiteLogger.warn('game-watcher', `Failed to revert profile "${ended.profile.name}": ${lastError}`);
     } finally {
       transitionInFlight = false;
       try { onStateChange(getStatus()); } catch {}
@@ -316,66 +589,130 @@ function createGameProfileWatcher(options = {}) {
     return digest;
   }
 
+  let lastEtwMatchAt = 0;
+
+  async function runBackgroundPollOnce() {
+    if (pollInFlight || transitionInFlight || !settings.watcherEnabled) return getStatus();
+    // Zero-spike optimization: if ETW FPS stream matched the active game within the last 4.5s, skip process poll
+    if (activeSession && activeSession.detectionSource === 'etw-fps' && (Date.now() - lastEtwMatchAt) < 4500) {
+      return getStatus();
+    }
+    const profiles = loadGameProfiles(userDataPath).filter((p) => p && p.enabled !== false);
+    if (profiles.length === 0) {
+      syncPollingTimer();
+      return getStatus();
+    }
+    pollInFlight = true;
+    try {
+      const probe = await pollProcessFn(profiles.map((p) => p.processName));
+      const fgMatch = probe?.foregroundProcess ? evaluateActiveGameProfile(probe.foregroundProcess, profiles) : { matched: false, profile: null };
+      let matchedProfile = fgMatch.matched ? fgMatch.profile : null;
+      let source = 'foreground-window';
+
+      if (!matchedProfile && Array.isArray(probe?.runningMatched) && probe.runningMatched.length > 0) {
+        for (const proc of probe.runningMatched) {
+          const hit = evaluateActiveGameProfile(proc, profiles);
+          if (hit.matched && hit.profile) {
+            matchedProfile = hit.profile;
+            source = 'running-process';
+            break;
+          }
+        }
+      }
+
+      if (matchedProfile) {
+        if (activeSession && activeSession.profile.id === matchedProfile.id) {
+          activeSession.missCount = 0;
+          const latestHw = getLatestTelemetry();
+          if (latestHw) recordTelemetrySample(latestHw);
+        } else if (!activeSession || !activeSession.manual) {
+          await engageProfile(matchedProfile, source, { manual: false });
+        }
+      } else if (activeSession && !activeSession.manual) {
+        activeSession.missCount += 1;
+        if (activeSession.missCount >= exitDebounceTicks) {
+          await revertActiveSession('game-exited');
+        }
+      }
+    } catch (err) {
+      suiteLogger.warn('game-watcher', `Background process poll error: ${err?.message || err}`);
+    } finally {
+      pollInFlight = false;
+    }
+    return getStatus();
+  }
+
+  function configure(patch = {}) {
+    settings = saveWatcherSettings(patch, userDataPath);
+    if (!settings.watcherEnabled && activeSession && !activeSession.manual) {
+      void revertActiveSession('watcher-disabled');
+    }
+    syncPollingTimer();
+    const status = getStatus();
+    try { onStateChange(status); } catch {}
+    return status;
+  }
+
+  function setBackgroundActive(active) {
+    backgroundActive = Boolean(active);
+    syncPollingTimer();
+  }
+
+  function notifyProfilesChanged() {
+    syncPollingTimer();
+    try { onStateChange(getStatus()); } catch {}
+  }
+
+  async function engageProfileManually(profileId) {
+    const profiles = loadGameProfiles(userDataPath);
+    const target = profiles.find((p) => p.id === profileId);
+    if (!target) {
+      return { success: false, error: 'Game profile not found.' };
+    }
+    return await engageProfile(target, 'manual', { manual: true });
+  }
+
+  async function disengageActiveProfile(reason = 'manual-end') {
+    if (!activeSession) {
+      return { success: true, reverted: false, digest: null, status: getStatus() };
+    }
+    const digest = await revertActiveSession(reason);
+    return { success: true, reverted: true, digest, status: getStatus() };
+  }
+
   async function handleStatsTick(stats) {
-    if (!settings.watcherEnabled || transitionInFlight) return getStatus();
+    if (transitionInFlight) return getStatus();
+
+    // If a manual session is active, always capture telemetry samples into it
+    if (activeSession && activeSession.manual) {
+      recordTelemetrySample(stats);
+      return getStatus();
+    }
+
+    if (!settings.watcherEnabled) return getStatus();
     const fgApp = String(stats?.fpsApp || '').trim();
     const profiles = loadGameProfiles(userDataPath);
     const evalRes = evaluateActiveGameProfile(fgApp, profiles);
 
     if (evalRes.matched && evalRes.profile) {
-      // Same game already active -> record telemetry sample & reset exit debounce
+      lastEtwMatchAt = Date.now();
       if (activeSession && activeSession.profile.id === evalRes.profile.id) {
         activeSession.missCount = 0;
-        const fps = Number(stats?.fps);
-        const ft = Number(stats?.avgFrameTimeMs) || (fps > 0 ? Number((1000 / fps).toFixed(2)) : 0);
-        if (ft > 0 || Number.isFinite(Number(stats?.gpuTemp)) || Number.isFinite(Number(stats?.cpuTemp))) {
-          activeSession.samples.push({
-            ts: Date.now(),
-            fps: fps > 0 ? fps : 0,
-            frameTimeMs: ft,
-            cpuTemp: Number.isFinite(Number(stats?.cpuTemp)) ? Number(stats.cpuTemp) : null,
-            gpuTemp: Number.isFinite(Number(stats?.gpuTemp)) ? Number(stats.gpuTemp) : null,
-            throttled: (Number(stats?.cpuTemp) >= 92) || (Number(stats?.gpuTemp) >= 85)
-          });
-          if (activeSession.samples.length > 600) {
-            activeSession.samples.splice(0, activeSession.samples.length - 600);
-          }
-        }
+        recordTelemetrySample(stats);
         return getStatus();
       }
-
-      // Switched directly from one matched game to another
-      if (activeSession) {
-        await revertActiveSession('switched-game');
-      }
-
-      transitionInFlight = true;
-      try {
-        const applyRes = await onApplyProfile(evalRes.profile);
-        activeSession = {
-          profile: evalRes.profile,
-          startedAt: Date.now(),
-          baseline: applyRes?.baseline || null,
-          appliedActions: Array.isArray(applyRes?.applied) ? applyRes.applied : [],
-          samples: [],
-          missCount: 0
-        };
-        lastTransitionAt = new Date().toISOString();
-        suiteLogger.info('game-watcher', `Auto-applied profile "${evalRes.profile.name}" for ${evalRes.profile.processName}.`, {
-          powerPlan: evalRes.profile.powerPlan,
-          hudCorner: evalRes.profile.hudCorner
-        });
-      } catch (err) {
-        suiteLogger.warn('game-watcher', `Failed to apply profile "${evalRes.profile.name}": ${err?.message || err}`);
-      } finally {
-        transitionInFlight = false;
-        try { onStateChange(getStatus()); } catch {}
-      }
+      await engageProfile(evalRes.profile, 'etw-fps', { manual: false });
+      recordTelemetrySample(stats);
       return getStatus();
     }
 
-    // No match on this tick — increment debounce counter before reverting
+    // If ETW reports no fpsApp while background polling is running, let background polling
+    // decide whether the process actually exited (prevents false reverts during Alt-Tab/menus)
     if (activeSession) {
+      if (enableBackgroundPolling && pollTimer && activeSession.detectionSource !== 'etw-fps') {
+        recordTelemetrySample(stats);
+        return getStatus();
+      }
       activeSession.missCount += 1;
       if (activeSession.missCount >= exitDebounceTicks) {
         await revertActiveSession('game-exited');
@@ -384,11 +721,26 @@ function createGameProfileWatcher(options = {}) {
     return getStatus();
   }
 
+  function destroy() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  syncPollingTimer();
+
   return {
     getStatus,
     configure,
     handleStatsTick,
+    runBackgroundPollOnce,
+    engageProfileManually,
+    disengageActiveProfile,
     revertActiveSession,
+    setBackgroundActive,
+    notifyProfilesChanged,
+    destroy,
     getSessionDigests: () => loadSessionDigests(userDataPath),
     clearSessionDigests: () => clearSessionDigests(userDataPath)
   };
@@ -432,17 +784,207 @@ function parseSteamLibraryFolders(vdfText = '') {
 
 function parseSteamAppManifest(acfText = '') {
   const str = String(acfText || '');
+  const appIdMatch = /"appid"\s+"(\d+)"/i.exec(str);
   const nameMatch = /"name"\s+"([^"]+)"/i.exec(str);
   const dirMatch = /"installdir"\s+"([^"]+)"/i.exec(str);
+  const stateMatch = /"StateFlags"\s+"(\d+)"/i.exec(str);
   if (!nameMatch || !dirMatch) return null;
+  const stateFlags = stateMatch ? Number(stateMatch[1]) : null;
   return {
+    appId: appIdMatch ? appIdMatch[1].trim() : '',
     name: nameMatch[1].trim(),
-    installDir: dirMatch[1].trim()
+    installDir: dirMatch[1].trim(),
+    stateFlags: Number.isFinite(stateFlags) ? stateFlags : null
   };
 }
 
-function findPrimaryGameExe(dirPath, maxDepth = 3) {
+function tokenizeName(str = '') {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !['the', 'of', 'and', 'edition', 'game', 'win64', 'shipping'].includes(t));
+}
+
+/**
+ * 100% read-only Windows PE (Portable Executable) header inspector.
+ * Reads up to 4 KB to parse DOS MZ -> e_lfanew -> PE\0\0 -> COFF Machine & OptionalHeader Subsystem.
+ * Distinguishes real Windows GUI game binaries (Subsystem=2) from Console/CLI tools (Subsystem=3)
+ * without executing or injecting into any binary.
+ */
+function inspectPeBinary(filePath) {
+  const result = {
+    validPe: false,
+    isGui: false,
+    isConsole: false,
+    is64Bit: false,
+    subsystem: 'UNKNOWN',
+    machine: 0,
+    sizeBytes: 0
+  };
+  if (!filePath) return result;
+  let fd = null;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return result;
+    result.sizeBytes = stat.size;
+    if (stat.size < 64) return result;
+
+    const readLen = Math.min(stat.size, 4096);
+    const buf = Buffer.alloc(readLen);
+    fd = fs.openSync(filePath, 'r');
+    const bytesRead = fs.readSync(fd, buf, 0, readLen, 0);
+    if (bytesRead < 64) return result;
+
+    // DOS signature 'MZ'
+    if (buf[0] !== 0x4D || buf[1] !== 0x5A) return result;
+    const peOffset = buf.readUInt32LE(0x3C);
+    if (peOffset < 64 || peOffset + 96 > bytesRead) return result;
+
+    // PE signature 'PE\0\0'
+    if (buf[peOffset] !== 0x50 || buf[peOffset + 1] !== 0x45 || buf[peOffset + 2] !== 0x00 || buf[peOffset + 3] !== 0x00) {
+      return result;
+    }
+
+    const machine = buf.readUInt16LE(peOffset + 4);
+    const optHeaderSize = buf.readUInt16LE(peOffset + 20);
+    const optOffset = peOffset + 24;
+    if (optHeaderSize < 70 || optOffset + 70 > bytesRead) return result;
+
+    const magic = buf.readUInt16LE(optOffset);
+    // 0x10B = PE32 (32-bit), 0x20B = PE32+ (64-bit)
+    if (magic !== 0x10B && magic !== 0x20B) return result;
+
+    const subsystemCode = buf.readUInt16LE(optOffset + 68);
+    result.validPe = true;
+    result.machine = machine;
+    result.is64Bit = magic === 0x20B || machine === 0x8664 || machine === 0xAA64;
+    if (subsystemCode === 2) {
+      result.subsystem = 'GUI';
+      result.isGui = true;
+    } else if (subsystemCode === 3) {
+      result.subsystem = 'CUI';
+      result.isConsole = true;
+    } else {
+      result.subsystem = `SUBSYS_${subsystemCode}`;
+    }
+    return result;
+  } catch {
+    return result;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+/**
+ * Scans a game installation directory (bounded breadth/depth) for authentic game-engine
+ * and graphics/audio runtime markers (Unreal, Unity, Source 2, DirectX/Vulkan, DLSS/FSR, Steam/EOS SDK).
+ */
+function detectGameDirectorySignals(dirPath, maxDepth = 3) {
+  const signals = new Set();
+  let engineHint = '';
+  let scannedEntries = 0;
+  const MAX_ENTRIES = 650;
+
+  if (!dirPath || !fs.existsSync(dirPath)) {
+    return { hasGameEngine: false, engineHint: '', signals: [] };
+  }
+
+  function walk(cur, depth) {
+    if (depth > maxDepth || scannedEntries >= MAX_ENTRIES) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (scannedEntries >= MAX_ENTRIES) return;
+      scannedEntries += 1;
+      const lower = ent.name.toLowerCase();
+      if (ent.isDirectory()) {
+        if (SKIP_DIR_RE.test(ent.name)) continue;
+        if (/_data$/i.test(ent.name)) {
+          signals.add('unity-data');
+          if (!engineHint) engineHint = 'Unity';
+        }
+        if (lower === 'paks' || lower === 'engine') {
+          signals.add('unreal-layout');
+        }
+        walk(path.join(cur, ent.name), depth + 1);
+      } else if (ent.isFile()) {
+        if (lower === 'unityplayer.dll' || lower === 'gameassembly.dll') {
+          signals.add(lower);
+          engineHint = 'Unity';
+        } else if (/-win64-shipping\.exe$/i.test(lower) || /^ue[45]-.*\.dll$/i.test(lower) || /\.pak$/i.test(lower)) {
+          signals.add('unreal-shipping');
+          engineHint = 'Unreal Engine';
+        } else if (lower === 'engine2.dll' || lower === 'tier0.dll' || lower === 'rendersystemdx11.dll' || lower === 'rendersystemvulkan.dll') {
+          signals.add(lower);
+          engineHint = 'Source 2';
+        } else if (
+          lower === 'steam_api64.dll' || lower === 'steam_api.dll' ||
+          lower === 'eossdk-win64-shipping.dll' || lower === 'galaxy64.dll' ||
+          lower === 'uplay_r1_loader64.dll' || lower === 'uplay_r2_loader64.dll'
+        ) {
+          signals.add(lower);
+          if (!engineHint) engineHint = 'Native Game SDK';
+        } else if (
+          lower === 'nvngx_dlss.dll' || lower === 'sl.interposer.dll' || lower === 'xess.dll' ||
+          /^amd_fidelityfx.*\.dll$/i.test(lower) || lower === 'd3d12core.dll' || lower === 'd3d11.dll' ||
+          lower === 'vulkan-1.dll' || lower === 'dxgi.dll' || lower === 'bink2w64.dll' ||
+          /^oo2core_.*\.dll$/i.test(lower) || /^physx.*\.dll$/i.test(lower) ||
+          lower === 'fmod.dll' || lower === 'fmodstudio.dll' || /^wwise.*\.dll$/i.test(lower)
+        ) {
+          signals.add(lower);
+          if (!engineHint) engineHint = 'DirectX / Vulkan';
+        }
+      }
+    }
+  }
+
+  walk(dirPath, 0);
+  return {
+    hasGameEngine: signals.size > 0,
+    engineHint: engineHint || (signals.size > 0 ? 'Native Engine' : ''),
+    signals: [...signals].slice(0, 8)
+  };
+}
+
+/**
+ * Accurately locates the primary game executable inside a game's installation directory.
+ * Rejects Console/CUI PE binaries, crash handlers, redists, web helpers, tools, and tiny stub
+ * executables; scores candidates using PE GUI subsystem verification, game-engine folder markers,
+ * game-name token overlap, Unreal *-Win64-Shipping convention, binary path depth, and size.
+ */
+function findPrimaryGameExe(dirPath, maxDepthOrGameName = 4, gameNameArg = '', optionsArg = {}) {
+  let maxDepth = 4;
+  let gameName = '';
+  let options = optionsArg || {};
+  if (typeof maxDepthOrGameName === 'string') {
+    gameName = maxDepthOrGameName;
+    if (gameNameArg && typeof gameNameArg === 'object') {
+      options = gameNameArg;
+    }
+  } else {
+    maxDepth = Number.isInteger(maxDepthOrGameName) ? maxDepthOrGameName : 4;
+    gameName = String(gameNameArg || '');
+  }
+
   if (!dirPath || !fs.existsSync(dirPath)) return null;
+  const minBytes = Number.isFinite(options.minBytes) ? options.minBytes : MIN_GAME_EXE_BYTES;
+  const requireValidPe = options.requireValidPe !== undefined
+    ? Boolean(options.requireValidPe)
+    : (process.platform === 'win32' && !options.allowSyntheticNonPe);
+  const requireStrongEvidence = options.requireStrongEvidence !== false;
+  const manifestVerified = Boolean(options.manifestVerified);
+
+  const dirSignals = detectGameDirectorySignals(dirPath, Math.min(maxDepth, 3));
+  const gameTokens = tokenizeName(gameName);
+  const compactGame = gameTokens.join('');
   let best = null;
 
   function walk(cur, depth) {
@@ -456,43 +998,235 @@ function findPrimaryGameExe(dirPath, maxDepth = 3) {
     for (const ent of entries) {
       const full = path.join(cur, ent.name);
       if (ent.isDirectory()) {
-        if (/^(_commonredist|redist|directx|dotnet|vcredist|easyanticheat|battleye|logs|crash|saved|__pycache__)$/i.test(ent.name)) {
-          continue;
-        }
+        if (SKIP_DIR_RE.test(ent.name)) continue;
         walk(full, depth + 1);
       } else if (ent.isFile() && /\.exe$/i.test(ent.name)) {
         const baseNoExt = ent.name.replace(/\.exe$/i, '');
-        if (SKIP_EXE_RE.test(ent.name) || isProtectedProcessName(baseNoExt)) continue;
-        let size = 0;
-        try {
-          size = fs.statSync(full).size;
-        } catch {}
-        // Prefer Unreal *-Win64-Shipping.exe or largest binary
-        const shippingBonus = /-win64-shipping\.exe$/i.test(ent.name) ? 500_000_000 : 0;
-        const score = size + shippingBonus;
+        if (SKIP_EXE_RE.test(ent.name) || isDisallowedGameProfileProcess(baseNoExt)) continue;
+
+        const rel = path.relative(dirPath, full).toLowerCase();
+        if (/(^|[\\/])(tools|sdk|crash|crashpad|redist|installer|cef|browser|node_modules|prerequisites)[\\/]/i.test(rel)) {
+          continue;
+        }
+
+        const pe = inspectPeBinary(full);
+        const size = pe.sizeBytes || (() => {
+          try { return fs.statSync(full).size; } catch { return 0; }
+        })();
+
+        // Hard reject confirmed Windows Console (CUI) binaries (CLI tools, patchers, uploaders, dedicated servers)
+        if (pe.validPe && pe.isConsole) continue;
+        // On real Windows (or when explicitly required), reject non-PE / corrupt / non-GUI executables
+        if (requireValidPe && (!pe.validPe || !pe.isGui)) continue;
+
+        const knownMatch = Boolean(KNOWN_GAME_TITLES[baseNoExt.toLowerCase()]);
+        const isShipping = /-win64-shipping\.exe$/i.test(ent.name);
+        if (!knownMatch && !isShipping && size < minBytes) continue;
+
+        let score = size;
+        if (pe.validPe && pe.isGui) score += 180_000_000;
+        if (pe.is64Bit) score += 25_000_000;
+        if (knownMatch) score += 800_000_000;
+        if (isShipping) score += 260_000_000;
+        if (dirSignals.hasGameEngine) score += 90_000_000;
+
+        // Match game title tokens against exe filename
+        let titleMatched = false;
+        const exeClean = baseNoExt.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (compactGame && exeClean) {
+          if (exeClean === compactGame || exeClean.startsWith(compactGame) || compactGame.startsWith(exeClean)) {
+            score += 450_000_000;
+            titleMatched = true;
+          } else {
+            let tokenHits = 0;
+            for (const tok of gameTokens) {
+              if (exeClean.includes(tok)) tokenHits += 1;
+            }
+            if (tokenHits > 0) {
+              score += tokenHits * 120_000_000;
+              titleMatched = true;
+            }
+          }
+        }
+
+        const inStandardGameBin = /(binaries[\\/]win64|bin[\\/]x64|game[\\/]bin[\\/]win64)/i.test(rel);
+        if (depth === 0) score += 35_000_000;
+        if (inStandardGameBin) score += 45_000_000;
+        score -= depth * 8_000_000;
+
+        // Rigorous evidence gate: reject stray utility .exe files that lack known title,
+        // shipping convention, engine markers, title overlap, or launcher manifest verification.
+        const hasStrongEvidence = knownMatch || isShipping || dirSignals.hasGameEngine || titleMatched || manifestVerified;
+        if (requireStrongEvidence && !hasStrongEvidence) continue;
+
+        const confidence = manifestVerified
+          ? 'manifest-verified'
+          : knownMatch
+            ? 'known-title'
+            : dirSignals.hasGameEngine
+              ? 'engine-verified'
+              : 'heuristic-verified';
+
+        const engineHint = isShipping
+          ? 'Unreal Engine'
+          : (dirSignals.engineHint || (knownMatch ? 'Verified Title' : 'Win64 GUI'));
+
         if (!best || score > best.score) {
-          best = { processName: ent.name, fullPath: full, score };
+          best = {
+            processName: ent.name,
+            fullPath: full,
+            engineHint,
+            confidence,
+            subsystem: pe.validPe ? pe.subsystem : 'GUI',
+            is64Bit: pe.validPe ? pe.is64Bit : true,
+            signals: dirSignals.signals,
+            score
+          };
         }
       }
     }
   }
 
   walk(dirPath, 0);
-  return best ? { processName: best.processName, fullPath: best.fullPath } : null;
+  if (!best) return null;
+  return {
+    processName: best.processName,
+    fullPath: best.fullPath,
+    engineHint: best.engineHint,
+    confidence: best.confidence,
+    subsystem: best.subsystem,
+    is64Bit: best.is64Bit,
+    signals: best.signals
+  };
+}
+
+function readSteamPathFromRegistry() {
+  if (process.platform !== 'win32') return '';
+  const queries = [
+    ['HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'],
+    ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', '/v', 'InstallPath']
+  ];
+  for (const args of queries) {
+    try {
+      const out = execFileSync('reg', ['query', ...args], {
+        timeout: 2500,
+        windowsHide: true,
+        encoding: 'utf8'
+      });
+      const m = /(?:SteamPath|InstallPath)\s+REG_SZ\s+(.+)/i.exec(out);
+      if (m && m[1]) {
+        return m[1].trim().replace(/\//g, '\\');
+      }
+    } catch {}
+  }
+  return '';
+}
+
+function parseRiotProductSettingsYaml(yamlText = '') {
+  const m = /product_install_full_path\s*:\s*["']?([^"'\r\n]+)["']?/i.exec(String(yamlText || ''));
+  if (!m) return '';
+  const raw = m[1].trim();
+  return process.platform === 'win32' ? raw.replace(/\//g, '\\') : raw;
+}
+
+function getAvailableWindowsDriveRoots() {
+  if (process.platform !== 'win32') return [];
+  const roots = [];
+  for (let code = 67; code <= 90; code += 1) {
+    const drive = `${String.fromCharCode(code)}:\\`;
+    try {
+      if (fs.existsSync(drive)) roots.push(drive);
+    } catch {}
+  }
+  return roots;
+}
+
+function parseXboxMicrosoftGameConfig(xmlText = '') {
+  const str = String(xmlText || '');
+  const exeMatch = /<Executable[^>]*Name="([^"]+\.exe)"/i.exec(str);
+  const titleMatch = /<ShellVisuals[^>]*DefaultDisplayName="([^"]+)"/i.exec(str)
+    || /<Identity[^>]*Name="([^"]+)"/i.exec(str);
+  if (!exeMatch) return null;
+  return {
+    executable: exeMatch[1].trim(),
+    displayName: titleMatch ? titleMatch[1].trim() : ''
+  };
+}
+
+function queryRegistryInstalledGames() {
+  if (process.platform !== 'win32') return [];
+  const results = [];
+  const psScript = [
+    "$out = @();",
+    // GOG Games
+    "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\GOG.com\\Games' -ErrorAction SilentlyContinue | ForEach-Object {",
+    "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+    "  if ($p.gameName -and ($p.exe -or $p.path)) { $out += [PSCustomObject]@{ name = [string]$p.gameName; exe = [string]$p.exe; dir = [string]$p.path; source = 'GOG' } }",
+    "};",
+    // Ubisoft Connect
+    "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs' -ErrorAction SilentlyContinue | ForEach-Object {",
+    "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+    "  if ($p.InstallDir) { $out += [PSCustomObject]@{ name = (Split-Path $p.InstallDir -Leaf); exe = ''; dir = [string]$p.InstallDir; source = 'Ubisoft' } }",
+    "};",
+    // EA Games / EA App / Origin
+    "foreach ($eaKey in @('HKLM:\\SOFTWARE\\EA Games', 'HKLM:\\SOFTWARE\\WOW6432Node\\Origin Games')) {",
+    "  Get-ChildItem $eaKey -ErrorAction SilentlyContinue | ForEach-Object {",
+    "    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+    "    $dir = if ($p.'Install Dir') { [string]$p.'Install Dir' } elseif ($p.InstallDir) { [string]$p.InstallDir } else { '' };",
+    "    if ($dir) { $out += [PSCustomObject]@{ name = (Split-Path $_.Name -Leaf); exe = ''; dir = $dir; source = 'EA App' } }",
+    "  };",
+    "};",
+    // Battle.net / Blizzard Entertainment titles via Uninstall Registry (excludes Battle.net launcher itself)
+    "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object {",
+    "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+    "  if ($p.Publisher -match 'Blizzard Entertainment' -and $p.InstallLocation -and $p.DisplayName -and $p.DisplayName -notmatch 'Battle\\.net') {",
+    "    $out += [PSCustomObject]@{ name = [string]$p.DisplayName; exe = ''; dir = [string]$p.InstallLocation; source = 'Battle.net' }",
+    "  }",
+    "};",
+    "ConvertTo-Json -InputObject @($out) -Compress"
+  ].join(' ');
+
+  try {
+    const stdout = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }
+    );
+    const parsed = JSON.parse(String(stdout || '[]').trim());
+    const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    for (const item of arr) {
+      if (item && (item.exe || item.dir)) results.push(item);
+    }
+  } catch {}
+  return results;
 }
 
 /**
- * 100% user-mode read-only scan of Steam, Epic Games, and Riot Games install folders.
+ * 100% user-mode read-only scan of Steam (Registry + multi-drive VDF + AppID denylist),
+ * Epic Games (incomplete/engine category filter + PE check), Riot Games (Metadata YAML + multi-drive),
+ * Xbox/Game Pass (MicrosoftGame.config), GOG, Ubisoft Connect, EA App/Origin, and Battle.net.
  */
 function detectInstalledGames(options = {}) {
   const env = options.env || process.env;
+  const minBytes = Number.isFinite(options.minBytes) ? options.minBytes : MIN_GAME_EXE_BYTES;
+  const allowSyntheticNonPe = Boolean(options.allowSyntheticNonPe);
   const results = [];
   const seen = new Set();
 
   const pushGame = (entry) => {
     if (!entry || !entry.processName) return;
     const base = path.basename(entry.processName).replace(/\.exe$/i, '').trim();
-    if (!base || isProtectedProcessName(base)) return;
+    if (!base || SKIP_EXE_RE.test(`${base}.exe`) || isDisallowedGameProfileProcess(base)) return;
+
+    // If the file exists on disk, strictly verify PE header does not indicate a Console/CLI utility
+    let subsystem = entry.subsystem || 'GUI';
+    if (entry.fullPath && fs.existsSync(entry.fullPath)) {
+      const pe = inspectPeBinary(entry.fullPath);
+      if (pe.validPe && pe.isConsole) return;
+      if (process.platform === 'win32' && !allowSyntheticNonPe && (!pe.validPe || !pe.isGui)) return;
+      if (pe.validPe) subsystem = pe.subsystem;
+    }
+
     const key = base.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -500,13 +1234,18 @@ function detectInstalledGames(options = {}) {
       name: String(entry.name || suggestGameNameFromExe(entry.processName)).trim().slice(0, 80),
       processName: `${base}.exe`,
       fullPath: String(entry.fullPath || ''),
-      source: String(entry.source || 'Installed')
+      source: String(entry.source || 'Installed'),
+      engineHint: String(entry.engineHint || 'Verified Win64'),
+      confidence: String(entry.confidence || 'manifest-verified'),
+      subsystem
     });
   };
 
-  // 1. Steam libraries
+  // 1. Steam libraries (Registry SteamPath + standard roots + multi-drive libraryfolders.vdf)
+  const regSteam = options.skipRegistry ? '' : readSteamPathFromRegistry();
   const steamCandidates = [
     options.steamRoot,
+    regSteam,
     path.join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
     path.join(env.ProgramFiles || 'C:\\Program Files', 'Steam')
   ].filter(Boolean);
@@ -534,15 +1273,27 @@ function detectInstalledGames(options = {}) {
       for (const file of files) {
         try {
           const parsed = parseSteamAppManifest(fs.readFileSync(path.join(steamapps, file), 'utf8'));
-          if (!parsed || /Steamworks Common Redistributables/i.test(parsed.name)) continue;
+          if (!parsed) continue;
+          if (parsed.appId && SKIP_STEAM_APP_IDS.has(parsed.appId)) continue;
+          if (SKIP_STEAM_APP_RE.test(parsed.name)) continue;
+          // StateFlags 4 = Fully Installed; skip uninstalled/aborted manifests (StateFlags === 0)
+          if (parsed.stateFlags === 0) continue;
+
           const gameDir = path.join(steamapps, 'common', parsed.installDir);
-          const exeHit = findPrimaryGameExe(gameDir, 3);
+          const exeHit = findPrimaryGameExe(gameDir, 4, parsed.name, {
+            minBytes,
+            allowSyntheticNonPe,
+            manifestVerified: false
+          });
           if (exeHit) {
             pushGame({
               name: parsed.name,
               processName: exeHit.processName,
               fullPath: exeHit.fullPath,
-              source: 'Steam'
+              source: 'Steam',
+              engineHint: exeHit.engineHint,
+              confidence: exeHit.confidence === 'heuristic-verified' ? 'manifest-verified' : exeHit.confidence,
+              subsystem: exeHit.subsystem
             });
           }
         } catch {}
@@ -560,31 +1311,195 @@ function detectInstalledGames(options = {}) {
         try {
           const data = JSON.parse(fs.readFileSync(path.join(epicDir, file), 'utf8'));
           if (!data?.DisplayName || !data?.LaunchExecutable) continue;
+          if (data.bIsIncompleteInstall === true) continue;
+          const cats = Array.isArray(data.AppCategories) ? data.AppCategories.map((c) => String(c).toLowerCase()) : [];
+          if (cats.some((c) => /^(engines|plugins|mods|tools|samples|assets|editors)/.test(c)) && !cats.includes('games')) {
+            continue;
+          }
+          if (/^(Unreal Engine|Fab |Quixel|Twinmotion|MetaHuman)/i.test(data.DisplayName)) continue;
+
           const full = data.InstallLocation ? path.join(data.InstallLocation, data.LaunchExecutable) : data.LaunchExecutable;
           const procName = path.basename(full);
-          if (/\.exe$/i.test(procName)) {
+          const pe = fs.existsSync(full) ? inspectPeBinary(full) : null;
+          const launchIsValidGame = /\.exe$/i.test(procName) && !SKIP_EXE_RE.test(procName) && !(pe?.validPe && pe.isConsole);
+
+          if (launchIsValidGame) {
+            const sigs = data.InstallLocation ? detectGameDirectorySignals(data.InstallLocation, 2) : { engineHint: '' };
             pushGame({
               name: data.DisplayName,
               processName: procName,
               fullPath: full,
-              source: 'Epic Games'
+              source: 'Epic Games',
+              engineHint: sigs.engineHint || (/-win64-shipping\.exe$/i.test(procName) ? 'Unreal Engine' : 'Epic Manifest'),
+              confidence: 'manifest-verified',
+              subsystem: pe?.validPe ? pe.subsystem : 'GUI'
             });
+          } else if (data.InstallLocation && fs.existsSync(data.InstallLocation)) {
+            const exeHit = findPrimaryGameExe(data.InstallLocation, 4, data.DisplayName, {
+              minBytes,
+              allowSyntheticNonPe
+            });
+            if (exeHit) {
+              pushGame({
+                name: data.DisplayName,
+                processName: exeHit.processName,
+                fullPath: exeHit.fullPath,
+                source: 'Epic Games',
+                engineHint: exeHit.engineHint,
+                confidence: exeHit.confidence,
+                subsystem: exeHit.subsystem
+              });
+            }
           }
         } catch {}
       }
     } catch {}
   }
 
-  // 3. Riot Games (Valorant / League of Legends)
-  const riotRoot = options.riotRoot || 'C:\\Riot Games';
-  if (fs.existsSync(riotRoot)) {
+  // 3. Riot Games (ProgramData Metadata YAML + RiotClientInstalls.json + multi-drive Riot Games folders)
+  const riotRoots = new Set();
+  const riotDirectPaths = [];
+  if (options.riotRoot) riotRoots.add(options.riotRoot);
+  if (options.riotMetadataDir && fs.existsSync(options.riotMetadataDir)) {
+    try {
+      for (const ent of fs.readdirSync(options.riotMetadataDir, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const metaDir = path.join(options.riotMetadataDir, ent.name);
+        for (const f of fs.readdirSync(metaDir)) {
+          if (/\.product_settings\.yaml$/i.test(f)) {
+            const installPath = parseRiotProductSettingsYaml(fs.readFileSync(path.join(metaDir, f), 'utf8'));
+            if (installPath) riotDirectPaths.push(installPath);
+          }
+        }
+      }
+    } catch {}
+  }
+  if (!options.riotRoot) {
+    riotRoots.add('C:\\Riot Games');
+    for (const drive of getAvailableWindowsDriveRoots()) {
+      const candidate = path.join(drive, 'Riot Games');
+      if (fs.existsSync(candidate)) riotRoots.add(candidate);
+    }
+    const riotProgramData = path.join(env.ProgramData || 'C:\\ProgramData', 'Riot Games');
+    const riotInstallJson = path.join(riotProgramData, 'RiotClientInstalls.json');
+    if (fs.existsSync(riotInstallJson)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(riotInstallJson, 'utf8'));
+        const rcPath = parsed?.rc_default || parsed?.rc_live || '';
+        if (rcPath) {
+          const parentDir = path.dirname(path.dirname(rcPath));
+          if (parentDir && fs.existsSync(parentDir)) riotRoots.add(parentDir);
+        }
+      } catch {}
+    }
+    const metaRoot = path.join(riotProgramData, 'Metadata');
+    if (fs.existsSync(metaRoot)) {
+      try {
+        for (const ent of fs.readdirSync(metaRoot, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          const metaDir = path.join(metaRoot, ent.name);
+          for (const f of fs.readdirSync(metaDir)) {
+            if (/\.product_settings\.yaml$/i.test(f)) {
+              const installPath = parseRiotProductSettingsYaml(fs.readFileSync(path.join(metaDir, f), 'utf8'));
+              if (installPath) riotDirectPaths.push(installPath);
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+
+  for (const directDir of riotDirectPaths) {
+    if (!fs.existsSync(directDir)) continue;
+    const valDirect = path.join(directDir, 'ShooterGame', 'Binaries', 'Win64', 'VALORANT-Win64-Shipping.exe');
+    if (fs.existsSync(valDirect)) {
+      pushGame({ name: 'Valorant', processName: 'VALORANT-Win64-Shipping.exe', fullPath: valDirect, source: 'Riot Games', engineHint: 'Unreal Engine', confidence: 'manifest-verified' });
+    }
+    const lolDirect = path.join(directDir, 'Game', 'League of Legends.exe');
+    if (fs.existsSync(lolDirect)) {
+      pushGame({ name: 'League of Legends', processName: 'League of Legends.exe', fullPath: lolDirect, source: 'Riot Games', engineHint: 'Riot Engine', confidence: 'manifest-verified' });
+    }
+  }
+
+  for (const riotRoot of riotRoots) {
+    if (!fs.existsSync(riotRoot)) continue;
     const valExe = path.join(riotRoot, 'VALORANT', 'live', 'ShooterGame', 'Binaries', 'Win64', 'VALORANT-Win64-Shipping.exe');
     if (fs.existsSync(valExe)) {
-      pushGame({ name: 'Valorant', processName: 'VALORANT-Win64-Shipping.exe', fullPath: valExe, source: 'Riot Games' });
+      pushGame({ name: 'Valorant', processName: 'VALORANT-Win64-Shipping.exe', fullPath: valExe, source: 'Riot Games', engineHint: 'Unreal Engine', confidence: 'manifest-verified' });
     }
     const lolExe = path.join(riotRoot, 'League of Legends', 'Game', 'League of Legends.exe');
     if (fs.existsSync(lolExe)) {
-      pushGame({ name: 'League of Legends', processName: 'League of Legends.exe', fullPath: lolExe, source: 'Riot Games' });
+      pushGame({ name: 'League of Legends', processName: 'League of Legends.exe', fullPath: lolExe, source: 'Riot Games', engineHint: 'Riot Engine', confidence: 'manifest-verified' });
+    }
+  }
+
+  // 4. Xbox / PC Game Pass (MicrosoftGame.config inside <Drive>:\XboxGames)
+  const xboxRoots = options.xboxGamesRoots
+    ? (Array.isArray(options.xboxGamesRoots) ? options.xboxGamesRoots : [options.xboxGamesRoots])
+    : getAvailableWindowsDriveRoots().map((d) => path.join(d, 'XboxGames'));
+
+  for (const xboxRoot of xboxRoots) {
+    if (!xboxRoot || !fs.existsSync(xboxRoot)) continue;
+    try {
+      const entries = fs.readdirSync(xboxRoot, { withFileTypes: true });
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const contentDir = path.join(xboxRoot, ent.name, 'Content');
+        const cfgPath = path.join(contentDir, 'MicrosoftGame.config');
+        if (fs.existsSync(cfgPath)) {
+          try {
+            const parsed = parseXboxMicrosoftGameConfig(fs.readFileSync(cfgPath, 'utf8'));
+            if (parsed?.executable) {
+              const full = path.join(contentDir, parsed.executable);
+              const sigs = detectGameDirectorySignals(contentDir, 2);
+              pushGame({
+                name: parsed.displayName || ent.name,
+                processName: path.basename(parsed.executable),
+                fullPath: full,
+                source: 'Xbox / Game Pass',
+                engineHint: sigs.engineHint || 'GDK / DirectX',
+                confidence: 'manifest-verified'
+              });
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  // 5. GOG, Ubisoft Connect, EA App / Origin & Battle.net (Windows Registry read-only scan)
+  const regGames = Array.isArray(options.registryGames)
+    ? options.registryGames
+    : (!options.skipRegistry && process.platform === 'win32' ? queryRegistryInstalledGames() : []);
+
+  for (const item of regGames) {
+    if (!item) continue;
+    if (item.exe && fs.existsSync(item.exe) && !SKIP_EXE_RE.test(path.basename(item.exe))) {
+      const sigs = item.dir && fs.existsSync(item.dir) ? detectGameDirectorySignals(item.dir, 2) : { engineHint: '' };
+      pushGame({
+        name: item.name,
+        processName: path.basename(item.exe),
+        fullPath: item.exe,
+        source: item.source || 'Registry',
+        engineHint: sigs.engineHint || 'Registry Verified',
+        confidence: 'registry-verified'
+      });
+    } else if (item.dir && fs.existsSync(item.dir)) {
+      const hit = findPrimaryGameExe(item.dir, 3, item.name, {
+        minBytes,
+        allowSyntheticNonPe
+      });
+      if (hit) {
+        pushGame({
+          name: item.name,
+          processName: hit.processName,
+          fullPath: hit.fullPath,
+          source: item.source || 'Registry',
+          engineHint: hit.engineHint,
+          confidence: hit.confidence === 'heuristic-verified' ? 'registry-verified' : hit.confidence,
+          subsystem: hit.subsystem
+        });
+      }
     }
   }
 
@@ -628,7 +1543,7 @@ function listRunningUserProcesses() {
             const base = String(item?.name || '').replace(/\.exe$/i, '').trim();
             if (!base) continue;
             const lower = base.toLowerCase();
-            if (seen.has(lower) || IGNORED_SYSTEM_PROCESSES.has(lower) || isProtectedProcessName(base)) continue;
+            if (seen.has(lower) || isDisallowedGameProfileProcess(base)) continue;
             seen.add(lower);
             const title = String(item?.title || '').trim();
             clean.push({
@@ -650,6 +1565,12 @@ function listRunningUserProcesses() {
 }
 
 module.exports = {
+  VALID_HUD_CORNERS,
+  VALID_PRIORITY_MODES,
+  SKIP_EXE_RE,
+  SKIP_STEAM_APP_RE,
+  SKIP_STEAM_APP_IDS,
+  isDisallowedGameProfileProcess,
   normalizeGameProfile,
   loadGameProfiles,
   saveGameProfiles,
@@ -664,6 +1585,12 @@ module.exports = {
   suggestGameNameFromExe,
   parseSteamLibraryFolders,
   parseSteamAppManifest,
+  parseRiotProductSettingsYaml,
+  parseXboxMicrosoftGameConfig,
+  inspectPeBinary,
+  detectGameDirectorySignals,
+  findPrimaryGameExe,
   detectInstalledGames,
-  listRunningUserProcesses
+  listRunningUserProcesses,
+  parseTasklistCsvNames
 };

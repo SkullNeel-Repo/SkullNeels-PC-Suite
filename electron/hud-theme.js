@@ -82,10 +82,12 @@
 
   function applyCornerAndLayoutClasses() {
     var c = String(_currentCorner || 'top-right');
-    var isBottom = c === 'bottom-left' || c === 'bottom-right';
-    var isRight = c === 'top-right' || c === 'bottom-right';
-    var align = isBottom ? 'flex-end' : 'flex-start';
-    var justify = isRight ? 'flex-end' : 'flex-start';
+    var isBottom = c === 'bottom-left' || c === 'bottom-center' || c === 'bottom-right';
+    var isMiddleY = c === 'middle-left' || c === 'middle-right';
+    var isCenterX = c === 'top-center' || c === 'bottom-center';
+    var isRight = c === 'top-right' || c === 'middle-right' || c === 'bottom-right';
+    var align = isBottom ? 'flex-end' : (isMiddleY ? 'center' : 'flex-start');
+    var justify = isRight ? 'flex-end' : (isCenterX ? 'center' : 'flex-start');
     document.documentElement.style.alignItems = align;
     document.documentElement.style.justifyContent = justify;
     if (document.body) {
@@ -94,10 +96,14 @@
     }
     var hud = document.getElementById('hudRoot');
     if (hud) {
-      var layoutMode = _currentLayout === 'vertical' ? 'vertical' : 'horizontal';
+      var layoutMode = (_currentLayout === 'vertical' || _currentLayout === 'side-stack')
+        ? _currentLayout
+        : 'horizontal';
       hud.dataset.layout = layoutMode;
-      hud.dataset.align = isRight ? 'right' : 'left';
-      if (layoutMode === 'vertical') {
+      hud.dataset.align = isRight ? 'right' : (isCenterX ? 'center' : 'left');
+      if (layoutMode === 'side-stack') {
+        hud.style.padding = isRight ? '6px 8px 6px 10px' : '6px 10px 6px 8px';
+      } else if (layoutMode === 'vertical') {
         hud.style.padding = isRight ? '3px 6px 3px 10px' : '3px 10px 3px 6px';
       } else {
         hud.style.padding = isRight ? '2px 6px 2px 10px' : '2px 10px 2px 6px';
@@ -121,7 +127,7 @@
   };
 
   global.setOverlayLayout = function (layout) {
-    _currentLayout = layout === 'vertical' ? 'vertical' : 'horizontal';
+    _currentLayout = (layout === 'vertical' || layout === 'side-stack') ? layout : 'horizontal';
     applyCornerAndLayoutClasses();
   };
 

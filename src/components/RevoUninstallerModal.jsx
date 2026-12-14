@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Trash2,
@@ -79,9 +80,14 @@ export default function RevoUninstallerModal({
     buildCompletionPayload
   } = revo;
 
-  return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5">
-      <div className="chrono-plate rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-[0_30px_90px_rgba(0,0,0,0.96)] border-t border-t-[#ff5500]/65 overflow-hidden animate-in fade-in zoom-in-95 duration-150 font-sans">
+  const modal = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Uninstall ${app.name}`}
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
+    >
+      <div className="chrono-plate rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-[0_30px_90px_rgba(0,0,0,0.96)] border-t border-t-[#ff5500]/65 overflow-hidden font-sans">
 
         {/* TOP HEADER */}
         <div className="px-5 py-4 border-b border-white/[0.08] bg-black/35 flex items-start justify-between gap-3 shrink-0">
@@ -162,7 +168,7 @@ export default function RevoUninstallerModal({
         </div>
 
         {/* MAIN STAGE BODY */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           <ActionStageHost
             active={stage === 'creating_checkpoint' || stage === 'running_native' || stage === 'scanning' || stage === 'deleting'}
             actionType={stage === 'creating_checkpoint' ? 'checkpoint' : 'uninstaller'}
@@ -407,4 +413,6 @@ export default function RevoUninstallerModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

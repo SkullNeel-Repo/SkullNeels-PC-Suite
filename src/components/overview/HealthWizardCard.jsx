@@ -5,11 +5,15 @@ import {
   RefreshCw,
   Play,
   AlertTriangle,
-  ArrowUpRight
+  ArrowUpRight,
+  Sparkles,
+  TrendingUp
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 import { useActionModal } from '../../context/ActionModalContext';
+
+const EXECUTABLE_KINDS = new Set(['quick_clean', 'flush_dns', 'trim_ram', 'flush_ram', 'create_restore_point']);
 
 function getGradeTone(grade) {
   if (grade === 'A+' || grade === 'A') return 'keep';
@@ -25,6 +29,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
   const [selectedIds, setSelectedIds] = useState([]);
   const [running, setRunning] = useState(false);
   const [actionStatus, setActionStatus] = useState({});
+  const [lastGainBanner, setLastGainBanner] = useState(null);
 
   const loadPlan = useCallback(async () => {
     setLoading(true);
@@ -33,15 +38,17 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       if (res && typeof res.score === 'number') {
         setPlan(res);
         const defaults = (res.actions || [])
-          .filter((a) => a.defaultSelected && a.tier === 'safe_recommended')
+          .filter((a) => a.defaultSelected && a.tier === 'safe_recommended' && EXECUTABLE_KINDS.has(a.actionKind))
           .map((a) => a.id);
         setSelectedIds(defaults);
+        return res;
       }
     } catch (e) {
       console.warn('Health wizard load error:', e);
     } finally {
       setLoading(false);
     }
+    return null;
   }, []);
 
   useEffect(() => {
@@ -61,7 +68,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       const res = await window.electronAPI?.quickCleanCache?.();
       return {
         ok: Boolean(res?.success),
-        note: res?.success ? `Freed ${res.freedFormatted || '0 B'}` : (res?.error || 'Skipped')
+        note: res?.success ? `Freed ${res.freedFormatted || 'temp caches'}` : (res?.error || 'Skipped')
       };
     }
     if (kind === 'flush_dns') {
@@ -71,7 +78,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
         note: res?.success ? 'DNS cache flushed' : (res?.error || 'Failed')
       };
     }
-    if (kind === 'trim_ram') {
+    if (kind === 'trim_ram' || kind === 'flush_ram') {
       const res = await window.electronAPI?.flushRamWorkingSet?.();
       return {
         ok: Boolean(res?.success),
@@ -81,11 +88,11 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
     if (kind === 'create_restore_point') {
       const res = await window.electronAPI?.createRestorePoint?.('PC Suite: Guided Health Maintenance');
       if (res?.throttledByFrequencyCap) {
-        return { ok: true, note: '24h Windows cap active (recent checkpoint exists)' };
+        return { ok: true, note: 'Recent Windows checkpoint verified (24h cap active)' };
       }
       return {
         ok: Boolean(res?.success),
-        note: res?.success ? 'Checkpoint ready' : (res?.error || 'Admin required')
+        note: res?.success ? 'Restore checkpoint ready' : (res?.error || 'Admin required')
       };
     }
     return { ok: true, note: 'Reviewed' };
@@ -93,7 +100,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
 
   const handleRunWizard = async () => {
     if (running || !plan?.actions?.length) return;
-    const chosen = plan.actions.filter((a) => selectedIds.includes(a.id));
+    const chosen = plan.actions.filter((a) => selectedIds.includes(a.id) && EXECUTABLE_KINDS.has(a.actionKind));
     if (chosen.length === 0) {
       showToast?.({
         title: 'No Actions Selected',
@@ -103,8 +110,12 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       return;
     }
 
+    const scoreBefore = Number(plan.score) || 0;
+    const issuesBefore = Array.isArray(plan.deductions) ? plan.deductions.length : 0;
+
     setRunning(true);
     let completed = 0;
+    const completedNotes = [];
     onLog?.({
       title: 'Guided Health Maintenance Started',
       type: 'info',
@@ -115,7 +126,10 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       setActionStatus((prev) => ({ ...prev, [action.id]: { state: 'running', note: 'Running...' } }));
       try {
         const outcome = await executeSingleAction(action);
-        if (outcome.ok) completed += 1;
+        if (outcome.ok) {
+          completed += 1;
+          completedNotes.push(`${action.title}: ${outcome.note}`);
+        }
         setActionStatus((prev) => ({
           ...prev,
           [action.id]: { state: outcome.ok ? 'done' : 'warn', note: outcome.note }
@@ -129,28 +143,61 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
     }
 
     setRunning(false);
+    onRefreshOverview?.();
+    const updatedPlan = await loadPlan();
+    const scoreAfter = updatedPlan ? Number(updatedPlan.score) : scoreBefore;
+    const scoreDelta = Math.max(0, scoreAfter - scoreBefore);
+    const issuesAfter = updatedPlan && Array.isArray(updatedPlan.deductions) ? updatedPlan.deductions.length : issuesBefore;
+    const clearedCount = Math.max(0, issuesBefore - issuesAfter);
+
+    // Clear per-card status for items that have now vanished from the pending list
+    const remainingIds = new Set((updatedPlan?.actions || []).map((a) => a.id));
+    setActionStatus((prev) => {
+      const next = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (remainingIds.has(k)) next[k] = v;
+      }
+      return next;
+    });
+
+    if (completed > 0) {
+      setLastGainBanner({
+        scoreBefore,
+        scoreAfter,
+        scoreDelta,
+        completed,
+        clearedCount,
+        summary: completedNotes.slice(0, 3).join(' · ')
+      });
+    }
+
+    const toastMessage = scoreDelta > 0
+      ? `Health Score increased ${scoreBefore} → ${scoreAfter} (+${scoreDelta} pts). Resolved ${completed}/${chosen.length} step(s)${clearedCount > 0 ? ` and cleared ${clearedCount} issue(s)` : ''}.`
+      : `Completed ${completed} of ${chosen.length} maintenance step(s). Score: ${scoreAfter}/100.`;
+
     showToast?.({
-      title: 'Guided Maintenance Finished',
-      message: `Completed ${completed} of ${chosen.length} maintenance step(s).`,
+      title: scoreDelta > 0 ? `Health Score Boosted (+${scoreDelta} pts)` : 'Guided Maintenance Finished',
+      message: toastMessage,
       type: completed === chosen.length ? 'success' : 'warning',
-      statusLabel: completed === chosen.length ? 'HEALTH UPDATED' : 'PARTIAL'
+      statusLabel: scoreDelta > 0 ? `${scoreBefore} → ${scoreAfter}` : (completed === chosen.length ? 'HEALTH UPDATED' : 'PARTIAL')
     });
     onLog?.({
       title: 'Guided Maintenance Complete',
       type: completed === chosen.length ? 'success' : 'warning',
-      message: `${completed}/${chosen.length} selected safe maintenance steps completed.`
+      message: toastMessage
     });
-    onRefreshOverview?.();
-    await loadPlan();
   };
 
   const score = plan?.score ?? 0;
   const radius = 32;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (Math.max(0, Math.min(100, score)) / 100) * circumference;
+  const pendingActions = Array.isArray(plan?.actions) ? plan.actions : [];
+  const resolvedActions = Array.isArray(plan?.resolvedActions) ? plan.resolvedActions : [];
+  const pendingExecutableCount = pendingActions.filter((a) => EXECUTABLE_KINDS.has(a.actionKind)).length;
 
   return (
-    <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
+    <div data-health-wizard-card="true" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
@@ -168,7 +215,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                 cy="40"
                 r={radius}
                 fill="none"
-                stroke={score >= 80 ? '#22f3c4' : score >= 60 ? '#f59e0b' : '#f43f5e'}
+                stroke={score >= 85 ? '#22f3c4' : score >= 65 ? '#f59e0b' : '#f43f5e'}
                 strokeWidth="7"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
@@ -177,7 +224,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-lg font-mono font-black text-white leading-none">
+              <span data-health-score-value={score} className="text-lg font-mono font-black text-white leading-none">
                 {loading ? '--' : score}
               </span>
               <span className="text-[9px] font-mono font-bold text-slate-400 mt-0.5">
@@ -200,9 +247,15 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                   {plan.statusLabel}
                 </span>
               )}
+              {lastGainBanner && lastGainBanner.scoreDelta > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-950/70 text-emerald-300 font-mono font-bold text-[10px] px-2 py-0.5">
+                  <TrendingUp className="w-3 h-3" />
+                  <span>+{lastGainBanner.scoreDelta} PTS ({lastGainBanner.scoreBefore} → {lastGainBanner.scoreAfter})</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400">
-              1-click safe maintenance checklist — only <strong className="text-emerald-400">Safe &amp; Recommended</strong> steps are pre-selected by default.
+              1-click safe maintenance checklist — only <strong className="text-emerald-400">Safe &amp; Recommended</strong> steps are pre-selected. Completed fixes immediately update your score and clear from pending issues.
             </p>
           </div>
         </div>
@@ -225,22 +278,28 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
           >
             {running ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : pendingExecutableCount === 0 ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
             ) : (
               <Play className="w-3.5 h-3.5 fill-current" />
             )}
             <span>
-              {running ? 'RUNNING...' : `RUN ${selectedIds.length} SAFE STEP${selectedIds.length === 1 ? '' : 'S'}`}
+              {running
+                ? 'RUNNING...'
+                : pendingExecutableCount === 0
+                  ? 'ALL SAFE STEPS DONE'
+                  : `RUN ${selectedIds.length} SAFE STEP${selectedIds.length === 1 ? '' : 'S'}`}
             </span>
           </button>
         </div>
       </div>
 
-      {/* Deductions Row */}
+      {/* Active Deductions Row (fixed issues vanish immediately) */}
       {Array.isArray(plan?.deductions) && plan.deductions.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div data-health-deductions="true" className="flex flex-wrap gap-2">
           {plan.deductions.map((ded, idx) => (
             <div
-              key={`${ded.area}-${idx}`}
+              key={ded.id || `${ded.area}-${idx}`}
               className="chrono-well rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-mono"
             >
               <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
@@ -252,87 +311,133 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
         </div>
       )}
 
-      {/* Action Plan Checklist */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-        {(plan?.actions || []).map((action) => {
-          const isExecutable = ['quick_clean', 'flush_dns', 'trim_ram', 'create_restore_point'].includes(action.actionKind);
-          const isChecked = selectedIds.includes(action.id);
-          const status = actionStatus[action.id];
+      {/* Pending Action Plan Checklist */}
+      {pendingActions.length > 0 ? (
+        <div data-health-pending-actions="true" className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {pendingActions.map((action) => {
+            const isExecutable = EXECUTABLE_KINDS.has(action.actionKind);
+            const isChecked = selectedIds.includes(action.id);
+            const status = actionStatus[action.id];
 
-          return (
-            <div
-              key={action.id}
-              onClick={() => isExecutable && toggleAction(action.id)}
-              style={
-                isChecked
-                  ? {
-                      borderColor: 'rgba(var(--th-accent-rgb), 0.56)',
-                      boxShadow: '0 0 0 1px rgba(var(--th-accent-rgb), 0.18)'
-                    }
-                  : undefined
-              }
-              className={`chrono-well rounded-xl p-3 border transition flex flex-col justify-between gap-2 ${
-                isExecutable ? 'cursor-pointer' : ''
-              } ${
-                isChecked
-                  ? ''
-                  : 'border-transparent hover:border-slate-600/50'
-              }`}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {isExecutable ? (
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleAction(action.id)}
-                        onClick={(e) => e.stopPropagation()}
-                        disabled={running}
-                        aria-label={action.title}
-                        style={{ accentColor: 'var(--th-accent)' }}
-                        className="w-3.5 h-3.5 rounded cursor-pointer shrink-0"
-                      />
-                    ) : (
-                      <Icon3D name="security" size={14} active className="shrink-0" />
+            return (
+              <div
+                key={action.id}
+                onClick={() => isExecutable && toggleAction(action.id)}
+                style={
+                  isChecked
+                    ? {
+                        borderColor: 'rgba(var(--th-accent-rgb), 0.56)',
+                        boxShadow: '0 0 0 1px rgba(var(--th-accent-rgb), 0.18)'
+                      }
+                    : undefined
+                }
+                className={`chrono-well rounded-xl p-3 border transition flex flex-col justify-between gap-2 ${
+                  isExecutable ? 'cursor-pointer' : ''
+                } ${
+                  isChecked
+                    ? ''
+                    : 'border-transparent hover:border-slate-600/50'
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isExecutable ? (
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleAction(action.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          disabled={running}
+                          aria-label={action.title}
+                          style={{ accentColor: 'var(--th-accent)' }}
+                          className="w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                        />
+                      ) : (
+                        <Icon3D name="security" size={14} active className="shrink-0" />
+                      )}
+                      <span className="text-xs font-bold text-white leading-tight truncate" title={action.title}>
+                        {action.title}
+                      </span>
+                    </div>
+                    {status?.state === 'running' && <Loader2 className="w-3.5 h-3.5 text-[#ff661a] animate-spin shrink-0" />}
+                    {status?.state === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                    {status?.state === 'warn' && <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    {!status && Number(action.pointsValue) > 0 && (
+                      <span className="text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/35 px-1.5 py-0.5 rounded shrink-0">
+                        +{action.pointsValue} pts
+                      </span>
                     )}
-                    <span className="text-xs font-bold text-white leading-tight truncate" title={action.title}>
-                      {action.title}
-                    </span>
                   </div>
-                  {status?.state === 'running' && <Loader2 className="w-3.5 h-3.5 text-[#ff661a] animate-spin shrink-0" />}
-                  {status?.state === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                  {status?.state === 'warn' && <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                  <p className="text-[11px] text-slate-400 leading-snug">{action.description}</p>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-snug">{action.description}</p>
-              </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <SafetyTierBadge tier={action.tier || 'safe_recommended'} compact />
-                {status?.note ? (
-                  <span className="text-[10px] font-mono text-emerald-300 truncate">{status.note}</span>
-                ) : !isExecutable && action.targetTab && onSelectTab ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectTab(action.targetTab, action.targetSubTab || null);
-                    }}
-                    className="text-[10px] font-mono font-bold text-[#ff7029] hover:underline flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <span>OPEN</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </button>
-                ) : (
-                  <span className="text-[9px] font-mono text-slate-400 uppercase whitespace-nowrap shrink-0">
-                    Impact: {action.impact || 'Low'}
-                  </span>
-                )}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <SafetyTierBadge tier={action.tier || 'safe_recommended'} compact />
+                  {status?.note ? (
+                    <span className="text-[10px] font-mono text-emerald-300 truncate">{status.note}</span>
+                  ) : !isExecutable && action.targetTab && onSelectTab ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectTab(action.targetTab, action.targetSubTab || null);
+                      }}
+                      className="text-[10px] font-mono font-bold text-[#ff7029] hover:underline flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <span>OPEN</span>
+                      <ArrowUpRight className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <span className="text-[9px] font-mono text-slate-400 uppercase whitespace-nowrap shrink-0">
+                      Impact: {action.impact || 'Low'}
+                    </span>
+                  )}
+                </div>
               </div>
+            );
+          })}
+        </div>
+      ) : !loading && (
+        <div className="chrono-well rounded-xl p-4 border border-emerald-500/35 bg-emerald-950/20 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-emerald-200 uppercase tracking-wider">
+                All Safe Maintenance Steps Completed
+              </div>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Zero pending safe issues detected. Your PC is running at peak hygiene ({score}/100 · {plan?.grade || 'A+'}).
+              </p>
             </div>
-          );
-        })}
-      </div>
+          </div>
+          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 shrink-0">
+            100% CLEAN
+          </span>
+        </div>
+      )}
+
+      {/* Recently Resolved Today Confirmation Strip */}
+      {resolvedActions.length > 0 && (
+        <div data-health-resolved="true" className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 inline-flex items-center gap-1">
+            <CheckCircle2 className="w-3 h-3" />
+            Resolved Today ({resolvedActions.length}):
+          </span>
+          {resolvedActions.map((res) => (
+            <span
+              key={res.id}
+              className="inline-flex items-center gap-1.5 text-[10.5px] font-mono px-2 py-0.5 rounded-lg bg-emerald-950/45 border border-emerald-500/30 text-emerald-200"
+            >
+              <span>{res.title}</span>
+              {res.note && <span className="text-emerald-400/85">· {res.note}</span>}
+              {Number(res.pointsRecovered) > 0 && (
+                <span className="font-bold text-emerald-300">+{res.pointsRecovered}</span>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

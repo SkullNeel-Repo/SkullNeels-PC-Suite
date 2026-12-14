@@ -1,15 +1,41 @@
-const electronMod = require('electron');
+let electronMod = {};
+try {
+  electronMod = require('electron');
+} catch {}
 const electronApi = (electronMod && typeof electronMod === 'object') ? electronMod : {};
 const { screen, nativeImage, BrowserWindow, ipcMain } = electronApi;
 const path = require('path');
 const fs = require('fs');
 
-const VALID_HUD_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
-const VALID_HUD_LAYOUTS = ['horizontal', 'vertical'];
+const VALID_HUD_CORNERS = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'middle-left',
+  'middle-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right'
+];
+const VALID_HUD_LAYOUTS = ['horizontal', 'vertical', 'side-stack'];
 const DEFAULT_STATS_HUD_LAYOUT = 'horizontal';
+
+function getOptionCSideEdgePreset(side = 'right') {
+  const isLeft = String(side || '').toLowerCase() === 'left';
+  return {
+    statsHudLayout: 'side-stack',
+    statsHudCorner: isLeft ? 'middle-left' : 'middle-right',
+    statsHudZone: isLeft ? 'middle-left' : 'middle-right',
+    statsHudOffsetX: 6,
+    statsHudOffsetY: 0,
+    hudOpacity: 0.96
+  };
+}
 const DEFAULT_HUD_OPACITY = 1.0;
 const MIN_HUD_OPACITY = 0.4;
 const MAX_HUD_OPACITY = 1.0;
+const MIN_HUD_OFFSET = 0;
+const MAX_HUD_OFFSET = 480;
 const HUD_STACK_GAP = 8;
 const DEFAULT_HUD_TOGGLE_HOTKEY = 'Alt+Shift+O';
 
@@ -112,6 +138,16 @@ function normalizeHudOpacity(val, fallback = DEFAULT_HUD_OPACITY) {
     }
   }
   return fallback;
+}
+
+function normalizeHudOffset(val, fallback = 0) {
+  if (typeof val === 'number' || (typeof val === 'string' && val.trim() !== '')) {
+    const n = Number(val);
+    if (Number.isFinite(n)) {
+      return Math.round(Math.min(MAX_HUD_OFFSET, Math.max(MIN_HUD_OFFSET, n)));
+    }
+  }
+  return Math.round(Math.min(MAX_HUD_OFFSET, Math.max(MIN_HUD_OFFSET, Number(fallback) || 0)));
 }
 
 function normalizeStatsHudMetrics(raw) {
@@ -257,18 +293,21 @@ function getPreferredWindowIcon() {
 
 /**
  * Compute anchored screen coordinates for a HUD pill window.
- * Supports all 4 corners ('top-left', 'top-right', 'bottom-left', 'bottom-right'):
- * uses workArea for bottom corners (above taskbar) and bounds for top corners.
+ * Supports all 8 perimeter zones ('top-left', 'top-center', 'top-right', 'middle-left',
+ * 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right') plus optional edge offsets
+ * so in-game HUDs at TL/TR/BL/BR/TC/BC are never obstructed.
  */
-function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12, display: explicitDisplay = null } = {}) {
+function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12, offsetX = 0, offsetY = 0, display: explicitDisplay = null } = {}) {
   const resolvedCorner = normalizeHudCorner(corner, 'top-right');
   const display = explicitDisplay || (screen && typeof screen.getPrimaryDisplay === 'function' ? screen.getPrimaryDisplay() : null) || {
     bounds: { x: 0, y: 0, width: 1920, height: 1080 },
     workArea: { x: 0, y: 0, width: 1920, height: 1032 }
   };
-  const isBottom = resolvedCorner === 'bottom-left' || resolvedCorner === 'bottom-right';
-  const isRight = resolvedCorner === 'top-right' || resolvedCorner === 'bottom-right';
-  // Use workArea for all 4 corners so top/left/right taskbars and rotated portrait displays never overlap the HUD
+  const isBottom = resolvedCorner.startsWith('bottom-');
+  const isMiddleY = resolvedCorner.startsWith('middle-');
+  const isRight = resolvedCorner.endsWith('-right');
+  const isCenterX = resolvedCorner.endsWith('-center');
+  // Use workArea for all zones so taskbars and rotated portrait displays never overlap the HUD
   const area = display.workArea || display.bounds;
 
   const areaX = Number.isFinite(Number(area?.x)) ? Math.round(Number(area.x)) : 0;
@@ -281,8 +320,30 @@ function computeHudPosition(corner, width, height, { marginX = 14, marginY = 12,
   const w = Math.min(areaW, rawW);
   const h = Math.min(areaH, rawH);
 
-  const rawX = isRight ? Math.round(areaX + areaW - w - marginX) : Math.round(areaX + marginX);
-  const rawY = isBottom ? Math.round(areaY + areaH - h - marginY) : Math.round(areaY + marginY);
+  const nudgeX = normalizeHudOffset(offsetX, 0);
+  const nudgeY = normalizeHudOffset(offsetY, 0);
+  const effMarginX = Math.max(0, Math.round(Number(marginX) || 0)) + nudgeX;
+  const effMarginY = Math.max(0, Math.round(Number(marginY) || 0)) + nudgeY;
+
+  let rawX;
+  if (isCenterX) {
+    // Center horizontally, offsetX shifts rightward if desired
+    rawX = Math.round(areaX + (areaW - w) / 2 + nudgeX);
+  } else if (isRight) {
+    rawX = Math.round(areaX + areaW - w - effMarginX);
+  } else {
+    rawX = Math.round(areaX + effMarginX);
+  }
+
+  let rawY;
+  if (isMiddleY) {
+    // Center vertically, offsetY shifts downward if desired
+    rawY = Math.round(areaY + (areaH - h) / 2 + nudgeY);
+  } else if (isBottom) {
+    rawY = Math.round(areaY + areaH - h - effMarginY);
+  } else {
+    rawY = Math.round(areaY + effMarginY);
+  }
 
   return {
     x: Math.max(areaX, Math.min(areaX + Math.max(0, areaW - w), rawX)),
@@ -357,6 +418,8 @@ function computeDualHudLayout({
     ? computeHudPosition(statsCorner, stats?.width || 260, stats?.height || 39, {
         marginX: statsMarginX,
         marginY: statsMarginY,
+        offsetX: stats?.offsetX || 0,
+        offsetY: stats?.offsetY || 0,
         display
       })
     : null;
@@ -365,13 +428,15 @@ function computeDualHudLayout({
     ? computeHudPosition(netCorner, net?.width || 240, net?.height || 39, {
         marginX: netMarginX,
         marginY: netMarginY,
+        offsetX: net?.offsetX || 0,
+        offsetY: net?.offsetY || 0,
         display
       })
     : null;
 
   const stacked = Boolean(statsVisible && netVisible && statsCorner === netCorner);
   if (stacked && statsPos && netPos) {
-    const isBottom = statsCorner === 'bottom-left' || statsCorner === 'bottom-right';
+    const isBottom = statsCorner.startsWith('bottom-');
     const dBounds = (display && (display.workArea || display.bounds)) || { x: 0, y: 0, width: 1920, height: 1080 };
     const minAreaY = Number.isFinite(Number(dBounds.y)) ? Math.round(Number(dBounds.y)) : 0;
     const maxAreaH = Number.isFinite(Number(dBounds.height)) ? Math.round(Number(dBounds.height)) : 1080;
@@ -498,7 +563,9 @@ function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen 
       width: Math.max(80, Math.round(merged.width || winBounds?.width || (key === 'net' ? 240 : 260))),
       height: Math.max(24, Math.round(merged.height || winBounds?.height || 39)),
       marginX: Number.isFinite(Number(merged.marginX)) ? Number(merged.marginX) : defaults.marginX,
-      marginY: Number.isFinite(Number(merged.marginY)) ? Number(merged.marginY) : defaults.marginY
+      marginY: Number.isFinite(Number(merged.marginY)) ? Number(merged.marginY) : defaults.marginY,
+      offsetX: normalizeHudOffset(merged.offsetX, 0),
+      offsetY: normalizeHudOffset(merged.offsetY, 0)
     };
   };
 
@@ -514,7 +581,9 @@ function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen 
         width: opts.width,
         height: opts.height,
         marginX: opts.marginX,
-        marginY: opts.marginY
+        marginY: opts.marginY,
+        offsetX: opts.offsetX || 0,
+        offsetY: opts.offsetY || 0
       },
       [otherKey]: buildLayoutInput(otherKey),
       gap: resolvedGap,
@@ -552,11 +621,13 @@ function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen 
 
     const adjustBottomSolo = (entry, target, actual) => {
       if (!actual || !target) return actual;
-      const isBottom = entry.corner === 'bottom-left' || entry.corner === 'bottom-right';
+      const isBottom = String(entry.corner || '').startsWith('bottom-');
       if (actual.height !== target.height && isBottom && typeof entry.win.setPosition === 'function') {
         const adjusted = computeHudPosition(entry.corner, actual.width, actual.height, {
           marginX: entry.marginX,
           marginY: entry.marginY,
+          offsetX: entry.offsetX || 0,
+          offsetY: entry.offsetY || 0,
           display
         });
         entry.win.setPosition(adjusted.x, adjusted.y);
@@ -566,7 +637,7 @@ function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen 
     };
 
     if (layout.stacked) {
-      const isBottom = layout.corner === 'bottom-left' || layout.corner === 'bottom-right';
+      const isBottom = String(layout.corner || '').startsWith('bottom-');
       if (isBottom) {
         let actualNet = applyWindowBoundsExact(netEntry.win, layout.net);
         actualNet = adjustBottomSolo(netEntry, layout.net, actualNet);
@@ -621,6 +692,8 @@ function createHudStackCoordinator({ gap = HUD_STACK_GAP, screen: defaultScreen 
       height: Number.isFinite(Number(patch.height)) ? Math.max(24, Math.round(Number(patch.height))) : (prev?.height || 39),
       marginX: Number.isFinite(Number(patch.marginX)) ? Number(patch.marginX) : (prev?.marginX ?? defaults.marginX),
       marginY: Number.isFinite(Number(patch.marginY)) ? Number(patch.marginY) : (prev?.marginY ?? defaults.marginY),
+      offsetX: patch.offsetX !== undefined ? normalizeHudOffset(patch.offsetX, 0) : (prev?.offsetX ?? 0),
+      offsetY: patch.offsetY !== undefined ? normalizeHudOffset(patch.offsetY, 0) : (prev?.offsetY ?? 0),
       getScreen: typeof patch.getScreen === 'function' ? patch.getScreen : (prev?.getScreen || (() => defaultScreen || screen))
     };
     entries.set(hudKey, next);
@@ -679,7 +752,7 @@ function fitHudWindowToSize(win, size, corner, options = {}) {
       Math.abs(cur.y - target.y) > 1
     ) {
       const after = applyWindowBoundsExact(win, target) || target;
-      const isBottom = resolvedCorner === 'bottom-left' || resolvedCorner === 'bottom-right';
+      const isBottom = String(resolvedCorner || '').startsWith('bottom-');
       if (after.height !== target.height && isBottom) {
         const adjusted = computeHudPosition(resolvedCorner, after.width, after.height, options);
         win.setPosition(adjusted.x, adjusted.y);
@@ -778,6 +851,8 @@ function createHudWindowController({
       corner,
       marginX: margins.marginX,
       marginY: margins.marginY,
+      offsetX: normalizeHudOffset(margins.offsetX, 0),
+      offsetY: normalizeHudOffset(margins.offsetY, 0),
       width: patch.width !== undefined ? patch.width : (curBounds?.width || defaultSize.width || 260),
       height: patch.height !== undefined ? patch.height : (curBounds?.height || defaultSize.height || 39),
       visible: typeof patch.visible === 'boolean'
@@ -822,6 +897,8 @@ function createHudWindowController({
               corner,
               marginX: margins.marginX,
               marginY: margins.marginY,
+              offsetX: normalizeHudOffset(margins.offsetX, 0),
+              offsetY: normalizeHudOffset(margins.offsetY, 0),
               width: fitted.width,
               height: fitted.height,
               visible: currentlyVisible
@@ -833,6 +910,8 @@ function createHudWindowController({
                 height: fitted.height,
                 marginX: margins.marginX,
                 marginY: margins.marginY,
+                offsetX: normalizeHudOffset(margins.offsetX, 0),
+                offsetY: normalizeHudOffset(margins.offsetY, 0),
                 visible: true,
                 screen: scr
               });
@@ -906,6 +985,8 @@ function createHudWindowController({
           corner,
           marginX: margins.marginX,
           marginY: margins.marginY,
+          offsetX: normalizeHudOffset(margins.offsetX, 0),
+          offsetY: normalizeHudOffset(margins.offsetY, 0),
           width: b.width,
           height: b.height,
           visible: visibleNow
@@ -917,6 +998,8 @@ function createHudWindowController({
             height: b.height,
             marginX: margins.marginX,
             marginY: margins.marginY,
+            offsetX: normalizeHudOffset(margins.offsetX, 0),
+            offsetY: normalizeHudOffset(margins.offsetY, 0),
             visible: true,
             display,
             screen: scr
@@ -966,6 +1049,8 @@ function createHudWindowController({
           height: initH,
           marginX: margins.marginX,
           marginY: margins.marginY,
+          offsetX: normalizeHudOffset(margins.offsetX, 0),
+          offsetY: normalizeHudOffset(margins.offsetY, 0),
           visible: true,
           screen: scr
         })
@@ -1001,6 +1086,8 @@ function createHudWindowController({
       corner,
       marginX: margins.marginX,
       marginY: margins.marginY,
+      offsetX: normalizeHudOffset(margins.offsetX, 0),
+      offsetY: normalizeHudOffset(margins.offsetY, 0),
       width: initialBounds.width,
       height: initialBounds.height
     });
@@ -1187,8 +1274,10 @@ module.exports = {
   VISUAL_ONLY_HUD_METRIC_KEYS,
   normalizeHudCorner,
   normalizeHudLayout,
+  getOptionCSideEdgePreset,
   normalizeHudFontSize,
   normalizeHudOpacity,
+  normalizeHudOffset,
   normalizeStatsHudMetrics,
   normalizeNetHudMetrics,
   hasAnyHudMetricEnabled,

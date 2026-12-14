@@ -1876,9 +1876,28 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   transform-origin: center;
 }
 
+.theme-signature-backdrop {
+  contain: strict;
+}
+
 .theme-parallax-layer {
+  contain: layout paint style;
   transform: translate3d(calc(var(--theme-px, 0) * -14px), calc(var(--theme-py, 0) * -10px), 0) scale(1.03);
   transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Keep miniature Theme Studio world previews zero-CPU static compositions */
+[data-theme-card] :is(
+  .theme-spin-slow,
+  .theme-spin-reverse,
+  .theme-arc-pulse,
+  .theme-ruby-shimmer,
+  .theme-matrix-fall,
+  .theme-float-ambient,
+  .theme-symbiote-pulse,
+  .theme-glitch-shift
+) {
+  animation: none !important;
 }
 
 .theme-interactive-aura {
@@ -1917,6 +1936,413 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   );
 }
 
+/* =========================================================================
+   18-THEME COLLECTOR WORLD ARCHITECTURE — DISTINCT CHROME & GLASS DEPTH
+   Lets each theme's bespoke SVG world breathe through translucent surfaces
+   while giving every theme unique geometry, hardware corners & surface grain
+   ========================================================================= */
+.sn-app-header {
+  background: var(--surface-header, rgba(9, 12, 18, 0.84));
+  border-bottom: 1px solid var(--border-header, rgba(255, 255, 255, 0.1));
+  backdrop-filter: blur(14px) saturate(145%);
+}
+
+/* Ensure portal optimizer tooltips stay razor-sharp on all 3 light themes */
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] {
+  background: rgba(255, 255, 255, 0.97) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(var(--th-accent-rgb), 0.25) !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-white {
+  color: #0f172a !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-slate-200,
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-slate-300 {
+  color: #334155 !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-white\/\[0\.04\] {
+  background: rgba(15, 23, 42, 0.05) !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-cyan-950\/85 {
+  background: rgba(14, 116, 144, 0.12) !important;
+  border-color: rgba(14, 116, 144, 0.35) !important;
+  color: #0e7490 !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-emerald-950\/85 {
+  background: rgba(5, 150, 105, 0.12) !important;
+  border-color: rgba(5, 150, 105, 0.35) !important;
+  color: #047857 !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-amber-950\/85 {
+  background: rgba(217, 119, 6, 0.12) !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  color: #b45309 !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-rose-950\/85 {
+  background: rgba(225, 29, 72, 0.12) !important;
+  border-color: rgba(225, 29, 72, 0.35) !important;
+  color: #be123c !important;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-cyan-300\/90 {
+  color: #0e7490 !important;
+}
+
+/* Shared world-glass elevation so backdrop artwork glows behind cards cleanly */
+:root[data-theme] .chrono-plate {
+  position: relative;
+  backdrop-filter: blur(11px) saturate(142%);
+}
+:root[data-theme] .glass-dock {
+  position: relative;
+  backdrop-filter: blur(13px) saturate(145%);
+}
+
+/* 1. FORGED CARBON — Supercar Carbon-Twill Weave & Ember Caliper Stripe */
+:root[data-theme="forged-carbon"] .chrono-plate,
+:root[data-theme="forged-carbon"] .glass-dock {
+  background-color: rgba(11, 14, 21, 0.74);
+  background-image:
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.024) 0 2px, transparent 2px 9px),
+    linear-gradient(155deg, rgba(22, 27, 38, 0.76) 0%, rgba(10, 13, 20, 0.78) 100%);
+  border-left: 2px solid rgba(255, 85, 0, 0.55);
+}
+:root[data-theme="forged-carbon"] .sn-app-header {
+  border-bottom: 1px solid rgba(255, 85, 0, 0.34);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(255, 102, 26, 0.25);
+}
+
+/* 2. WHITE RUBY — Carrara Marble Porcelain & Faceted Pigeon-Blood Ruby Corner */
+:root[data-theme="white-ruby"] .chrono-plate,
+:root[data-theme="white-ruby"] .glass-dock {
+  background-color: rgba(255, 255, 255, 0.78);
+  background-image:
+    linear-gradient(135deg, rgba(225, 29, 72, 0.16) 0 12px, transparent 12.5px),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 241, 244, 0.76) 100%);
+  border-top: 2px solid rgba(225, 29, 72, 0.52);
+  box-shadow: 0 14px 34px -12px rgba(136, 19, 55, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+:root[data-theme="white-ruby"] .sn-app-header {
+  background: rgba(255, 252, 253, 0.84);
+  border-bottom: 1px solid rgba(225, 29, 72, 0.26);
+  box-shadow: 0 6px 24px rgba(136, 19, 55, 0.10);
+}
+
+/* 3. GOLD BRONZE — Swiss Guilloche Watchmaker Sunburst & Rose-Bronze Double Bezel */
+:root[data-theme="gold-bronze"] .chrono-plate,
+:root[data-theme="gold-bronze"] .glass-dock {
+  background-color: rgba(22, 16, 11, 0.75);
+  background-image:
+    radial-gradient(circle at 92% 10%, rgba(217, 155, 67, 0.14) 0%, transparent 48%),
+    linear-gradient(155deg, rgba(36, 25, 16, 0.78) 0%, rgba(16, 11, 8, 0.78) 100%);
+  border-top: 2px solid rgba(232, 185, 102, 0.62);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(217, 155, 67, 0.18);
+}
+:root[data-theme="gold-bronze"] .sn-app-header {
+  background: rgba(20, 14, 9, 0.84);
+  border-bottom: 1px solid rgba(217, 155, 67, 0.36);
+}
+
+/* 4. GOLD SOVEREIGN — Art-Deco 24K Stepped Gilded Corner Brackets */
+:root[data-theme="gold-sovereign"] .chrono-plate,
+:root[data-theme="gold-sovereign"] .glass-dock {
+  background-color: rgba(14, 11, 6, 0.74);
+  background-image:
+    linear-gradient(90deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
+    linear-gradient(180deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
+    linear-gradient(270deg, rgba(251, 191, 36, 0.75) 18px, transparent 18px),
+    linear-gradient(0deg, rgba(251, 191, 36, 0.55) 14px, transparent 14px),
+    linear-gradient(160deg, rgba(28, 22, 10, 0.76) 0%, rgba(10, 8, 5, 0.78) 100%);
+  background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
+  background-position: top left, top left, bottom right, bottom right, center;
+  background-repeat: no-repeat;
+  border-radius: 12px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(253, 224, 71, 0.28);
+}
+:root[data-theme="gold-sovereign"] .sn-app-header {
+  background: rgba(15, 11, 6, 0.84);
+  border-bottom: 2px solid rgba(251, 191, 36, 0.45);
+}
+
+/* 5. GLASS CLEAR MILK — Crystal Alpine Frosted Glass & Prismatic Rim */
+:root[data-theme="glass-clear-milk"] .chrono-plate,
+:root[data-theme="glass-clear-milk"] .glass-dock {
+  background-color: rgba(255, 255, 255, 0.68);
+  background-image:
+    linear-gradient(90deg, rgba(56, 189, 248, 0.25) 0%, rgba(168, 85, 247, 0.16) 50%, rgba(244, 114, 182, 0.22) 100%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.78) 0%, rgba(241, 247, 255, 0.66) 100%);
+  background-size: 100% 2px, 100% 100%;
+  background-position: top, center;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(20px) saturate(185%);
+  box-shadow: 0 14px 36px -14px rgba(14, 116, 144, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.95);
+}
+:root[data-theme="glass-clear-milk"] .sn-app-header {
+  background: rgba(248, 252, 255, 0.76);
+  border-bottom: 1px solid rgba(14, 165, 233, 0.24);
+  backdrop-filter: blur(22px) saturate(190%);
+}
+
+/* 6. GLASS SMOKED SATIN — Architectural Fluted Ribbed Glass & Moonstone Sheen */
+:root[data-theme="glass-smoked-satin"] .chrono-plate,
+:root[data-theme="glass-smoked-satin"] .glass-dock {
+  background-color: rgba(16, 20, 30, 0.70);
+  background-image:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.032) 0 2px, transparent 2px 11px),
+    linear-gradient(165deg, rgba(30, 37, 52, 0.72) 0%, rgba(13, 17, 26, 0.75) 100%);
+  backdrop-filter: blur(18px) saturate(155%);
+  border-top: 1px solid rgba(196, 214, 240, 0.36);
+}
+:root[data-theme="glass-smoked-satin"] .sn-app-header {
+  background: rgba(15, 19, 28, 0.78);
+  border-bottom: 1px solid rgba(186, 208, 235, 0.22);
+}
+
+/* 7. GLASS MICA MILK — Pearlescent Mica Iridescent Sheen & Cobalt Bevel */
+:root[data-theme="glass-mica-milk"] .chrono-plate,
+:root[data-theme="glass-mica-milk"] .glass-dock {
+  background-color: rgba(246, 249, 255, 0.74);
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(59, 130, 246, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 88% 100%, rgba(139, 92, 246, 0.12) 0%, transparent 45%),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.82) 0%, rgba(236, 242, 252, 0.74) 100%);
+  backdrop-filter: blur(18px) saturate(165%);
+  border-top: 2px solid rgba(37, 99, 235, 0.38);
+}
+:root[data-theme="glass-mica-milk"] .sn-app-header {
+  background: rgba(245, 248, 255, 0.80);
+  border-bottom: 1px solid rgba(37, 99, 235, 0.22);
+}
+
+/* 8. DOOMSDAY LATVERIA — Forged Iron Armor Plates, 4 Metallic Rivets & Emerald Arcane Rim */
+:root[data-theme="doomsday-latveria"] .chrono-plate,
+:root[data-theme="doomsday-latveria"] .glass-dock {
+  background-color: rgba(8, 16, 13, 0.74);
+  background-image:
+    radial-gradient(circle at 10px 10px, rgba(167, 243, 208, 0.62) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(167, 243, 208, 0.62) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at 10px calc(100% - 10px), rgba(148, 163, 184, 0.5) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
+    radial-gradient(circle at calc(100% - 10px) calc(100% - 10px), rgba(148, 163, 184, 0.5) 0 2px, rgba(15, 23, 42, 0.9) 2.5px 4px, transparent 4.5px),
+    linear-gradient(160deg, rgba(16, 30, 24, 0.76) 0%, rgba(7, 13, 11, 0.78) 100%);
+  border: 1px solid rgba(34, 197, 94, 0.30);
+  border-top: 2px solid rgba(52, 211, 153, 0.72);
+  border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(34, 197, 94, 0.35);
+}
+:root[data-theme="doomsday-latveria"] .sn-app-header {
+  background: rgba(7, 15, 12, 0.84);
+  border-bottom: 2px solid rgba(34, 197, 94, 0.45);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.85), 0 2px 18px rgba(34, 197, 94, 0.16);
+}
+
+/* 9. DOOMSDAY VOLCANIC — Charred Basalt Plates & Molten Magma Corner Fissures */
+:root[data-theme="doomsday-volcanic"] .chrono-plate,
+:root[data-theme="doomsday-volcanic"] .glass-dock {
+  background-color: rgba(20, 9, 8, 0.74);
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(255, 87, 34, 0.28) 0%, transparent 24%),
+    radial-gradient(circle at 100% 100%, rgba(239, 68, 68, 0.24) 0%, transparent 26%),
+    linear-gradient(160deg, rgba(34, 14, 12, 0.76) 0%, rgba(14, 7, 7, 0.78) 100%);
+  border: 1px solid rgba(251, 113, 56, 0.30);
+  border-top: 2px solid rgba(255, 106, 43, 0.74);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 87, 34, 0.34);
+}
+:root[data-theme="doomsday-volcanic"] .sn-app-header {
+  background: rgba(18, 8, 7, 0.84);
+  border-bottom: 2px solid rgba(255, 92, 38, 0.48);
+}
+
+/* 10. DOOMSDAY BUNKER — Tungsten Vault Plates & Caution-Amber Hazard Chevron Rail */
+:root[data-theme="doomsday-bunker"] .chrono-plate,
+:root[data-theme="doomsday-bunker"] .glass-dock {
+  background-color: rgba(13, 13, 22, 0.75);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.55) 0 7px, rgba(15, 23, 42, 0.85) 7px 14px),
+    linear-gradient(160deg, rgba(22, 21, 38, 0.78) 0%, rgba(10, 11, 19, 0.80) 100%);
+  background-size: 100% 3px, 100% 100%;
+  background-position: top, center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(168, 85, 247, 0.34);
+  border-radius: 10px;
+}
+:root[data-theme="doomsday-bunker"] .sn-app-header {
+  background-color: rgba(12, 12, 22, 0.86);
+  background-image: repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.45) 0 8px, transparent 8px 16px);
+  background-size: 100% 3px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+  border-bottom: 1px solid rgba(168, 85, 247, 0.45);
+}
+
+/* 11. MATRIX — Sharp Construct Terminal [ ] Brackets & CRT Phosphor Scanlines */
+:root[data-theme="matrix"] .chrono-plate,
+:root[data-theme="matrix"] .glass-dock {
+  background-color: rgba(2, 12, 6, 0.70);
+  background-image:
+    repeating-linear-gradient(0deg, rgba(34, 255, 102, 0.036) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, #22ff66 14px, transparent 14px),
+    linear-gradient(180deg, #22ff66 14px, transparent 14px),
+    linear-gradient(270deg, #22ff66 14px, transparent 14px),
+    linear-gradient(0deg, #22ff66 14px, transparent 14px),
+    linear-gradient(165deg, rgba(4, 20, 10, 0.72) 0%, rgba(2, 9, 4, 0.75) 100%);
+  background-size: 100% 100%, 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
+  background-position: center, top left, top left, bottom right, bottom right, center;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  border: 1px solid rgba(34, 255, 102, 0.28);
+  border-radius: 6px;
+  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.92), 0 0 22px -10px rgba(34, 255, 102, 0.32);
+}
+:root[data-theme="matrix"] .sn-app-header {
+  background: rgba(2, 13, 6, 0.82);
+  border-bottom: 1px solid rgba(34, 255, 102, 0.48);
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.85), 0 0 18px rgba(34, 255, 102, 0.16);
+}
+
+/* 12. CYBERPUNK — Night City Notched Cyberdeck & Dual Magenta/Cyan Neon Trim */
+:root[data-theme="cyberpunk"] .chrono-plate,
+:root[data-theme="cyberpunk"] .glass-dock {
+  background-color: rgba(15, 7, 29, 0.72);
+  background-image:
+    linear-gradient(90deg, rgba(255, 42, 133, 0.78) 0%, rgba(253, 224, 71, 0.55) 50%, rgba(0, 240, 255, 0.82) 100%),
+    linear-gradient(160deg, rgba(26, 11, 48, 0.74) 0%, rgba(11, 5, 22, 0.78) 100%);
+  background-size: 100% 2px, 100% 100%;
+  background-position: top, center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  border-bottom: 1px solid rgba(255, 42, 133, 0.42);
+  border-radius: 14px 4px 14px 4px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 42, 133, 0.34);
+}
+:root[data-theme="cyberpunk"] .sn-app-header {
+  background: rgba(14, 6, 26, 0.84);
+  border-bottom: 2px solid rgba(0, 240, 255, 0.45);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.85), 0 2px 20px rgba(255, 42, 133, 0.22);
+}
+
+/* 13. SPIDER-MAN CLASSIC — Scarlet-to-Royal Suit Bar & Radial Corner Silk Webs */
+:root[data-theme="spiderman-classic"] .chrono-plate,
+:root[data-theme="spiderman-classic"] .glass-dock {
+  background-color: rgba(10, 14, 30, 0.73);
+  background-image:
+    linear-gradient(90deg, rgba(239, 35, 60, 0.85) 0%, rgba(239, 35, 60, 0.55) 55%, rgba(37, 99, 235, 0.85) 100%),
+    repeating-radial-gradient(circle at 100% 0%, transparent 0 11px, rgba(255, 255, 255, 0.055) 11px 12px),
+    linear-gradient(155deg, rgba(22, 14, 30, 0.75) 0%, rgba(8, 16, 38, 0.77) 100%);
+  background-size: 100% 2.5px, 90px 90px, 100% 100%;
+  background-position: top, top right, center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(239, 35, 60, 0.30);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.9), 0 0 22px -10px rgba(239, 35, 60, 0.30);
+}
+:root[data-theme="spiderman-classic"] .sn-app-header {
+  background: linear-gradient(90deg, rgba(28, 9, 18, 0.88) 0%, rgba(9, 15, 36, 0.88) 100%);
+  border-bottom: 2px solid rgba(239, 35, 60, 0.55);
+}
+
+/* 14. SPIDER-MAN SYMBIOTE — Liquid Obsidian Oil Gloss & Stark Razor-White Gleam */
+:root[data-theme="spiderman-symbiote"] .chrono-plate,
+:root[data-theme="spiderman-symbiote"] .glass-dock {
+  background-color: rgba(7, 7, 10, 0.72);
+  background-image:
+    linear-gradient(112deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 22%, transparent 45%),
+    linear-gradient(165deg, rgba(16, 16, 22, 0.76) 0%, rgba(4, 4, 6, 0.80) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-top: 2px solid rgba(248, 250, 252, 0.78);
+  box-shadow: 0 22px 46px -12px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+:root[data-theme="spiderman-symbiote"] .sn-app-header {
+  background: rgba(6, 6, 9, 0.86);
+  border-bottom: 2px solid rgba(248, 250, 252, 0.45);
+}
+
+/* 15. SPIDER-MAN SPIDER-VERSE — Ben-Day Halftone Dots & RGB Chromatic Split Frame */
+:root[data-theme="spiderman-spiderverse"] .chrono-plate,
+:root[data-theme="spiderman-spiderverse"] .glass-dock {
+  background-color: rgba(11, 10, 22, 0.73);
+  background-image:
+    radial-gradient(rgba(0, 229, 255, 0.16) 1.2px, transparent 1.4px),
+    radial-gradient(rgba(255, 23, 68, 0.16) 1.2px, transparent 1.4px),
+    linear-gradient(160deg, rgba(20, 12, 34, 0.76) 0%, rgba(9, 10, 22, 0.78) 100%);
+  background-size: 10px 10px, 10px 10px, 100% 100%;
+  background-position: top right, bottom left, center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    -2px -1px 0 rgba(0, 229, 255, 0.44),
+    2px 1px 0 rgba(255, 23, 68, 0.52),
+    0 20px 44px -12px rgba(0, 0, 0, 0.92);
+}
+:root[data-theme="spiderman-spiderverse"] .sn-app-header {
+  background: rgba(12, 9, 22, 0.85);
+  border-bottom: 2px solid rgba(255, 23, 68, 0.65);
+  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.40), 0 10px 30px rgba(0, 0, 0, 0.86);
+}
+
+/* 16. IRON MAN MARK 85 — Crimson/Gold Nanotech Armor & Glowing Arc Reactor Core Bar */
+:root[data-theme="ironman-mark85"] .chrono-plate,
+:root[data-theme="ironman-mark85"] .glass-dock {
+  background-color: rgba(24, 9, 12, 0.73);
+  background-image:
+    linear-gradient(90deg, transparent 15%, rgba(250, 204, 21, 0.75) 32%, rgba(56, 228, 255, 0.96) 50%, rgba(250, 204, 21, 0.75) 68%, transparent 85%),
+    repeating-linear-gradient(60deg, rgba(250, 204, 21, 0.025) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(-60deg, rgba(239, 68, 68, 0.03) 0 1px, transparent 1px 12px),
+    linear-gradient(155deg, rgba(46, 12, 16, 0.75) 0%, rgba(16, 7, 10, 0.78) 100%);
+  background-size: 100% 2.5px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: top, center, center, center;
+  background-repeat: no-repeat, repeat, repeat, no-repeat;
+  border: 1px solid rgba(250, 204, 21, 0.34);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(56, 228, 255, 0.30);
+}
+:root[data-theme="ironman-mark85"] .sn-app-header {
+  background: linear-gradient(90deg, rgba(38, 10, 14, 0.88) 0%, rgba(24, 9, 13, 0.88) 50%, rgba(38, 10, 14, 0.88) 100%);
+  border-bottom: 2px solid rgba(250, 204, 21, 0.56);
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.86), 0 2px 18px rgba(56, 228, 255, 0.20);
+}
+
+/* 17. IRON MAN J.A.R.V.I.S. — Inside-Helmet Holographic Cyan HUD & Targeting Reticle Brackets */
+:root[data-theme="ironman-jarvis"] .chrono-plate,
+:root[data-theme="ironman-jarvis"] .glass-dock {
+  background-color: rgba(3, 21, 38, 0.66);
+  background-image:
+    linear-gradient(90deg, #38e8ff 16px, transparent 16px),
+    linear-gradient(180deg, #38e8ff 16px, transparent 16px),
+    linear-gradient(270deg, #fbbf24 16px, transparent 16px),
+    linear-gradient(0deg, #fbbf24 16px, transparent 16px),
+    linear-gradient(160deg, rgba(6, 36, 62, 0.68) 0%, rgba(3, 16, 30, 0.72) 100%);
+  background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%, 100% 100%;
+  background-position: top left, top left, bottom right, bottom right, center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(56, 232, 255, 0.34);
+  backdrop-filter: blur(13px) saturate(165%);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.86), 0 0 26px -10px rgba(56, 232, 255, 0.38);
+}
+:root[data-theme="ironman-jarvis"] .sn-app-header {
+  background-color: rgba(3, 20, 36, 0.82);
+  background-image: repeating-linear-gradient(90deg, rgba(56, 232, 255, 0.28) 0 1px, transparent 1px 18px);
+  background-size: 100% 5px;
+  background-position: bottom;
+  background-repeat: no-repeat;
+  border-bottom: 1px solid rgba(56, 232, 255, 0.52);
+}
+
+/* 18. IRON MAN STARK — Malibu Stark Workshop CAD Blueprint Grid & Titanium-Gold Drafting Rules */
+:root[data-theme="ironman-stark"] .chrono-plate,
+:root[data-theme="ironman-stark"] .glass-dock {
+  background-color: rgba(10, 18, 30, 0.73);
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.055) 1px, transparent 1px),
+    linear-gradient(160deg, rgba(16, 28, 44, 0.74) 0%, rgba(9, 15, 26, 0.78) 100%);
+  background-size: 24px 24px, 24px 24px, 100% 100%;
+  border: 1px solid rgba(234, 179, 8, 0.30);
+  border-top: 2px solid rgba(245, 208, 122, 0.68);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 0 1px 0 rgba(56, 189, 248, 0.22);
+}
+:root[data-theme="ironman-stark"] .sn-app-header {
+  background: rgba(10, 17, 29, 0.84);
+  border-bottom: 2px solid rgba(245, 208, 122, 0.45);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .icon3d-active-halo {
     animation: icon3dHaloBreath 3.6s ease-in-out infinite;
@@ -1940,53 +2366,225 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
     animation: stageLiteLockBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
   :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .sn-tab-enter {
-    animation: snTabEnter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-spin-slow {
-    animation: themeSpinSlow 42s linear infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-spin-reverse {
-    animation: themeSpinReverse 28s linear infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-arc-pulse {
-    animation: themeArcPulse 3.6s ease-in-out infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-ruby-shimmer {
-    animation: themeRubyShimmer 3.2s ease-in-out infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-matrix-fall {
-    animation: themeMatrixFall 16s linear infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-float-ambient {
-    animation: themeFloatAmbient 5.6s ease-in-out infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-symbiote-pulse {
-    animation: themeSymbiotePulse 4.8s ease-in-out infinite;
-  }
-  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-glitch-shift {
-    animation: themeGlitchShift 5.2s steps(1, end) infinite;
+    animation: snTabEnter 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
   }
   :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-signature-backdrop[data-theme-pulse="true"] .theme-switch-wave {
     animation: themeSwitchBloom 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-spin-slow {
+    animation: themeSpinSlow 46s linear infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-spin-reverse {
+    animation: themeSpinReverse 38s linear infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-arc-pulse {
+    animation: themeArcPulse 5.2s ease-in-out infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-ruby-shimmer {
+    animation: themeRubyShimmer 6.4s ease-in-out infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-matrix-fall {
+    animation: themeMatrixFall 12s linear infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-float-ambient {
+    animation: themeFloatAmbient 7.5s ease-in-out infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-symbiote-pulse {
+    animation: themeSymbiotePulse 6.2s ease-in-out infinite;
+  }
+  :root:not([data-visual-mode="reduced_motion"]):not([data-visual-sleep="true"]) .theme-glitch-shift {
+    animation: themeGlitchShift 8.4s steps(2, end) infinite;
+  }
+
+  /* Full-Overhaul A1 Kinetic Hero Layer GPU Animations (global animated OR Animated tab preview card) */
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-fast,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-fast {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1SpinCw 11s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-med,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-med {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1SpinCw 24s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-ccw-fast,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-ccw-fast {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1SpinCcw 13s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-ccw-med,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-ccw-med {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1SpinCcw 22s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-breathe-strong,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-breathe-strong {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1BreatheStrong 3.8s ease-in-out infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-ripple-ring,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-ripple-ring {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1RippleOut 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-sweep-x,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-sweep-x {
+    animation: a1SweepX 9.5s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-scan-y,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-scan-y {
+    animation: a1ScanY 6.8s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-float-y,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-float-y {
+    animation: a1FloatY 5.6s ease-in-out infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-rise-embers,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-rise-embers {
+    animation: a1RiseEmbers 7.2s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-rise-embers-slow,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-rise-embers-slow {
+    animation: a1RiseEmbers 12.5s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-matrix-drop,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-matrix-drop {
+    animation: a1MatrixDrop 7s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-traffic-lr,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-traffic-lr {
+    animation: a1TrafficLR 5.8s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-traffic-rl,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-traffic-rl {
+    animation: a1TrafficRL 7.1s linear infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-glitch-step,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-glitch-step {
+    animation: a1GlitchStep 3.6s steps(2, end) infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spider-tingle,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spider-tingle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1SpiderTingle 3.2s ease-in-out infinite;
+  }
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-tendril-sway,
+  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-tendril-sway {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: a1TendrilSway 6.4s ease-in-out infinite;
+  }
+  /* Static Option S1: Calm opacity-only breathing glow restricted to iconic signature emblems */
+  :root[data-theme-motion="static"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .s1-emblem-breathe,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-static .s1-emblem-breathe {
+    animation: s1EmblemBreathe 5.4s ease-in-out infinite;
+  }
 }
 
-/* Reduced motion & Visual Sleep (tray hidden / minimized / fullscreen game) */
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .icon3d-img,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .icon3d-core-layer,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .icon3d-stage:hover .icon3d-img,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) button:hover > span > .icon3d-stage .icon3d-img,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) button:hover > .icon3d-stage .icon3d-img,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .theme-parallax-layer {
+@keyframes s1EmblemBreathe {
+  0%, 100% { opacity: 0.48; }
+  50% { opacity: 1; }
+}
+@keyframes a1SpinCw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes a1SpinCcw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes a1BreatheStrong {
+  0%, 100% { opacity: 0.42; transform: scale(0.96); }
+  50% { opacity: 0.96; transform: scale(1.06); }
+}
+@keyframes a1RippleOut {
+  0% { opacity: 0.85; transform: scale(0.74); }
+  100% { opacity: 0; transform: scale(1.28); }
+}
+@keyframes a1SweepX {
+  0% { transform: translate3d(-260px, 0, 0); opacity: 0; }
+  20% { opacity: 0.55; }
+  80% { opacity: 0.55; }
+  100% { transform: translate3d(1480px, 0, 0); opacity: 0; }
+}
+@keyframes a1ScanY {
+  0% { transform: translate3d(0, -10px, 0); opacity: 0; }
+  15% { opacity: 0.42; }
+  85% { opacity: 0.42; }
+  100% { transform: translate3d(0, 910px, 0); opacity: 0; }
+}
+@keyframes a1FloatY {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -18px, 0); }
+}
+@keyframes a1RiseEmbers {
+  0% { transform: translate3d(0, 80px, 0); opacity: 0; }
+  15% { opacity: 0.85; }
+  85% { opacity: 0.72; }
+  100% { transform: translate3d(-24px, -780px, 0); opacity: 0; }
+}
+@keyframes a1MatrixDrop {
+  0% { transform: translate3d(0, -140px, 0); opacity: 0; }
+  12% { opacity: 0.7; }
+  88% { opacity: 0.65; }
+  100% { transform: translate3d(0, 980px, 0); opacity: 0; }
+}
+@keyframes a1TrafficLR {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(2100px, 0, 0); }
+}
+@keyframes a1TrafficRL {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-2100px, 0, 0); }
+}
+@keyframes a1GlitchStep {
+  0%, 84%, 100% { transform: translate3d(0, 0, 0); opacity: 0.62; }
+  86% { transform: translate3d(-6px, 2px, 0); opacity: 0.95; }
+  89% { transform: translate3d(7px, -2px, 0); opacity: 0.85; }
+  92% { transform: translate3d(-3px, 1px, 0); opacity: 0.72; }
+}
+@keyframes a1SpiderTingle {
+  0%, 100% { opacity: 0.34; transform: scale(0.95) rotate(-1.5deg); }
+  45% { opacity: 0.88; transform: scale(1.06) rotate(1.5deg); }
+  55% { opacity: 0.54; transform: scale(1.01) rotate(-0.8deg); }
+  65% { opacity: 0.92; transform: scale(1.08) rotate(2deg); }
+}
+@keyframes a1TendrilSway {
+  0%, 100% { transform: translate3d(0, 0, 0) scaleY(1); }
+  50% { transform: translate3d(-12px, 8px, 0) scaleY(1.05); }
+}
+
+/* Reduced motion, Static (S1), & Visual Sleep (tray hidden / minimized / fullscreen game) */
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .icon3d-img,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .icon3d-core-layer,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .icon3d-stage:hover .icon3d-img,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) button:hover > span > .icon3d-stage .icon3d-img,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) button:hover > .icon3d-stage .icon3d-img,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .theme-parallax-layer {
   transform: none;
   transition: none;
 }
 
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .icon3d-sheen,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .chrono-btn::after,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .theme-interactive-aura,
-:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .theme-switch-wave {
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .theme-interactive-aura,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"], [data-theme-motion="static"]) .theme-switch-wave {
   display: none;
+}
+
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .icon3d-sheen,
+:root:is([data-visual-mode="reduced_motion"], [data-visual-sleep="true"]) .chrono-btn::after {
+  display: none;
+}
+
+:root[data-theme-motion="static"] .theme-signature-backdrop :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway),
+.theme-preview-static :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway) {
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1995,7 +2593,9 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
     transition: none !important;
   }
   .theme-interactive-aura,
-  .theme-switch-wave {
+  .theme-switch-wave,
+  .theme-kinetic-hero-layer,
+  .theme-static-emblem-glow {
     display: none !important;
   }
 }
@@ -2021,6 +2621,6 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   border-radius: 1rem;
 }
 
-:root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .stage-lite-lock-burst, .icon3d-active-halo, .sn-tab-enter, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .theme-switch-wave) {
+:root[data-visual-sleep="true"] :is(.animate-spin, .animate-pulse, .animate-bounce, .stage-lite-active, .stage-lite-settle, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .stage-lite-lock-burst, .icon3d-active-halo, .sn-tab-enter, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .theme-switch-wave, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .s1-emblem-breathe) {
   animation-play-state: paused !important;
 }

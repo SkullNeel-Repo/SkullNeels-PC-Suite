@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   FolderOpen,
   ChevronRight,
@@ -6,21 +6,23 @@ import {
   XCircle,
   ExternalLink,
   HardDrive,
-  RotateCcw
+  RotateCcw,
+  CheckCircle2
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 
 const SEGMENT_COLORS = [
   '#ff661a',
-  '#22f3c4',
   '#38bdf8',
   '#a855f7',
   '#f59e0b',
   '#ec4899',
-  '#10b981',
-  '#6366f1'
+  '#6366f1',
+  '#14b8a6',
+  '#f97316'
 ];
+const FREE_SPACE_COLOR = '#22f3c4';
 
 function formatBytes(bytes) {
   const num = Number(bytes) || 0;
@@ -34,10 +36,21 @@ function formatBytes(bytes) {
 export default function DiskVisualizerPanel({ onLog }) {
   const [rootPath, setRootPath] = useState('C:\\');
   const [customPath, setCustomPath] = useState('');
+  const [drives, setDrives] = useState([]);
   const [treeResult, setTreeResult] = useState(null);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
   const [hoveredIdx, setHoveredIdx] = useState(null);
   const [scanning, setScanning] = useState(false);
+  const [includeFreeSlice, setIncludeFreeSlice] = useState(true);
+
+  const loadDrives = useCallback(async () => {
+    try {
+      const list = await window.electronAPI?.getDriveSpace?.();
+      if (Array.isArray(list) && list.length > 0) {
+        setDrives(list.filter(Boolean));
+      }
+    } catch {}
+  }, []);
 
   const runScan = useCallback(async (targetOverride) => {
     const target = (targetOverride ?? (rootPath === 'custom' ? customPath.trim() : rootPath)) || 'C:\\';
@@ -45,7 +58,7 @@ export default function DiskVisualizerPanel({ onLog }) {
     onLog?.({
       title: 'Disk Space Visualizer Scan',
       type: 'info',
-      message: `Mapping folder sizes under ${target}...`
+      message: `Mapping occupied & available free space under ${target}...`
     });
     try {
       const res = await window.electronAPI?.analyzeDiskSpaceTree?.(target, { maxDepth: 4, topChildren: 10 });
@@ -53,10 +66,11 @@ export default function DiskVisualizerPanel({ onLog }) {
         setTreeResult(res);
         setBreadcrumbs([res.root]);
         setHoveredIdx(null);
+        const freeSummary = res.volumeStats?.freeBytes ? ` · ${formatBytes(res.volumeStats.freeBytes)} free` : '';
         onLog?.({
           title: 'Disk Space Tree Ready',
           type: 'success',
-          message: `Mapped ${formatBytes(res.root.sizeBytes)} across ${(res.scannedEntries || 0).toLocaleString()} entries in ${target}.`
+          message: `Mapped ${formatBytes(res.root.sizeBytes)} occupied across ${(res.scannedEntries || 0).toLocaleString()} entries in ${target}${freeSummary}.`
         });
       }
     } catch (err) {
@@ -67,6 +81,7 @@ export default function DiskVisualizerPanel({ onLog }) {
   }, [rootPath, customPath, onLog]);
 
   useEffect(() => {
+    loadDrives();
     runScan('C:\\');
   }, []);
 
@@ -76,21 +91,75 @@ export default function DiskVisualizerPanel({ onLog }) {
     onLog?.({ title: 'Disk Tree Scan Cancelled', type: 'warning', message: 'Aborted active directory walk.' });
   };
 
+  // Resolve real volumeStats from either analyzeDiskSpaceTree().volumeStats or getDriveSpace()
+  const volumeStats = useMemo(() => {
+    if (treeResult?.volumeStats && Number(treeResult.volumeStats.totalBytes) > 0) {
+      return treeResult.volumeStats;
+    }
+    const activeTarget = (rootPath === 'custom' ? customPath : rootPath) || 'C:\\';
+    const matchLetter = String(activeTarget).trim().slice(0, 2).toUpperCase();
+    const matchedDrive = drives.find((d) => {
+      const raw = String(d?.drive || d?.name || d?.letter || '').toUpperCase();
+      return raw.startsWith(matchLetter);
+    });
+    if (matchedDrive) {
+      const totalBytes = Number(matchedDrive.totalBytes) || ((Number(matchedDrive.totalGB) || 0) * (1024 ** 3));
+      const freeBytes = Number(matchedDrive.freeBytes) || ((Number(matchedDrive.freeGB) || 0) * (1024 ** 3));
+      const usedBytes = Number(matchedDrive.usedBytes) || Math.max(0, totalBytes - freeBytes);
+      if (totalBytes > 0) {
+        return {
+          root: `${matchLetter}\\`,
+          totalBytes,
+          usedBytes,
+          freeBytes,
+          usedPercent: Number(((usedBytes / totalBytes) * 100).toFixed(1)),
+          freePercent: Number(((freeBytes / totalBytes) * 100).toFixed(1))
+        };
+      }
+    }
+    return null;
+  }, [treeResult, drives, rootPath, customPath]);
+
   const currentNode = breadcrumbs[breadcrumbs.length - 1] || treeResult?.root || null;
-  const children = Array.isArray(currentNode?.children) ? currentNode.children : [];
-  const totalBytes = Number(currentNode?.sizeBytes) || 1;
+  const isAtRoot = breadcrumbs.length <= 1;
+  const baseChildren = Array.isArray(currentNode?.children) ? currentNode.children : [];
+
+  const displayItems = useMemo(() => {
+    if (isAtRoot && includeFreeSlice && volumeStats && volumeStats.freeBytes > 0) {
+      return [
+        ...baseChildren,
+        {
+          name: 'Available Free Space',
+          path: volumeStats.root || rootPath,
+          sizeBytes: volumeStats.freeBytes,
+          fileCount: 0,
+          type: 'free_space',
+          children: []
+        }
+      ];
+    }
+    return baseChildren;
+  }, [baseChildren, isAtRoot, includeFreeSlice, volumeStats, rootPath]);
+
+  const totalRingBytes = useMemo(() => {
+    if (isAtRoot && includeFreeSlice && volumeStats && volumeStats.freeBytes > 0) {
+      return Math.max(1, (Number(currentNode?.sizeBytes) || 0) + volumeStats.freeBytes);
+    }
+    return Math.max(1, Number(currentNode?.sizeBytes) || 1);
+  }, [currentNode, isAtRoot, includeFreeSlice, volumeStats]);
 
   // Compute SVG donut ring segments
   const ringRadius = 64;
   const ringCircumference = 2 * Math.PI * ringRadius;
   let cumulativeOffset = 0;
-  const ringSegments = children.map((child, idx) => {
-    const share = Math.max(0.01, (Number(child.sizeBytes) || 0) / totalBytes);
+  const ringSegments = displayItems.map((child, idx) => {
+    const share = Math.max(0.01, (Number(child.sizeBytes) || 0) / totalRingBytes);
     const dashLen = share * ringCircumference;
+    const isFree = child.type === 'free_space';
     const seg = {
       child,
       idx,
-      color: SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
+      color: isFree ? FREE_SPACE_COLOR : SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
       dashArray: `${Math.max(2, dashLen - 2)} ${ringCircumference}`,
       dashOffset: -cumulativeOffset,
       pct: Math.round(share * 1000) / 10
@@ -99,10 +168,10 @@ export default function DiskVisualizerPanel({ onLog }) {
     return seg;
   });
 
-  const focusedNode = hoveredIdx !== null && children[hoveredIdx] ? children[hoveredIdx] : currentNode;
+  const focusedNode = hoveredIdx !== null && displayItems[hoveredIdx] ? displayItems[hoveredIdx] : currentNode;
 
   const drillInto = (node) => {
-    if (!node || !Array.isArray(node.children) || node.children.length === 0) return;
+    if (!node || node.type === 'free_space' || !Array.isArray(node.children) || node.children.length === 0) return;
     setBreadcrumbs((prev) => [...prev, node]);
     setHoveredIdx(null);
   };
@@ -111,6 +180,33 @@ export default function DiskVisualizerPanel({ onLog }) {
     setBreadcrumbs((prev) => prev.slice(0, index + 1));
     setHoveredIdx(null);
   };
+
+  const driveOptions = useMemo(() => {
+    if (drives.length > 0) {
+      const seen = new Set();
+      const opts = [];
+      for (const d of drives) {
+        const rawCandidate = String(d?.mount || d?.drive || d?.deviceId || d?.caption || d?.name || d?.letter || '').trim();
+        const raw = (rawCandidate || 'C:').replace(/\\+$/, '');
+        const root = /^[A-Za-z]$/.test(raw) ? `${raw.toUpperCase()}:\\` : `${raw}\\`;
+        const key = root.toUpperCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const freeText = d?.freeFormatted || (d?.freeGB !== undefined ? `${d.freeGB} GB` : '');
+        const totalText = d?.totalFormatted || (d?.totalGB !== undefined ? `${d.totalGB} GB` : '');
+        opts.push({
+          value: root,
+          label: freeText && totalText ? `Drive ${root} (${freeText} free / ${totalText})` : `Drive ${root}`
+        });
+      }
+      if (opts.length > 0) return opts;
+    }
+    return [
+      { value: 'C:\\', label: 'Drive C:\\' },
+      { value: 'D:\\', label: 'Drive D:\\' },
+      { value: 'E:\\', label: 'Drive E:\\' }
+    ];
+  }, [drives]);
 
   return (
     <div data-search-target="storage-visualizer" className="space-y-4">
@@ -124,20 +220,24 @@ export default function DiskVisualizerPanel({ onLog }) {
               </h3>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Visualize what is consuming drive space by folder. Click any subfolder block to drill down.
+              Compare total drive capacity, occupied folder space, and available free space. Click any subfolder block to drill down.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={rootPath}
-              onChange={(e) => setRootPath(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRootPath(next);
+                if (next !== 'custom') runScan(next);
+              }}
               aria-label="Disk visualizer drive scope"
               className="bg-[#07090e] border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
             >
-              <option value="C:\">Drive C:\</option>
-              <option value="D:\">Drive D:\</option>
-              <option value="E:\">Drive E:\</option>
+              {driveOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
               <option value="custom">Custom Path...</option>
             </select>
 
@@ -173,13 +273,74 @@ export default function DiskVisualizerPanel({ onLog }) {
           </div>
         </div>
 
+        {/* Drive Volume Capacity Overview — Occupied vs Available Free Space */}
+        {volumeStats && (
+          <div className="chrono-well rounded-2xl p-3.5 space-y-2.5 border border-emerald-500/20 font-mono">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-xl bg-black/35 border border-white/[0.07] px-3 py-2">
+                <div className="text-[9.5px] text-slate-400 uppercase tracking-wider">Volume Capacity ({volumeStats.root})</div>
+                <div className="text-sm font-black text-white mt-0.5">{formatBytes(volumeStats.totalBytes)}</div>
+              </div>
+              <div className="rounded-xl bg-black/35 border border-[#ff661a]/25 px-3 py-2">
+                <div className="text-[9.5px] text-slate-400 uppercase tracking-wider">Occupied Space ({volumeStats.usedPercent}%)</div>
+                <div className="text-sm font-black text-[#ff7029] mt-0.5">{formatBytes(volumeStats.usedBytes)}</div>
+              </div>
+              <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/35 px-3 py-2">
+                <div className="text-[9.5px] text-emerald-300/90 uppercase tracking-wider flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-[#22f3c4]" />
+                  <span>Available Free Space ({volumeStats.freePercent}%)</span>
+                </div>
+                <div className="text-sm font-black text-[#22f3c4] mt-0.5">{formatBytes(volumeStats.freeBytes)}</div>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="h-2.5 rounded-full bg-slate-900/90 overflow-hidden flex border border-white/10">
+                <div
+                  className="h-full bg-gradient-to-r from-[#ff5500] to-[#ff8533] transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, volumeStats.usedPercent))}%` }}
+                  title={`Occupied: ${formatBytes(volumeStats.usedBytes)} (${volumeStats.usedPercent}%)`}
+                />
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-[#22f3c4] transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, volumeStats.freePercent))}%` }}
+                  title={`Available Free: ${formatBytes(volumeStats.freeBytes)} (${volumeStats.freePercent}%)`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-sm bg-[#ff661a]" />
+                    Occupied ({formatBytes(volumeStats.usedBytes)})
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[#22f3c4]">
+                    <span className="w-2 h-2 rounded-sm bg-[#22f3c4]" />
+                    Available Free ({formatBytes(volumeStats.freeBytes)})
+                  </span>
+                </div>
+                {isAtRoot && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300 hover:text-white">
+                    <input
+                      type="checkbox"
+                      checked={includeFreeSlice}
+                      onChange={(e) => setIncludeFreeSlice(e.target.checked)}
+                      className="accent-[#22f3c4]"
+                    />
+                    <span>Show Free Space in Chart</span>
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         <SafetyTierBadge
           variant="banner"
           title="100% Read-Only Storage Map"
           safety={{
             tier: 'safe_recommended',
-            plainSummary: 'Reads directory sizes without modifying or deleting any files. Use Explorer icons to inspect large folders before removing anything.',
-            nativeMethod: 'Bounded non-blocking user-mode directory traversal with AbortSignal cancellation.'
+            plainSummary: 'Reads directory sizes and volume free space without modifying or deleting any files. Use Explorer icons to inspect large folders before removing anything.',
+            nativeMethod: 'Bounded non-blocking user-mode directory traversal + OS statfs volume capacity query.'
           }}
         />
 
@@ -220,7 +381,7 @@ export default function DiskVisualizerPanel({ onLog }) {
         {scanning ? (
           <div className="chrono-well rounded-2xl p-10 flex flex-col items-center justify-center gap-3 text-slate-300 font-mono text-xs">
             <Loader2 className="w-7 h-7 text-[#ff661a] animate-spin" />
-            <span>Walking folder hierarchy and aggregating sizes...</span>
+            <span>Walking folder hierarchy and reading available volume free space...</span>
           </div>
         ) : !currentNode ? (
           <div className="chrono-well rounded-2xl p-8 text-center text-xs text-slate-400 font-mono">
@@ -231,7 +392,7 @@ export default function DiskVisualizerPanel({ onLog }) {
             {/* Left: Interactive Sunburst Ring */}
             <div className="lg:col-span-5 chrono-well rounded-2xl p-4 flex flex-col items-center justify-center space-y-3">
               <div className="relative w-48 h-48 flex items-center justify-center">
-                <svg className="w-48 h-48 -rotate-90" viewBox="0 0 160 160" role="img" aria-label="Disk usage sunburst chart">
+                <svg className="w-48 h-48 -rotate-90" viewBox="0 0 160 160" role="img" aria-label="Disk usage and free space sunburst chart">
                   <circle
                     cx="80"
                     cy="80"
@@ -262,11 +423,15 @@ export default function DiskVisualizerPanel({ onLog }) {
                   <span className="text-[10px] font-mono text-slate-400 truncate max-w-[110px]">
                     {focusedNode?.name}
                   </span>
-                  <span className="text-base font-mono font-black text-white">
+                  <span className={`text-base font-mono font-black ${focusedNode?.type === 'free_space' ? 'text-[#22f3c4]' : 'text-white'}`}>
                     {formatBytes(focusedNode?.sizeBytes)}
                   </span>
                   <span className="text-[10px] font-mono text-[#22f3c4]">
-                    {focusedNode?.fileCount ? `${Number(focusedNode.fileCount).toLocaleString()} files` : ''}
+                    {focusedNode?.type === 'free_space'
+                      ? 'Available Space'
+                      : focusedNode?.fileCount
+                        ? `${Number(focusedNode.fileCount).toLocaleString()} files`
+                        : ''}
                   </span>
                 </div>
               </div>
@@ -279,24 +444,29 @@ export default function DiskVisualizerPanel({ onLog }) {
 
             {/* Right: Proportional Treemap & Drill-Down Bars */}
             <div className="lg:col-span-7 space-y-2">
-              {children.length === 0 ? (
+              {displayItems.length === 0 ? (
                 <div className="chrono-well rounded-xl p-6 text-center text-xs font-mono text-slate-400">
                   Leaf folder — no further subdirectories to expand.
                 </div>
               ) : (
-                children.map((child, idx) => {
-                  const pct = Math.max(1, Math.round(((Number(child.sizeBytes) || 0) / totalBytes) * 1000) / 10);
-                  const canDrill = Array.isArray(child.children) && child.children.length > 0;
-                  const color = SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
+                displayItems.map((child, idx) => {
+                  const isFree = child.type === 'free_space';
+                  const pct = Math.max(0.1, Math.round(((Number(child.sizeBytes) || 0) / totalRingBytes) * 1000) / 10);
+                  const canDrill = !isFree && Array.isArray(child.children) && child.children.length > 0;
+                  const color = isFree ? FREE_SPACE_COLOR : SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
 
                   return (
                     <div
-                      key={`${child.path}-${idx}`}
+                      key={`${child.path}-${child.type}-${idx}`}
                       onMouseEnter={() => setHoveredIdx(idx)}
                       onMouseLeave={() => setHoveredIdx(null)}
                       onClick={() => canDrill && drillInto(child)}
                       className={`chrono-well rounded-xl p-3 space-y-1.5 border transition ${
-                        canDrill ? 'cursor-pointer hover:border-white/25' : 'border-transparent'
+                        isFree
+                          ? 'border-emerald-500/35 bg-emerald-950/20'
+                          : canDrill
+                            ? 'cursor-pointer hover:border-white/25 border-transparent'
+                            : 'border-transparent'
                       } ${hoveredIdx === idx ? 'border-white/30' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -305,10 +475,17 @@ export default function DiskVisualizerPanel({ onLog }) {
                             className="w-2.5 h-2.5 rounded-sm shrink-0"
                             style={{ backgroundColor: color }}
                           />
-                          <FolderOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span className="text-xs font-bold text-white truncate" title={child.path}>
+                          {isFree
+                            ? <CheckCircle2 className="w-3.5 h-3.5 text-[#22f3c4] shrink-0" />
+                            : <FolderOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+                          <span className={`text-xs font-bold truncate ${isFree ? 'text-[#22f3c4]' : 'text-white'}`} title={child.path}>
                             {child.name}
                           </span>
+                          {isFree && (
+                            <span className="text-[9px] font-mono text-emerald-200 bg-emerald-950/70 border border-emerald-400/40 px-1.5 py-0.5 rounded shrink-0">
+                              UNALLOCATED / FREE
+                            </span>
+                          )}
                           {canDrill && (
                             <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-500/30 px-1.5 py-0.5 rounded shrink-0">
                               DRILL IN ({child.children.length})
@@ -316,9 +493,9 @@ export default function DiskVisualizerPanel({ onLog }) {
                           )}
                         </div>
                         <div className="flex items-center gap-2 shrink-0 font-mono text-xs">
-                          <span className="font-bold text-white">{formatBytes(child.sizeBytes)}</span>
+                          <span className={`font-bold ${isFree ? 'text-[#22f3c4]' : 'text-white'}`}>{formatBytes(child.sizeBytes)}</span>
                           <span className="text-[10px] text-slate-400 w-11 text-right">{pct}%</span>
-                          {child.type !== 'other' && (
+                          {!isFree && child.type !== 'other' && (
                             <button
                               type="button"
                               onClick={(e) => {

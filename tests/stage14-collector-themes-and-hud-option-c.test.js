@@ -1,0 +1,111 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const ROOT = path.resolve(__dirname, '..');
+
+async function loadAppThemes() {
+  const themesSrc = fs.readFileSync(path.join(ROOT, 'src', 'themes', 'themes.js'), 'utf8');
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(themesSrc, 'utf8').toString('base64')}`;
+  const mod = await import(dataUrl);
+  return mod.APP_THEMES;
+}
+
+test('Stage 14: all 18 themes have unique collector gauge variants, artwork plates, and A1/S1 metadata', async () => {
+  const APP_THEMES = await loadAppThemes();
+  const {
+    THEME_COLLECTOR_CONFIG,
+    getThemeCollectorConfig,
+    normalizeThemeMotionMode,
+    resolveEffectiveThemeMotion
+  } = await import(pathToFileURL(path.join(ROOT, 'src', 'themes', 'themeCollectorConfig.mjs')).href);
+
+  assert.equal(APP_THEMES.length, 18);
+  const seenVariants = new Set();
+
+  for (const theme of APP_THEMES) {
+    const cfg = THEME_COLLECTOR_CONFIG[theme.id];
+    assert.ok(cfg, `Missing collector config for ${theme.id}`);
+    assert.ok(cfg.gaugeVariant && typeof cfg.gaugeVariant === 'string', `Missing gaugeVariant for ${theme.id}`);
+    assert.ok(!seenVariants.has(cfg.gaugeVariant), `Duplicate gaugeVariant ${cfg.gaugeVariant} on ${theme.id}`);
+    seenVariants.add(cfg.gaugeVariant);
+
+    assert.ok(cfg.gaugeLabel && cfg.gaugeLabel.length > 3, `Missing gaugeLabel for ${theme.id}`);
+    assert.ok(cfg.staticGlowLabel && cfg.staticGlowLabel.length > 3, `Missing staticGlowLabel for ${theme.id}`);
+    assert.ok(cfg.kineticLabel && cfg.kineticLabel.length > 3, `Missing kineticLabel for ${theme.id}`);
+    assert.ok(cfg.kineticFxType && cfg.kineticFxType.length > 2, `Missing kineticFxType for ${theme.id}`);
+
+    if (cfg.artFile) {
+      const artPath = path.join(ROOT, 'src', 'assets', 'images', cfg.artFile);
+      assert.ok(fs.existsSync(artPath), `Collector artwork missing on disk: ${artPath}`);
+    }
+
+    assert.deepEqual(getThemeCollectorConfig(theme.id), cfg);
+  }
+
+  assert.equal(seenVariants.size, 18, 'All 18 themes must have distinct bespoke gauge variants');
+  assert.equal(normalizeThemeMotionMode('animated'), 'animated');
+  assert.equal(normalizeThemeMotionMode('static'), 'static');
+  assert.equal(normalizeThemeMotionMode('invalid-value', 'static'), 'static');
+
+  // Auto-freeze guarantees in-game (visualSleep) & OS reduced-motion
+  assert.equal(resolveEffectiveThemeMotion('animated', { visualSleep: false, prefersReducedMotion: false }), 'animated');
+  assert.equal(resolveEffectiveThemeMotion('animated', { visualSleep: true, prefersReducedMotion: false }), 'static');
+  assert.equal(resolveEffectiveThemeMotion('animated', { visualSleep: false, prefersReducedMotion: true }), 'static');
+  assert.equal(resolveEffectiveThemeMotion('static', { visualSleep: false, prefersReducedMotion: false }), 'static');
+});
+
+test('Stage 14: ThemePickerModal enforces organized Static/Animated tabs and click-only selection (no hover apply)', () => {
+  const pickerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ThemePickerModal.jsx'), 'utf8');
+  assert.ok(!pickerSrc.includes('onMouseEnter'), 'ThemePickerModal must NOT apply/preview themes on hover');
+  assert.ok(!pickerSrc.includes('applyTempThemePreview'), 'ThemePickerModal must NOT mutate document theme on hover');
+  assert.ok(pickerSrc.includes('data-theme-edition-tab'), 'ThemePickerModal must provide dedicated Static/Animated edition tabs');
+  assert.ok(pickerSrc.includes('data-theme-catalog={catalogEdition}'), 'ThemePickerModal must render edition-organized catalog panel');
+});
+
+test('Stage 14: Option C Side-Edge HUD layout, alignment, GPU micro-bars, and validator support', () => {
+  const hudLayout = require('../electron/hud-layout.js');
+  const ipcValidator = require('../electron/ipc-validator.js');
+
+  assert.ok(hudLayout.VALID_HUD_LAYOUTS.includes('side-stack'), 'VALID_HUD_LAYOUTS must include side-stack');
+  assert.equal(hudLayout.DEFAULT_STATS_HUD_LAYOUT, 'horizontal', 'Keep backwards-compatible default layout');
+
+  const presetRight = hudLayout.getOptionCSideEdgePreset('right');
+  assert.equal(presetRight.statsHudLayout, 'side-stack');
+  assert.equal(presetRight.statsHudZone, 'middle-right');
+
+  const presetLeft = hudLayout.getOptionCSideEdgePreset('left');
+  assert.equal(presetLeft.statsHudLayout, 'side-stack');
+  assert.equal(presetLeft.statsHudZone, 'middle-left');
+
+  const validRes = ipcValidator.CHANNEL_VALIDATORS['tray:updateSettings']([{
+    statsHudLayout: 'side-stack',
+    statsHudCorner: 'middle-right',
+    themeMotionMode: 'static'
+  }]);
+  assert.equal(validRes.valid, true, 'tray:updateSettings must accept side-stack and themeMotionMode=static');
+
+  const invalidLayout = ipcValidator.CHANNEL_VALIDATORS['tray:updateSettings']([{ statsHudLayout: 'bogus-layout' }]);
+  assert.equal(invalidLayout.valid, false, 'tray:updateSettings must reject unknown statsHudLayout');
+
+  const invalidMotion = ipcValidator.CHANNEL_VALIDATORS['tray:updateSettings']([{ themeMotionMode: 'bogus-motion' }]);
+  assert.equal(invalidMotion.valid, false, 'tray:updateSettings must reject unknown themeMotionMode');
+
+  const hudThemeSrc = fs.readFileSync(path.join(ROOT, 'electron', 'hud-theme.js'), 'utf8');
+  assert.ok(hudThemeSrc.includes('side-stack'), 'hud-theme.js must handle side-stack layout');
+  assert.ok(hudThemeSrc.includes('middle-right'), 'hud-theme.js must align middle-right zone');
+
+  const overlayHtml = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  assert.ok(overlayHtml.includes('[data-layout="side-stack"]'), 'overlay.html must style side-stack layout');
+  assert.ok(!/backdrop-filter/i.test(overlayHtml), 'overlay.html must have zero DWM backdrop-filter blur');
+  assert.ok(overlayHtml.includes('contain: strict'), 'overlay.html must isolate micro-bar layout via contain: strict');
+});
+
+test('Stage 14: telemetry_native.cs implements PresentMon-style no-op filtering and per-SwapChain lock', () => {
+  const nativeCs = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'telemetry_native.cs'), 'utf8');
+  assert.ok(nativeCs.includes('DXGI_PRESENT_TEST'), 'telemetry_native.cs must filter DXGI_PRESENT_TEST');
+  assert.ok(nativeCs.includes('DXGI_PRESENT_DO_NOT_SEQUENCE'), 'telemetry_native.cs must filter DXGI_PRESENT_DO_NOT_SEQUENCE');
+  assert.ok(nativeCs.includes('AcceptSwapChain'), 'telemetry_native.cs must lock onto dominant SwapChain per PID');
+});

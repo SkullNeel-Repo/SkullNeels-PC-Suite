@@ -709,7 +709,7 @@ class NativeTelemetryService extends EventEmitter {
         this.killProc(true);
         this.syncProcess();
       }
-    }, 2500);
+    }, 5000);
     if (typeof this.watchTimer.unref === 'function') this.watchTimer.unref();
   }
 

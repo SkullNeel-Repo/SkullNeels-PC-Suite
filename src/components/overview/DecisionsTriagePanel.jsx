@@ -8,7 +8,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
-import { ALLOWED_TRIAGE_TARGETS, TRIAGE_PRESETS } from '../../utils/decisionsTriage.mjs';
+import { ALLOWED_TRIAGE_TARGETS, TRIAGE_PRESETS, evaluateLocalTriage } from '../../utils/decisionsTriage.mjs';
 
 const TARGET_LABELS = {
   crash: 'Crash / BSOD',
@@ -76,41 +76,30 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
 
     setIsEvaluating(true);
     try {
-      const response = await fetch('/api/decisions/triage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetType,
-          itemTitle: itemTitle.trim() || 'Diagnostic Report',
-          diagnosticText: diagnosticText.trim()
-        })
+      const data = evaluateLocalTriage({
+        targetType,
+        itemTitle: itemTitle.trim() || 'Diagnostic Report',
+        diagnosticText: diagnosticText.trim()
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.ok) {
-        const errPayload = {
-          message: data.error || `Triage request failed (HTTP ${response.status}).`,
-          hint: data.hint || ''
-        };
-        setApiError(errPayload);
-        setResult(null);
-        onLog?.({
-          title: 'Calibrated Triage Error',
-          type: 'warning',
-          message: errPayload.message
+      if (!data.ok) {
+        setApiError({
+          message: data.error || 'Could not evaluate diagnostic input.',
+          hint: ''
         });
+        setResult(null);
         return;
       }
 
       setResult(data);
       onLog?.({
-        title: 'Calibrated Triage Complete',
+        title: 'Offline Triage Complete',
         type: 'success',
-        message: `${data.itemTitle}: routed to ${ROUTE_LABELS[data.answers?.recommended_route?.routedChoice] || data.answers?.recommended_route?.choice || 'review'}.`
+        message: `${data.itemTitle}: routed to ${ROUTE_LABELS[data.answers?.recommended_route?.routedChoice] || data.answers?.recommended_route?.choice || 'review'} (local engine).`
       });
     } catch (err) {
       setApiError({
-        message: err?.message || 'Unable to reach the triage API endpoint.',
+        message: err?.message || 'Unexpected error during local triage evaluation.',
         hint: ''
       });
       setResult(null);
@@ -132,6 +121,8 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
       onSelectTab('cleaner', 'system');
     } else if (routedChoice === 'security_review' || routedChoice === 'investigate_security') {
       onSelectTab('network', 'sockets');
+    } else if (routedChoice === 'hardware_thermal_check' || routedChoice === 'hardware_check') {
+      onSelectTab('overview', 'hardware');
     } else {
       onSelectTab('security', 'checkpoints');
     }
@@ -149,12 +140,12 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
             <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
               Calibrated Triage &amp; Rubric Scorer
             </h3>
-            <span className="safety-chip rounded-full border font-mono font-bold whitespace-nowrap shrink-0" data-chip-tone="keep">
-              YES/NO · ROUTE · RUBRIC
+            <span className="text-[10.5px] font-mono font-bold text-emerald-300">
+              100% Free Offline Engine · Zero API Key
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Score Windows crashes, startup entries, browser extensions, or hardware events with calibrated probabilities and confidence thresholds.
+            Instantly score Windows BSOD stop codes, startup entries, browser extensions, or hardware events locally with calibrated confidence rubrics.
           </p>
         </div>
 
@@ -378,6 +369,19 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
               );
             })}
           </div>
+
+          {Array.isArray(result.findings) && result.findings.length > 0 && (
+            <div className="chrono-well rounded-xl p-3 space-y-1.5">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                Local Engine Root-Cause Findings
+              </div>
+              <ul className="space-y-1 text-xs text-slate-200 list-disc pl-4">
+                {result.findings.map((finding, idx) => (
+                  <li key={idx}>{finding}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </section>

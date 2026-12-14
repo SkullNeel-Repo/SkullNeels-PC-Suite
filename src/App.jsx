@@ -626,19 +626,22 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
     }
   };
 
+  const fetchStatsInFlightRef = useRef(false);
   const fetchStats = useCallback(async () => {
-    if (window.electronAPI) {
-      try {
-        const stats = await window.electronAPI.getSystemStats();
-        setSysStats(prev => {
-          if (prev && prev.usedMemGB === stats.usedMemGB && prev.memUsagePercent === stats.memUsagePercent && prev.uptimeHours === stats.uptimeHours) {
-            return prev;
-          }
-          return stats;
-        });
-      } catch (e) {
-        console.error(e);
-      }
+    if (fetchStatsInFlightRef.current || !window.electronAPI) return;
+    fetchStatsInFlightRef.current = true;
+    try {
+      const stats = await window.electronAPI.getSystemStats();
+      setSysStats(prev => {
+        if (prev && prev.usedMemGB === stats.usedMemGB && prev.memUsagePercent === stats.memUsagePercent && prev.uptimeHours === stats.uptimeHours) {
+          return prev;
+        }
+        return stats;
+      });
+    } catch (e) {
+      console.error(e);
+    } finally {
+      fetchStatsInFlightRef.current = false;
     }
   }, []);
 

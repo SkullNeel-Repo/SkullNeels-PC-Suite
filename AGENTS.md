@@ -5,6 +5,11 @@
 - **Stack**: Electron 45 + React 19 + Vite 8 + Tailwind CSS v4 + C# `sn_telemetry.exe` user-mode telemetry helper (`csc.exe` / .NET 4.x).
 - **Target**: Windows x64 (`highestAvailable`, NSIS & portable builds via `electron-builder`).
 
+## Core Engineering Principles (Hardcoded)
+1. **Think before you code or design.** Understand the full requirement, trace root causes, and plan the design and acceptance criteria before writing or changing a single line.
+2. **Touch only what is required.** Make minimal, surgical changes strictly scoped to the goal; never modify, rewrite, or refactor unrelated working files or features.
+3. **Test until Goal is completed.** Verify every change thoroughly (targeted unit tests, anti-cheat gate, build/lint, and real rendered/runtime checks) and keep fixing root causes until the user's goal is fully satisfied.
+
 ## Non-Negotiable Invariants (`ANTI_CHEAT_POLICY.md`)
 1. **100% User-Mode Only**:
    - ZERO kernel drivers, `WinRing0`, `.sys` files, DLL injection, `SetWindowsHookEx`, `ReadProcessMemory`, `WriteProcessMemory`, or `PROCESS_ALL_ACCESS`.

@@ -136,8 +136,11 @@ test('Stage 9.1: computeDualHudLayout guarantees ZERO overlap and exact 8px gap 
       assert.equal(layout.gap, 8);
       assert.equal(rectsOverlap(layout.stats, layout.net), false, `${corner}/${fp.name} HUDs must NOT overlap`);
 
-      if (corner === 'top-left' || corner === 'top-right') {
+      if (corner.startsWith('top-')) {
         assert.equal(layout.stats.y, 12, `${corner}/${fp.name} stats must anchor at marginY`);
+        assert.equal(layout.net.y, layout.stats.y + layout.stats.height + 8, `${corner}/${fp.name} net must sit 8px below stats`);
+      } else if (corner.startsWith('middle-')) {
+        assert.equal(layout.stats.y, Math.round((display.workArea.height - layout.stats.height) / 2), `${corner}/${fp.name} stats must center vertically`);
         assert.equal(layout.net.y, layout.stats.y + layout.stats.height + 8, `${corner}/${fp.name} net must sit 8px below stats`);
       } else {
         assert.equal(layout.net.y, display.workArea.height - layout.net.height - 4, `${corner}/${fp.name} net must anchor above taskbar`);

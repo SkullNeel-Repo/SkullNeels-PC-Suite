@@ -16,6 +16,7 @@ import DuplicateHunterPanel from '../components/tools/DuplicateHunterPanel';
 import MaintenanceSchedulerPanel from '../components/tools/MaintenanceSchedulerPanel';
 import DiskVisualizerPanel from '../components/tools/DiskVisualizerPanel';
 import BrowserExtensionsPanel from '../components/tools/BrowserExtensionsPanel';
+import GameCapturesPanel from '../components/tools/GameCapturesPanel';
 
 const SECTION_DEFAULT_SUBTAB = {
   storage: 'visualizer',
@@ -36,10 +37,10 @@ export default function AdvancedToolsTab({
   const { rigProfile, resolveSafety } = useSafetyAndRig();
   const resolveValidSubTab = (candidate) => {
     const allowedByMode = {
-      storage: ['visualizer', 'largefiles', 'duplicates', 'shortcuts'],
+      storage: ['visualizer', 'captures', 'largefiles', 'duplicates', 'shortcuts'],
       apps: ['uninstaller', 'updates', 'extensions', 'scheduler'],
       wifi: ['wifi'],
-      all: ['wifi', 'uninstaller', 'updates', 'extensions', 'visualizer', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
+      all: ['wifi', 'uninstaller', 'updates', 'extensions', 'visualizer', 'captures', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
     };
     const allowed = allowedByMode[sectionMode] || allowedByMode.all;
     if (candidate && allowed.includes(candidate)) return candidate;
@@ -663,6 +664,7 @@ export default function AdvancedToolsTab({
     { id: 'updates', label: 'App Updates (Winget)', icon: 'winget', badge: wingetHasScanned ? `${outdatedApps.length} UPDATES` : 'WINGET' },
     { id: 'extensions', label: 'Browser Extensions', icon: 'extensions', badge: 'AUDIT' },
     { id: 'visualizer', label: 'Space Visualizer', icon: 'storage', badge: 'SUNBURST' },
+    { id: 'captures', label: 'Game Captures', icon: 'gaming', badge: 'CLIPS' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: storage.largeFiles.length > 0 ? `${storage.largeFiles.length}` : '>500MB' },
     { id: 'duplicates', label: 'Duplicate Hunter', icon: 'duplicates', badge: storage.duplicateGroups.length > 0 ? `${storage.duplicateGroups.length} SETS` : 'SHA-256' },
     { id: 'shortcuts', label: 'Orphans & Links', icon: 'shortcuts', badge: (storage.brokenShortcuts.length + storage.emptyDirs.length) > 0 ? `${storage.brokenShortcuts.length + storage.emptyDirs.length}` : 'READY' },
@@ -671,7 +673,7 @@ export default function AdvancedToolsTab({
 
   const modeTabs =
     sectionMode === 'storage'
-      ? allUtilityTabs.filter(t => ['visualizer', 'largefiles', 'duplicates', 'shortcuts'].includes(t.id))
+      ? allUtilityTabs.filter(t => ['visualizer', 'captures', 'largefiles', 'duplicates', 'shortcuts'].includes(t.id))
       : sectionMode === 'apps'
       ? allUtilityTabs.filter(t => ['uninstaller', 'updates', 'extensions', 'scheduler'].includes(t.id))
       : sectionMode === 'wifi'
@@ -683,8 +685,8 @@ export default function AdvancedToolsTab({
       ? {
           icon: 'storage',
           title: 'Storage Analyzer & File Tools',
-          badge: '4 DISK TOOLS',
-          desc: 'Interactive sunburst space visualizer, >500 MB large file scanner, SHA-256 duplicate hunter, and dead shortcut sweeper.'
+          badge: '5 DISK TOOLS',
+          desc: 'Interactive sunburst space visualizer, Xbox/ShadowPlay/OBS game clips manager, >500 MB large file scanner, SHA-256 duplicate hunter, and dead shortcut sweeper.'
         }
       : sectionMode === 'apps'
       ? {
@@ -829,6 +831,10 @@ export default function AdvancedToolsTab({
 
       {activeSubTab === 'visualizer' && (
         <DiskVisualizerPanel onLog={onLog} />
+      )}
+
+      {activeSubTab === 'captures' && (
+        <GameCapturesPanel onLog={onLog} />
       )}
 
       {activeSubTab === 'largefiles' && (

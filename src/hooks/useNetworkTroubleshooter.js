@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useActionModal } from '../context/ActionModalContext';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import { safeText, normalizeConnClassification } from '../utils/networkHelpers';
 
 export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
-  const validTabs = ['sockets', 'dns', 'repair', 'route', 'wifi'];
+  const validTabs = ['sockets', 'dns', 'lan', 'repair', 'route', 'wifi'];
   const [subTab, setSubTab] = useState(
     validTabs.includes(initialSubTab) ? initialSubTab : 'sockets'
   );
@@ -40,6 +40,30 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
   const [appBwSort, setAppBwSort] = useState({ key: 'rxBps', dir: 'desc' });
   const [appBwSortStatus, setAppBwSortStatus] = useState('');
 
+  const mountedRef = useRef(true);
+  const pendingTimersRef = useRef(new Set());
+
+  const scheduleNetworkRefresh = (delayMs = 2500) => {
+    const id = setTimeout(() => {
+      pendingTimersRef.current.delete(id);
+      if (mountedRef.current) {
+        refreshNetworkInfo();
+      }
+    }, delayMs);
+    pendingTimersRef.current.add(id);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const id of pendingTimersRef.current) {
+        clearTimeout(id);
+      }
+      pendingTimersRef.current.clear();
+    };
+  }, []);
+
   const refreshNetworkInfo = async (force = true) => {
     const cached = getTabCache('network');
     if (force || !cached?.adapters?.length) setIsLoadingAdapters(true);
@@ -47,8 +71,9 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       if (window.electronAPI) {
         const pAdapters = Promise.resolve(window.electronAPI.getAdapters?.()).then((rawList) => {
           const adpList = Array.isArray(rawList) ? rawList.filter(Boolean) : [];
-          setAdapters(adpList);
           patchTabCache('network', { adapters: adpList });
+          if (!mountedRef.current) return;
+          setAdapters(adpList);
           if (adpList.length > 0) {
             const first = safeText(adpList[0]?.Name, '');
             setSelectedAdapter((prev) => {
@@ -61,8 +86,9 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
 
         const pIp = Promise.resolve(window.electronAPI.getPublicIp?.()).then((pub) => {
           const ipStr = safeText(pub?.ip, 'Unavailable');
-          setPublicIp(ipStr);
           patchTabCache('network', { publicIp: ipStr });
+          if (!mountedRef.current) return;
+          setPublicIp(ipStr);
         }).catch(() => {});
 
         await Promise.all([pAdapters, pIp]);
@@ -70,7 +96,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
     } catch (e) {
       console.error(e);
     } finally {
-      setIsLoadingAdapters(false);
+      if (mountedRef.current) setIsLoadingAdapters(false);
     }
   };
 
@@ -82,13 +108,13 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       if (window.electronAPI?.getActiveConnections) {
         const rawConns = await window.electronAPI.getActiveConnections({ includeListening });
         const list = Array.isArray(rawConns) ? rawConns.filter(Boolean) : [];
-        setConnections(list);
         patchTabCache('network', { connections: list, includeListening });
+        if (mountedRef.current) setConnections(list);
       }
     } catch (err) {
       console.error(err);
     } finally {
-      setIsLoadingConns(false);
+      if (mountedRef.current) setIsLoadingConns(false);
     }
   };
 
@@ -100,8 +126,8 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
           blocked: Array.isArray(pol?.blocked) ? pol.blocked.filter(Boolean) : [],
           trustedFalsePositives: Array.isArray(pol?.trustedFalsePositives) ? pol.trustedFalsePositives.filter(Boolean) : []
         };
-        setSecurityPolicy(safePol);
         patchTabCache('network', { securityPolicy: safePol });
+        if (mountedRef.current) setSecurityPolicy(safePol);
       }
     } catch (err) {
       console.error(err);
@@ -155,13 +181,14 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
   useEffect(() => {
     if (!window.electronAPI?.onNetworkGuardBlocked) return;
     const unsub = window.electronAPI.onNetworkGuardBlocked((caught) => {
+      if (!mountedRef.current) return;
       if (!Array.isArray(caught) || caught.length === 0) return;
       const names = caught.map(c => safeText(c.processName, `PID ${c.pid}`)).join(', ');
       setGuardAlerts(prev => [
         { id: Date.now(), text: `Active Guard auto-stopped blocked executable: ${names}`, items: caught },
         ...prev.slice(0, 4)
       ]);
-      onLog({
+      onLog?.({
         title: 'Active Guard Blocked Process Launch',
         type: 'warning',
         message: `Blocked process attempt stopped (${names}). If this is a false positive, click RE-ENABLE (FALSE POSITIVE) in Quarantine Policy.`
@@ -437,7 +464,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       title: 'Flush DNS Resolver Cache',
       description: 'Purges outdated or corrupt DNS lookup records to resolve domain resolution failures.',
       command: 'ipconfig /flushdns',
-      fn: () => window.electronAPI.flushDns()
+      fn: () => window.electronAPI?.flushDns?.()
     },
     {
       id: 'renewip',
@@ -445,7 +472,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       title: 'Release & Renew IP Address',
       description: 'Releases current DHCP lease and negotiates a fresh local IP address from your router.',
       command: 'ipconfig /release && ipconfig /renew',
-      fn: () => window.electronAPI.releaseRenewIp(),
+      fn: () => window.electronAPI?.releaseRenewIp?.(),
       requiresAdmin: true
     },
     {
@@ -454,7 +481,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       title: 'Reset Winsock Catalog',
       description: 'Restores Windows network socket API to clean defaults, resolving socket drops.',
       command: 'netsh winsock reset',
-      fn: () => window.electronAPI.resetWinsock(),
+      fn: () => window.electronAPI?.resetWinsock?.(),
       requiresAdmin: true
     },
     {
@@ -463,7 +490,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       title: 'Reset TCP/IP Protocol Stack',
       description: 'Re-writes core TCP/IP stack registry keys to resolve stubborn Internet failure.',
       command: 'netsh int ip reset',
-      fn: () => window.electronAPI.resetTcpIp(),
+      fn: () => window.electronAPI?.resetTcpIp?.(),
       requiresAdmin: true
     },
     {
@@ -472,7 +499,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
       title: 'Clear ARP Address Cache',
       description: 'Purges local ARP gateway table to eliminate subnet routing conflicts.',
       command: 'netsh interface ip delete arpcache',
-      fn: () => window.electronAPI.clearArp(),
+      fn: () => window.electronAPI?.clearArp?.(),
       requiresAdmin: true
     }
   ];
@@ -502,7 +529,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
           requiresAdmin: !isSuccess && Boolean(action.requiresAdmin)
         });
         if (isSuccess && action.id === 'renewip') {
-          setTimeout(() => refreshNetworkInfo(), 2500);
+          scheduleNetworkRefresh(2500);
         }
       } catch (err) {
         setActionStatuses(prev => ({ ...prev, [action.id]: 'error' }));
@@ -565,7 +592,7 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
         }
         if (shouldRefreshNet) {
           setNote('Refreshing network adapter IP & DNS status...');
-          setTimeout(() => refreshNetworkInfo(), 2500);
+          scheduleNetworkRefresh(2500);
         }
       }
     });

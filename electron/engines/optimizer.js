@@ -183,7 +183,31 @@ async function getStartupPrograms(options = {}) {
       }
     }
 
-    $results | ConvertTo-Json -Compress
+    # Also inspect active SkullNeel delayed startup scheduled tasks so delayed items never misreport as paused
+    $delayedMap = @{}
+    try {
+      $dTasks = Get-ScheduledTask -TaskName 'SkullNeel_DelayedStartup_*' -ErrorAction SilentlyContinue
+      foreach ($dt in $dTasks) {
+        if ($dt -and $dt.State -ne 'Disabled') {
+          $dSec = 45
+          try {
+            $rawDelay = [string]($dt.Triggers | Select-Object -First 1 -ExpandProperty Delay)
+            if ($rawDelay -match '^PT(?:(\d+)M)?(?:(\d+)S)?$') {
+              $mins = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
+              $secs = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+              $calc = ($mins * 60) + $secs
+              if ($calc -gt 0) { $dSec = $calc }
+            }
+          } catch {}
+          $delayedMap[$dt.TaskName.ToLowerInvariant()] = $dSec
+        }
+      }
+    } catch {}
+
+    [PSCustomObject]@{
+      Items = $results
+      DelayedTasks = $delayedMap
+    } | ConvertTo-Json -Compress -Depth 4
   `;
 
     const res = await runPs(script);
@@ -191,23 +215,42 @@ async function getStartupPrograms(options = {}) {
     try {
       const data = parseLastJsonPayload(res.stdout, null);
       if (!data) return [];
-      const arr = (Array.isArray(data) ? data : [data]).filter(item => item && typeof item === 'object');
+      const rawItems = Array.isArray(data)
+        ? data
+        : (Array.isArray(data.Items) ? data.Items : (data.Items ? [data.Items] : [data]));
+      const delayedTasksRaw = (!Array.isArray(data) && data.DelayedTasks && typeof data.DelayedTasks === 'object')
+        ? data.DelayedTasks
+        : {};
+      const delayedLookup = new Map();
+      for (const [tName, sec] of Object.entries(delayedTasksRaw)) {
+        const s = Number(sec) || 0;
+        if (tName && s > 0) delayedLookup.set(String(tName).toLowerCase(), s);
+      }
+
+      const arr = rawItems.filter(item => item && typeof item === 'object' && item.Name !== undefined);
       return arr.map(item => {
+        const name = safeStr(item.Name, 'Startup Item');
+        const expectedTask = buildDelayedTaskName(name).toLowerCase();
+        const delayedSeconds = Number(item.DelayedSeconds) || delayedLookup.get(expectedTask) || 0;
+        const enabled = item.Enabled === undefined ? true : Boolean(item.Enabled);
+        const status = delayedSeconds > 0 ? 'delayed' : (enabled ? 'active' : 'paused');
         const base = {
-          Name: safeStr(item.Name, 'Startup Item'),
+          Name: name,
           Command: safeStr(item.Command),
           Location: safeStr(item.Location, 'Registry'),
           Path: safeStr(item.Path),
           ApprovedKey: safeStr(item.ApprovedKey),
-          ApprovedValueName: safeStr(item.ApprovedValueName, safeStr(item.Name)),
-          Enabled: item.Enabled === undefined ? true : Boolean(item.Enabled)
+          ApprovedValueName: safeStr(item.ApprovedValueName, name),
+          Enabled: enabled
         };
         const impact = classifyStartupBootImpact(base);
         return {
           ...base,
           BootImpact: impact.level,
           BootImpactReason: impact.reason,
-          DelayedSeconds: Number(item.DelayedSeconds) || 0
+          DelayedSeconds: delayedSeconds,
+          DelayedTaskName: delayedSeconds > 0 ? buildDelayedTaskName(name) : '',
+          Status: status
         };
       });
     } catch {
@@ -303,10 +346,11 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
     return { success: false, error: 'Unable to safely parse a non-protected executable path for delayed launch.' };
   }
 
-  // First disable the instant StartupApproved entry non-destructively
+  // First disable the instant StartupApproved entry non-destructively (preserving delayed task registration)
   const disableRes = await setStartupProgramEnabled(safeName, safeLoc, false, {
     ...options,
-    skipLedger: true
+    skipLedger: true,
+    preserveDelayedTask: true
   });
   if (!disableRes || !disableRes.success) {
     return { success: false, error: disableRes?.error || 'Could not disable instant startup entry before scheduling delay.' };
@@ -423,6 +467,7 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
   const safeKey = escapePsSingle(target.approvedKey);
   const safeVal = escapePsSingle(target.valueName);
 
+  const delayedTaskToClear = options.preserveDelayedTask ? '' : escapePsSingle(buildDelayedTaskName(safeName));
   const script = `
     $ErrorActionPreference = 'Stop'
     try {
@@ -438,6 +483,7 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
         [Array]::Copy($ft, 0, $bytes, 4, 8)
       }
       New-ItemProperty -LiteralPath $key -Name $valName -Value $bytes -PropertyType Binary -Force | Out-Null
+      ${delayedTaskToClear ? `Unregister-ScheduledTask -TaskName '${delayedTaskToClear}' -Confirm:$false -ErrorAction SilentlyContinue` : ''}
       "SUCCESS"
     } catch {
       Write-Error $_.Exception.Message
@@ -1683,23 +1729,417 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
 }
 
 /**
- * Checks whether Gaming Ultra Mode is currently active.
+ * Switches the active Windows Power Plan to a named gaming preset or explicit GUID and verifies via powercfg read-back.
+ * Captures pre-change scheme GUID and AC Minimum Processor State so Modern Standby (S0) systems restore cleanly.
+ * 100% user-mode via documented powercfg.exe.
+ */
+async function applyPowerPlanByKind(planKind, options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const kind = String(planKind || '').trim();
+  if (!kind || kind === 'unchanged') {
+    return { success: true, changed: false, powerScheme: '', previousGuid: '', previousAcMinCpu: null };
+  }
+  const isExplicitGuid = /^[0-9a-fA-F-]{36}$/.test(kind);
+  const safeKind = escapePsSingle(kind);
+  const restoreAcMin = Number.isFinite(Number(options.restoreAcMinCpu))
+    ? Math.max(0, Math.min(100, Math.trunc(Number(options.restoreAcMinCpu))))
+    : -1;
+  const script = `
+    $beforeOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+    $beforeGuid = if ($beforeOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+    $beforeAcMin = -1
+    try {
+      $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+      if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+        $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
+      }
+    } catch {}
+    $targetKind = '${safeKind}'
+    $targetGuid = $null
+    $applied = $false
+    $modeNote = ''
+
+    if (${isExplicitGuid ? '$true' : '$false'}) {
+      $targetGuid = $targetKind
+      powercfg /setactive $targetGuid 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { $applied = $true }
+      if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 100) {
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${restoreAcMin} 2>&1 | Out-Null
+        if (${restoreAcMin} -lt 100) {
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+        }
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+      }
+    } elseif ($targetKind -eq 'balanced') {
+      $targetGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
+      powercfg /setactive $targetGuid 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { $applied = $true }
+      $balAcMin = if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 95) { ${restoreAcMin} } else { 5 }
+      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $balAcMin 2>&1 | Out-Null
+      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+      powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+    } elseif ($targetKind -eq 'high_performance') {
+      $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|High performance' | Select-Object -First 1)
+      if ($hp -and $hp.Line -match '([0-9a-fA-F-]{36})') {
+        $targetGuid = $Matches[1]
+      } else {
+        $dup = (powercfg -duplicatescheme 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-String)
+        if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+      }
+      if ($targetGuid) {
+        powercfg /setactive $targetGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $applied = $true }
+      }
+      if (-not $applied) {
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>&1 | Out-Null
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+          $applied = $true
+          $modeNote = 'Modern Standby S0 detected: raised AC min processor state to 100% on active plan'
+        }
+      }
+    } elseif ($targetKind -eq 'ultimate_performance') {
+      $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61|Ultimate Performance' | Select-Object -First 1)
+      if ($ult -and $ult.Line -match '([0-9a-fA-F-]{36})') {
+        $targetGuid = $Matches[1]
+      } else {
+        $dup = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
+        if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+      }
+      if ($targetGuid) {
+        powercfg /setactive $targetGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $applied = $true }
+      }
+      if (-not $applied) {
+        powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+          $applied = $true
+          $modeNote = 'Activated High Performance scheme (Ultimate Performance unavailable on this SKU)'
+        }
+      }
+      if (-not $applied) {
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>&1 | Out-Null
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100 2>&1 | Out-Null
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+          $applied = $true
+          $modeNote = 'Modern Standby S0 detected: raised AC min processor & unparked cores to 100%'
+        }
+      }
+    }
+
+    $afterOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+    $afterGuid = if ($afterOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+    $afterName = if ($afterOut -match '\\(([^)]+)\\)') { $Matches[1] } else { $afterOut }
+    $afterAcMin = -1
+    try {
+      $qAfter = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+      if ($qAfter -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+        $afterAcMin = [Convert]::ToInt32($Matches[1], 16)
+      }
+    } catch {}
+
+    [PSCustomObject]@{
+      Success = [bool]$applied
+      BeforeGuid = $beforeGuid
+      BeforeAcMin = $beforeAcMin
+      AfterGuid = $afterGuid
+      AfterAcMin = $afterAcMin
+      PowerScheme = $afterName
+      RawScheme = $afterOut
+      Note = $modeNote
+    } | ConvertTo-Json -Compress
+  `;
+  const res = await runPs(script);
+  gamingCache.invalidate();
+  const parsed = parseLastJsonPayload(res?.stdout || '', null);
+  if (!parsed) {
+    return { success: false, changed: false, powerScheme: '', previousGuid: '', previousAcMinCpu: null, error: res?.stderr || 'powercfg did not return status.' };
+  }
+  return {
+    success: Boolean(parsed.Success),
+    changed: Boolean(parsed.Success),
+    previousGuid: safeStr(parsed.BeforeGuid),
+    previousAcMinCpu: Number.isFinite(Number(parsed.BeforeAcMin)) && Number(parsed.BeforeAcMin) >= 0 ? Number(parsed.BeforeAcMin) : null,
+    activeGuid: safeStr(parsed.AfterGuid),
+    acMinCpuPercent: Number.isFinite(Number(parsed.AfterAcMin)) && Number(parsed.AfterAcMin) >= 0 ? Number(parsed.AfterAcMin) : null,
+    powerScheme: safeStr(parsed.PowerScheme || parsed.RawScheme),
+    note: safeStr(parsed.Note)
+  };
+}
+
+/**
+ * Applies or restores genuine Windows OS-level Foreground Scheduler Priority & MMCSS Games Priority.
+ * 100% user-mode and anti-cheat safe: configures official Windows PriorityControl (Win32PrioritySeparation)
+ * and MMCSS Tasks\Games registry keys without ever opening foreign handles to protected game processes.
+ */
+async function applyGamingSchedulerPriority(mode = 'high_foreground', options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const cleanMode = String(mode || '').trim().toLowerCase();
+  if (!cleanMode || cleanMode === 'unchanged') {
+    return { success: true, changed: false, verified: false, baseline: null };
+  }
+
+  let script = '';
+  if (cleanMode === 'high_foreground') {
+    script = `
+      $errors = @()
+      $priPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl'
+      $gamesPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games'
+      $gameBarPath = 'HKCU:\\Software\\Microsoft\\GameBar'
+
+      $beforePri = Get-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -ErrorAction SilentlyContinue
+      $beforePriSep = if ($beforePri -and $null -ne $beforePri.Win32PrioritySeparation) { [int]$beforePri.Win32PrioritySeparation } else { 2 }
+      $beforeGames = Get-ItemProperty -Path $gamesPath -ErrorAction SilentlyContinue
+      $beforeGpuPri = if ($beforeGames -and $null -ne $beforeGames.'GPU Priority') { [int]$beforeGames.'GPU Priority' } else { 8 }
+      $beforeCpuPri = if ($beforeGames -and $null -ne $beforeGames.Priority) { [int]$beforeGames.Priority } else { 2 }
+      $beforeSched = if ($beforeGames -and $beforeGames.'Scheduling Category') { [string]$beforeGames.'Scheduling Category' } else { 'Medium' }
+      $beforeSfio = if ($beforeGames -and $beforeGames.'SFIO Priority') { [string]$beforeGames.'SFIO Priority' } else { 'Normal' }
+      $beforeGb = Get-ItemProperty -Path $gameBarPath -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue
+      $beforeGm = if ($beforeGb -and $null -ne $beforeGb.AutoGameModeEnabled) { [int]$beforeGb.AutoGameModeEnabled } else { 1 }
+
+      try {
+        if (!(Test-Path $priPath)) { New-Item -Path $priPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -Value 38 -Type DWord -Force -ErrorAction Stop
+      } catch {
+        $errors += ('PriorityControl requires Administrator rights: ' + $_.Exception.Message)
+      }
+
+      try {
+        if (!(Test-Path $gamesPath)) { New-Item -Path $gamesPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $gamesPath -Name 'GPU Priority' -Value 8 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'Priority' -Value 6 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority' -Value 'High' -Type String -Force -ErrorAction Stop
+      } catch {
+        $errors += ('MMCSS Games Priority requires Administrator rights: ' + $_.Exception.Message)
+      }
+
+      try {
+        if (!(Test-Path $gameBarPath)) { New-Item -Path $gameBarPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $gameBarPath -Name 'AutoGameModeEnabled' -Value 1 -Type DWord -Force -ErrorAction Stop
+      } catch {}
+
+      # Read-back verification directly from OS Registry
+      $afterPri = Get-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -ErrorAction SilentlyContinue
+      $afterPriSep = if ($afterPri -and $null -ne $afterPri.Win32PrioritySeparation) { [int]$afterPri.Win32PrioritySeparation } else { -1 }
+      $afterGames = Get-ItemProperty -Path $gamesPath -ErrorAction SilentlyContinue
+      $afterGpuPri = if ($afterGames -and $null -ne $afterGames.'GPU Priority') { [int]$afterGames.'GPU Priority' } else { -1 }
+      $afterCpuPri = if ($afterGames -and $null -ne $afterGames.Priority) { [int]$afterGames.Priority } else { -1 }
+      $afterSched = if ($afterGames -and $afterGames.'Scheduling Category') { [string]$afterGames.'Scheduling Category' } else { '' }
+      $verified = [bool]($afterPriSep -eq 38 -and $afterGpuPri -ge 8 -and $afterCpuPri -ge 6 -and $afterSched -ieq 'High')
+
+      [PSCustomObject]@{
+        Success = [bool]($verified -and $errors.Count -eq 0)
+        Verified = $verified
+        Errors = ($errors -join '; ')
+        Baseline = [PSCustomObject]@{
+          prioritySeparation = $beforePriSep
+          gpuPriority = $beforeGpuPri
+          priority = $beforeCpuPri
+          schedulingCategory = $beforeSched
+          sfioPriority = $beforeSfio
+          autoGameModeEnabled = $beforeGm
+        }
+        Current = [PSCustomObject]@{
+          prioritySeparation = $afterPriSep
+          gpuPriority = $afterGpuPri
+          priority = $afterCpuPri
+          schedulingCategory = $afterSched
+        }
+      } | ConvertTo-Json -Compress -Depth 3
+    `;
+  } else if (cleanMode === 'restore') {
+    const b = (options.baseline && typeof options.baseline === 'object') ? options.baseline : {};
+    const targetPriSep = Number.isFinite(Number(b.prioritySeparation)) ? Math.max(0, Math.min(63, Math.trunc(Number(b.prioritySeparation)))) : 2;
+    const targetGpuPri = Number.isFinite(Number(b.gpuPriority)) ? Math.max(0, Math.min(31, Math.trunc(Number(b.gpuPriority)))) : 8;
+    const targetCpuPri = Number.isFinite(Number(b.priority)) ? Math.max(1, Math.min(8, Math.trunc(Number(b.priority)))) : 2;
+    const targetSched = escapePsSingle(String(b.schedulingCategory || 'Medium').trim() || 'Medium');
+    const targetSfio = escapePsSingle(String(b.sfioPriority || 'Normal').trim() || 'Normal');
+    const targetGm = (typeof b.autoGameModeEnabled === 'number' && (b.autoGameModeEnabled === 0 || b.autoGameModeEnabled === 1))
+      ? b.autoGameModeEnabled
+      : null;
+
+    script = `
+      $errors = @()
+      $priPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl'
+      $gamesPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games'
+      try {
+        if (Test-Path $priPath) {
+          Set-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -Value ${targetPriSep} -Type DWord -Force -ErrorAction Stop
+        }
+      } catch {
+        $errors += ('PriorityControl restore failed: ' + $_.Exception.Message)
+      }
+      try {
+        if (Test-Path $gamesPath) {
+          Set-ItemProperty -Path $gamesPath -Name 'GPU Priority' -Value ${targetGpuPri} -Type DWord -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'Priority' -Value ${targetCpuPri} -Type DWord -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value '${targetSched}' -Type String -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority' -Value '${targetSfio}' -Type String -Force -ErrorAction Stop
+        }
+      } catch {
+        $errors += ('MMCSS Games restore failed: ' + $_.Exception.Message)
+      }
+      ${targetGm !== null ? `
+      try {
+        if (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar') {
+          Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value ${targetGm} -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      } catch {}
+      ` : ''}
+      $afterPri = Get-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -ErrorAction SilentlyContinue
+      $afterPriSep = if ($afterPri -and $null -ne $afterPri.Win32PrioritySeparation) { [int]$afterPri.Win32PrioritySeparation } else { -1 }
+      [PSCustomObject]@{
+        Success = [bool]($errors.Count -eq 0 -and $afterPriSep -eq ${targetPriSep})
+        Restored = [bool]($errors.Count -eq 0)
+        Errors = ($errors -join '; ')
+        Current = [PSCustomObject]@{ prioritySeparation = $afterPriSep }
+      } | ConvertTo-Json -Compress -Depth 3
+    `;
+  } else {
+    return { success: false, changed: false, verified: false, error: `Unsupported priority mode: ${cleanMode}` };
+  }
+
+  const res = await runPs(script);
+  gamingCache.invalidate();
+  const parsed = parseLastJsonPayload(res?.stdout || '', null);
+  if (!parsed) {
+    return { success: false, changed: false, verified: false, error: res?.stderr || 'Scheduler priority command did not return status.' };
+  }
+  return {
+    success: Boolean(parsed.Success),
+    changed: Boolean(parsed.Success),
+    verified: Boolean(parsed.Verified ?? parsed.Restored),
+    baseline: parsed.Baseline || null,
+    current: parsed.Current || null,
+    error: safeStr(parsed.Errors) || null
+  };
+}
+
+/**
+ * Checks whether Gaming Ultra Mode is genuinely active at the Windows OS level by reading back
+ * actual powercfg scheme/AC CPU state, Windows Foreground Scheduler Priority (Win32PrioritySeparation),
+ * MMCSS NetworkThrottlingIndex, MMCSS Tasks\Games priority, Game DVR / Game Mode registry keys,
+ * and WSearch service status.
  */
 async function getGamingUltraModeStatus(options = {}) {
   const hasCustomOpts = Boolean(options.rigProfile || options.runPowerShellFn || options.forceRefresh);
   const loader = async () => {
     const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
     const script = `
-    $scheme = (powercfg /getactivescheme | Out-String)
-    $isUltPower = $scheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance"
-    $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -ErrorAction SilentlyContinue
-    $hasPowerFallback = $marker -and $marker.GamingUltraFallback -eq 1
-    $t = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -ErrorAction SilentlyContinue
-    $isNetThrottled = $t -and ($t.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $t.NetworkThrottlingIndex -eq 4294967295 -or $t.NetworkThrottlingIndex -eq -1)
+    $schemeRaw = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+    $schemeGuid = if ($schemeRaw -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+    $schemeName = if ($schemeRaw -match '\\(([^)]+)\\)') { $Matches[1] } else { $schemeRaw }
+    $isHighOrUltPlan = $schemeRaw -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance'
+
+    # Read actual AC Minimum Processor State via powercfg /q (no fake registry marker)
+    $acMinCpu = -1
+    try {
+      $qOut = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+      if ($qOut -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+        $acMinCpu = [Convert]::ToInt32($Matches[1], 16)
+      }
+    } catch {}
+    $powerVerified = [bool]($isHighOrUltPlan -or ($acMinCpu -ge 100))
+
+    # Read actual Windows Foreground Scheduler Priority (Win32PrioritySeparation)
+    $priCtrl = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl' -Name 'Win32PrioritySeparation' -ErrorAction SilentlyContinue
+    $priSepVal = if ($priCtrl -and $null -ne $priCtrl.Win32PrioritySeparation) { [int]$priCtrl.Win32PrioritySeparation } else { -1 }
+    $priSepHex = if ($priSepVal -ge 0) { '0x' + $priSepVal.ToString('X2') } else { 'Default' }
+    $priSepVerified = [bool]($priSepVal -eq 38 -or $priSepVal -eq 40)
+
+    $sysProf = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' -ErrorAction SilentlyContinue
+    $netThrottleVal = if ($sysProf -and $null -ne $sysProf.NetworkThrottlingIndex) { [string]$sysProf.NetworkThrottlingIndex } else { '' }
+    $sysRespVal = if ($sysProf -and $null -ne $sysProf.SystemResponsiveness) { [int]$sysProf.SystemResponsiveness } else { -1 }
+    $isNetThrottled = [bool]($sysProf -and ($sysProf.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $sysProf.NetworkThrottlingIndex -eq 4294967295 -or $sysProf.NetworkThrottlingIndex -eq -1))
+    $isSysRespOpt = [bool]($sysRespVal -ge 0 -and $sysRespVal -le 10)
+
+    $gamesKey = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games' -ErrorAction SilentlyContinue
+    $gpuPri = if ($gamesKey -and $null -ne $gamesKey.'GPU Priority') { [int]$gamesKey.'GPU Priority' } else { -1 }
+    $cpuPri = if ($gamesKey -and $null -ne $gamesKey.Priority) { [int]$gamesKey.Priority } else { -1 }
+    $schedCat = if ($gamesKey -and $gamesKey.'Scheduling Category') { [string]$gamesKey.'Scheduling Category' } else { '' }
+    $mmcssGamesVerified = [bool]($gpuPri -ge 8 -and $cpuPri -ge 6 -and $schedCat -ieq 'High')
+
+    $gdvr = Get-ItemProperty -Path 'HKCU:\\System\\GameConfigStore' -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue
+    $appCap = Get-ItemProperty -Path 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue
+    $gameMode = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue
+    $gdvrVal = if ($gdvr -and $null -ne $gdvr.GameDVR_Enabled) { [int]$gdvr.GameDVR_Enabled } else { 1 }
+    $appCapVal = if ($appCap -and $null -ne $appCap.AppCaptureEnabled) { [int]$appCap.AppCaptureEnabled } else { 1 }
+    $gameModeVal = if ($gameMode -and $null -ne $gameMode.AutoGameModeEnabled) { [int]$gameMode.AutoGameModeEnabled } else { 1 }
+    $gameDvrOff = [bool]($gdvrVal -eq 0 -and $appCapVal -eq 0)
+
+    $wsSvc = Get-Service -Name 'WSearch' -ErrorAction SilentlyContinue
+    $wsStatus = if ($wsSvc) { [string]$wsSvc.Status } else { 'NotInstalled' }
+    $wsPaused = [bool]($wsStatus -ne 'Running')
+
+    $checks = @(
+      [PSCustomObject]@{
+        id = 'power_plan'
+        label = 'Windows Power Plan & CPU Min State'
+        verified = $powerVerified
+        current = if ($isHighOrUltPlan) { "$schemeName ($schemeGuid)" } elseif ($acMinCpu -ge 0) { "$schemeName · AC Min CPU $acMinCpu%" } else { $schemeName }
+        target = 'Ultimate / High Performance (or AC Min CPU 100%)'
+        location = 'powercfg /getactivescheme'
+      },
+      [PSCustomObject]@{
+        id = 'priority_control'
+        label = 'Foreground Process Scheduler Priority'
+        verified = $priSepVerified
+        current = "Win32PrioritySeparation=$priSepHex ($priSepVal)"
+        target = '0x26 (Short, Fixed, High Foreground Boost)'
+        location = 'HKLM\\...\\Control\\PriorityControl'
+      },
+      [PSCustomObject]@{
+        id = 'mmcss_network'
+        label = 'MMCSS Network Throttling & Responsiveness'
+        verified = [bool]($isNetThrottled -and $isSysRespOpt)
+        current = "Throttle=$netThrottleVal · Resp=$sysRespVal%"
+        target = 'NetworkThrottlingIndex=0xFFFFFFFF · SystemResponsiveness=0'
+        location = 'HKLM\\...\\Multimedia\\SystemProfile'
+      },
+      [PSCustomObject]@{
+        id = 'mmcss_games'
+        label = 'MMCSS Games GPU & Thread Priority'
+        verified = $mmcssGamesVerified
+        current = "GPU=$gpuPri · Priority=$cpuPri · Sched=$schedCat"
+        target = 'GPU Priority=8 · Priority=6 · Scheduling=High'
+        location = 'HKLM\\...\\Tasks\\Games'
+      },
+      [PSCustomObject]@{
+        id = 'game_dvr'
+        label = 'Background Game DVR Capture & Game Mode'
+        verified = [bool]($gameDvrOff -and $gameModeVal -eq 1)
+        current = "GameDVR=$gdvrVal · AppCapture=$appCapVal · GameMode=$gameModeVal"
+        target = 'GameDVR=0 · AppCapture=0 · GameMode=1'
+        location = 'HKCU\\System\\GameConfigStore'
+      },
+      [PSCustomObject]@{
+        id = 'wsearch'
+        label = 'Windows Search Disk Indexer (WSearch)'
+        verified = $wsPaused
+        current = "Service: $wsStatus"
+        target = 'Stopped while gaming'
+        location = 'Service: WSearch'
+      }
+    )
+
+    $verifiedCount = @($checks | Where-Object { $_.verified }).Count
+    # Active strictly requires real OS power plan/AC-100%, Foreground Scheduler Priority OR MMCSS Games, AND MMCSS network throttling disabled
+    $isActive = [bool]($powerVerified -and $isNetThrottled -and ($priSepVerified -or $mmcssGamesVerified))
+
     [PSCustomObject]@{
-      Active = [bool](($isUltPower -or $hasPowerFallback) -and $isNetThrottled)
-      PowerScheme = "$scheme".Trim()
-    } | ConvertTo-Json -Compress
+      Active = $isActive
+      PowerScheme = $schemeName
+      PowerSchemeGuid = $schemeGuid
+      PowerSchemeRaw = $schemeRaw
+      AcMinCpuPercent = $acMinCpu
+      PrioritySeparation = $priSepVal
+      IsHighOrUltimatePlan = $isHighOrUltPlan
+      VerifiedCount = $verifiedCount
+      TotalChecks = $checks.Count
+      Checks = $checks
+    } | ConvertTo-Json -Compress -Depth 4
   `;
     const [res, rigProfile] = await Promise.all([
       runPs(script),
@@ -1718,12 +2158,30 @@ async function getGamingUltraModeStatus(options = {}) {
       onBattery: Boolean(rigProfile?.power?.onBattery)
     };
 
-    if (!res || !res.stdout) return { active: false, ...rigFields };
+    if (!res || !res.stdout) return { active: false, checks: [], verifiedCount: 0, totalChecks: 6, ...rigFields };
     try {
-      const d = JSON.parse(res.stdout);
-      return { active: Boolean(d.Active), powerScheme: String(d.PowerScheme || ''), ...rigFields };
+      const d = parseLastJsonPayload(res.stdout, null) || JSON.parse(res.stdout);
+      const checks = Array.isArray(d.Checks) ? d.Checks : [];
+      const verifiedCount = Number.isFinite(Number(d.VerifiedCount))
+        ? Number(d.VerifiedCount)
+        : checks.filter((c) => c && c.verified).length;
+      const totalChecks = Number.isFinite(Number(d.TotalChecks)) ? Number(d.TotalChecks) : checks.length;
+      const guid = String(d.PowerSchemeGuid || '');
+      return {
+        active: Boolean(d.Active),
+        powerScheme: String(d.PowerScheme || ''),
+        powerSchemeGuid: guid,
+        activeSchemeGuid: guid,
+        acMinCpuPercent: Number.isFinite(Number(d.AcMinCpuPercent)) ? Number(d.AcMinCpuPercent) : null,
+        prioritySeparation: Number.isFinite(Number(d.PrioritySeparation)) ? Number(d.PrioritySeparation) : null,
+        isHighOrUltimatePlan: Boolean(d.IsHighOrUltimatePlan),
+        checks,
+        verifiedCount,
+        totalChecks,
+        ...rigFields
+      };
     } catch {
-      return { active: false, ...rigFields };
+      return { active: false, checks: [], verifiedCount: 0, totalChecks: 6, ...rigFields };
     }
   };
 
@@ -1734,7 +2192,8 @@ async function getGamingUltraModeStatus(options = {}) {
 }
 
 /**
- * Activates or deactivates Gaming Ultra Mode and captures baseline in Config Ledger.
+ * Activates or deactivates Gaming Ultra Mode at the Windows OS level, captures pre-change baseline
+ * in Config Ledger, and verifies every setting by reading it back from Windows.
  */
 async function setGamingUltraMode(enable = true, options = {}) {
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
@@ -1743,35 +2202,47 @@ async function setGamingUltraMode(enable = true, options = {}) {
   if (enable) {
     script = `
       $errors = @()
+      $notes = @()
       if (!(Test-Path "HKCU:\\Software\\SkullNeelsPCSuite")) {
         New-Item -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Force | Out-Null
       }
 
       # Capture pre-change snapshot BEFORE applying Gaming Ultra
-      $curScheme = (powercfg /getactivescheme | Out-String)
+      $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
       $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
       $isUltBefore = $curScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance"
-      $markerBefore = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -ErrorAction SilentlyContinue
-      $hasFallbackBefore = $markerBefore -and $markerBefore.GamingUltraFallback -eq 1
+      $beforeAcMin = 5
+      try {
+        $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+        if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+          $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
+        }
+      } catch {}
+      $priBefore = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl" -Name "Win32PrioritySeparation" -ErrorAction SilentlyContinue
+      $beforePriSep = if ($priBefore -and $null -ne $priBefore.Win32PrioritySeparation) { [int]$priBefore.Win32PrioritySeparation } else { 2 }
       $sysProfBefore = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -ErrorAction SilentlyContinue
       $beforeThrottle = if ($sysProfBefore -and $null -ne $sysProfBefore.NetworkThrottlingIndex) { [string]$sysProfBefore.NetworkThrottlingIndex } else { $null }
       $beforeResp = if ($sysProfBefore -and $null -ne $sysProfBefore.SystemResponsiveness) { [int]$sysProfBefore.SystemResponsiveness } else { $null }
       $isNetThrottledBefore = $sysProfBefore -and ($sysProfBefore.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $sysProfBefore.NetworkThrottlingIndex -eq 4294967295 -or $sysProfBefore.NetworkThrottlingIndex -eq -1)
-      $beforeActive = [bool](($isUltBefore -or $hasFallbackBefore) -and $isNetThrottledBefore)
+      $beforeActive = [bool](($isUltBefore -or $beforeAcMin -ge 100) -and $isNetThrottledBefore)
       $gdvrBefore = Get-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -ErrorAction SilentlyContinue
       $beforeGameDvr = if ($gdvrBefore -and $null -ne $gdvrBefore.GameDVR_Enabled) { [int]$gdvrBefore.GameDVR_Enabled } else { $null }
 
-      # Save prior active power scheme and WSearch state for clean restore
+      # Save prior active power scheme, AC min CPU, Win32PrioritySeparation, and WSearch state for clean restore
       if ($beforeGuid -and $beforeGuid -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
         Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPowerSchemeGuid" -Value $beforeGuid -Force -ErrorAction SilentlyContinue
+      }
+      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevAcMinCpu" -Value $beforeAcMin -Type DWord -Force -ErrorAction SilentlyContinue
+      if ($beforePriSep -ne 38) {
+        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPrioritySep" -Value $beforePriSep -Type DWord -Force -ErrorAction SilentlyContinue
       }
       $wsSvc = Get-Service -Name "WSearch" -ErrorAction SilentlyContinue
       $wsWasRunning = if ($wsSvc -and $wsSvc.Status -eq 'Running') { 1 } else { 0 }
       Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevWSearchRunning" -Value $wsWasRunning -Type DWord -Force -ErrorAction SilentlyContinue
 
-      # 1. Unlock & Set Ultimate Performance (or High Performance, or Modern Standby fallback)
+      # 1. Unlock & activate Ultimate Performance -> High Performance -> verified AC 100% CPU Min State
       $powerApplied = $false
-      $usedFallback = 0
+      $usedModernStandby = 0
       $existing = (powercfg /list | Select-String -Pattern "Ultimate Performance" | Select-Object -First 1)
       $guid = $null
       if ($existing -and $existing.Line -match '([0-9a-fA-F-]{36})') {
@@ -1782,53 +2253,96 @@ async function setGamingUltraMode(enable = true, options = {}) {
       }
       if ($guid) {
         powercfg /setactive $guid 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) { $powerApplied = $true }
+        $verifyScheme = (powercfg /getactivescheme 2>&1 | Out-String)
+        if ($verifyScheme -match [regex]::Escape($guid) -or $verifyScheme -match 'Ultimate Performance') {
+          $powerApplied = $true
+        }
       }
       if (-not $powerApplied) {
-        powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) { $powerApplied = $true }
+        $hpGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+        powercfg /setactive $hpGuid 2>&1 | Out-Null
+        $verifyHp = (powercfg /getactivescheme 2>&1 | Out-String)
+        if ($verifyHp -match $hpGuid -or $verifyHp -match 'High performance') {
+          $powerApplied = $true
+          $notes += 'Activated High Performance scheme (Ultimate Performance hidden by Windows SKU)'
+        }
       }
       if (-not $powerApplied) {
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>&1 | Out-Null
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100 2>&1 | Out-Null
         powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        $qAfter = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+        if ($qAfter -match 'Current AC Power Setting Index:\\s*0x0*64\\b') {
           $powerApplied = $true
-          $usedFallback = 1
+          $usedModernStandby = 1
+          $notes += 'Modern Standby (S0) system: raised AC minimum processor state & core unparking to 100% on active plan'
         } else {
-          $errors += "Could not activate high-performance power scheme"
+          $errors += "Windows power plan could not be elevated (Modern Standby or Administrator rights required)"
         }
       }
-      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -Value $usedFallback -Type DWord -Force -ErrorAction SilentlyContinue
+      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -Value $usedModernStandby -Type DWord -Force -ErrorAction SilentlyContinue
 
-      # 2. Network Gaming Priority & Responsiveness
+      # 2. Windows Foreground Process Scheduler Priority (Win32PrioritySeparation = 0x26 Short/Fixed/High Foreground)
+      try {
+        $priPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl"
+        if (!(Test-Path $priPath)) {
+          New-Item -Path $priPath -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path $priPath -Name "Win32PrioritySeparation" -Value 38 -Type DWord -Force -ErrorAction Stop
+      } catch {
+        $errors += ("Administrator permission required for PriorityControl tuning: " + $_.Exception.Message)
+      }
+
+      # 3. MMCSS Network Gaming Priority, System Responsiveness & Tasks\\Games GPU/Thread Priority
       try {
         if (!(Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile")) {
           New-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Force -ErrorAction Stop | Out-Null
         }
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -Value ([uint32]4294967295) -Type DWord -Force -ErrorAction Stop
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value 0 -Type DWord -Force -ErrorAction Stop
+
+        $gamesReg = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games"
+        if (!(Test-Path $gamesReg)) {
+          New-Item -Path $gamesReg -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path $gamesReg -Name "GPU Priority" -Value 8 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesReg -Name "Priority" -Value 6 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesReg -Name "Scheduling Category" -Value "High" -Type String -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "High" -Type String -Force -ErrorAction Stop
       } catch {
-        $errors += ("Administrator permission required for HKLM tuning: " + $_.Exception.Message)
+        $errors += ("Administrator permission required for HKLM MMCSS tuning: " + $_.Exception.Message)
       }
 
-      # 3. Disable Game DVR buffering micro-stutter
+      # 4. Disable Game DVR background capture & enable Windows Game Mode
       try {
         if (!(Test-Path "HKCU:\\System\\GameConfigStore")) {
           New-Item -Path "HKCU:\\System\\GameConfigStore" -Force -ErrorAction Stop | Out-Null
         }
         Set-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -Value 0 -Type DWord -Force -ErrorAction Stop
+        if (!(Test-Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR")) {
+          New-Item -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR" -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR" -Name "AppCaptureEnabled" -Value 0 -Type DWord -Force -ErrorAction Stop
+        if (!(Test-Path "HKCU:\\Software\\Microsoft\\GameBar")) {
+          New-Item -Path "HKCU:\\Software\\Microsoft\\GameBar" -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -Value 1 -Type DWord -Force -ErrorAction Stop
       } catch {}
 
-      # 4. Temporarily stop disk-heavy indexing service
-      Stop-Service -Name "WSearch" -Force -ErrorAction SilentlyContinue
+      # 5. Temporarily stop disk-heavy indexing service
+      try {
+        Stop-Service -Name "WSearch" -Force -ErrorAction SilentlyContinue
+      } catch {}
 
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "ACTIVATED" } else { "FAILED" }
         Errors = ($errors -join "; ")
+        Notes = ($notes -join "; ")
         BeforeState = [PSCustomObject]@{
           active = $beforeActive
           powerSchemeGuid = $beforeGuid
+          acMinCpu = $beforeAcMin
+          prioritySeparation = $beforePriSep
           wsearchRunning = ($wsWasRunning -eq 1)
           networkThrottlingIndex = $beforeThrottle
           systemResponsiveness = $beforeResp
@@ -1840,6 +2354,9 @@ async function setGamingUltraMode(enable = true, options = {}) {
     const restoreGuid = (restore?.powerSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(restore.powerSchemeGuid))
       ? escapePsSingle(restore.powerSchemeGuid)
       : '';
+    const restorePriSep = (restore && Number.isFinite(Number(restore.prioritySeparation)) && Number(restore.prioritySeparation) >= 0 && Number(restore.prioritySeparation) <= 63)
+      ? Math.trunc(Number(restore.prioritySeparation))
+      : null;
     const restoreThrottle = (restore && Number.isFinite(Number(restore.networkThrottlingIndex)) && Number(restore.networkThrottlingIndex) >= 0)
       ? Math.trunc(Number(restore.networkThrottlingIndex))
       : 10;
@@ -1852,26 +2369,46 @@ async function setGamingUltraMode(enable = true, options = {}) {
 
     script = `
       $errors = @()
-      $curScheme = (powercfg /getactivescheme | Out-String)
+      $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
       $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
       $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
-      if ($marker -and $marker.GamingUltraFallback -eq 1) {
-        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 5 2>&1 | Out-Null
-        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
-      }
+      $prevAcMin = if ($marker -and $null -ne $marker.PrevAcMinCpu) { [int]$marker.PrevAcMinCpu } else { 5 }
+      if ($prevAcMin -lt 0 -or $prevAcMin -gt 95) { $prevAcMin = 5 }
+
       $explicitGuid = '${restoreGuid}'
       $prevGuid = if ($explicitGuid -match '^[0-9a-fA-F-]{36}$') { $explicitGuid } elseif ($marker -and $marker.PrevPowerSchemeGuid -match '^[0-9a-fA-F-]{36}$') { $marker.PrevPowerSchemeGuid } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
       powercfg /setactive $prevGuid 2>&1 | Out-Null
       if ($LASTEXITCODE -ne 0) {
         powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
       }
+      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $prevAcMin 2>&1 | Out-Null
+      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+      powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+
       if (Test-Path "HKCU:\\Software\\SkullNeelsPCSuite") {
         Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
       }
 
       try {
+        $prevPriSep = ${restorePriSep !== null ? restorePriSep : 'if ($marker -and $null -ne $marker.PrevPrioritySep) { [int]$marker.PrevPrioritySep } else { 2 }'}
+        if ($prevPriSep -lt 0 -or $prevPriSep -gt 63) { $prevPriSep = 2 }
+        if (Test-Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl") {
+          Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl" -Name "Win32PrioritySeparation" -Value $prevPriSep -Type DWord -Force -ErrorAction Stop
+        }
+      } catch {
+        $errors += ("Administrator permission required for PriorityControl restore: " + $_.Exception.Message)
+      }
+
+      try {
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -Value ([uint32]${restoreThrottle}) -Type DWord -Force -ErrorAction Stop
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value ([uint32]${restoreResp}) -Type DWord -Force -ErrorAction Stop
+        $gamesReg = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games"
+        if (Test-Path $gamesReg) {
+          Set-ItemProperty -Path $gamesReg -Name "GPU Priority" -Value 8 -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "Priority" -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "Scheduling Category" -Value "Medium" -Type String -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "Normal" -Type String -Force -ErrorAction SilentlyContinue
+        }
       } catch {
         $errors += ("Administrator permission required for HKLM restore: " + $_.Exception.Message)
       }
@@ -1880,6 +2417,9 @@ async function setGamingUltraMode(enable = true, options = {}) {
       try {
         if (Test-Path "HKCU:\\System\\GameConfigStore") {
           Set-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -Value ${restoreGameDvr} -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR") {
+          Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR" -Name "AppCaptureEnabled" -Value ${restoreGameDvr} -Type DWord -Force -ErrorAction SilentlyContinue
         }
       } catch {}
       ` : ''}
@@ -1890,6 +2430,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "RESTORED" } else { "FAILED" }
         Errors = ($errors -join "; ")
+        Notes = ""
         BeforeState = [PSCustomObject]@{
           active = $true
           powerSchemeGuid = $beforeGuid
@@ -1905,23 +2446,26 @@ async function setGamingUltraMode(enable = true, options = {}) {
   servicesCache.invalidate();
 
   let psErrors = '';
+  let psNotes = '';
   let beforeState = null;
   if (res && res.stdout) {
-    const match = res.stdout.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        const parsed = JSON.parse(match[0]);
-        psErrors = String(parsed.Errors || '');
-        if (parsed.BeforeState && typeof parsed.BeforeState === 'object') {
-          beforeState = parsed.BeforeState;
-        }
-      } catch {}
+    const parsed = parseLastJsonPayload(res.stdout, null);
+    if (parsed && typeof parsed === 'object') {
+      psErrors = String(parsed.Errors || '');
+      psNotes = String(parsed.Notes || '');
+      if (parsed.BeforeState && typeof parsed.BeforeState === 'object') {
+        beforeState = parsed.BeforeState;
+      }
     }
   }
 
   const after = typeof options.getStatusFn === 'function'
     ? await options.getStatusFn()
-    : await getGamingUltraModeStatus();
+    : await getGamingUltraModeStatus({
+        forceRefresh: true,
+        runPowerShellFn: options.runPowerShellFn,
+        rigProfile: options.rigProfile
+      });
   const success = after.active === Boolean(enable) && !psErrors;
 
   if (success && !options.skipLedger) {
@@ -1941,7 +2485,13 @@ async function setGamingUltraMode(enable = true, options = {}) {
     success,
     active: after.active,
     powerScheme: after.powerScheme || '',
-    error: success ? null : (psErrors || res?.stderr || "Change could not be applied — run SkullNeel's PC Suite as Administrator.")
+    powerSchemeGuid: after.powerSchemeGuid || '',
+    activeSchemeGuid: after.powerSchemeGuid || '',
+    checks: Array.isArray(after.checks) ? after.checks : [],
+    verifiedCount: after.verifiedCount ?? 0,
+    totalChecks: after.totalChecks ?? 0,
+    note: psNotes || '',
+    error: success ? null : (psErrors || res?.stderr || "OS read-back verification failed — run SkullNeel's PC Suite as Administrator to apply Power Plan, PriorityControl & HKLM MMCSS tuning.")
   };
 }
 
@@ -1968,6 +2518,8 @@ module.exports = {
   getDriveSpace,
   getDebloaterTweaks,
   setDebloaterTweak,
+  applyPowerPlanByKind,
+  applyGamingSchedulerPriority,
   getGamingUltraModeStatus,
   setGamingUltraMode
 };

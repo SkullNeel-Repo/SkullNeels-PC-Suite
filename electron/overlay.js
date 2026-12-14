@@ -7,6 +7,7 @@ const {
   normalizeHudLayout,
   normalizeHudFontSize,
   normalizeHudOpacity,
+  normalizeHudOffset,
   normalizeStatsHudMetrics,
   hasAnyHudMetricEnabled,
   buildDisplayMeta,
@@ -57,6 +58,8 @@ function createOverlayController(deps = {}) {
   let activeCorner = 'top-right';
   let activeLayout = DEFAULT_STATS_HUD_LAYOUT;
   let activeOpacity = DEFAULT_HUD_OPACITY;
+  let activeOffsetX = 0;
+  let activeOffsetY = 0;
   let activeMetrics = { ...DEFAULT_STATS_HUD_METRICS };
   let latestStats = null;
   let lastSentTheme = null;
@@ -70,7 +73,7 @@ function createOverlayController(deps = {}) {
   let lastPushedSig = '';
   let lastTopmostBumpAt = 0;
 
-  const getMarginsForCorner = () => ({ marginX: 14, marginY: 12 });
+  const getMarginsForCorner = () => ({ marginX: 14, marginY: 12, offsetX: activeOffsetX, offsetY: activeOffsetY });
 
   const buildFullPayload = ({ remeasure = true, display = null } = {}) => ({
     ...(remeasure ? { remeasure: true } : {}),
@@ -175,6 +178,8 @@ function createOverlayController(deps = {}) {
     corner,
     layout,
     opacity,
+    offsetX,
+    offsetY,
     metrics,
     stats
   } = {}) => {
@@ -184,6 +189,8 @@ function createOverlayController(deps = {}) {
     if (corner) activeCorner = normalizeHudCorner(corner, 'top-right');
     if (layout) activeLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
     if (opacity !== undefined && opacity !== null) activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
+    if (offsetX !== undefined && offsetX !== null) activeOffsetX = normalizeHudOffset(offsetX, 0);
+    if (offsetY !== undefined && offsetY !== null) activeOffsetY = normalizeHudOffset(offsetY, 0);
     if (metrics && typeof metrics === 'object') activeMetrics = normalizeStatsHudMetrics(metrics);
     if (stats) latestStats = stats;
 
@@ -270,6 +277,14 @@ function createOverlayController(deps = {}) {
     }
   };
 
+  const updateOverlayOffsets = (offsetX, offsetY) => {
+    if (offsetX !== undefined && offsetX !== null) activeOffsetX = normalizeHudOffset(offsetX, activeOffsetX);
+    if (offsetY !== undefined && offsetY !== null) activeOffsetY = normalizeHudOffset(offsetY, activeOffsetY);
+    if (hudWinCtrl.getWindow()) {
+      hudWinCtrl.reanchor({ remeasure: false });
+    }
+  };
+
   const updateOverlayMetrics = (metrics) => {
     activeMetrics = normalizeStatsHudMetrics(metrics);
     if (!hasAnyHudMetricEnabled(activeMetrics)) {
@@ -297,6 +312,7 @@ function createOverlayController(deps = {}) {
     updateOverlayCorner,
     updateOverlayLayout,
     updateOverlayOpacity,
+    updateOverlayOffsets,
     updateOverlayMetrics,
     bumpTopmostIfVisible,
     isOverlayVisible,
@@ -309,6 +325,8 @@ function createOverlayController(deps = {}) {
       activeCorner,
       activeLayout,
       activeOpacity,
+      activeOffsetX,
+      activeOffsetY,
       activeMetrics: { ...activeMetrics },
       lastPushedSig
     })

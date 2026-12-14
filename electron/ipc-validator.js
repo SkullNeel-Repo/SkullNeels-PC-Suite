@@ -867,17 +867,34 @@ const CHANNEL_VALIDATORS = {
         return fail(`${k} must be a boolean.`);
       }
     }
-    const validCorners = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+    const validCorners = new Set([
+      'top-left', 'top-center', 'top-right',
+      'middle-left', 'middle-right',
+      'bottom-left', 'bottom-center', 'bottom-right'
+    ]);
     for (const ck of ['statsHudCorner', 'netHudCorner']) {
       if (partial[ck] !== undefined) {
         if (typeof partial[ck] !== 'string' || !validCorners.has(partial[ck])) {
-          return fail(`${ck} must be one of top-left, top-right, bottom-left, bottom-right.`);
+          return fail(`${ck} must be a valid 8-zone HUD anchor.`);
+        }
+      }
+    }
+    for (const okKey of ['statsHudOffsetX', 'statsHudOffsetY', 'netHudOffsetX', 'netHudOffsetY']) {
+      if (partial[okKey] !== undefined) {
+        const off = Number(partial[okKey]);
+        if (!Number.isFinite(off) || off < 0 || off > 480) {
+          return fail(`${okKey} must be a finite number between 0 and 480.`);
         }
       }
     }
     if (partial.statsHudLayout !== undefined) {
-      if (typeof partial.statsHudLayout !== 'string' || !['horizontal', 'vertical'].includes(partial.statsHudLayout)) {
-        return fail('statsHudLayout must be horizontal or vertical.');
+      if (typeof partial.statsHudLayout !== 'string' || !['horizontal', 'vertical', 'side-stack'].includes(partial.statsHudLayout)) {
+        return fail('statsHudLayout must be horizontal, vertical, or side-stack.');
+      }
+    }
+    if (partial.themeMotionMode !== undefined) {
+      if (typeof partial.themeMotionMode !== 'string' || !['animated', 'static'].includes(partial.themeMotionMode)) {
+        return fail('themeMotionMode must be animated or static.');
       }
     }
     if (partial.hudFontSize !== undefined) {
@@ -894,7 +911,7 @@ const CHANNEL_VALIDATORS = {
     if (partial.hudToggleHotkey !== undefined && typeof partial.hudToggleHotkey !== 'string') {
       return fail('hudToggleHotkey must be a string.');
     }
-    for (const sk of ['theme', 'visualMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion', 'pendingPostUpdateVersion', 'lastNotifiedMaintenanceRunAt']) {
+    for (const sk of ['theme', 'visualMode', 'themeMotionMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion', 'pendingPostUpdateVersion', 'lastNotifiedMaintenanceRunAt']) {
       if (partial[sk] !== undefined && typeof partial[sk] !== 'string') {
         return fail(`${sk} must be a string.`);
       }
@@ -1352,6 +1369,38 @@ const CHANNEL_VALIDATORS = {
       if (args[0].postGameDigestEnabled !== undefined && typeof args[0].postGameDigestEnabled !== 'boolean') {
         return fail('postGameDigestEnabled must be a boolean.');
       }
+    }
+    return ok(args);
+  },
+
+  'gaming:engageProfileNow': (args) => {
+    return validateString(args[0], { maxLength: 64, label: 'profileId' });
+  },
+
+  'system:setActivePowerPlan': (args) => {
+    return validateString(args[0], {
+      maxLength: 64,
+      pattern: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+      label: 'powerPlanGuid'
+    });
+  },
+
+  'benchmark:saveBaseline': (args) => {
+    if (!isPlainObject(args[0]) || typeof args[0].overallScore !== 'number') {
+      return fail('benchmark run must be a plain object with numeric overallScore.');
+    }
+    return ok(args);
+  },
+
+  'storage:deleteGameCaptures': (args) => {
+    const arrRes = validateArray(
+      args[0],
+      (p) => validateWindowsPath(p, { label: 'capturePath' }),
+      { maxLength: 200, label: 'capturePaths' }
+    );
+    if (!arrRes.valid) return arrRes;
+    if (args[1] !== undefined && args[1] !== null && !isPlainObject(args[1])) {
+      return fail('options must be a plain object.');
     }
     return ok(args);
   }

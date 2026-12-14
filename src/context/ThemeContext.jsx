@@ -5,6 +5,11 @@ import {
   normalizeVisualMode,
   resolveEffectiveVisualMode
 } from '../utils/actionStageRegistry.mjs';
+import {
+  DEFAULT_THEME_MOTION_MODE,
+  normalizeThemeMotionMode,
+  resolveEffectiveThemeMotion
+} from '../themes/themeCollectorConfig.mjs';
 
 const ThemeContext = createContext(null);
 
@@ -33,6 +38,14 @@ export function ThemeProvider({ children }) {
     }
   });
 
+  const [themeMotionMode, setThemeMotionMode] = useState(() => {
+    try {
+      return normalizeThemeMotionMode(localStorage.getItem('skullneel_theme_motion'), DEFAULT_THEME_MOTION_MODE);
+    } catch {
+      return DEFAULT_THEME_MOTION_MODE;
+    }
+  });
+
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(readInitialReducedMotion);
   const [visualSleep, setVisualSleep] = useState(() => {
     try {
@@ -46,6 +59,10 @@ export function ThemeProvider({ children }) {
   const effectiveVisualMode = resolveEffectiveVisualMode(visualMode, {
     prefersReducedMotion,
     visualSleep
+  });
+  const effectiveThemeMotion = resolveEffectiveThemeMotion(themeMotionMode, {
+    prefersReducedMotion,
+    visualSleep: visualSleep || effectiveVisualMode === 'reduced_motion'
   });
 
   useEffect(() => {
@@ -64,6 +81,9 @@ export function ThemeProvider({ children }) {
         if (storedTray?.visualMode) {
           setVisualMode(normalizeVisualMode(storedTray.visualMode, DEFAULT_VISUAL_MODE));
         }
+        if (storedTray?.themeMotionMode) {
+          setThemeMotionMode(normalizeThemeMotionMode(storedTray.themeMotionMode, DEFAULT_THEME_MOTION_MODE));
+        }
         if (sleepState && typeof sleepState.sleeping === 'boolean') {
           setVisualSleep(sleepState.sleeping || Boolean(document.hidden));
         }
@@ -77,6 +97,9 @@ export function ThemeProvider({ children }) {
       }
       if (next.visualMode) {
         setVisualMode(normalizeVisualMode(next.visualMode, DEFAULT_VISUAL_MODE));
+      }
+      if (next.themeMotionMode) {
+        setThemeMotionMode(normalizeThemeMotionMode(next.themeMotionMode, DEFAULT_THEME_MOTION_MODE));
       }
     });
 
@@ -139,10 +162,13 @@ export function ThemeProvider({ children }) {
     const root = document.documentElement;
     root.setAttribute('data-visual-mode', effectiveVisualMode);
     root.setAttribute('data-visual-sleep', visualSleep ? 'true' : 'false');
+    root.setAttribute('data-theme-motion', effectiveThemeMotion);
+    root.setAttribute('data-theme-motion-pref', themeMotionMode);
     try {
       localStorage.setItem('skullneel_visual_mode', visualMode);
+      localStorage.setItem('skullneel_theme_motion', themeMotionMode);
     } catch {}
-  }, [visualMode, effectiveVisualMode, visualSleep]);
+  }, [visualMode, effectiveVisualMode, visualSleep, themeMotionMode, effectiveThemeMotion]);
 
   const selectTheme = useCallback(async (nextId) => {
     const resolved = getThemeById(nextId).id;
@@ -160,6 +186,14 @@ export function ThemeProvider({ children }) {
     } catch {}
   }, []);
 
+  const selectThemeMotionMode = useCallback(async (nextMode) => {
+    const resolved = normalizeThemeMotionMode(nextMode, DEFAULT_THEME_MOTION_MODE);
+    setThemeMotionMode(resolved);
+    try {
+      await window.electronAPI?.updateTraySettings?.({ themeMotionMode: resolved });
+    } catch {}
+  }, []);
+
   const contextValue = useMemo(() => ({
     themeId: theme.id,
     theme,
@@ -167,10 +201,24 @@ export function ThemeProvider({ children }) {
     selectTheme,
     visualMode,
     effectiveVisualMode,
+    themeMotionMode,
+    effectiveThemeMotion,
     prefersReducedMotion,
     visualSleep,
-    selectVisualMode
-  }), [theme, selectTheme, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode]);
+    selectVisualMode,
+    selectThemeMotionMode
+  }), [
+    theme,
+    selectTheme,
+    visualMode,
+    effectiveVisualMode,
+    themeMotionMode,
+    effectiveThemeMotion,
+    prefersReducedMotion,
+    visualSleep,
+    selectVisualMode,
+    selectThemeMotionMode
+  ]);
 
   return (
     <ThemeContext.Provider value={contextValue}>
@@ -187,8 +235,11 @@ export function useTheme() {
     selectTheme: () => {},
     visualMode: DEFAULT_VISUAL_MODE,
     effectiveVisualMode: DEFAULT_VISUAL_MODE,
+    themeMotionMode: DEFAULT_THEME_MOTION_MODE,
+    effectiveThemeMotion: DEFAULT_THEME_MOTION_MODE,
     prefersReducedMotion: false,
     visualSleep: false,
-    selectVisualMode: () => {}
+    selectVisualMode: () => {},
+    selectThemeMotionMode: () => {}
   };
 }

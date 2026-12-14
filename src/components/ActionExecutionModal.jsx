@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -256,16 +257,16 @@ export default function ActionExecutionModal() {
     }
   }
 
-  return (
+  const content = (
     <>
       {toastHost}
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="fixed inset-0 z-[80] bg-black/82 backdrop-blur-md flex items-center justify-center p-4 font-sans"
+        className="fixed inset-0 z-[105] bg-black/82 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-sans"
       >
-      <div className="chrono-plate rounded-2xl max-w-3xl w-full shadow-[0_28px_80px_rgba(0,0,0,0.98)] border-t-2 border-t-[#ff5500] overflow-hidden flex flex-col max-h-[89vh]">
+      <div className="chrono-plate rounded-2xl max-w-3xl w-full shadow-[0_28px_80px_rgba(0,0,0,0.98)] border-t-2 border-t-[#ff5500] overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-black/45 shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
@@ -408,7 +409,7 @@ export default function ActionExecutionModal() {
         </div>
 
         {/* Live Action Cards + Details / Reasoning / Solution */}
-        <div className="px-5 py-4 overflow-y-auto space-y-2.5 flex-1">
+        <div className="px-5 py-4 overflow-y-auto space-y-2.5 flex-1 min-h-0">
           {items.map((item, idx) => {
             const label = item.actionStatus || 'COMPLETED';
             const style = STATUS_STYLES[label] || STATUS_STYLES.COMPLETED;
@@ -559,4 +560,6 @@ export default function ActionExecutionModal() {
     </div>
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

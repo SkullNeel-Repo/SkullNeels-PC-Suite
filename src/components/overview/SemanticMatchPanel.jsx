@@ -9,12 +9,15 @@ import {
   ShieldAlert
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
+import { rankLocalSemanticMatches } from '../../utils/semanticMatch.mjs';
 
 const QUICK_SYMPTOMS = [
   'Games stutter and GPU driver keeps resetting',
   'PC boots slowly with too many background apps',
   'C drive running out of space from huge captures',
-  'High ping and latency spikes during online matches'
+  'High ping and latency spikes during online matches',
+  'Check unknown devices connected to my Wi-Fi',
+  'Compare before and after PC benchmark score'
 ];
 
 export default function SemanticMatchPanel({ onSelectTab, onLog }) {
@@ -71,36 +74,22 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
 
     setIsSearching(true);
     try {
-      const response = await fetch('/api/search/match', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: activeQuery.trim(),
-          imageBase64: imageFile?.base64 || '',
-          imageMimeType: imageFile?.mimeType || '',
-          topK: 5
-        })
+      const data = rankLocalSemanticMatches({
+        query: activeQuery.trim(),
+        imageName: imageFile?.name || '',
+        imageBase64: imageFile?.base64 || '',
+        topK: 5
       });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.ok) {
-        setApiError({
-          message: data.error || `Semantic search failed (HTTP ${response.status}).`,
-          hint: data.hint || ''
-        });
-        setSearchResult(null);
-        return;
-      }
 
       setSearchResult(data);
       onLog?.({
-        title: 'Smart Semantic Match',
+        title: 'Offline Smart Match',
         type: 'info',
-        message: `Ranked ${data.matches?.length || 0} PC Suite modules (${data.mode} match).`
+        message: `Ranked ${data.matches?.length || 0} PC Suite modules locally (${data.mode}).`
       });
     } catch (err) {
       setApiError({
-        message: err?.message || 'Unable to reach semantic search endpoint.',
+        message: err?.message || 'Unable to run local symptom match.',
         hint: ''
       });
       setSearchResult(null);
@@ -130,12 +119,12 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
             <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
               Smart Semantic &amp; Screenshot Match
             </h3>
-            <span className="safety-chip rounded-full border font-mono font-bold whitespace-nowrap shrink-0" data-chip-tone="info">
-              COSINE SIMILARITY
+            <span className="text-[10.5px] font-mono font-bold text-cyan-300">
+              100% Free Local TF-IDF · Zero API Key
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Describe a Windows issue in plain language or attach an error screenshot to rank the highest-relevance PC Suite modules.
+            Describe any Windows symptom in plain English or attach a screenshot to jump directly to the best PC Suite module offline.
           </p>
         </div>
       </div>

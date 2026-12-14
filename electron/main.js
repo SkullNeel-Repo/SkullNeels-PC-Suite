@@ -58,6 +58,7 @@ const crashDoctor = require('./engines/crash-doctor');
 const powerInspector = require('./engines/power-inspector');
 const updateAdvisor = require('./engines/update-advisor');
 const gameProfiles = require('./engines/game-profiles');
+const universalSuite = require('./engines/universal-suite');
 const healthWizard = require('./engines/health-wizard');
 const profileBackup = require('./engines/profile-backup');
 const extensionsAudit = require('./engines/extensions-audit');
@@ -90,6 +91,7 @@ let trayHibernateTimer = null;
 let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
+let activeLinkedIpRefresher = null;
 let isSystemSuspendedOrLocked = false;
 
 function isMainWindowVisible() {
@@ -458,6 +460,12 @@ function shutdownApp({ releaseLock = false } = {}) {
   registeredHudHotkey = '';
   bandwidth.stop();
   hardware.stop();
+  try {
+    activeGameProfileWatcher?.destroy?.();
+  } catch {}
+  try {
+    activeLinkedIpRefresher?.destroy?.();
+  } catch {}
   overlay.destroyOverlay();
   trayManager?.destroy();
   if (!isSmokeTest) {
@@ -484,6 +492,7 @@ function syncBackgroundMonitors() {
       hardware.setDemand(false);
       bandwidth.setDemand(false);
       bandwidth.setAppBwDemand(false);
+      activeGameProfileWatcher?.setBackgroundActive?.(false);
       syncVisualSleep();
       return;
     }
@@ -491,8 +500,10 @@ function syncBackgroundMonitors() {
     const s = trayModule.loadSettings();
     const statsHudActive = Boolean(s.showStatsOverlay) && hasAnyHudMetricEnabled(s.statsHudMetrics);
     const netHudActive = Boolean(s.showTraySpeedWidget) && hasAnyHudMetricEnabled(s.netHudMetrics);
+    const gameSessionActive = Boolean(activeGameProfileWatcher?.getStatus?.()?.activeProfile);
+    activeGameProfileWatcher?.setBackgroundActive?.(true);
     hardware.setOverlayActive(statsHudActive);
-    hardware.setDemand(winVisible || statsHudActive);
+    hardware.setDemand(winVisible || statsHudActive || gameSessionActive);
     bandwidth.setDemand(winVisible || netHudActive);
     bandwidth.setAppBwDemand(Boolean(winVisible && s.enablePerAppBandwidth && appBandwidthWatch));
     syncVisualSleep();
@@ -537,6 +548,7 @@ function applyStatsOverlaySettings(settings) {
   overlay.updateOverlayFontSize(settings.hudFontSize);
   overlay.updateOverlayCorner(settings.statsHudCorner);
   overlay.updateOverlayLayout(settings.statsHudLayout);
+  overlay.updateOverlayOffsets?.(settings.statsHudOffsetX ?? 0, settings.statsHudOffsetY ?? 0);
   overlay.updateOverlayOpacity(settings.hudOpacity);
   overlay.updateOverlayMetrics(settings.statsHudMetrics);
 }
@@ -552,6 +564,8 @@ function setStatsOverlayEnabled(enabled) {
       corner: nextSettings.statsHudCorner || 'top-right',
       layout: nextSettings.statsHudLayout || 'horizontal',
       opacity: nextSettings.hudOpacity ?? 1.0,
+      offsetX: nextSettings.statsHudOffsetX ?? 0,
+      offsetY: nextSettings.statsHudOffsetY ?? 0,
       metrics: nextSettings.statsHudMetrics,
       stats: enrichStatsForOverlay(hardware.getLatest())
     });
@@ -679,8 +693,12 @@ app.whenReady().then(() => {
 
   setupIpc();
   createWindow();
+  let lastSentBwSig = '';
   bandwidth.on('traffic', (bw) => {
     if (!isMainWindowVisible()) return;
+    const sig = `${bw?.downFormattedText}|${bw?.upFormattedText}|${bw?.sessionTotalText}|${bw?.adapterLabel}`;
+    if (sig === lastSentBwSig) return;
+    lastSentBwSig = sig;
     try {
       mainWindow.webContents.send('network:liveBandwidth', bw);
     } catch {}
@@ -692,6 +710,7 @@ app.whenReady().then(() => {
     } catch {}
   });
 
+  let lastSentHwSig = '';
   hardware.on('stats', (hw) => {
     if (overlay.isOverlayVisible?.()) {
       overlay.updateOverlayStats(enrichStatsForOverlay(hw));
@@ -703,6 +722,9 @@ app.whenReady().then(() => {
     }
     syncVisualSleep();
     if (!isMainWindowVisible()) return;
+    const hwSig = `${hw?.cpuUsage}|${hw?.cpuTemp}|${hw?.gpuUsage}|${hw?.gpuTemp}|${hw?.fps}|${hw?.fpsApp}|${hw?.avgFrameTimeMs}|${hw?.ramUsage}`;
+    if (hwSig === lastSentHwSig) return;
+    lastSentHwSig = hwSig;
     try {
       mainWindow.webContents.send('system:hardwareStats', hw);
     } catch {}
@@ -828,7 +850,7 @@ app.whenReady().then(() => {
     maintenanceStartupTimer.unref?.();
 
     maintenancePollTimer = setInterval(() => {
-      if (isQuitting) return;
+      if (isQuitting || isSystemSuspendedOrLocked) return;
       try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
     }, 60 * 1000);
     maintenancePollTimer.unref?.();
@@ -916,6 +938,9 @@ function setupIpc() {
     }
     if (safePartial?.statsHudCorner) {
       overlay.updateOverlayCorner(next.statsHudCorner);
+    }
+    if (safePartial?.statsHudOffsetX !== undefined || safePartial?.statsHudOffsetY !== undefined) {
+      overlay.updateOverlayOffsets?.(next.statsHudOffsetX, next.statsHudOffsetY);
     }
     if (safePartial?.statsHudLayout) {
       overlay.updateOverlayLayout(next.statsHudLayout);
@@ -1030,11 +1055,27 @@ function setupIpc() {
   ipcMain.handle('cleaner:isProcessRunning', ipcValidator.guard('cleaner:isProcessRunning', async (e, procName) => await cleaner.isProcessRunning(procName)));
   ipcMain.handle('cleaner:getConflictingApps', async () => await cleaner.getRunningConflictingApps());
   ipcMain.handle('cleaner:closeConflictingApps', ipcValidator.guard('cleaner:closeConflictingApps', async (e, names) => await cleaner.closeConflictingApps(names)));
-  ipcMain.handle('cleaner:quickCleanCache', async () => await cleaner.quickCleanCache());
+  ipcMain.handle('cleaner:quickCleanCache', async () => {
+    const res = await cleaner.quickCleanCache();
+    if (res?.success) {
+      healthWizard.recordMaintenanceCompletion('quick_clean', app.getPath('userData'), {
+        note: `Freed ${res.freedFormatted || 'temp caches'}`
+      });
+    }
+    return res;
+  });
   ipcMain.handle('cleaner:analyzeDismStore', async () => await cleaner.analyzeDismComponentStore());
 
   // Network
-  ipcMain.handle('network:flushDns', async () => await network.flushDnsCache());
+  ipcMain.handle('network:flushDns', async () => {
+    const res = await network.flushDnsCache();
+    if (res?.success) {
+      healthWizard.recordMaintenanceCompletion('flush_dns', app.getPath('userData'), {
+        note: 'DNS resolver cache flushed'
+      });
+    }
+    return res;
+  });
   ipcMain.handle('network:releaseRenewIp', async () => await network.releaseAndRenewIp());
   ipcMain.handle('network:resetWinsock', async () => await network.resetWinsock());
   ipcMain.handle('network:resetTcpIp', async () => await network.resetTcpIp());
@@ -1102,7 +1143,15 @@ function setupIpc() {
 
   // System Restore, Checkpoint History & Atomic Config Ledger
   ipcMain.handle('system:getRestorePoints', async () => await restorePoint.getRestorePoints());
-  ipcMain.handle('system:createRestorePoint', ipcValidator.guard('system:createRestorePoint', async (e, desc) => await restorePoint.createRestorePoint(desc)));
+  ipcMain.handle('system:createRestorePoint', ipcValidator.guard('system:createRestorePoint', async (e, desc) => {
+    const res = await restorePoint.createRestorePoint(desc);
+    if (res?.success || res?.throttledByFrequencyCap) {
+      healthWizard.recordMaintenanceCompletion('create_restore_point', app.getPath('userData'), {
+        note: res?.throttledByFrequencyCap ? 'Recent checkpoint verified (24h cap)' : 'Restore checkpoint ready'
+      });
+    }
+    return res;
+  }));
   ipcMain.handle('system:openSystemRestoreWizard', async () => await restorePoint.openSystemRestoreWizard());
   ipcMain.handle('system:getActionHistory', () => restorePoint.getActionHistory(app.getPath('userData')));
   ipcMain.handle('system:recordActionCheckpoint', ipcValidator.guard('system:recordActionCheckpoint', (e, entry) => restorePoint.recordActionCheckpoint(entry, app.getPath('userData'))));
@@ -1122,7 +1171,15 @@ function setupIpc() {
   ipcMain.handle('optimizer:getOverviewSnapshot', async () => await optimizer.getOverviewSnapshot());
   ipcMain.handle('optimizer:getServicesStatus', async () => await optimizer.getServicesStatus());
   ipcMain.handle('optimizer:setServiceMode', ipcValidator.guard('optimizer:setServiceMode', async (e, name, mode) => await optimizer.setServiceMode(name, mode, { userDataPath: app.getPath('userData') })));
-  ipcMain.handle('optimizer:flushRamWorkingSet', async () => await optimizer.flushRamWorkingSet());
+  ipcMain.handle('optimizer:flushRamWorkingSet', async () => {
+    const res = await optimizer.flushRamWorkingSet();
+    if (res?.success) {
+      healthWizard.recordMaintenanceCompletion('trim_ram', app.getPath('userData'), {
+        note: `Reclaimed ${res.freedFormatted || 'idle RAM'}`
+      });
+    }
+    return res;
+  });
   ipcMain.handle('optimizer:getRamTrimGuidance', async () => {
     const profile = await rigProfile.getRigProfile().catch(() => null);
     return optimizer.getRamTrimGuidance(profile);
@@ -1236,6 +1293,9 @@ function setupIpc() {
     ipcValidator,
     app,
     getMainWindow: () => mainWindow,
+    getTrayManager: () => trayManager,
+    enrichStatsForOverlay,
+    syncBackgroundMonitors,
     deps: {
       systemInfo,
       network,
@@ -1257,6 +1317,7 @@ function setupIpc() {
     }
   });
   activeGameProfileWatcher = extendedRuntime.gameProfileWatcher;
+  activeLinkedIpRefresher = extendedRuntime.linkedIpRefresher;
 
   // Sanitized Diagnostic Export (Clipboard & Save Dialog)
   ipcMain.handle('diagnostics:buildReport', ipcValidator.guard('diagnostics:buildReport', async (_e, options) => {
@@ -1455,4 +1516,23 @@ function setupIpc() {
     } catch {}
     return { success: true, lastSeenAppVersion: currentVer };
   });
+
+  // Universal Suite: LAN Device Scanner, Startup Watchdog, Windows Power Plans, Quick Rig Benchmark & Game Captures Manager
+  ipcMain.handle('network:scanLanDevices', async () => await universalSuite.scanLanDevices());
+  ipcMain.handle('optimizer:getStartupWatchdog', async () => {
+    const current = await optimizer.getStartupPrograms().catch(() => []);
+    return universalSuite.getStartupWatchdogStatus(current);
+  });
+  ipcMain.handle('optimizer:saveStartupWatchdogBaseline', async () => {
+    const current = await optimizer.getStartupPrograms().catch(() => []);
+    return universalSuite.saveStartupWatchdogBaseline(current);
+  });
+  ipcMain.handle('system:listPowerPlans', async () => await universalSuite.listPowerPlans());
+  ipcMain.handle('system:setActivePowerPlan', ipcValidator.guard('system:setActivePowerPlan', async (_e, guid) => await universalSuite.setActivePowerPlan(guid)));
+  ipcMain.handle('benchmark:getState', () => universalSuite.getRigBenchmarkState());
+  ipcMain.handle('benchmark:run', async () => await universalSuite.runQuickRigBenchmark());
+  ipcMain.handle('benchmark:saveBaseline', ipcValidator.guard('benchmark:saveBaseline', (_e, run) => universalSuite.saveRigBenchmarkBaseline(run)));
+  ipcMain.handle('benchmark:clearHistory', () => universalSuite.clearRigBenchmarkHistory());
+  ipcMain.handle('storage:scanGameCaptures', async () => universalSuite.scanGameCaptures());
+  ipcMain.handle('storage:deleteGameCaptures', ipcValidator.guard('storage:deleteGameCaptures', async (_e, paths, opts) => await universalSuite.deleteGameCaptures(paths, opts || {})));
 }

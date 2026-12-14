@@ -2,11 +2,13 @@ import React from 'react';
 import { Loader2, Play, RefreshCw } from 'lucide-react';
 import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
+import { matchDnsPresetToAdapter } from '../../utils/dnsMatch.mjs';
 
 export default function DnsPresetsAndBenchmark({
   presets,
   benchmarkServers,
   pingResults,
+  currentDns = null,
   activeIpv4,
   activeIpv6 = [],
   applyIpv6 = true,
@@ -42,9 +44,11 @@ export default function DnsPresetsAndBenchmark({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {Object.values(presets).map((preset) => {
-            const ipv4Match = preset.ipv4?.some(ip => activeIpv4.includes(ip));
-            const ipv6Match = !applyIpv6 || !preset.ipv6?.length || preset.ipv6.some(ip => activeIpv6.includes(ip));
-            const isPresetActive = Boolean(ipv4Match && ipv6Match);
+            const match = matchDnsPresetToAdapter(preset, currentDns, { activeIpv4, activeIpv6 });
+            const isPresetActive = match.matched;
+            const isPartialIpv4 = isPresetActive && match.scope === 'ipv4-only' && applyIpv6 && preset.ipv6?.length > 0;
+            const badgeText = isPartialIpv4 ? 'ACTIVE (IPv4)' : 'ACTIVE';
+
             return (
               <div
                 key={preset.id}
@@ -53,11 +57,11 @@ export default function DnsPresetsAndBenchmark({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-white text-xs">{preset.name}</span>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-bold text-white text-xs truncate">{preset.name}</span>
                     {isPresetActive && (
-                      <span className="text-[9px] bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 px-1.5 py-0.2 rounded font-mono font-bold">
-                        ACTIVE
+                      <span className="text-[9px] bg-[#ff5500]/15 text-[#ff7029] border border-[#ff5500]/45 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
+                        {badgeText}
                       </span>
                     )}
                   </div>
@@ -79,14 +83,16 @@ export default function DnsPresetsAndBenchmark({
                     preset.ipv6 || [],
                     { dohTemplate: preset.doh }
                   )}
-                  disabled={isApplying || isPresetActive}
+                  disabled={isApplying || (isPresetActive && !isPartialIpv4)}
                   className={`w-full py-1.5 rounded-lg text-xs font-mono font-bold transition cursor-pointer ${
-                    isPresetActive
-                      ? 'bg-[#0f141f] text-slate-500 border border-[#1b2230] cursor-default'
-                      : 'chrono-btn-subtle text-slate-200 hover:text-white'
+                    isPresetActive && !isPartialIpv4
+                      ? 'bg-[#0f141f] text-emerald-300/80 border border-emerald-500/30 cursor-default'
+                      : isPartialIpv4
+                        ? 'chrono-btn-subtle text-cyan-200 hover:text-white border-cyan-500/40'
+                        : 'chrono-btn-subtle text-slate-200 hover:text-white'
                   }`}
                 >
-                  {isPresetActive ? 'APPLIED' : 'APPLY PRESET'}
+                  {isPresetActive ? (isPartialIpv4 ? 'ADD IPv6 + DoH' : 'APPLIED') : 'APPLY PRESET'}
                 </button>
               </div>
             );
@@ -122,9 +128,9 @@ export default function DnsPresetsAndBenchmark({
           {benchmarkServers.map((server) => {
             const result = pingResults[server.id];
             const isFastest = fastestId === server.id;
-            const ipv4Match = server.ipv4?.some(ip => activeIpv4.includes(ip));
-            const ipv6Match = !applyIpv6 || !server.ipv6?.length || server.ipv6.some(ip => activeIpv6.includes(ip));
-            const isServerActive = Boolean(ipv4Match && ipv6Match);
+            const match = matchDnsPresetToAdapter(server, currentDns, { activeIpv4, activeIpv6 });
+            const isServerActive = match.matched;
+            const isPartialIpv4 = isServerActive && match.scope === 'ipv4-only' && applyIpv6 && server.ipv6?.length > 0;
 
             return (
               <div
@@ -133,26 +139,28 @@ export default function DnsPresetsAndBenchmark({
                   isFastest
                     ? 'chrono-plate border-emerald-500/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
                     : isServerActive
-                    ? 'chrono-plate border-[#ff5500]/60'
+                    ? 'chrono-plate border-[#ff5500]/60 shadow-[0_0_12px_rgba(255,85,0,0.16)]'
                     : 'chrono-well border-white/[0.08]'
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="space-y-0.5">
-                    <span className="text-xs font-bold text-white block">{server.name}</span>
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="text-xs font-bold text-white block truncate">{server.name}</span>
                     <span className="text-[10px] text-slate-400 font-mono block">{server.host}</span>
                   </div>
 
-                  {isFastest && (
-                    <span className="text-[9px] bg-emerald-500/20 text-emerald-400 font-bold px-1.5 py-0.5 rounded font-mono border border-emerald-500/30">
-                      FASTEST
-                    </span>
-                  )}
-                  {isServerActive && !isFastest && (
-                    <span className="text-[9px] bg-[#ff5500]/20 text-[#ff5500] font-bold px-1.5 py-0.5 rounded font-mono border border-[#ff5500]/30">
-                      ACTIVE
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isFastest && (
+                      <span className="text-[9px] bg-emerald-500/20 text-emerald-400 font-bold px-1.5 py-0.5 rounded font-mono border border-emerald-500/30">
+                        FASTEST
+                      </span>
+                    )}
+                    {isServerActive && (
+                      <span className="text-[9px] bg-[#ff5500]/20 text-[#ff7029] font-bold px-1.5 py-0.5 rounded font-mono border border-[#ff5500]/40">
+                        {isPartialIpv4 ? 'ACTIVE v4' : 'ACTIVE'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-[#1b2230] pt-2">
@@ -196,14 +204,16 @@ export default function DnsPresetsAndBenchmark({
                         server.ipv6 || [],
                         { dohTemplate: server.doh }
                       )}
-                      disabled={isApplying || isServerActive}
+                      disabled={isApplying || (isServerActive && !isPartialIpv4)}
                       className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
-                        isServerActive
+                        isServerActive && !isPartialIpv4
                           ? 'bg-emerald-950 text-emerald-400 border border-emerald-800 cursor-default'
-                          : 'chrono-btn-subtle text-slate-300'
+                          : isPartialIpv4
+                            ? 'chrono-btn-subtle text-cyan-200 border-cyan-500/40'
+                            : 'chrono-btn-subtle text-slate-300'
                       }`}
                     >
-                      {isServerActive ? 'ACTIVE' : 'APPLY'}
+                      {isServerActive ? (isPartialIpv4 ? 'ACTIVE · +v6' : 'ACTIVE') : 'APPLY'}
                     </button>
                   </div>
                 </div>

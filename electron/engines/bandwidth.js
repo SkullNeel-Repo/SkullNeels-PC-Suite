@@ -168,7 +168,7 @@ class LiveBandwidthMonitor extends EventEmitter {
         };
         this.emit('traffic', this.current);
       }
-    }, 2500);
+    }, 4500);
     if (typeof this.watchdogTimer.unref === 'function') this.watchdogTimer.unref();
   }
 

@@ -12,6 +12,9 @@ function registerExtendedIpcRoutes({
   ipcValidator,
   app,
   getMainWindow,
+  getTrayManager,
+  enrichStatsForOverlay,
+  syncBackgroundMonitors,
   deps
 }) {
   const {
@@ -37,63 +40,211 @@ function registerExtendedIpcRoutes({
   const userDataPath = app.getPath('userData');
   const linkedIpRefresher = dns.createLinkedIpAutoRefresher({ userDataPath });
 
-  // Live 100% user-mode foreground Game Profile Watcher
+  // Live 100% user-mode foreground & running-process Game Profile Watcher
   const gameProfileWatcher = gameProfiles.createGameProfileWatcher({
     userDataPath,
+    getLatestTelemetry: () => hardware?.getLatest?.() || null,
     onApplyProfile: async (profile) => {
       const applied = [];
       const baseline = {};
+      const errors = [];
+      let gamingUltraHandledPriority = false;
       try {
+        // 1. Real verified Windows Power Plan & Gaming Ultra switch
         if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
-          const beforeGaming = await optimizer.getGamingUltraModeStatus().catch(() => ({ active: false }));
+          const beforeGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false, powerSchemeGuid: '', acMinCpuPercent: null }));
           baseline.gamingUltraActive = Boolean(beforeGaming?.active);
-          if (profile.powerPlan === 'ultimate_performance' || profile.powerPlan === 'high_performance') {
+          baseline.previousSchemeGuid = beforeGaming?.powerSchemeGuid || beforeGaming?.activeSchemeGuid || '';
+          baseline.previousAcMinCpu = beforeGaming?.acMinCpuPercent ?? null;
+
+          if (profile.powerPlan === 'ultimate_performance') {
             if (!baseline.gamingUltraActive) {
-              await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch(() => {});
-              applied.push(`power:${profile.powerPlan}`);
+              const ultraRes = await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
+              if (ultraRes?.success) {
+                applied.push(`Power: ${ultraRes.powerScheme || 'Ultimate Performance'}`);
+                applied.push('Priority: High Foreground (0x26) + MMCSS');
+                gamingUltraHandledPriority = true;
+              } else {
+                const planRes = await optimizer.applyPowerPlanByKind?.('ultimate_performance', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+                if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
+                if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
+                  baseline.previousAcMinCpu = planRes.previousAcMinCpu;
+                }
+                if (planRes?.success) {
+                  applied.push(`Power: ${planRes.powerScheme || 'Ultimate Performance'}`);
+                } else if (ultraRes?.error || planRes?.error) {
+                  errors.push(ultraRes?.error || planRes?.error);
+                }
+              }
+            } else {
+              applied.push(`Power: ${beforeGaming?.powerScheme || 'Ultimate Performance'} (active)`);
+              if (profile.priorityMode === 'high_foreground') {
+                gamingUltraHandledPriority = true;
+                applied.push('Priority: High Foreground (0x26) (active)');
+              }
+            }
+          } else if (profile.powerPlan === 'high_performance' || profile.powerPlan === 'balanced') {
+            const planRes = await optimizer.applyPowerPlanByKind?.(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+            if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
+            if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
+              baseline.previousAcMinCpu = planRes.previousAcMinCpu;
+            }
+            if (planRes?.success) {
+              applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
+            } else if (planRes?.error) {
+              errors.push(planRes.error);
             }
           }
         }
-        if (profile.hudCorner && profile.hudCorner !== 'unchanged') {
+
+        // 2. Real verified Windows Foreground Scheduler Priority & MMCSS Games Priority (100% user-mode, zero handle injection)
+        if (profile.priorityMode === 'high_foreground' && !gamingUltraHandledPriority && typeof optimizer.applyGamingSchedulerPriority === 'function') {
+          const priRes = await optimizer.applyGamingSchedulerPriority('high_foreground', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+          if (priRes?.success) {
+            baseline.priorityBaseline = priRes.baseline || { prioritySeparation: 2, gpuPriority: 8, priority: 2, schedulingCategory: 'Medium', sfioPriority: 'Normal' };
+            applied.push('Priority: High Foreground (0x26) + MMCSS');
+          } else if (priRes?.error) {
+            errors.push(priRes.error);
+          }
+        }
+
+        // 3. Real Stats HUD placement & visibility (using canonical statsHudCorner & overlay APIs)
+        const wantsHudAction = (profile.hudCorner && profile.hudCorner !== 'unchanged') || profile.autoShowHud !== false;
+        if (wantsHudAction) {
           const curSettings = trayModule.loadSettings();
-          baseline.hudCorner = curSettings.hudPosition || 'top-right';
+          baseline.statsHudCorner = curSettings.statsHudCorner || 'top-right';
           baseline.showStatsOverlay = Boolean(curSettings.showStatsOverlay);
+
           if (profile.hudCorner === 'hidden') {
-            overlay.destroyOverlayWindow?.();
-            applied.push('hud:hidden');
+            const nextSettings = trayModule.saveSettings({ showStatsOverlay: false, _skipStartupSync: true });
+            hardware.setOverlayActive?.(false);
+            overlay.destroyOverlay?.();
+            try {
+              getMainWindow()?.webContents?.send('overlay:stateChanged', false);
+              getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+            } catch {}
+            getTrayManager?.()?.rebuildMenu?.();
+            applied.push('HUD: Hidden');
           } else {
-            trayModule.saveSettings({ hudPosition: profile.hudCorner, _skipStartupSync: true });
-            if (profile.autoShowHud) {
-              overlay.createOverlayWindow?.();
+            const targetCorner = (profile.hudCorner && profile.hudCorner !== 'unchanged')
+              ? profile.hudCorner
+              : (curSettings.statsHudCorner || 'top-right');
+            const shouldShow = Boolean(profile.autoShowHud !== false || curSettings.showStatsOverlay);
+            const resolvedMetrics = (curSettings.statsHudMetrics && Object.values(curSettings.statsHudMetrics).some(Boolean))
+              ? curSettings.statsHudMetrics
+              : { fps: true, fps1Low: true, frameTimeMs: true, cpuUsage: true, cpuTemp: true, gpuUsage: true, gpuTemp: true, ram: true, gameProfile: true, sparkline: true, microBars: true };
+            const nextSettings = trayModule.saveSettings({
+              statsHudCorner: targetCorner,
+              showStatsOverlay: shouldShow,
+              statsHudMetrics: resolvedMetrics,
+              _skipStartupSync: true
+            });
+            if (shouldShow) {
+              hardware.setOverlayActive?.(true);
+              hardware.setDemand?.(true);
+              const statsPayload = typeof enrichStatsForOverlay === 'function'
+                ? enrichStatsForOverlay(hardware.getLatest?.())
+                : (hardware.getLatest?.() || {});
+              overlay.createOrShowOverlay?.({
+                themeId: nextSettings.theme || 'forged-carbon',
+                fontSize: nextSettings.hudFontSize || 'medium',
+                corner: targetCorner,
+                layout: nextSettings.statsHudLayout || 'horizontal',
+                opacity: nextSettings.hudOpacity ?? 1.0,
+                offsetX: nextSettings.statsHudOffsetX ?? 0,
+                offsetY: nextSettings.statsHudOffsetY ?? 0,
+                metrics: nextSettings.statsHudMetrics,
+                stats: { ...statsPayload, activeGameProfile: profile.name }
+              });
+              overlay.updateOverlayCorner?.(targetCorner);
+              overlay.bumpTopmostIfVisible?.();
+              // Re-bump topmost once overlay HTML finishes measuring so HUD sits cleanly over borderless games
+              const t1 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 380);
+              const t2 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 1250);
+              t1.unref?.();
+              t2.unref?.();
+            } else {
+              overlay.updateOverlayCorner?.(targetCorner);
             }
-            applied.push(`hud:${profile.hudCorner}`);
+            try {
+              getMainWindow()?.webContents?.send('overlay:stateChanged', shouldShow);
+              getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+            } catch {}
+            getTrayManager?.()?.rebuildMenu?.();
+            applied.push(shouldShow ? `HUD: ${targetCorner} (Auto-Shown)` : `HUD: ${targetCorner}`);
           }
         }
       } catch (err) {
+        errors.push(err?.message || String(err));
         suiteLogger.warn('game-watcher', `Partial profile apply error: ${err?.message || err}`);
       }
-      return { applied, baseline };
+      try { syncBackgroundMonitors?.(); } catch {}
+      return { applied, baseline, error: errors.filter(Boolean).join('; ') };
     },
     onRevertProfile: async (_profile, baseline) => {
       try {
         if (baseline && typeof baseline.gamingUltraActive === 'boolean' && !baseline.gamingUltraActive) {
-          await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch(() => {});
-        }
-        if (baseline && baseline.hudCorner) {
-          trayModule.saveSettings({ hudPosition: baseline.hudCorner, _skipStartupSync: true });
-          if (baseline.showStatsOverlay === false) {
-            overlay.destroyOverlayWindow?.();
+          const curGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false }));
+          if (curGaming?.active) {
+            await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch(() => {});
           }
+        }
+        if (baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
+          await optimizer.applyGamingSchedulerPriority('restore', {
+            userDataPath,
+            baseline: baseline.priorityBaseline
+          }).catch(() => {});
+        }
+        if (baseline && baseline.previousSchemeGuid) {
+          await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
+            userDataPath,
+            restoreAcMinCpu: baseline.previousAcMinCpu
+          }).catch(() => {});
+        }
+        if (baseline && baseline.statsHudCorner) {
+          const restoredShow = Boolean(baseline.showStatsOverlay);
+          const nextSettings = trayModule.saveSettings({
+            statsHudCorner: baseline.statsHudCorner,
+            showStatsOverlay: restoredShow,
+            _skipStartupSync: true
+          });
+          overlay.updateOverlayCorner?.(baseline.statsHudCorner);
+          if (!restoredShow) {
+            hardware.setOverlayActive?.(false);
+            overlay.destroyOverlay?.();
+          } else {
+            const statsPayload = typeof enrichStatsForOverlay === 'function'
+              ? enrichStatsForOverlay(hardware.getLatest?.())
+              : (hardware.getLatest?.() || {});
+            overlay.createOrShowOverlay?.({
+              themeId: nextSettings.theme || 'forged-carbon',
+              fontSize: nextSettings.hudFontSize || 'medium',
+              corner: baseline.statsHudCorner,
+              layout: nextSettings.statsHudLayout || 'horizontal',
+              opacity: nextSettings.hudOpacity ?? 1.0,
+              offsetX: nextSettings.statsHudOffsetX ?? 0,
+              offsetY: nextSettings.statsHudOffsetY ?? 0,
+              metrics: nextSettings.statsHudMetrics,
+              stats: statsPayload
+            });
+          }
+          try {
+            getMainWindow()?.webContents?.send('overlay:stateChanged', restoredShow);
+            getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+          } catch {}
+          getTrayManager?.()?.rebuildMenu?.();
         }
       } catch (err) {
         suiteLogger.warn('game-watcher', `Profile revert error: ${err?.message || err}`);
       }
+      try { syncBackgroundMonitors?.(); } catch {}
       return { reverted: true };
     },
     onStateChange: (status) => {
       try {
         getMainWindow()?.webContents?.send('gaming:watcherStatusChanged', status);
       } catch {}
+      try { syncBackgroundMonitors?.(); } catch {}
     },
     onSessionDigest: (digest) => {
       try {
@@ -122,15 +273,16 @@ function registerExtendedIpcRoutes({
     return await updateAdvisor.getUpdateAndDriverAdvisor({ forceRefresh: Boolean(forceRefresh) });
   }));
 
-  // Per-game profiles, live watcher, .exe picker & post-game digests
+  // Per-game profiles, live watcher, .exe picker, manual engage & post-game digests
   ipcMain.handle('gaming:getGameProfiles', () => gameProfiles.loadGameProfiles(userDataPath));
   ipcMain.handle('gaming:saveGameProfiles', ipcValidator.guard('gaming:saveGameProfiles', (_e, profiles) => {
-    return gameProfiles.saveGameProfiles(profiles, userDataPath);
+    const res = gameProfiles.saveGameProfiles(profiles, userDataPath);
+    gameProfileWatcher.notifyProfilesChanged?.();
+    return res;
   }));
   ipcMain.handle('gaming:browseExe', async () => {
     const { dialog } = require('electron');
     const pathMod = require('path');
-    const { isProtectedProcessName } = require('./engines/anticheat-guard');
     const win = getMainWindow?.();
     const res = await dialog.showOpenDialog(win || undefined, {
       title: 'Select Game Executable (.exe)',
@@ -143,8 +295,8 @@ function registerExtendedIpcRoutes({
     const fullPath = res.filePaths[0];
     const processName = pathMod.basename(fullPath);
     const base = processName.replace(/\.exe$/i, '');
-    if (isProtectedProcessName(base)) {
-      return { canceled: false, blocked: true, error: `${processName} is a protected system or anti-cheat process and cannot be profiled.` };
+    if (gameProfiles.isDisallowedGameProfileProcess(base)) {
+      return { canceled: false, blocked: true, error: `${processName} is a system, launcher, or anti-cheat agent process and cannot be profiled.` };
     }
     return {
       canceled: false,
@@ -160,6 +312,12 @@ function registerExtendedIpcRoutes({
   ipcMain.handle('gaming:configureGameWatcher', ipcValidator.guard('gaming:configureGameWatcher', (_e, patch) => {
     return gameProfileWatcher.configure(patch || {});
   }));
+  ipcMain.handle('gaming:engageProfileNow', ipcValidator.guard('gaming:engageProfileNow', async (_e, profileId) => {
+    return await gameProfileWatcher.engageProfileManually(profileId);
+  }));
+  ipcMain.handle('gaming:disengageActiveProfile', async () => {
+    return await gameProfileWatcher.disengageActiveProfile('manual-end');
+  });
   ipcMain.handle('gaming:getGameSessionDigests', () => gameProfileWatcher.getSessionDigests());
   ipcMain.handle('gaming:clearGameSessionDigests', () => gameProfileWatcher.clearSessionDigests());
 
@@ -179,21 +337,28 @@ function registerExtendedIpcRoutes({
     return await network.runRouteDiagnostics(targetHost || '1.1.1.1', maxHops || 12);
   }));
   ipcMain.handle('system:getHealthWizardPlan', async () => {
-    const [sysStats, drives, startups, smart, crashes, rp] = await Promise.all([
+    const [sysStats, drives, startups, smart, crashes, rp, dnsCur] = await Promise.all([
       systemInfo.getSystemStats().catch(() => ({})),
       optimizer.getDriveSpace().catch(() => []),
       optimizer.getStartupPrograms().catch(() => []),
       diskHealth.getDiskSmartHealth().catch(() => ({ drives: [] })),
       crashDoctor.analyzeSystemCrashes({ lookbackDays: 30 }).catch(() => ({ counts: {} })),
-      restorePoint.getRestorePoints().catch(() => ({ points: [] }))
+      restorePoint.getRestorePoints().catch(() => ({ points: [] })),
+      dns.getCurrentDns(null, userDataPath).catch(() => null)
     ]);
+    const maintenanceState = typeof healthWizard.loadMaintenanceState === 'function'
+      ? healthWizard.loadMaintenanceState(userDataPath)
+      : {};
+    const dnsDohActive = dnsCur ? Boolean(dnsCur.dohActive || dnsCur.dohEnabled) : undefined;
     return healthWizard.computeSystemHealthScore({
       drives,
       startups,
       memUsagePercent: sysStats?.memUsagePercent || 0,
       smartDrives: smart?.drives || [],
       crashCounts: crashes?.counts || {},
-      hasRecentRestorePoint: Array.isArray(rp?.points) && rp.points.length > 0
+      dnsDohActive,
+      hasRecentRestorePoint: Array.isArray(rp?.points) && rp.points.length > 0,
+      maintenanceState
     });
   });
   ipcMain.handle('profile:exportSuiteProfile', ipcValidator.guard('profile:exportSuiteProfile', (_e, options) => {

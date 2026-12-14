@@ -650,6 +650,71 @@ export const SEARCH_CATALOG = [
     icon: 'checkpoints',
     priority: 88,
     keywords: ['driver', 'driver age', 'windows update', 'hotfix', 'patch', 'outdated driver', 'gpu driver']
+  },
+  {
+    id: 'feat:lan-device-scanner',
+    kind: 'navigate',
+    tab: 'network',
+    subTab: 'lan',
+    focusTargetId: 'network-lan-scanner',
+    breadcrumb: 'Network -> LAN Wi-Fi Device Scanner',
+    title: 'LAN Wi-Fi & Router Device Scanner',
+    subtitle: 'Discover devices on your home Wi-Fi/LAN with IP, MAC address, and hardware vendor',
+    icon: 'wifi',
+    priority: 91,
+    keywords: ['lan', 'wifi scanner', 'router devices', 'arp', 'mac address', 'network devices', 'intruders']
+  },
+  {
+    id: 'feat:startup-watchdog',
+    kind: 'navigate',
+    tab: 'optimizer',
+    subTab: 'startup',
+    focusTargetId: 'optimizer-startup',
+    breadcrumb: 'Optimizer -> Startup Apps -> Startup Watchdog',
+    title: 'Startup Persistence Watchdog',
+    subtitle: 'Compare current boot entries against your approved baseline and alert on newly added apps',
+    icon: 'startup',
+    priority: 90,
+    keywords: ['startup watchdog', 'boot alert', 'new startup', 'baseline', 'persistence']
+  },
+  {
+    id: 'feat:power-plan-switcher',
+    kind: 'navigate',
+    tab: 'overview',
+    subTab: 'hardware',
+    focusTargetId: 'overview-telemetry',
+    breadcrumb: 'Overview -> Hardware, Power & Drivers -> Battery & Power Plan Switcher',
+    title: 'Battery Wear Health & Instant Power Plan Switcher',
+    subtitle: 'Inspect battery design vs full-charge wear and switch Balanced / High Performance / Power Saver',
+    icon: 'overview',
+    priority: 91,
+    keywords: ['power plan', 'battery wear', 'high performance', 'balanced', 'power saver', 'laptop battery']
+  },
+  {
+    id: 'feat:rig-benchmark',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'benchmark',
+    focusTargetId: 'gaming-rig-benchmark',
+    breadcrumb: 'Gaming Hub -> Quick Rig Benchmark (Before vs. After)',
+    title: 'Quick Rig Benchmark (CPU, RAM & SSD Before/After)',
+    subtitle: 'Run a fast 10-second CPU, RAM bandwidth, and SSD I/O benchmark to measure optimizer gains',
+    icon: 'gaming',
+    priority: 92,
+    keywords: ['benchmark', 'rig benchmark', 'before after', 'cpu score', 'ram bandwidth', 'ssd speed', 'perf gain']
+  },
+  {
+    id: 'feat:game-captures',
+    kind: 'navigate',
+    tab: 'storage',
+    subTab: 'captures',
+    focusTargetId: 'storage-game-captures',
+    breadcrumb: 'Storage -> Game Clips & Captures Manager',
+    title: 'Game Clips & Captures Manager',
+    subtitle: 'Find and reclaim GBs of Xbox Game Bar, NVIDIA ShadowPlay, OBS, Steam & Medal clips',
+    icon: 'largefiles',
+    priority: 91,
+    keywords: ['game clips', 'captures', 'shadowplay', 'xbox game bar', 'obs', 'recordings', 'videos', 'reclaim']
   }
 ];
 

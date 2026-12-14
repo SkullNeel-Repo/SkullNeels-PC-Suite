@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Zap, Check, Loader2, RefreshCw, Info } from 'lucide-react';
 import { useActionModal } from '../context/ActionModalContext';
 import SafetyTierBadge from './SafetyTierBadge';
+import OptimizerInfoTooltip from './optimizer/OptimizerInfoTooltip';
 import Icon3D from './Icon3D';
 import ActionStageHost from './ActionStageHost';
 import { useSafetyAndRig, getRamTrimRigGuidance } from '../hooks/useSafetyAndRig';
@@ -195,7 +196,16 @@ export default React.memo(function CircularRamInstrument({
         </div>
 
         {/* Right: Tactile Knurled Mechanical Flush Button */}
-        <div className="flex items-center space-x-3 shrink-0">
+        <div className="flex items-center space-x-2.5 shrink-0">
+          <OptimizerInfoTooltip
+            title="Trim Idle RAM Working Sets"
+            safetyTier={ramPercent >= 70 ? 'safe_recommended' : 'optional'}
+            recommendation="Best run before launching a heavy game or when RAM exceeds 70%. Never runs automatically during gameplay so active textures stay warm."
+            osImpact={`Safely compacts idle background process working sets (typically reclaims 500 MB–2.5 GB of standby pages). Currently ${ramPercent}% RAM used (${sysStats?.freeMemGB || '0.0'} GB free).`}
+            subsystem="Win32 EmptyWorkingSet / SetProcessWorkingSetSizeEx (user-mode)"
+            reversibility="Non-destructive — Windows faults pages back automatically if an app needs them"
+            compact={false}
+          />
           {onRefresh && (
             <button
               onClick={onRefresh}

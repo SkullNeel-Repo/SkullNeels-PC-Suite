@@ -572,14 +572,54 @@ public static class SkullNeelTelemetry {
       }
     }
 
+    // PresentMon-style DXGI Present flags (user-mode ETW payload inspection, zero hooks)
+    const uint DXGI_PRESENT_TEST = 0x00000001;
+    const uint DXGI_PRESENT_DO_NOT_SEQUENCE = 0x00000002;
+
     sealed class PidTracker {
       public readonly uint Pid;
       public readonly TimestampRing[] Streams = new TimestampRing[STREAM_COUNT];
       public long LastRecvQpc = 0;
+      public ulong PrimarySwapChain = 0;
+      public long PrimarySwapChainLastQpc = 0;
+      public ulong CandidateSwapChain = 0;
+      public int CandidateCount = 0;
 
       public PidTracker(uint pid) {
         Pid = pid;
         for (int i = 0; i < STREAM_COUNT; i++) Streams[i] = new TimestampRing();
+      }
+
+      // Locks onto the dominant primary DXGI SwapChain per PID so secondary UI/overlay
+      // swapchains never double-count FPS.
+      public bool AcceptSwapChain(ulong swapChainPtr, long recvQpc, long qpcFreq) {
+        if (swapChainPtr == 0) return true;
+        if (PrimarySwapChain == 0 || (recvQpc - PrimarySwapChainLastQpc) > (qpcFreq * 2L)) {
+          PrimarySwapChain = swapChainPtr;
+          PrimarySwapChainLastQpc = recvQpc;
+          CandidateSwapChain = 0;
+          CandidateCount = 0;
+          return true;
+        }
+        if (swapChainPtr == PrimarySwapChain) {
+          PrimarySwapChainLastQpc = recvQpc;
+          CandidateCount = 0;
+          return true;
+        }
+        if (swapChainPtr == CandidateSwapChain) {
+          CandidateCount++;
+          if (CandidateCount >= 24) {
+            PrimarySwapChain = swapChainPtr;
+            PrimarySwapChainLastQpc = recvQpc;
+            CandidateSwapChain = 0;
+            CandidateCount = 0;
+            return true;
+          }
+        } else {
+          CandidateSwapChain = swapChainPtr;
+          CandidateCount = 1;
+        }
+        return false;
       }
     }
 
@@ -737,6 +777,21 @@ public static class SkullNeelTelemetry {
 
       long tsEvent = Marshal.ReadInt64(pRec, 16);
       if (tsEvent <= 0) return;
+
+      // PresentMon-style user-mode DXGI payload filtering (skip no-op test/discarded presents)
+      ulong swapChainPtr = 0;
+      if (streamIdx == 0 || streamIdx == 1) {
+        ushort userDataLen = (ushort)Marshal.ReadInt16(pRec, 84);
+        IntPtr userDataPtr = Marshal.ReadIntPtr(pRec, 96);
+        if (userDataPtr != IntPtr.Zero && userDataLen >= 16) {
+          swapChainPtr = unchecked((ulong)Marshal.ReadInt64(userDataPtr, 0));
+          uint presentFlags = unchecked((uint)Marshal.ReadInt32(userDataPtr, 8));
+          if ((presentFlags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE)) != 0) {
+            return;
+          }
+        }
+      }
+
       long recvQpc;
       QueryPerformanceCounter(out recvQpc);
 
@@ -745,6 +800,9 @@ public static class SkullNeelTelemetry {
         if (!_trackers.TryGetValue(pid, out tr)) {
           tr = new PidTracker(pid);
           _trackers[pid] = tr;
+        }
+        if ((streamIdx == 0 || streamIdx == 1) && !tr.AcceptSwapChain(swapChainPtr, recvQpc, _qpcFreq)) {
+          return;
         }
         tr.Streams[streamIdx].Push(tsEvent, recvQpc, _minGapQpc);
         if (recvQpc > tr.LastRecvQpc) tr.LastRecvQpc = recvQpc;
@@ -1317,13 +1375,8 @@ public static class SkullNeelTelemetry {
 
       if (hasChosen && chosen.Fps >= 1f) {
         // Apply light micro-jitter damping (< 4% noise when steady) without lagging real FPS shifts
+        // Report exact instantaneous PresentMon-style rolling FPS without sluggish EMA lag
         float outFps = chosen.Fps;
-        if (_lastFps > 0f && string.Equals(_lastApp, chosen.Name, StringComparison.OrdinalIgnoreCase)) {
-          float diffRatio = Math.Abs(outFps - _lastFps) / Math.Max(outFps, _lastFps);
-          if (diffRatio < 0.04f) {
-            outFps = (_lastFps * 0.4f) + (outFps * 0.6f);
-          }
-        }
 
         lock (_lock) {
           bool fgChanged = fgPid != 0 && _ftFgPid != 0 && fgPid != _ftFgPid;

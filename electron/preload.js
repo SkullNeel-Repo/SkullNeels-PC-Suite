@@ -265,6 +265,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getUpdateAndDriverAdvisor: (forceRefresh = false) => ipcRenderer.invoke('system:getUpdateAndDriverAdvisor', Boolean(forceRefresh)),
   getGameWatcherStatus: () => ipcRenderer.invoke('gaming:getGameWatcherStatus'),
   configureGameWatcher: (patch) => ipcRenderer.invoke('gaming:configureGameWatcher', patch),
+  engageGameProfileNow: (profileId) => ipcRenderer.invoke('gaming:engageProfileNow', profileId),
+  disengageActiveGameProfile: () => ipcRenderer.invoke('gaming:disengageActiveProfile'),
+  disengageActiveProfile: () => ipcRenderer.invoke('gaming:disengageActiveProfile'),
   getGameSessionDigests: () => ipcRenderer.invoke('gaming:getGameSessionDigests'),
   clearGameSessionDigests: () => ipcRenderer.invoke('gaming:clearGameSessionDigests'),
   onGameWatcherStatus: (callback) => {
@@ -276,5 +279,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('gaming:sessionDigestRecorded', listener);
     return () => ipcRenderer.removeListener('gaming:sessionDigestRecorded', listener);
-  }
+  },
+
+  // Universal Suite: LAN Scanner, Startup Watchdog, Power Plans, Quick Rig Benchmark & Game Clips Manager
+  scanLanDevices: () => ipcRenderer.invoke('network:scanLanDevices'),
+  getStartupWatchdog: () => ipcRenderer.invoke('optimizer:getStartupWatchdog'),
+  saveStartupWatchdogBaseline: () => ipcRenderer.invoke('optimizer:saveStartupWatchdogBaseline'),
+  listPowerPlans: () => ipcRenderer.invoke('system:listPowerPlans'),
+  setActivePowerPlan: (guid) => ipcRenderer.invoke('system:setActivePowerPlan', guid),
+  getRigBenchmarkState: () => ipcRenderer.invoke('benchmark:getState'),
+  runQuickRigBenchmark: () => ipcRenderer.invoke('benchmark:run'),
+  saveRigBenchmarkBaseline: (run) => ipcRenderer.invoke('benchmark:saveBaseline', run),
+  clearRigBenchmarkHistory: () => ipcRenderer.invoke('benchmark:clearHistory'),
+  scanGameCaptures: () => ipcRenderer.invoke('storage:scanGameCaptures'),
+  deleteGameCaptures: (paths, options) => ipcRenderer.invoke('storage:deleteGameCaptures', paths, options)
 });

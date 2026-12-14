@@ -36,14 +36,25 @@ const VISUAL_MODE_OPTIONS = [
 
 const CORNER_OPTIONS = [
   { id: 'top-left', short: 'TL', label: 'Top-Left' },
+  { id: 'top-center', short: 'TC', label: 'Top-Center' },
   { id: 'top-right', short: 'TR', label: 'Top-Right' },
+  { id: 'middle-left', short: 'ML', label: 'Middle-Left (Avoids Corners)' },
+  { id: 'middle-right', short: 'MR', label: 'Middle-Right (Avoids Corners)' },
   { id: 'bottom-left', short: 'BL', label: 'Bottom-Left' },
+  { id: 'bottom-center', short: 'BC', label: 'Bottom-Center' },
   { id: 'bottom-right', short: 'BR', label: 'Bottom-Right' }
+];
+const VALID_CORNER_IDS = CORNER_OPTIONS.map((c) => c.id);
+const HUD_GRID_CELLS = [
+  'top-left', 'top-center', 'top-right',
+  'middle-left', '__game__', 'middle-right',
+  'bottom-left', 'bottom-center', 'bottom-right'
 ];
 
 const HUD_LAYOUT_OPTIONS = [
   { id: 'horizontal', label: 'Horizontal' },
-  { id: 'vertical', label: 'Vertical' }
+  { id: 'vertical', label: 'Vertical' },
+  { id: 'side-stack', label: 'Side-Edge' }
 ];
 
 const STATS_METRIC_CONTROLS = [
@@ -170,7 +181,18 @@ export default React.memo(function Header({
   updateProgress = null
 }) {
   const { showToast } = useActionModal();
-  const { theme, themeId, visualMode, effectiveVisualMode, prefersReducedMotion, visualSleep, selectVisualMode } = useTheme();
+  const {
+    theme,
+    themeId,
+    visualMode,
+    effectiveVisualMode,
+    themeMotionMode,
+    effectiveThemeMotion,
+    prefersReducedMotion,
+    visualSleep,
+    selectVisualMode,
+    selectThemeMotionMode
+  } = useTheme();
   const themeSig = getThemeSignature(themeId);
   const [isFlushingRam, setIsFlushingRam] = useState(false);
   const [flushSuccess, setFlushSuccess] = useState(false);
@@ -267,13 +289,19 @@ export default React.memo(function Header({
   const activeFontSize = ['medium', 'large', 'xlarge'].includes(traySettings.hudFontSize)
     ? traySettings.hudFontSize
     : 'medium';
-  const activeStatsCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.statsHudCorner)
+  const activeStatsCorner = VALID_CORNER_IDS.includes(traySettings.statsHudCorner)
     ? traySettings.statsHudCorner
     : 'top-right';
-  const activeStatsLayout = traySettings.statsHudLayout === 'vertical' ? 'vertical' : 'horizontal';
-  const activeNetCorner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(traySettings.netHudCorner)
+  const activeStatsLayout = (traySettings.statsHudLayout === 'vertical' || traySettings.statsHudLayout === 'side-stack')
+    ? traySettings.statsHudLayout
+    : 'horizontal';
+  const activeStatsOffsetX = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetX) || 0));
+  const activeStatsOffsetY = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetY) || 0));
+  const activeNetCorner = VALID_CORNER_IDS.includes(traySettings.netHudCorner)
     ? traySettings.netHudCorner
     : 'bottom-left';
+  const activeNetOffsetX = Math.max(0, Math.min(320, Number(traySettings.netHudOffsetX) || 0));
+  const activeNetOffsetY = Math.max(0, Math.min(320, Number(traySettings.netHudOffsetY) || 0));
   const activeOpacity = (typeof traySettings.hudOpacity === 'number' && Number.isFinite(traySettings.hudOpacity))
     ? Math.min(1, Math.max(0.4, traySettings.hudOpacity))
     : 1.0;
@@ -326,7 +354,7 @@ export default React.memo(function Header({
 
   return (
     <header
-      className="h-14 bg-[#090c12]/88 backdrop-blur-md border-b border-white/[0.1] flex items-center justify-between px-4 select-none z-50 shadow-[0_8px_32px_rgba(0,0,0,0.8)] relative shrink-0"
+      className="h-14 sn-app-header flex items-center justify-between px-4 select-none z-50 shadow-[0_8px_32px_rgba(0,0,0,0.6)] relative shrink-0"
       style={{ WebkitAppRegion: 'drag' }}
     >
       {/* Top micro specular hairline */}
@@ -438,16 +466,20 @@ export default React.memo(function Header({
           </div>
         )}
 
-        {/* Active Theme Iconic Crest — One-Click Theme Studio Trigger */}
+        {/* Active Theme Iconic World Crest — One-Click Theme Studio Trigger */}
         {onOpenThemePicker && (
           <button
             type="button"
             onClick={onOpenThemePicker}
             aria-label={`Open Theme Studio (Current: ${theme?.name || 'Forged Carbon'})`}
             title={`Theme Studio — ${theme?.name || 'Forged Carbon'} (${themeSig.motifTitle})`}
-            className="w-8 h-8 flex items-center justify-center rounded-full chrono-btn-subtle transition cursor-pointer hover:scale-105"
+            className="h-8 px-2.5 flex items-center space-x-1.5 rounded-full chrono-btn-subtle border transition cursor-pointer hover:scale-[1.03]"
+            style={{ borderColor: `${theme?.accentHex || '#ff5500'}55` }}
           >
             <ThemeSignatureEmblem themeId={themeId} size={18} />
+            <span className="hidden xl:inline text-[10px] font-mono font-extrabold tracking-wider uppercase text-slate-200 max-w-[168px] truncate">
+              {themeSig.signatureLabel}
+            </span>
           </button>
         )}
 
@@ -566,6 +598,43 @@ export default React.memo(function Header({
                     })}
                   </div>
                 </div>
+
+                {/* Theme Collector Motion: Animated A1 vs Static S1 */}
+                <div className="bg-black/35 border border-white/10 rounded-xl p-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <span className="text-slate-300 font-bold uppercase tracking-wider">
+                      Theme Motion Style
+                    </span>
+                    <span className="text-[9px] text-emerald-300 font-bold uppercase">
+                      {visualSleep ? 'AUTO-FROZEN' : (effectiveThemeMotion === 'animated' ? 'A1 KINETIC' : 'S1 GLOW ONLY')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-black/45 p-1 rounded-lg border border-white/10" role="group" aria-label="Theme collector motion mode">
+                    {[
+                      { id: 'animated', label: 'Animated (A1)' },
+                      { id: 'static', label: 'Static (S1)' }
+                    ].map((opt) => {
+                      const active = (traySettings.themeMotionMode || themeMotionMode) === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            selectThemeMotionMode?.(opt.id);
+                            onUpdateTraySetting?.({ themeMotionMode: opt.id });
+                          }}
+                          className={`py-1 rounded-md text-[10px] font-mono font-bold transition cursor-pointer ${
+                            active
+                              ? 'chrono-btn'
+                              : 'text-slate-400 hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Overlay Font Size & Opacity */}
@@ -652,8 +721,32 @@ export default React.memo(function Header({
                 </div>
               </div>
 
-              {/* Overlays, Granular Metric Ticks & 4-Corner Anchors */}
+              {/* Overlays, Granular Metric Ticks & 8-Zone Anti-Collision Anchors */}
               <div className="space-y-2 text-xs border-t border-white/10 pt-2.5">
+                <div className="flex items-center justify-between gap-1.5 px-1">
+                  <span className="text-[9.5px] font-mono uppercase tracking-wider text-slate-400">
+                    Game HUD Safe-Zone Presets
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateTraySetting?.({ statsHudLayout: 'side-stack', statsHudCorner: 'middle-right', netHudCorner: 'middle-left', statsHudOffsetX: 6, statsHudOffsetY: 0, netHudOffsetX: 10, netHudOffsetY: 0 })}
+                      className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60 cursor-pointer"
+                      title="Option C: Places minimal vertical side-edge Stats HUD on Middle-Right and Net HUD on Middle-Left so game corners stay unobstructed"
+                    >
+                      Option C: Side-Edge
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateTraySetting?.({ statsHudCorner: 'top-right', netHudCorner: 'bottom-left', statsHudOffsetX: 0, statsHudOffsetY: 96, netHudOffsetX: 0, netHudOffsetY: 64 })}
+                      className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-slate-300 hover:text-white cursor-pointer"
+                      title="Offsets HUDs cleanly below/above typical corner minimaps & kill feeds"
+                    >
+                      Clear Minimap
+                    </button>
+                  </div>
+                </div>
+
                 {/* Stats HUD Block */}
                 <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
@@ -675,26 +768,67 @@ export default React.memo(function Header({
                         {isOverlayEnabled ? 'ON' : 'OFF'}
                       </span>
                     </button>
+                  </div>
 
-                    <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD corner">
-                      {CORNER_OPTIONS.map((c) => {
-                        const active = activeStatsCorner === c.id;
+                  {/* 8-Zone Monitor Grid + Edge Nudge Offsets for Stats HUD */}
+                  <div className="grid grid-cols-12 gap-2 items-center pt-1 border-t border-white/[0.06]">
+                    <div className="col-span-6 grid grid-cols-3 gap-0.5 bg-black/55 p-1 rounded-lg border border-white/10" role="group" aria-label="Stats HUD 8-zone anchor">
+                      {HUD_GRID_CELLS.map((cellId) => {
+                        if (cellId === '__game__') {
+                          return (
+                            <span key="stats-game" className="text-[7.5px] font-mono text-slate-500 flex items-center justify-center uppercase select-none">
+                              GAME
+                            </span>
+                          );
+                        }
+                        const opt = CORNER_OPTIONS.find((c) => c.id === cellId);
+                        const active = activeStatsCorner === cellId;
                         return (
                           <button
-                            key={c.id}
+                            key={cellId}
                             type="button"
-                            aria-label={`Stats HUD ${c.label}`}
+                            aria-label={`Stats HUD ${opt.label}`}
                             aria-pressed={active}
-                            title={`Anchor Stats HUD: ${c.label}`}
-                            onClick={() => onUpdateTraySetting?.({ statsHudCorner: c.id })}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition ${
-                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white'
+                            title={`Anchor Stats HUD: ${opt.label}`}
+                            onClick={() => onUpdateTraySetting?.({ statsHudCorner: cellId })}
+                            className={`py-0.5 rounded text-[8.5px] font-mono font-bold cursor-pointer transition ${
+                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
                             }`}
                           >
-                            {c.short}
+                            {opt.short}
                           </button>
                         );
                       })}
+                    </div>
+                    <div className="col-span-6 space-y-1 font-mono text-[9px]">
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Nudge X</span>
+                        <span className="text-[#ff7029] font-bold">{activeStatsOffsetX}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="320"
+                        step="8"
+                        aria-label="Stats HUD horizontal edge offset"
+                        value={activeStatsOffsetX}
+                        onChange={(e) => onUpdateTraySetting?.({ statsHudOffsetX: Number(e.target.value) })}
+                        className="w-full accent-[#ff5500] cursor-pointer h-1.5"
+                      />
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Nudge Y</span>
+                        <span className="text-[#ff7029] font-bold">{activeStatsOffsetY}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="320"
+                        step="8"
+                        aria-label="Stats HUD vertical edge offset"
+                        value={activeStatsOffsetY}
+                        onChange={(e) => onUpdateTraySetting?.({ statsHudOffsetY: Number(e.target.value) })}
+                        className="w-full accent-[#ff5500] cursor-pointer h-1.5"
+                      />
                     </div>
                   </div>
 
@@ -702,7 +836,7 @@ export default React.memo(function Header({
                     <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
                       OSD Layout
                     </span>
-                    <div className="grid grid-cols-2 gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD layout">
+                    <div className="grid grid-cols-3 gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD layout">
                       {HUD_LAYOUT_OPTIONS.map((opt) => {
                         const active = activeStatsLayout === opt.id;
                         return (
@@ -765,26 +899,67 @@ export default React.memo(function Header({
                         {isNetOverlayEnabled ? 'ON' : 'OFF'}
                       </span>
                     </button>
+                  </div>
 
-                    <div className="flex items-center gap-0.5 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Net HUD corner">
-                      {CORNER_OPTIONS.map((c) => {
-                        const active = activeNetCorner === c.id;
+                  {/* 8-Zone Monitor Grid + Edge Nudge Offsets for Net HUD */}
+                  <div className="grid grid-cols-12 gap-2 items-center pt-1 border-t border-white/[0.06]">
+                    <div className="col-span-6 grid grid-cols-3 gap-0.5 bg-black/55 p-1 rounded-lg border border-white/10" role="group" aria-label="Net HUD 8-zone anchor">
+                      {HUD_GRID_CELLS.map((cellId) => {
+                        if (cellId === '__game__') {
+                          return (
+                            <span key="net-game" className="text-[7.5px] font-mono text-slate-500 flex items-center justify-center uppercase select-none">
+                              GAME
+                            </span>
+                          );
+                        }
+                        const opt = CORNER_OPTIONS.find((c) => c.id === cellId);
+                        const active = activeNetCorner === cellId;
                         return (
                           <button
-                            key={c.id}
+                            key={cellId}
                             type="button"
-                            aria-label={`Net HUD ${c.label}`}
+                            aria-label={`Net HUD ${opt.label}`}
                             aria-pressed={active}
-                            title={`Anchor Net HUD: ${c.label}`}
-                            onClick={() => onUpdateTraySetting?.({ netHudCorner: c.id })}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition ${
-                              active ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                            title={`Anchor Net HUD: ${opt.label}`}
+                            onClick={() => onUpdateTraySetting?.({ netHudCorner: cellId })}
+                            className={`py-0.5 rounded text-[8.5px] font-mono font-bold cursor-pointer transition ${
+                              active ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white hover:bg-white/5'
                             }`}
                           >
-                            {c.short}
+                            {opt.short}
                           </button>
                         );
                       })}
+                    </div>
+                    <div className="col-span-6 space-y-1 font-mono text-[9px]">
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Nudge X</span>
+                        <span className="text-cyan-300 font-bold">{activeNetOffsetX}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="320"
+                        step="8"
+                        aria-label="Net HUD horizontal edge offset"
+                        value={activeNetOffsetX}
+                        onChange={(e) => onUpdateTraySetting?.({ netHudOffsetX: Number(e.target.value) })}
+                        className="w-full accent-cyan-400 cursor-pointer h-1.5"
+                      />
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Nudge Y</span>
+                        <span className="text-cyan-300 font-bold">{activeNetOffsetY}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="320"
+                        step="8"
+                        aria-label="Net HUD vertical edge offset"
+                        value={activeNetOffsetY}
+                        onChange={(e) => onUpdateTraySetting?.({ netHudOffsetY: Number(e.target.value) })}
+                        className="w-full accent-cyan-400 cursor-pointer h-1.5"
+                      />
                     </div>
                   </div>
 

@@ -325,14 +325,41 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
     };
   }
 
+  async function readVolumeStats(p) {
+    try {
+      if (typeof fs.promises.statfs !== 'function') return null;
+      const st = await fs.promises.statfs(p);
+      const bsize = Number(st.bsize) || 4096;
+      const totalBytes = Math.max(0, Number(st.blocks) * bsize);
+      const freeBytes = Math.max(0, Number(st.bavail ?? st.bfree) * bsize);
+      const usedBytes = Math.max(0, totalBytes - freeBytes);
+      const usedPercent = totalBytes > 0 ? Number(((usedBytes / totalBytes) * 100).toFixed(1)) : 0;
+      const freePercent = totalBytes > 0 ? Number(((freeBytes / totalBytes) * 100).toFixed(1)) : 0;
+      return {
+        root: path.parse(p).root || p,
+        totalBytes,
+        usedBytes,
+        freeBytes,
+        usedPercent,
+        freePercent
+      };
+    } catch {
+      return null;
+    }
+  }
+
   try {
-    const rawTree = await walk(targetRoot, 0);
+    const [rawTree, volumeStats] = await Promise.all([
+      walk(targetRoot, 0),
+      readVolumeStats(targetRoot)
+    ]);
     const rootNode = attachShares(rawTree, rawTree.sizeBytes || 1, rawTree.sizeBytes || 1);
     return {
       success: true,
       aborted: isAborted(),
       truncated,
       scannedEntries,
+      volumeStats,
       root: rootNode,
       capturedAt: new Date().toISOString()
     };

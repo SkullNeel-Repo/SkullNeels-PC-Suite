@@ -7,7 +7,7 @@ export const THEME_SIGNATURES = {
   'forged-carbon': {
     id: 'forged-carbon',
     signatureLabel: 'FORGED CORE',
-    motifTitle: 'Carbon Aero-Turbine & Molten Ember',
+    motifTitle: 'Supercar Carbon Twill, Aero Louvers & Twin Ember Diffusers',
     surfaceMode: 'dark',
     cardSampleBg: '#0e121a',
     primaryTextHex: '#f8fafc',
@@ -19,7 +19,7 @@ export const THEME_SIGNATURES = {
   'white-ruby': {
     id: 'white-ruby',
     signatureLabel: 'RUBY FACET',
-    motifTitle: 'Faceted Pigeon-Blood Rubies & Platinum Filigree',
+    motifTitle: 'Carrara Marble Veins, Emerald & Teardrop Pigeon-Blood Rubies',
     surfaceMode: 'light',
     cardSampleBg: '#f9fafc',
     primaryTextHex: '#0f172a',
@@ -31,7 +31,7 @@ export const THEME_SIGNATURES = {
   'gold-bronze': {
     id: 'gold-bronze',
     signatureLabel: 'ROSE TOURBILLON',
-    motifTitle: 'Horology Sunburst Guilloché & Rose-Bronze Gears',
+    motifTitle: 'Exposed Swiss Skeleton Tourbillon, Meshing Gears & Ruby Jewels',
     surfaceMode: 'dark',
     cardSampleBg: '#120e0b',
     primaryTextHex: '#faf5f0',
@@ -43,7 +43,7 @@ export const THEME_SIGNATURES = {
   'gold-sovereign': {
     id: 'gold-sovereign',
     signatureLabel: '24K ELECTRUM',
-    motifTitle: 'Sovereign Crown Star & Double-Fillet Bullion Frame',
+    motifTitle: 'Art-Deco Gatsby 24K Sunburst Palace, Ziggurats & Sovereign Crown',
     surfaceMode: 'dark',
     cardSampleBg: '#09090c',
     primaryTextHex: '#fffdf5',
@@ -55,7 +55,7 @@ export const THEME_SIGNATURES = {
   'glass-clear-milk': {
     id: 'glass-clear-milk',
     signatureLabel: 'FROST PRISM',
-    motifTitle: 'Refractive Ice-Sapphire Crystals & Frosted Caustics',
+    motifTitle: 'Alpine Glacial Mountain Peaks, Ice Prisms & Sunlight Caustics',
     surfaceMode: 'glass-light',
     cardSampleBg: '#eef6ff',
     primaryTextHex: '#0c1f38',
@@ -67,7 +67,7 @@ export const THEME_SIGNATURES = {
   'glass-smoked-satin': {
     id: 'glass-smoked-satin',
     signatureLabel: 'SMOKED CRYSTAL',
-    motifTitle: 'Fluted Smoked Glass Ribs & Moonstone Caustics',
+    motifTitle: 'Fluted Smoked Glass Colonnade, Moonstone & Caustic Ribbons',
     surfaceMode: 'glass-dark',
     cardSampleBg: '#111d30',
     primaryTextHex: '#f8fafc',
@@ -79,7 +79,7 @@ export const THEME_SIGNATURES = {
   'glass-mica-milk': {
     id: 'glass-mica-milk',
     signatureLabel: 'MICA CRYSTAL',
-    motifTitle: 'Iridescent Silver-Cobalt Mica Mineral Cleavage',
+    motifTitle: 'Layered Hexagonal Iridescent Mica Mineral Strata & Cobalt Sheen',
     surfaceMode: 'glass-light',
     cardSampleBg: '#f0f5fc',
     primaryTextHex: '#0f172a',
@@ -90,8 +90,8 @@ export const THEME_SIGNATURES = {
   },
   'doomsday-latveria': {
     id: 'doomsday-latveria',
-    signatureLabel: 'LATVERIAN SEAL',
-    motifTitle: 'Riveted Iron Armor Plates & Mystic Emerald Sigil',
+    signatureLabel: 'LATVERIAN DOOM',
+    motifTitle: 'Doctor Doom Hooded Iron Mask, Gold Clasps & Castle Doomstadt',
     surfaceMode: 'dark',
     cardSampleBg: '#151c19',
     primaryTextHex: '#f1f5f9',
@@ -102,8 +102,8 @@ export const THEME_SIGNATURES = {
   },
   'doomsday-volcanic': {
     id: 'doomsday-volcanic',
-    signatureLabel: 'MAGMA BASALT',
-    motifTitle: 'Fractured Obsidian Basalt & Molten Lava Veins',
+    signatureLabel: 'MAGMA CALDERA',
+    motifTitle: 'Erupting Obsidian Caldera Peak, Molten Magma Rivers & Embers',
     surfaceMode: 'dark',
     cardSampleBg: '#160f0f',
     primaryTextHex: '#fafaf9',
@@ -115,7 +115,7 @@ export const THEME_SIGNATURES = {
   'doomsday-bunker': {
     id: 'doomsday-bunker',
     signatureLabel: 'CITADEL VAULT',
-    motifTitle: 'Bolted Tungsten Bulkhead & Plasma-Amber Hazard Grid',
+    motifTitle: 'Armored Blast-Door Vault, Hazard Chevrons & Plasma Core',
     surfaceMode: 'dark',
     cardSampleBg: '#131522',
     primaryTextHex: '#f8fafc',
@@ -127,7 +127,7 @@ export const THEME_SIGNATURES = {
   'matrix': {
     id: 'matrix',
     signatureLabel: 'KERNEL MATRIX',
-    motifTitle: 'Phosphor Digital Rain & Vector Root Grid',
+    motifTitle: 'Full-Canvas Katakana Digital Rain, Construct Corridor & Scanlines',
     surfaceMode: 'dark',
     cardSampleBg: '#030d06',
     primaryTextHex: '#eafff0',
@@ -138,8 +138,8 @@ export const THEME_SIGNATURES = {
   },
   'cyberpunk': {
     id: 'cyberpunk',
-    signatureLabel: 'NIGHT CITY',
-    motifTitle: 'Synthwave Horizon Grid & Magenta-Cyan Neural Circuits',
+    signatureLabel: 'NIGHT CITY 2077',
+    motifTitle: 'Megacorp Skyline, Neon Holo-Towers, Synthwave Sun & Highway Grid',
     surfaceMode: 'dark',
     cardSampleBg: '#120824',
     primaryTextHex: '#f8fafc',
@@ -151,7 +151,7 @@ export const THEME_SIGNATURES = {
   'spiderman-classic': {
     id: 'spiderman-classic',
     signatureLabel: 'WEB-SLINGER',
-    motifTitle: 'Radial Tensile Spider-Webs & Classic Chest Insignia',
+    motifTitle: 'Spider-Man Webbed Mask & White Lenses, NYC Skyline & Chest Spider',
     surfaceMode: 'dark',
     cardSampleBg: '#0d1e46',
     primaryTextHex: '#f8fafc',
@@ -163,7 +163,7 @@ export const THEME_SIGNATURES = {
   'spiderman-symbiote': {
     id: 'spiderman-symbiote',
     signatureLabel: 'SYMBIOTE SUIT',
-    motifTitle: 'Stark-White Symbiote Spider Crest & Liquid Tendril Web',
+    motifTitle: 'Jagged Venom Eye Slits, Liquid Oil Tendrils & Razor White Spider',
     surfaceMode: 'dark',
     cardSampleBg: '#0a0a0f',
     primaryTextHex: '#f8fafc',
@@ -175,7 +175,7 @@ export const THEME_SIGNATURES = {
   'spiderman-spiderverse': {
     id: 'spiderman-spiderverse',
     signatureLabel: 'SPIDER-VERSE',
-    motifTitle: 'Comic Ben-Day Halftone, Glitch Web & Spray Spider',
+    motifTitle: 'Miles Graffiti Spray Spider, Ben-Day Halftones & RGB Glitch Webs',
     surfaceMode: 'dark',
     cardSampleBg: '#100c18',
     primaryTextHex: '#f8fafc',
@@ -186,8 +186,8 @@ export const THEME_SIGNATURES = {
   },
   'ironman-mark85': {
     id: 'ironman-mark85',
-    signatureLabel: 'MARK 85 ARC',
-    motifTitle: 'Mark 85 Arc Reactor Heart, Repulsor Turbines & Gold Armor',
+    signatureLabel: 'MARK 85 ARMOR',
+    motifTitle: 'Mark 85 Crimson-Gold Helmet, Glowing Eyes & Triangular Arc Reactor',
     surfaceMode: 'dark',
     cardSampleBg: '#26080b',
     primaryTextHex: '#fff9ed',
@@ -199,7 +199,7 @@ export const THEME_SIGNATURES = {
   'ironman-jarvis': {
     id: 'ironman-jarvis',
     signatureLabel: 'J.A.R.V.I.S. HUD',
-    motifTitle: 'Helmet Visor Curvature & Orbital Targeting Reticles',
+    motifTitle: 'Inside-Helmet Visor Pitch Ladder, Compass Tape & Golden AI Matrix',
     surfaceMode: 'dark',
     cardSampleBg: '#041626',
     primaryTextHex: '#f0faff',
@@ -211,7 +211,7 @@ export const THEME_SIGNATURES = {
   'ironman-stark': {
     id: 'ironman-stark',
     signatureLabel: 'STARK WORKSHOP',
-    motifTitle: 'Malibu CAD Repulsor Blueprint & Champagne Titanium',
+    motifTitle: 'Malibu CAD Blueprint, Exploded Repulsor Gauntlet & Callout Specs',
     surfaceMode: 'dark',
     cardSampleBg: '#161318',
     primaryTextHex: '#f8fafc',

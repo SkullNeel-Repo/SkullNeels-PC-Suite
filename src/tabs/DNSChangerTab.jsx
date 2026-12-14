@@ -133,6 +133,7 @@ export default function DNSChangerTab({ onLog, isAdmin, embedded = false }) {
         presets={dns.presets}
         benchmarkServers={dns.benchmarkServers}
         pingResults={dns.pingResults}
+        currentDns={dns.currentDns}
         activeIpv4={dns.activeIpv4}
         activeIpv6={dns.activeIpv6}
         applyIpv6={dns.applyIpv6}

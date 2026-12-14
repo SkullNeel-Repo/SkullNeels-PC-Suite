@@ -17,6 +17,7 @@ import ChronoGaugeCard from '../components/ChronoGaugeCard';
 import Icon3D from '../components/Icon3D';
 import SafetyTierBadge from '../components/SafetyTierBadge';
 import StickyActionBar from '../components/StickyActionBar';
+import OptimizerInfoTooltip from '../components/optimizer/OptimizerInfoTooltip';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isLaptopRig, isOnBatteryRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
@@ -618,9 +619,22 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
                         {tweak.name}
                       </span>
                     </div>
-                    <span className="text-[9px] font-mono font-bold text-slate-400 bg-black/60 px-2 py-0.5 rounded border border-white/10 shrink-0">
-                      {tweak.category}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <OptimizerInfoTooltip
+                        title={tweak.name}
+                        safetyTier={isLaptopHibernationWarning ? 'caution' : (tweakSafety?.tier || 'safe_recommended')}
+                        recommendation={
+                          isLaptopHibernationWarning
+                            ? 'Caution on laptops: disabling hibernation removes Fast Startup and critical-battery auto-hibernate. Best reserved for AC desktops.'
+                            : (tweakSafety?.plainSummary || `Safe, reversible ${tweak.category || 'Windows'} tweak. Click REVERT CHANGES anytime to restore Windows default behavior.`)
+                        }
+                        osImpact={`${tweak.reclaimImpact || 'Reduces background OS overhead'}. ${tweak.description || ''}`}
+                        subsystem={tweakSafety?.nativeMethod || `Windows Policy / Registry (${tweak.category || 'System'})`}
+                      />
+                      <span className="text-[9px] font-mono font-bold text-slate-400 bg-black/60 px-2 py-0.5 rounded border border-white/10 shrink-0">
+                        {tweak.category}
+                      </span>
+                    </div>
                   </div>
 
                   <p className="text-[11px] text-slate-400 leading-relaxed font-sans">

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useActionModal } from '../context/ActionModalContext';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 
@@ -224,11 +224,11 @@ export function useDnsChanger({ onLog }) {
     setIsModalOpen(false);
 
     try {
-      if (window.electronAPI) {
+      if (window.electronAPI?.saveCustomProfiles) {
         await window.electronAPI.saveCustomProfiles(updatedList);
         const msg = `Saved profile "${newProfile.name}" (${ipv4.length} IPv4, ${ipv6.length} IPv6${newProfile.doh ? ', native DoH' : ''}). Click APPLY PROFILE to activate it.`;
         showToast?.({ title: editingProfileId ? 'DNS Profile Updated' : 'DNS Profile Saved', message: msg, type: 'success', statusLabel: 'SAVED' });
-        onLog({
+        onLog?.({
           title: editingProfileId ? 'DNS Profile Updated' : 'New DNS Profile Added',
           type: 'success',
           message: msg
@@ -236,7 +236,7 @@ export function useDnsChanger({ onLog }) {
       }
     } catch (e) {
       showToast?.({ title: 'Profile Save Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
-      onLog({ title: 'Profile Save Error', type: 'error', message: e.message });
+      onLog?.({ title: 'Profile Save Error', type: 'error', message: e.message });
     }
   };
 
@@ -246,41 +246,47 @@ export function useDnsChanger({ onLog }) {
     setConfirmDeleteProfileId(null);
 
     try {
-      if (window.electronAPI) {
+      if (window.electronAPI?.saveCustomProfiles) {
         await window.electronAPI.saveCustomProfiles(updatedList);
         const msg = `Deleted private DNS profile "${profileName}". Active network adapter DNS remains unchanged unless reverted.`;
         showToast?.({ title: `Deleted "${profileName}"`, message: msg, type: 'info', statusLabel: 'DELETED' });
-        onLog({ title: 'DNS Profile Deleted', type: 'info', message: msg });
+        onLog?.({ title: 'DNS Profile Deleted', type: 'info', message: msg });
       }
     } catch (e) {
       showToast?.({ title: 'Delete Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
-      onLog({ title: 'Delete Error', type: 'error', message: e.message });
+      onLog?.({ title: 'Delete Error', type: 'error', message: e.message });
     }
   };
+
+  const mountedRef = useRef(true);
 
   const initDnsData = async () => {
     try {
       if (window.electronAPI) {
-        const pAdapters = Promise.resolve(window.electronAPI.getAdapters()).then(async (rawAdps) => {
+        const pAdapters = Promise.resolve(window.electronAPI.getAdapters?.()).then(async (rawAdps) => {
           const adpList = Array.isArray(rawAdps) ? rawAdps.filter(Boolean) : [];
+          if (!mountedRef.current) return;
           setAdapters(adpList);
           const activeAdp = selectedAdapter || (adpList.length > 0 ? String(adpList[0]?.Name || '') : '');
           if (activeAdp) {
             setSelectedAdapter(prev => prev || activeAdp);
-            const cur = await window.electronAPI.getCurrentDns(activeAdp).catch(() => null);
-            if (cur && typeof cur === 'object') setCurrentDns(cur);
+            const cur = await window.electronAPI?.getCurrentDns?.(activeAdp)?.catch?.(() => null);
+            if (mountedRef.current && cur && typeof cur === 'object') setCurrentDns(cur);
           }
         }).catch(() => {});
 
-        const pPresets = Promise.resolve(window.electronAPI.getDnsPresets()).then((loadedPresets) => {
+        const pPresets = Promise.resolve(window.electronAPI.getDnsPresets?.()).then((loadedPresets) => {
+          if (!mountedRef.current) return;
           setPresets(loadedPresets && typeof loadedPresets === 'object' && !Array.isArray(loadedPresets) ? loadedPresets : {});
         }).catch(() => {});
 
-        const pBench = Promise.resolve(window.electronAPI.getBenchmarkDnsList()).then((benchList) => {
+        const pBench = Promise.resolve(window.electronAPI.getBenchmarkDnsList?.()).then((benchList) => {
+          if (!mountedRef.current) return;
           setBenchmarkServers(Array.isArray(benchList) ? benchList.filter(Boolean) : []);
         }).catch(() => {});
 
-        const pProfiles = Promise.resolve(window.electronAPI.loadCustomProfiles()).then((profiles) => {
+        const pProfiles = Promise.resolve(window.electronAPI.loadCustomProfiles?.()).then((profiles) => {
+          if (!mountedRef.current) return;
           setCustomProfiles(Array.isArray(profiles) ? profiles.filter(Boolean) : []);
         }).catch(() => {});
 
@@ -292,7 +298,11 @@ export function useDnsChanger({ onLog }) {
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     initDnsData();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -313,9 +323,9 @@ export function useDnsChanger({ onLog }) {
   const handleAdapterChange = async (adpName) => {
     setSelectedAdapter(adpName);
     try {
-      if (window.electronAPI) {
+      if (window.electronAPI?.getCurrentDns) {
         const cur = await window.electronAPI.getCurrentDns(adpName);
-        if (cur && typeof cur === 'object') setCurrentDns(cur);
+        if (mountedRef.current && cur && typeof cur === 'object') setCurrentDns(cur);
       }
     } catch {}
   };
@@ -356,23 +366,23 @@ export function useDnsChanger({ onLog }) {
     });
 
     try {
-      const res = await window.electronAPI.setDns(selectedAdapter, effectiveIpv4, effectiveIpv6, options);
+      const res = await window.electronAPI?.setDns?.(selectedAdapter, effectiveIpv4, effectiveIpv6, options);
       if (res?.success) {
         const msg = `Applied "${name}" on "${selectedAdapter}" (${effectiveIpv4.length ? 'IPv4' : ''}${effectiveIpv4.length && effectiveIpv6.length ? ' + ' : ''}${effectiveIpv6.length ? 'IPv6' : ''}).${res.dohConfigured ? ` Native DoH active (${res.dohTemplate}).` : ''} Resolver cache flushed.`;
         showToast?.({ title: `DNS Updated: ${name}`, message: msg, type: 'success', statusLabel: 'APPLIED' });
-        onLog({ title: `DNS Updated: ${name}`, type: 'success', message: msg });
-        const cur = await window.electronAPI.getCurrentDns(selectedAdapter);
-        if (cur && typeof cur === 'object') setCurrentDns(cur);
+        onLog?.({ title: `DNS Updated: ${name}`, type: 'success', message: msg });
+        const cur = await window.electronAPI?.getCurrentDns?.(selectedAdapter);
+        if (mountedRef.current && cur && typeof cur === 'object') setCurrentDns(cur);
       } else {
         const errMsg = res?.error || 'Failed to update DNS. Administrator privileges required.';
         showToast?.({ title: 'DNS Update Failed', message: errMsg, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
-        onLog({ title: 'DNS Update Failed', type: 'error', message: errMsg });
+        onLog?.({ title: 'DNS Update Failed', type: 'error', message: errMsg });
       }
     } catch (err) {
       showToast?.({ title: 'DNS Update Error', message: err.message, type: 'error', requiresAdmin: true, statusLabel: 'FAILED' });
-      onLog({ title: 'DNS Update Error', type: 'error', message: err.message });
+      onLog?.({ title: 'DNS Update Error', type: 'error', message: err.message });
     } finally {
-      setIsApplying(false);
+      if (mountedRef.current) setIsApplying(false);
     }
   };
 
@@ -381,7 +391,7 @@ export function useDnsChanger({ onLog }) {
     const targetFamily = family === 'ipv4' || family === 'ipv6' ? family : 'all';
     const familyLabel = targetFamily === 'ipv4' ? 'IPv4 DNS' : targetFamily === 'ipv6' ? 'IPv6 DNS' : 'DNS (IPv4 & IPv6)';
     setIsApplying(true);
-    onLog({
+    onLog?.({
       title: `Reverting ${familyLabel} to DHCP`,
       command: targetFamily === 'all'
         ? `Set-DnsClientServerAddress -ResetServerAddresses on "${selectedAdapter}"`
@@ -391,23 +401,23 @@ export function useDnsChanger({ onLog }) {
     });
 
     try {
-      const res = await window.electronAPI.revertToDefaultDns(selectedAdapter, { family: targetFamily });
+      const res = await window.electronAPI?.revertToDefaultDns?.(selectedAdapter, { family: targetFamily });
       if (res?.success) {
         const msg = `Reverted ${familyLabel} on "${selectedAdapter}" back to automatic DHCP & flushed resolver cache.`;
         showToast?.({ title: `${familyLabel} Reverted to DHCP`, message: msg, type: 'success', statusLabel: 'REVERTED' });
-        onLog({ title: `${familyLabel} Restored to DHCP`, type: 'success', message: msg });
-        const cur = await window.electronAPI.getCurrentDns(selectedAdapter);
-        if (cur && typeof cur === 'object') setCurrentDns(cur);
+        onLog?.({ title: `${familyLabel} Restored to DHCP`, type: 'success', message: msg });
+        const cur = await window.electronAPI?.getCurrentDns?.(selectedAdapter);
+        if (mountedRef.current && cur && typeof cur === 'object') setCurrentDns(cur);
       } else {
         const errMsg = res?.error || 'Requires Administrator privileges.';
         showToast?.({ title: 'Revert DNS Failed', message: errMsg, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
-        onLog({ title: 'Revert DNS Failed', type: 'error', message: errMsg });
+        onLog?.({ title: 'Revert DNS Failed', type: 'error', message: errMsg });
       }
     } catch (err) {
       showToast?.({ title: 'Revert DNS Error', message: err.message, type: 'error', requiresAdmin: true, statusLabel: 'FAILED' });
-      onLog({ title: 'Revert DNS Error', type: 'error', message: err.message });
+      onLog?.({ title: 'Revert DNS Error', type: 'error', message: err.message });
     } finally {
-      setIsApplying(false);
+      if (mountedRef.current) setIsApplying(false);
     }
   };
 
@@ -464,37 +474,37 @@ export function useDnsChanger({ onLog }) {
     });
 
     try {
-      const res = await window.electronAPI.syncNextDnsLinkedIp(url);
-      setSyncMessage(res);
+      const res = await window.electronAPI?.syncNextDnsLinkedIp?.(url);
+      if (mountedRef.current) setSyncMessage(res);
       showToast?.({
         title: res?.success ? 'NextDNS Linked IP Updated' : 'NextDNS IP Sync Failed',
         message: res?.message || 'Checked NextDNS sync endpoint.',
         type: res?.success ? 'success' : 'error',
         statusLabel: res?.success ? 'SYNCED' : 'FAILED'
       });
-      onLog({ title: 'NextDNS Linked IP Sync', type: res?.success ? 'success' : 'error', message: res?.message || 'Checked NextDNS sync endpoint.' });
+      onLog?.({ title: 'NextDNS Linked IP Sync', type: res?.success ? 'success' : 'error', message: res?.message || 'Checked NextDNS sync endpoint.' });
     } catch (e) {
-      setSyncMessage({ success: false, message: e.message });
+      if (mountedRef.current) setSyncMessage({ success: false, message: e.message });
       showToast?.({ title: 'NextDNS Sync Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
     } finally {
-      setIsSyncingIp(false);
+      if (mountedRef.current) setIsSyncingIp(false);
     }
   };
 
   const handlePingHost = async (host, id) => {
-    setPingResults(prev => ({ ...prev, [id]: { status: 'testing' } }));
+    if (mountedRef.current) setPingResults(prev => ({ ...prev, [id]: { status: 'testing' } }));
     try {
-      const res = await window.electronAPI.runPing(host, 3);
+      const res = await window.electronAPI?.runPing?.(host, 3);
       const outcome = {
         status: res?.success ? 'success' : 'failed',
         latency: res?.avgLatency,
         loss: res?.packetLoss
       };
-      setPingResults(prev => ({ ...prev, [id]: outcome }));
+      if (mountedRef.current) setPingResults(prev => ({ ...prev, [id]: outcome }));
       return outcome;
     } catch {
       const outcome = { status: 'failed' };
-      setPingResults(prev => ({ ...prev, [id]: outcome }));
+      if (mountedRef.current) setPingResults(prev => ({ ...prev, [id]: outcome }));
       return outcome;
     }
   };

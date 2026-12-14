@@ -257,8 +257,222 @@ export function normalizeDecisionResponse(rawResult, questions, confidenceThresh
 
   return {
     ok: true,
-    model: 'gemini-decision-1',
+    model: rawResult.model || 'local-triage-engine',
     usage: rawResult.usage || null,
     answers: normalized
   };
 }
+
+function clampProb(v, min = 0.03, max = 0.98) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function normalizeProbMap(rawMap) {
+  const entries = Object.entries(rawMap);
+  const total = entries.reduce((acc, [, v]) => acc + Math.max(0.01, Number(v) || 0.01), 0);
+  const out = {};
+  for (const [k, v] of entries) {
+    out[k] = Number((Math.max(0.01, Number(v) || 0.01) / total).toFixed(4));
+  }
+  return out;
+}
+
+/**
+ * 100% Free, Offline, Zero-API-Key Calibrated Diagnostic Triage & Rubric Scorer.
+ * Evaluates Windows BSOD stop codes, Event Viewer logs, startup commands,
+ * browser extension manifests, and hardware telemetry locally in <1ms.
+ */
+export function evaluateLocalTriage(payload, confidenceThreshold = 0.65) {
+  const validation = validateTriageRequest(payload);
+  if (!validation.valid || !validation.value) {
+    return { ok: false, error: validation.error || 'Invalid diagnostic payload.' };
+  }
+
+  const { targetType, itemTitle, diagnosticText } = validation.value;
+  const questions = buildTriageQuestions(targetType);
+  const text = `${itemTitle}\n${diagnosticText}`;
+  const lower = text.toLowerCase();
+  const findings = [];
+
+  // Signal detectors
+  const hasGpuDriver = /\b(nvlddmkm|amdkmdag|atikmpag|igdkmd|dxgkrnl|video_tdr_failure|0x0*116|event\s*id\s*4101|display driver|gpu driver|tdr)\b/i.test(text);
+  const hasHardwareErr = /\b(whea|0x0*124|whea_uncorrectable_error|pci\s*express|aer|smart|media\s*error|bad\s*sector|nvme.*error|ecc|memory_management|0x0*1a|thermal\s*throttl|hotspot|overheat)\b/i.test(text);
+  const tempMatch = text.match(/(\d{2,3})\s*°?\s*c\b/i);
+  const highTemp = tempMatch ? Number(tempMatch[1]) >= 85 : false;
+  if (highTemp) findings.push(`Elevated thermal reading detected (${tempMatch[1]}°C) — inspect cooling/airflow and thermal paste.`);
+
+  const hasBsod = /\b(bsod|bugcheck|stop\s*code|minidump|0x0*(116|133|124|9f|1e|50|3b|7e|d1|ef|1a)|dpc_watchdog|driver_power_state|irql_not_less_or_equal|critical_process_died|kernel-power\s*41|ntoskrnl)\b/i.test(text);
+  const hasOsCorruption = /\b(sfc|dism|winsxs|cbs\.log|corrupt|0x8007|0x800f|windows\s*update\s*fail|system\s*file|ntfs|chkdsk|volmgr|critical_process_died|0x0*ef)\b/i.test(text);
+  const hasSuspiciousPath = /\b(%temp%|\\temp\\|\\appdata\\roaming\\.*\.vbs|powershell\s+.*-enc|wscript|cscript|mshta|regsvr32|rundll32.*http|unsigned|unknown\s*publisher|miner|trojan|hijack)\b/i.test(text);
+  const hasCommonStartupApp = /\b(discord|steam|epic|spotify|onedrive|teams|skype|adobe|updater|update\.exe|helper|launcher|electron|bootimpact:\s*high|hkcu\\run|hklm\\run)\b/i.test(text);
+  const hasEssentialStartup = /\b(windows\s*security|securityhealth|realtek|intel\s*graphics|nvidia\s*container|audio\s*service|synaptics|antivirus|defender)\b/i.test(text);
+  const hasHighRiskExt = /\b(manifest\s*v2|mv2|<all_urls>|webrequest|proxy|debugger|nativemessaging|cookies|not\s*updated|unknown\s*publisher)\b/i.test(text);
+  const hasModerateExt = /\b(content\s*blocker|adblock|ublock|tabs|storage|activeTab|scripting)\b/i.test(text);
+  const hasNetworkSecurity = /\b(suspicious\s*connection|outbound|firewall|port\s*scan|reverse\s*shell|c2|beacon|dns\s*hijack|proxy)\b/i.test(text);
+
+  if (hasGpuDriver) findings.push('Display driver timeout / TDR reset signature detected (e.g. 0x116 / Event ID 4101 / nvlddmkm). Clean DDU reinstall or driver rollback recommended.');
+  if (hasHardwareErr) findings.push('Hardware/WHEA/SMART reliability indicator present — verify NVMe health, PCIe seating, RAM stability (XMP/EXPO), and cooling.');
+  if (hasOsCorruption) findings.push('Windows system component or update integrity indicators found — run DISM Component Cleanup & SFC verification.');
+  if (hasSuspiciousPath) findings.push('Elevated persistence/script or untrusted publisher signal detected — audit binary path and active sockets.');
+  if (targetType === 'startup' && hasCommonStartupApp) findings.push('High-impact user-space startup launcher detected — safe to disable or delay to accelerate Windows sign-in.');
+  if (targetType === 'extension' && hasHighRiskExt) findings.push('Legacy Manifest V2 or broad traffic-intercept permissions (proxy / <all_urls> / webRequest) flagged.');
+
+  // 1. Compute Yes/No (noul) probabilities
+  let pImmediate = 0.28;
+  let pHardware = 0.15;
+  let pSafeDisable = 0.25;
+
+  if (hasBsod) { pImmediate += 0.56; pHardware += 0.62; pSafeDisable -= 0.15; }
+  if (hasGpuDriver) { pImmediate += 0.45; pHardware += 0.72; pSafeDisable -= 0.14; }
+  if (hasHardwareErr || highTemp) { pImmediate += 0.52; pHardware += 0.76; pSafeDisable -= 0.16; }
+  if (hasOsCorruption) { pImmediate += 0.46; pHardware += 0.22; pSafeDisable -= 0.12; }
+  if (hasSuspiciousPath || hasNetworkSecurity) { pImmediate += 0.54; pSafeDisable += 0.35; }
+
+  if (targetType === 'startup') {
+    if (hasSuspiciousPath) {
+      pImmediate = 0.89;
+      pHardware = 0.08;
+      pSafeDisable = 0.91;
+    } else if (hasCommonStartupApp && !hasEssentialStartup) {
+      pImmediate = 0.34;
+      pHardware = 0.06;
+      pSafeDisable = 0.93;
+    } else if (hasEssentialStartup) {
+      pImmediate = 0.14;
+      pHardware = 0.12;
+      pSafeDisable = 0.22;
+    } else {
+      pImmediate = 0.36;
+      pHardware = 0.09;
+      pSafeDisable = 0.76;
+    }
+  } else if (targetType === 'extension') {
+    if (hasHighRiskExt) {
+      pImmediate = 0.87;
+      pHardware = 0.05;
+      pSafeDisable = 0.95;
+    } else if (hasModerateExt) {
+      pImmediate = 0.42;
+      pHardware = 0.05;
+      pSafeDisable = 0.84;
+    } else {
+      pImmediate = 0.22;
+      pHardware = 0.05;
+      pSafeDisable = 0.78;
+    }
+  }
+
+  pImmediate = clampProb(pImmediate);
+  pHardware = clampProb(pHardware);
+  pSafeDisable = clampProb(pSafeDisable);
+
+  // 2. Compute route probabilities per targetType
+  let routeWeights = {};
+  if (targetType === 'crash') {
+    routeWeights = {
+      driver_reinstall: hasGpuDriver ? 0.96 : hasBsod ? 0.34 : 0.08,
+      hardware_thermal_check: (hasHardwareErr || highTemp) ? (hasGpuDriver ? 0.18 : 0.92) : 0.06,
+      os_repair_dism: hasOsCorruption ? 0.90 : 0.05,
+      safe_monitor: (!hasBsod && !hasGpuDriver && !hasHardwareErr && !hasOsCorruption) ? 0.86 : 0.03,
+      other: 0.02
+    };
+  } else if (targetType === 'startup') {
+    routeWeights = {
+      disable_startup: (hasCommonStartupApp && !hasEssentialStartup) ? 0.82 : hasEssentialStartup ? 0.12 : 0.48,
+      delay_or_keep: hasEssentialStartup ? 0.78 : hasCommonStartupApp ? 0.14 : 0.32,
+      investigate_security: hasSuspiciousPath ? 0.86 : 0.05,
+      other: 0.03
+    };
+  } else if (targetType === 'extension') {
+    routeWeights = {
+      remove_extension: hasHighRiskExt ? 0.86 : 0.10,
+      audit_permissions: hasModerateExt ? (hasHighRiskExt ? 0.12 : 0.74) : 0.14,
+      keep_trusted: (!hasHighRiskExt && !hasModerateExt) ? 0.76 : 0.05,
+      other: 0.03
+    };
+  } else {
+    routeWeights = {
+      driver_or_os_repair: (hasGpuDriver || hasOsCorruption || hasBsod) ? 0.74 : 0.12,
+      hardware_check: (hasHardwareErr || highTemp) ? 0.82 : 0.14,
+      optimize_or_disable: hasCommonStartupApp ? 0.72 : 0.12,
+      security_review: (hasSuspiciousPath || hasNetworkSecurity || hasHighRiskExt) ? 0.80 : 0.08,
+      other: 0.05
+    };
+  }
+
+  const routeProbs = normalizeProbMap(routeWeights);
+  const topRoute = Object.entries(routeProbs).sort((a, b) => b[1] - a[1])[0]?.[0] || 'other';
+
+  // 3. Compute severity rubric (0..3)
+  let severityLevel = 1;
+  if ((hasHardwareErr && (lower.includes('error') || lower.includes('fail'))) || (hasBsod && (hasGpuDriver || hasHardwareErr)) || hasSuspiciousPath) {
+    severityLevel = 3;
+  } else if (hasBsod || hasGpuDriver || hasHighRiskExt || hasOsCorruption || highTemp) {
+    severityLevel = 2;
+  } else if (hasCommonStartupApp || hasModerateExt) {
+    severityLevel = 1;
+  } else {
+    severityLevel = 0;
+  }
+
+  const sevWeights = { '0': 0.04, '1': 0.08, '2': 0.08, '3': 0.04 };
+  sevWeights[String(severityLevel)] = 0.78;
+  if (severityLevel > 0) sevWeights[String(severityLevel - 1)] = 0.14;
+  if (severityLevel < 3) sevWeights[String(severityLevel + 1)] = 0.12;
+  const sevProbs = normalizeProbMap(sevWeights);
+  const expectedScore = Object.entries(sevProbs).reduce((acc, [lvl, p]) => acc + Number(lvl) * p, 0);
+
+  const legend = {};
+  SEVERITY_RUBRIC_LEVELS.forEach((desc, idx) => {
+    legend[String(idx)] = desc;
+  });
+
+  if (findings.length === 0) {
+    findings.push('No critical crash or hardware failure signature found; safe to apply standard preventive checks or passive monitoring.');
+  }
+
+  const rawResult = {
+    model: 'local-offline-triage-v2',
+    usage: { mode: '100% offline local engine', apiKeyRequired: false },
+    answers: {
+      requires_immediate_action: {
+        type: 'noul',
+        noul: pImmediate,
+        confidence: Math.max(pImmediate, 1 - pImmediate)
+      },
+      hardware_or_driver_fault: {
+        type: 'noul',
+        noul: pHardware,
+        confidence: Math.max(pHardware, 1 - pHardware)
+      },
+      safe_to_disable_or_defer: {
+        type: 'noul',
+        noul: pSafeDisable,
+        confidence: Math.max(pSafeDisable, 1 - pSafeDisable)
+      },
+      recommended_route: {
+        type: 'choice',
+        choice: topRoute,
+        confidence: routeProbs[topRoute] || 0.7,
+        probabilities: routeProbs
+      },
+      severity_rubric: {
+        type: 'score',
+        score: expectedScore,
+        confidence: sevProbs[String(severityLevel)] || 0.75,
+        probabilities: sevProbs,
+        legend
+      }
+    }
+  };
+
+  const normalized = normalizeDecisionResponse(rawResult, questions, confidenceThreshold);
+  return {
+    ...normalized,
+    targetType,
+    itemTitle,
+    engine: 'local-offline',
+    findings
+  };
+}
+

@@ -6,7 +6,8 @@ import {
   Loader2, 
   RefreshCw,
   CheckSquare,
-  Square
+  Square,
+  Clock
 } from 'lucide-react';
 import CircularRamInstrument from '../components/CircularRamInstrument';
 import ChronoGaugeCard from '../components/ChronoGaugeCard';
@@ -14,6 +15,7 @@ import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import SafetyTierBadge from '../components/SafetyTierBadge';
 import StickyActionBar from '../components/StickyActionBar';
+import OptimizerInfoTooltip from '../components/optimizer/OptimizerInfoTooltip';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
@@ -40,9 +42,33 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
   const [isLoading, setIsLoading] = useState(false);
   const [busyService, setBusyService] = useState(null);
   const [busyStartup, setBusyStartup] = useState(null);
+  const [startupFilter, setStartupFilter] = useState('all');
+  const [watchdog, setWatchdog] = useState(null);
+  const [isSavingWatchdog, setIsSavingWatchdog] = useState(false);
+
+  const loadStartupWatchdog = async () => {
+    try {
+      const res = await window.electronAPI?.getStartupWatchdog?.();
+      if (res?.ok) setWatchdog(res);
+    } catch {}
+  };
+
+  const handleApproveWatchdogBaseline = async () => {
+    setIsSavingWatchdog(true);
+    try {
+      const res = await window.electronAPI?.saveStartupWatchdogBaseline?.();
+      if (res?.ok) {
+        setWatchdog(res);
+        showToast?.('Startup Watchdog baseline updated.', 'success');
+      }
+    } finally {
+      setIsSavingWatchdog(false);
+    }
+  };
 
   useEffect(() => {
     loadOptData(false);
+    loadStartupWatchdog();
   }, []);
 
   const loadOptData = async (force = true) => {
@@ -143,34 +169,35 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
     }
   };
 
-  const handleToggleStartupEnabled = async (item) => {
+  const handleToggleStartupEnabled = async (item, explicitTargetEnabled) => {
     const key = item.Path || item.Name;
-    const currentEnabled = item.Enabled !== false;
-    const targetEnabled = !currentEnabled;
+    const isDelayed = item.Status === 'delayed' || Number(item.DelayedSeconds) > 0;
+    const currentEnabled = item.Status ? item.Status === 'active' : (item.Enabled !== false && !isDelayed);
+    const targetEnabled = typeof explicitTargetEnabled === 'boolean' ? explicitTargetEnabled : !currentEnabled;
     setBusyStartup(key);
     try {
       const res = await window.electronAPI?.setStartupProgramEnabled?.(item.Name, item.Path, targetEnabled);
       if (res?.success) {
-        const msg = `${targetEnabled ? 'Enabled' : 'Disabled'} "${item.Name}" via Windows StartupApproved (non-destructive).`;
+        const msg = `${targetEnabled ? 'Resumed (Active)' : 'Paused'} "${item.Name}" via Windows StartupApproved (non-destructive).`;
         showToast?.({
-          title: `Startup ${targetEnabled ? 'Enabled' : 'Disabled'}: ${item.Name}`,
+          title: `Startup ${targetEnabled ? 'Active' : 'Paused'}: ${item.Name}`,
           message: msg,
           type: 'success',
-          statusLabel: targetEnabled ? 'ENABLED' : 'DISABLED'
+          statusLabel: targetEnabled ? 'ACTIVE' : 'PAUSED'
         });
-        onLog?.({ title: 'Startup Entry Toggled', type: 'success', message: msg });
+        onLog?.({ title: 'Startup Entry Updated', type: 'success', message: msg });
         const items = await window.electronAPI?.getStartupPrograms?.();
         const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
         setStartupItems(safeItems);
         patchTabCache('optimizer', { startupItems: safeItems });
       } else {
         const errMsg = res?.error || 'Could not update Windows StartupApproved state.';
-        showToast?.({ title: 'Startup Toggle Blocked', message: errMsg, type: 'warning', requiresAdmin: !isAdmin, statusLabel: 'BLOCKED' });
-        onLog?.({ title: 'Startup Toggle Blocked', type: 'warning', message: errMsg });
+        showToast?.({ title: 'Startup Update Blocked', message: errMsg, type: 'warning', requiresAdmin: !isAdmin, statusLabel: 'BLOCKED' });
+        onLog?.({ title: 'Startup Update Blocked', type: 'warning', message: errMsg });
       }
     } catch (e) {
-      showToast?.({ title: 'Startup Toggle Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
-      onLog?.({ title: 'Startup Toggle Error', type: 'error', message: e.message });
+      showToast?.({ title: 'Startup Update Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
+      onLog?.({ title: 'Startup Update Error', type: 'error', message: e.message });
     } finally {
       setBusyStartup(null);
     }
@@ -352,39 +379,122 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
       )}
 
       {/* 3. Startup Applications Manager */}
-      {subTab === 'startup' && (
+      {subTab === 'startup' && (() => {
+        const getStartupStatus = (item) => {
+          if (item.Status === 'delayed' || Number(item.DelayedSeconds) > 0) return 'delayed';
+          if (item.Status === 'paused' || item.Enabled === false) return 'paused';
+          return 'active';
+        };
+        const counts = startupItems.reduce((acc, item) => {
+          const st = getStartupStatus(item);
+          acc[st] += 1;
+          return acc;
+        }, { active: 0, delayed: 0, paused: 0 });
+        const visibleStartupItems = startupFilter === 'all'
+          ? startupItems
+          : startupItems.filter((item) => getStartupStatus(item) === startupFilter);
+
+        return (
         <div data-search-target="optimizer-startup" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
-          <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
               <Icon3D name="startup" size={20} active className="shrink-0" />
               <h3 className="text-xs font-bold text-white uppercase tracking-widest font-mono">
                 Windows Boot Startup Registry
               </h3>
             </div>
-            <span className="text-[10px] bg-black/60 text-slate-400 border border-white/10 px-2 py-0.5 rounded font-mono">
-              {startupItems.length} REGISTERED
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              {[
+                { id: 'all', label: `ALL (${startupItems.length})`, activeCls: 'bg-white/15 border-white/30 text-white' },
+                { id: 'active', label: `ACTIVE (${counts.active})`, activeCls: 'bg-emerald-950/75 border-emerald-400/55 text-emerald-300' },
+                { id: 'delayed', label: `DELAYED (${counts.delayed})`, activeCls: 'bg-cyan-950/75 border-cyan-400/55 text-cyan-300' },
+                { id: 'paused', label: `PAUSED (${counts.paused})`, activeCls: 'bg-rose-950/70 border-rose-400/50 text-rose-300' }
+              ].map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setStartupFilter(chip.id)}
+                  className={`px-2 py-0.5 rounded-lg border font-bold transition cursor-pointer ${
+                    startupFilter === chip.id
+                      ? chip.activeCls
+                      : 'bg-black/50 border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <SafetyTierBadge
             variant="banner"
-            title="Boot Startup Apps Clarity Note"
-            safety={resolveSafety('startup_apps')}
+            title="Boot Startup Apps — 3 Distinct States"
+            safety={{
+              ...resolveSafety('startup_apps'),
+              plainSummary: 'ACTIVE launches immediately at Windows sign-in. DELAYED (+45s) waits 45 seconds after logon via Task Scheduler so your desktop reaches idle faster. PAUSED disables auto-launch reversibly without deleting the app.'
+            }}
             onLog={onLog}
             showToast={showToast}
           />
 
+          {/* Startup Watchdog Persistence Guard Banner */}
+          {watchdog && (
+            <div
+              className={`rounded-xl p-3.5 border flex flex-wrap items-center justify-between gap-3 ${
+                (watchdog.newEntries?.length || 0) > 0
+                  ? 'border-amber-400/55 bg-amber-950/45 text-amber-100'
+                  : 'border-emerald-500/35 bg-emerald-950/30 text-emerald-100'
+              }`}
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="text-xs font-mono font-extrabold uppercase tracking-wider flex items-center gap-2">
+                  <span>
+                    {(watchdog.newEntries?.length || 0) > 0
+                      ? `Startup Watchdog Alert: ${watchdog.newEntries.length} New Entry Detected Since Last Snapshot`
+                      : `Startup Watchdog Active — ${watchdog.totalTracked || startupItems.length} Entries Verified Clean`}
+                  </span>
+                </div>
+                {(watchdog.newEntries?.length || 0) > 0 ? (
+                  <div className="text-[11px] font-mono text-amber-200/90 space-y-0.5">
+                    {watchdog.newEntries.slice(0, 3).map((ne, idx) => (
+                      <div key={idx} className="truncate">
+                        • NEW: <strong className="text-white">{ne.name}</strong> ({ne.location})
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] font-mono text-emerald-200/80">
+                    No unauthorized programs have added themselves to Windows startup since your last snapshot.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={isSavingWatchdog}
+                onClick={handleApproveWatchdogBaseline}
+                className="px-3 py-1.5 rounded-lg chrono-btn-subtle border border-white/20 text-[11px] font-mono font-bold text-white hover:border-white/40 cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                {isSavingWatchdog ? 'Saving...' : (watchdog.newEntries?.length || 0) > 0 ? 'Approve & Update Baseline' : 'Refresh Snapshot'}
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
-            {startupItems.length === 0 ? (
+            {visibleStartupItems.length === 0 ? (
               <div className="chrono-well p-6 text-center text-xs text-slate-500 font-mono rounded-xl xl:col-span-2">
-                No startup apps registered in standard registry locations.
+                {startupItems.length === 0
+                  ? 'No startup apps registered in standard registry locations.'
+                  : `No startup apps currently in the "${startupFilter.toUpperCase()}" state.`}
               </div>
             ) : (
-              startupItems.map((item, idx) => {
+              visibleStartupItems.map((item, idx) => {
                 const key = item.Path || item.Name;
                 const isChecked = selectedStartupKeys.has(key);
-                const isEnabled = item.Enabled !== false;
-                const isDelayed = Number(item.DelayedSeconds) > 0;
+                const status = getStartupStatus(item);
+                const isDelayed = status === 'delayed';
+                const isActive = status === 'active';
+                const isPaused = status === 'paused';
+                const delaySecs = Number(item.DelayedSeconds) || 45;
                 const impact = item.BootImpact || 'Medium';
                 const impactClasses = impact === 'High'
                   ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
@@ -394,8 +504,16 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                       ? 'bg-cyan-950/50 border-cyan-500/40 text-cyan-300'
                       : 'bg-slate-900/60 border-white/15 text-slate-400';
                 const isBusy = busyStartup === key;
+                const rowBorder = isChecked
+                  ? 'border-[#ff5500]/55'
+                  : isDelayed
+                    ? 'border-cyan-500/35'
+                    : isActive
+                      ? 'border-emerald-500/25'
+                      : 'border-white/5 opacity-75';
+
                 return (
-                  <div key={idx} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 ${isChecked ? 'border-[#ff5500]/55' : ''} ${!isEnabled && !isDelayed ? 'opacity-75' : ''}`}>
+                  <div key={`${key}-${idx}`} className={`chrono-list-row chrono-well p-3 rounded-xl flex items-center justify-between gap-2 border transition ${rowBorder}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedStartupKeys((prev) => {
@@ -412,14 +530,15 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                     <div className="truncate pr-2 space-y-0.5 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-white tracking-wide truncate">{item.Name}</span>
-                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 shrink-0 ${
                           isDelayed
-                            ? 'bg-cyan-950/60 border-cyan-500/40 text-cyan-300'
-                            : isEnabled
-                              ? 'bg-emerald-950/60 border-emerald-500/35 text-emerald-300'
-                              : 'bg-slate-900/80 border-slate-600/40 text-slate-400'
+                            ? 'bg-cyan-950/75 border-cyan-400/55 text-cyan-200'
+                            : isActive
+                              ? 'bg-emerald-950/70 border-emerald-400/45 text-emerald-300'
+                              : 'bg-rose-950/60 border-rose-500/40 text-rose-300'
                         }`}>
-                          {isDelayed ? `DELAYED +${item.DelayedSeconds}s` : isEnabled ? 'ENABLED' : 'DISABLED'}
+                          {isDelayed && <Clock className="w-2.5 h-2.5" />}
+                          {isDelayed ? `DELAYED +${delaySecs}s` : isActive ? 'ACTIVE' : 'PAUSED'}
                         </span>
                         <span
                           title={item.BootImpactReason || `Estimated ${impact} boot impact`}
@@ -428,37 +547,95 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                           {impact.toUpperCase()} IMPACT
                         </span>
                       </div>
-                      <div className="text-[10px] text-slate-500 font-mono truncate">{item.Command}</div>
+                      <div className="text-[10px] text-slate-500 font-mono truncate" title={item.Command}>{item.Command}</div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDelayedStartup(item)}
-                        disabled={isBusy}
-                        title={isDelayed ? 'Cancel delayed logon task and restore immediate startup' : 'Delay this startup app by +45 seconds after logon via Task Scheduler'}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 ${
+                      <OptimizerInfoTooltip
+                        title={`Startup: ${item.Name}`}
+                        safetyTier={impact === 'High' ? 'safe_recommended' : 'optional'}
+                        recommendation={
                           isDelayed
-                            ? 'bg-cyan-950/60 border-cyan-500/45 text-cyan-300 hover:bg-cyan-900/60'
-                            : 'chrono-btn-subtle text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {isBusy ? '...' : isDelayed ? 'INSTANT' : '+45s DELAY'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleToggleStartupEnabled(item)}
-                        disabled={isBusy}
-                        title={isEnabled ? 'Disable via Windows StartupApproved (reversible)' : 'Re-enable via Windows StartupApproved'}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 ${
-                          isEnabled
-                            ? 'bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60'
-                            : 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
-                        }`}
-                      >
-                        {isBusy ? '...' : isEnabled ? 'DISABLE' : 'ENABLE'}
-                      </button>
+                            ? `Currently delayed +${delaySecs}s after sign-in — ideal balance keeping ${item.Name} available without slowing desktop boot.`
+                            : isPaused
+                              ? `Paused reversibly via Windows StartupApproved. Click RESUME or +45s DELAY anytime to restore.`
+                              : impact === 'High'
+                                ? `Recommended: choose +45s DELAY or PAUSE for high-impact launchers/updaters to speed up Windows sign-in.`
+                                : `Optional: keep ACTIVE if you need ${item.Name} immediately at login (e.g., audio console/tray driver), or +45s DELAY to stagger boot.`
+                        }
+                        osImpact={
+                          impact === 'High'
+                            ? `High Boot Impact — delaying or pausing typically shaves 2–6 seconds off Windows desktop logon and reduces post-boot CPU/disk contention by ~15–25%.`
+                            : impact === 'Medium'
+                              ? `Medium Boot Impact — delaying or pausing saves ~1–3 seconds of logon initialization and ~40–120 MB of idle startup RAM.`
+                              : `Low Boot Impact — minimal logon time savings (<1s); pausing keeps background tray memory free.`
+                        }
+                        subsystem={`${item.Location || 'Windows Startup Registry'} + Task Scheduler (+45s Delay) / StartupApproved`}
+                      />
+                      {isDelayed ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDelayedStartup(item)}
+                            disabled={isBusy}
+                            title="Cancel +45s delayed task and restore immediate startup"
+                            className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-cyan-950/65 border-cyan-400/50 text-cyan-200 hover:bg-cyan-900/70 whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : 'RESTORE INSTANT'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStartupEnabled(item, false)}
+                            disabled={isBusy}
+                            title="Pause auto-start completely (cancels delayed task too)"
+                            className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60 whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : 'PAUSE'}
+                          </button>
+                        </>
+                      ) : isActive ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDelayedStartup(item)}
+                            disabled={isBusy}
+                            title="Move from immediate boot to +45s delayed logon task via Task Scheduler"
+                            className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 chrono-btn-subtle text-cyan-300 hover:text-white whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : '+45s DELAY'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStartupEnabled(item, false)}
+                            disabled={isBusy}
+                            title="Pause startup via Windows StartupApproved (reversible)"
+                            className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60 whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : 'PAUSE'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStartupEnabled(item, true)}
+                            disabled={isBusy}
+                            title="Resume immediate startup via Windows StartupApproved"
+                            className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-emerald-950/55 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/60 whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : 'RESUME'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDelayedStartup(item)}
+                            disabled={isBusy}
+                            title="Launch this paused app with a +45s post-logon delay"
+                            className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 chrono-btn-subtle text-cyan-300 hover:text-white whitespace-nowrap"
+                          >
+                            {isBusy ? '...' : '+45s DELAY'}
+                          </button>
+                        </>
+                      )}
 
                       <button
                         onClick={() => handleRemoveStartup(item)}
@@ -492,7 +669,8 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
             }}
           />
         </div>
-      )}
+        );
+      })()}
 
       {/* 4. Windows Services Optimizer */}
       {subTab === 'services' && (
@@ -562,7 +740,26 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                   />
                 </div>
 
-                <div className="shrink-0">
+                <div className="shrink-0 flex items-center gap-1.5">
+                  <OptimizerInfoTooltip
+                    title={`Service: ${svc.displayName} (${svc.name})`}
+                    safetyTier={isSysMainHddWarning ? 'caution' : (svcSafety?.tier || 'optional')}
+                    recommendation={
+                      isSysMainHddWarning
+                        ? 'Caution on HDD rigs: keep SysMain enabled on mechanical hard drives to avoid slower app launches. Safe to disable on NVMe/SSD-only rigs.'
+                        : (svc.recommendation || svcSafety?.plainSummary || 'Reversible Windows service startup mode change. Re-enable to Automatic if you use its Windows feature.')
+                    }
+                    osImpact={
+                      svc.name === 'DiagTrack'
+                        ? 'Stops background telemetry upload threads & event buffering (saves ~15–40 MB RAM and eliminates periodic background disk/network pings).'
+                        : svc.name === 'SysMain'
+                          ? 'Eliminates background Superfetch prefetch disk reads on NVMe/SSD systems (reduces idle disk I/O spikes and frees ~50–200 MB standby RAM).'
+                          : svc.name === 'Spooler'
+                            ? 'Frees ~15–30 MB RAM and removes idle printer queue polling (disable only if you do not print or use Print-to-PDF).'
+                            : `Stops idle background polling for ${svc.name} (${svc.status} · ${svc.startType}) and keeps CPU wakeups minimal.`
+                    }
+                    subsystem={`Windows Service Control Manager (HKLM\\SYSTEM\\CurrentControlSet\\Services\\${svc.name})`}
+                  />
                   <button
                     onClick={() => handleToggleService(svc)}
                     disabled={Boolean(busyService)}

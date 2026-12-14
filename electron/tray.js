@@ -13,6 +13,7 @@ const network = require('./engines/network');
 const dns = require('./engines/dns');
 const bandwidth = require('./engines/bandwidth');
 const scheduler = require('./engines/scheduler');
+const universalSuite = require('./engines/universal-suite');
 const {
   VALID_HUD_CORNERS,
   VALID_HUD_LAYOUTS,
@@ -25,6 +26,7 @@ const {
   normalizeHudLayout,
   normalizeHudFontSize,
   normalizeHudOpacity,
+  normalizeHudOffset,
   normalizeStatsHudMetrics,
   normalizeNetHudMetrics,
   hasAnyHudMetricEnabled,
@@ -61,7 +63,11 @@ const DEFAULT_SETTINGS = {
   hudFontSize: 'medium',
   statsHudCorner: 'top-right',
   statsHudLayout: DEFAULT_STATS_HUD_LAYOUT,
+  statsHudOffsetX: 0,
+  statsHudOffsetY: 0,
   netHudCorner: 'bottom-left',
+  netHudOffsetX: 0,
+  netHudOffsetY: 0,
   hudOpacity: DEFAULT_HUD_OPACITY,
   hudToggleHotkey: DEFAULT_HUD_TOGGLE_HOTKEY,
   statsHudMetrics: { ...DEFAULT_STATS_HUD_METRICS },
@@ -69,6 +75,7 @@ const DEFAULT_SETTINGS = {
   enablePerAppBandwidth: false,
   theme: 'forged-carbon',
   visualMode: 'full_3d',
+  themeMotionMode: 'animated',
   hibernateWindowInTray: false,
   autoCheckUpdatesWeekly: true,
   lastUpdateCheckAt: '',
@@ -80,14 +87,19 @@ const DEFAULT_SETTINGS = {
 
 const CORNER_LABELS = {
   'top-left': 'Top-Left',
+  'top-center': 'Top-Center',
   'top-right': 'Top-Right',
+  'middle-left': 'Middle-Left',
+  'middle-right': 'Middle-Right',
   'bottom-left': 'Bottom-Left',
+  'bottom-center': 'Bottom-Center',
   'bottom-right': 'Bottom-Right'
 };
 
 const LAYOUT_LABELS = {
   horizontal: 'Horizontal Ribbon',
-  vertical: 'Vertical Stack'
+  vertical: 'Vertical Stack',
+  'side-stack': 'Option C: Side-Edge Stack'
 };
 
 const STATS_METRIC_LABELS = [
@@ -188,7 +200,11 @@ function normalizeSettingsObject(raw = {}) {
     hudFontSize: normalizeHudFontSize(merged.hudFontSize, DEFAULT_SETTINGS.hudFontSize),
     statsHudCorner: normalizeHudCorner(merged.statsHudCorner, DEFAULT_SETTINGS.statsHudCorner),
     statsHudLayout: normalizeHudLayout(merged.statsHudLayout, DEFAULT_SETTINGS.statsHudLayout),
+    statsHudOffsetX: normalizeHudOffset(merged.statsHudOffsetX, 0),
+    statsHudOffsetY: normalizeHudOffset(merged.statsHudOffsetY, 0),
     netHudCorner: normalizeHudCorner(merged.netHudCorner, DEFAULT_SETTINGS.netHudCorner),
+    netHudOffsetX: normalizeHudOffset(merged.netHudOffsetX, 0),
+    netHudOffsetY: normalizeHudOffset(merged.netHudOffsetY, 0),
     hudOpacity: normalizeHudOpacity(merged.hudOpacity, DEFAULT_SETTINGS.hudOpacity),
     hudToggleHotkey: normalizeHudHotkey(merged.hudToggleHotkey, DEFAULT_SETTINGS.hudToggleHotkey),
     statsHudMetrics: normalizeStatsHudMetrics(merged.statsHudMetrics),
@@ -196,6 +212,7 @@ function normalizeSettingsObject(raw = {}) {
     enablePerAppBandwidth: typeof merged.enablePerAppBandwidth === 'boolean' ? merged.enablePerAppBandwidth : DEFAULT_SETTINGS.enablePerAppBandwidth,
     theme: (typeof merged.theme === 'string' && merged.theme.trim()) ? merged.theme.trim() : DEFAULT_SETTINGS.theme,
     visualMode: normalizeVisualMode(merged.visualMode, DEFAULT_SETTINGS.visualMode),
+    themeMotionMode: merged.themeMotionMode === 'static' ? 'static' : 'animated',
     hibernateWindowInTray: typeof merged.hibernateWindowInTray === 'boolean' ? merged.hibernateWindowInTray : DEFAULT_SETTINGS.hibernateWindowInTray,
     autoCheckUpdatesWeekly: typeof merged.autoCheckUpdatesWeekly === 'boolean' ? merged.autoCheckUpdatesWeekly : DEFAULT_SETTINGS.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof merged.lastUpdateCheckAt === 'string' ? merged.lastUpdateCheckAt.trim().slice(0, 64) : '',
@@ -266,7 +283,11 @@ function saveSettings(partial = {}, options = {}) {
     hudFontSize: normalizeHudFontSize(partial.hudFontSize, current.hudFontSize),
     statsHudCorner: normalizeHudCorner(partial.statsHudCorner, current.statsHudCorner),
     statsHudLayout: normalizeHudLayout(partial.statsHudLayout, current.statsHudLayout),
+    statsHudOffsetX: partial.statsHudOffsetX !== undefined ? normalizeHudOffset(partial.statsHudOffsetX, current.statsHudOffsetX) : current.statsHudOffsetX,
+    statsHudOffsetY: partial.statsHudOffsetY !== undefined ? normalizeHudOffset(partial.statsHudOffsetY, current.statsHudOffsetY) : current.statsHudOffsetY,
     netHudCorner: normalizeHudCorner(partial.netHudCorner, current.netHudCorner),
+    netHudOffsetX: partial.netHudOffsetX !== undefined ? normalizeHudOffset(partial.netHudOffsetX, current.netHudOffsetX) : current.netHudOffsetX,
+    netHudOffsetY: partial.netHudOffsetY !== undefined ? normalizeHudOffset(partial.netHudOffsetY, current.netHudOffsetY) : current.netHudOffsetY,
     hudOpacity: partial.hudOpacity !== undefined ? normalizeHudOpacity(partial.hudOpacity, current.hudOpacity) : current.hudOpacity,
     hudToggleHotkey: nextHotkey,
     statsHudMetrics: mergedStatsMetrics,
@@ -274,6 +295,7 @@ function saveSettings(partial = {}, options = {}) {
     enablePerAppBandwidth: typeof partial.enablePerAppBandwidth === 'boolean' ? partial.enablePerAppBandwidth : current.enablePerAppBandwidth,
     theme: (typeof partial.theme === 'string' && partial.theme.trim()) ? partial.theme.trim() : current.theme,
     visualMode: partial.visualMode !== undefined ? normalizeVisualMode(partial.visualMode, current.visualMode) : current.visualMode,
+    themeMotionMode: partial.themeMotionMode !== undefined ? (partial.themeMotionMode === 'static' ? 'static' : 'animated') : current.themeMotionMode,
     hibernateWindowInTray: typeof partial.hibernateWindowInTray === 'boolean' ? partial.hibernateWindowInTray : current.hibernateWindowInTray,
     autoCheckUpdatesWeekly: typeof partial.autoCheckUpdatesWeekly === 'boolean' ? partial.autoCheckUpdatesWeekly : current.autoCheckUpdatesWeekly,
     lastUpdateCheckAt: typeof partial.lastUpdateCheckAt === 'string' ? partial.lastUpdateCheckAt.trim().slice(0, 64) : current.lastUpdateCheckAt,
@@ -549,6 +571,9 @@ function createNetHudController(deps = {}) {
     }
   };
 
+  let activeOffsetX = 0;
+  let activeOffsetY = 0;
+
   hudWinCtrl = createHudWindowController({
     hudKey: 'net',
     channel: 'hud:netPayload',
@@ -557,7 +582,7 @@ function createNetHudController(deps = {}) {
     defaultSize: { width: 290, height: 36 },
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
-    getMargins: () => ({ marginX: 10, marginY: 4 }),
+    getMargins: () => ({ marginX: 10, marginY: 4, offsetX: activeOffsetX, offsetY: activeOffsetY }),
     shouldBeVisible,
     onDomReady: () => pushTraffic(true, { remeasure: true }),
     onVisible: () => pushTraffic(true, { remeasure: true }),
@@ -573,6 +598,8 @@ function createNetHudController(deps = {}) {
       if (s.theme) activeTheme = s.theme;
       if (s.hudFontSize) activeFontSize = normalizeHudFontSize(s.hudFontSize, 'medium');
       if (s.netHudCorner) activeCorner = normalizeHudCorner(s.netHudCorner, 'bottom-left');
+      if (s.netHudOffsetX !== undefined) activeOffsetX = normalizeHudOffset(s.netHudOffsetX, activeOffsetX);
+      if (s.netHudOffsetY !== undefined) activeOffsetY = normalizeHudOffset(s.netHudOffsetY, activeOffsetY);
       if (s.hudOpacity !== undefined) activeOpacity = normalizeHudOpacity(s.hudOpacity, DEFAULT_HUD_OPACITY);
       if (s.netHudMetrics) activeMetrics = normalizeNetHudMetrics(s.netHudMetrics);
       widgetEnabled = Boolean(s.showTraySpeedWidget);
@@ -1019,6 +1046,32 @@ function createTrayManager({
                 message: msg
               });
             }
+          },
+          {
+            label: 'Power Plan Quick-Switcher',
+            submenu: [
+              {
+                label: 'Balanced (Recommended)',
+                click: async () => {
+                  const res = await universalSuite.setActivePowerPlan('381b4222-f694-41f0-9685-ff5bb260df2e');
+                  notifyUser(res?.ok ? 'Power Plan: Balanced' : 'Power Plan Switch Failed', res?.ok ? 'Switched Windows power plan to Balanced.' : (res?.error || 'Could not switch plan.'));
+                }
+              },
+              {
+                label: 'High Performance',
+                click: async () => {
+                  const res = await universalSuite.setActivePowerPlan('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c');
+                  notifyUser(res?.ok ? 'Power Plan: High Performance' : 'Power Plan Switch Failed', res?.ok ? 'Switched Windows power plan to High Performance.' : (res?.error || 'Could not switch plan.'));
+                }
+              },
+              {
+                label: 'Power Saver (Eco)',
+                click: async () => {
+                  const res = await universalSuite.setActivePowerPlan('a1841308-3541-4fab-bc81-f71556f20b4a');
+                  notifyUser(res?.ok ? 'Power Plan: Power Saver' : 'Power Plan Switch Failed', res?.ok ? 'Switched Windows power plan to Power Saver.' : (res?.error || 'Could not switch plan.'));
+                }
+              }
+            ]
           },
           {
             label: 'Revert Active Adapter DNS to DHCP',
