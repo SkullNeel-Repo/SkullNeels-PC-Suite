@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.2.0",
+      "date": "2026-12-14",
+      "title": "SkullNeel's PC Suite v2.2.0 — SMART Storage Health, 8-Zone HUD & Theme Collector Art",
+      "changes": [
+        "SSD & NVMe SMART Health Tab: Added dedicated storage health monitoring view with wear-level grading, thermal telemetry, and interactive disk space breakdown.",
+        "8-Zone Anti-Collision HUD & Safe-Zone Presets: Added 8-zone monitor grid anchoring, edge nudge offsets (Nudge X/Y), Option C side-edge and Clear Minimap presets, plus enhanced hardware micro-bar visualizations.",
+        "Theme Collector Art & Kinetic Hero Effects: Upgraded Theme Studio collector cards with bespoke artwork and kinetic hero visuals across bundled themes.",
+        "System Health & Game Profiles Upgrades: Improved storage telemetry, system health scoring, and game profile matching engines."
+      ],
+      "fixes": [
+        "Synchronized native telemetry helper hashes, resolved preload/web-shim IPC parity audit checks, and aligned smoke-test HUD block selectors with 8-zone anchor controls."
+      ]
+    },
+    {
       "version": "2.1.0",
       "date": "2026-12-11",
       "title": "SkullNeel's PC Suite v2.1.0 — Enhanced HUD Sparklines, Game Discovery & 3D Cockpit Polish",
