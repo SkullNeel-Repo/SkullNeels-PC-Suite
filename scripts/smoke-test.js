@@ -350,8 +350,9 @@ async function runSmokeTest() {
       { nav: 'Overview', subtabs: ['Cockpit & Health', 'Hardware, Power & Drivers', 'Diagnostics & Triage'] },
       { nav: 'System & Clean', subtabs: ['Quick & Temp Clean', 'Windows System Clean', 'Browser Cache Purge'] },
       { nav: 'Storage Analyzer', subtabs: ['Space Visualizer', 'Large Files', 'Duplicate Hunter', 'Orphans & Links'] },
+      { nav: 'SSD / NVMe SMART', subtabs: [] },
       { nav: 'PC Optimization', subtabs: ['RAM & Storage Drives', 'Boot Startup Apps', 'Background Services', 'Windows Debloater'] },
-      { nav: 'Gaming Hub', subtabs: ['Gaming Ultra Mode', 'Game Profiles & Auto-Switch', 'Frame Pacing & HUD'] },
+      { nav: 'Gaming Hub', subtabs: ['Gaming Ultra Mode', 'In-Game HUD & Overlay', 'Frame Pacing & Lows', 'Game Profiles & Auto-Switch', 'Rig Benchmark'] },
       { nav: 'Apps & Scheduler', subtabs: ['App Uninstaller', 'App Updates (Winget)', 'Browser Extensions', 'Maintenance Scheduler'] },
       { nav: 'Network & DNS', subtabs: ['Socket Guard', 'DNS & DoH', 'IP Repairs', 'Route Loss', 'Wi-Fi Keys'] },
       { nav: 'Speedtest', subtabs: [] },
@@ -527,7 +528,20 @@ async function runSmokeTest() {
     }, { timeoutMs: 5000, label: 'both HUD windows visible and sized' });
     assertOk(Boolean(initialHud.statsHud.bounds && initialHud.netHud.bounds), 'Initial HUD bounds missing');
 
+    // Navigate via Settings -> In-Game HUD & Overlay Studio shortcut to the single canonical HUD controls
     await ensureSettingsOpen(true);
+    const openedHudStudio = await evalRenderer(() => {
+      const pop = document.getElementById('app-settings-popover');
+      const btn = pop?.querySelector('button[data-testid="open-hud-studio"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    });
+    assertOk(openedHudStudio, 'open-hud-studio shortcut not found in App Settings');
+    await waitFor(async () => {
+      return await evalRenderer(() => Boolean(document.querySelector('[data-testid="stats-hud-settings-block"]')));
+    }, { timeoutMs: 4000, label: 'In-Game HUD & Overlay Studio controls mounted' });
+
     await evalRenderer(() => {
       const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
       const btn = Array.from(grp?.querySelectorAll('button') || []).find((b) => (b.textContent || '').trim() === 'X-Large');
@@ -573,10 +587,7 @@ async function runSmokeTest() {
 
     // Untick all Stats HUD checkboxes -> verify auto-hide -> tick FPS back ON
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      const statsBlock =
-        pop?.querySelector('[data-testid="stats-hud-settings-block"]') ||
-        pop?.querySelector('[aria-label="Stats HUD 8-zone anchor"], [aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
       for (const cb of Array.from(statsBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
         if (cb.checked) cb.click();
       }
@@ -587,10 +598,7 @@ async function runSmokeTest() {
     }, { timeoutMs: 4000, label: 'Stats HUD auto-hide when all metrics unticked' });
 
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      const statsBlock =
-        pop?.querySelector('[data-testid="stats-hud-settings-block"]') ||
-        pop?.querySelector('[aria-label="Stats HUD 8-zone anchor"], [aria-label="Stats HUD corner"]')?.closest('div.rounded-xl');
+      const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
       const fpsLabel = Array.from(statsBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').trim() === 'FPS');
       const cb = fpsLabel?.querySelector('input[type="checkbox"]');
       if (cb && !cb.checked) cb.click();
@@ -602,10 +610,7 @@ async function runSmokeTest() {
 
     // Untick all Net HUD checkboxes -> verify auto-hide -> tick Download back ON
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      const netBlock =
-        pop?.querySelector('[data-testid="net-hud-settings-block"]') ||
-        pop?.querySelector('[aria-label="Net HUD 8-zone anchor"], [aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      const netBlock = document.querySelector('[data-testid="net-hud-settings-block"]');
       for (const cb of Array.from(netBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
         if (cb.checked) cb.click();
       }
@@ -616,10 +621,7 @@ async function runSmokeTest() {
     }, { timeoutMs: 4000, label: 'Net HUD auto-hide when all metrics unticked' });
 
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      const netBlock =
-        pop?.querySelector('[data-testid="net-hud-settings-block"]') ||
-        pop?.querySelector('[aria-label="Net HUD 8-zone anchor"], [aria-label="Net HUD corner"]')?.closest('div.rounded-xl');
+      const netBlock = document.querySelector('[data-testid="net-hud-settings-block"]');
       const dlLabel = Array.from(netBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').includes('Download'));
       const cb = dlLabel?.querySelector('input[type="checkbox"]');
       if (cb && !cb.checked) cb.click();
@@ -631,8 +633,7 @@ async function runSmokeTest() {
 
     // Assign BOTH HUDs to top-right -> verify both visible, valid bounds, and ZERO vertical overlap
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      const netTopRightBtn = pop?.querySelector('button[aria-label="Net HUD Top-Right"]');
+      const netTopRightBtn = document.querySelector('button[aria-label="Net HUD Top-Right"]');
       netTopRightBtn?.click();
     });
     let lastStackedCheck = null;
@@ -662,9 +663,8 @@ async function runSmokeTest() {
 
     // Assign BOTH HUDs to bottom-right -> verify zero overlap on bottom corner too
     await evalRenderer(() => {
-      const pop = document.getElementById('app-settings-popover');
-      pop?.querySelector('button[aria-label="Stats HUD Bottom-Right"]')?.click();
-      pop?.querySelector('button[aria-label="Net HUD Bottom-Right"]')?.click();
+      document.querySelector('button[aria-label="Stats HUD Bottom-Right"]')?.click();
+      document.querySelector('button[aria-label="Net HUD Bottom-Right"]')?.click();
     });
     const stackedBottomHud = await waitFor(async () => {
       const b = await getHudBounds();
@@ -761,6 +761,7 @@ async function runSmokeTest() {
     }, { timeoutMs: 4000, label: 'both HUDs hidden/closed at end of HUD test' });
 
     await ensureSettingsOpen(false);
+    await clickNavTab('Overview');
 
     // Exercise ActionStage3D mount + dispose cycle via safe user-mode RAM TRIM on Overview
     const trimClicked = await evalRenderer(() => {

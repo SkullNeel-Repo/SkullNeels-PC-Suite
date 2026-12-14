@@ -19,6 +19,7 @@ function registerExtendedIpcRoutes({
 }) {
   const {
     systemInfo,
+    cleaner,
     network,
     dns,
     optimizer,
@@ -337,15 +338,19 @@ function registerExtendedIpcRoutes({
     return await network.runRouteDiagnostics(targetHost || '1.1.1.1', maxHops || 12);
   }));
   ipcMain.handle('system:getHealthWizardPlan', async () => {
-    const [sysStats, drives, startups, smart, crashes, rp, dnsCur] = await Promise.all([
+    const [sysStats, drives, startups, smart, crashes, rp, adapters] = await Promise.all([
       systemInfo.getSystemStats().catch(() => ({})),
       optimizer.getDriveSpace().catch(() => []),
       optimizer.getStartupPrograms().catch(() => []),
       diskHealth.getDiskSmartHealth().catch(() => ({ drives: [] })),
       crashDoctor.analyzeSystemCrashes({ lookbackDays: 30 }).catch(() => ({ counts: {} })),
       restorePoint.getRestorePoints().catch(() => ({ points: [] })),
-      dns.getCurrentDns(null, userDataPath).catch(() => null)
+      network.getNetworkAdapters().catch(() => [])
     ]);
+    const primaryAdapter = Array.isArray(adapters) && adapters.length > 0 ? adapters[0].Name : null;
+    const dnsCur = primaryAdapter
+      ? await dns.getCurrentDns(primaryAdapter, userDataPath).catch(() => null)
+      : null;
     const maintenanceState = typeof healthWizard.loadMaintenanceState === 'function'
       ? healthWizard.loadMaintenanceState(userDataPath)
       : {};
@@ -361,6 +366,102 @@ function registerExtendedIpcRoutes({
       maintenanceState
     });
   });
+
+  ipcMain.handle('system:applyHealthFix', ipcValidator.guard('system:applyHealthFix', async (_e, actionKind) => {
+    try {
+      if (actionKind === 'delay_startups') {
+        const res = await optimizer.delayNonCriticalStartupApps({ userDataPath, keepImmediateCount: 2, delaySeconds: 45 });
+        if (res?.success) {
+          healthWizard.recordMaintenanceCompletion?.('delay_startups', userDataPath, {
+            note: res.message || `Delayed ${res.delayedCount} startup app(s) (+45s)`
+          });
+        }
+        return {
+          success: Boolean(res?.success),
+          note: res?.message || res?.error || 'Startup queue processed',
+          requiresAdmin: Boolean(res?.requiresAdmin),
+          error: res?.error || null
+        };
+      }
+
+      if (actionKind === 'enable_doh') {
+        const adapters = await network.getNetworkAdapters().catch(() => []);
+        const primaryAdapter = Array.isArray(adapters) && adapters.length > 0 ? adapters[0].Name : '';
+        if (!primaryAdapter) {
+          return { success: false, error: 'No active network adapter detected.' };
+        }
+        const preset = dns.PRESETS?.cloudflare;
+        if (!preset) {
+          return { success: false, error: 'Cloudflare DoH preset unavailable.' };
+        }
+        const res = await dns.setDnsServers(primaryAdapter, preset.ipv4, preset.ipv6, {
+          dohTemplate: preset.doh,
+          userDataPath
+        });
+        if (res?.success) {
+          healthWizard.recordMaintenanceCompletion?.('enable_doh', userDataPath, {
+            note: `Cloudflare DoH active on ${primaryAdapter}`
+          });
+          return {
+            success: true,
+            note: `Encrypted Cloudflare DoH active on ${primaryAdapter}`
+          };
+        }
+        const errMsg = res?.error || 'Administrator privileges required to configure DoH DNS.';
+        return {
+          success: false,
+          requiresAdmin: /administrator|privilege|access|denied/i.test(errMsg),
+          error: errMsg
+        };
+      }
+
+      if (actionKind === 'quick_clean' && cleaner?.quickCleanCache) {
+        const res = await cleaner.quickCleanCache();
+        if (res?.success) {
+          healthWizard.recordMaintenanceCompletion?.('quick_clean', userDataPath, {
+            note: `Freed ${res.freedFormatted || '0 B'}`
+          });
+        }
+        return { success: Boolean(res?.success), note: res?.success ? `Freed ${res.freedFormatted || 'temp caches'}` : (res?.error || 'Skipped'), error: res?.error || null };
+      }
+
+      if (actionKind === 'flush_dns') {
+        const res = await network.flushDns();
+        if (res?.success) {
+          healthWizard.recordMaintenanceCompletion?.('flush_dns', userDataPath, { note: 'DNS resolver cache flushed' });
+        }
+        return { success: Boolean(res?.success), note: res?.success ? 'DNS cache flushed' : (res?.error || 'Failed'), error: res?.error || null };
+      }
+
+      if (actionKind === 'trim_ram' || actionKind === 'flush_ram') {
+        const res = await optimizer.flushRamWorkingSet();
+        if (res?.success) {
+          healthWizard.recordMaintenanceCompletion?.('trim_ram', userDataPath, {
+            note: res.freedFormatted ? `Reclaimed ${res.freedFormatted}` : 'Working sets trimmed'
+          });
+        }
+        return { success: Boolean(res?.success), note: res?.success ? `Reclaimed ${res.freedFormatted || 'idle RAM'}` : (res?.error || 'No extra RAM freed'), error: res?.error || null };
+      }
+
+      if (actionKind === 'create_restore_point') {
+        const res = await restorePoint.createRestorePoint('PC Suite: Guided Health Maintenance');
+        if (res?.success || res?.throttledByFrequencyCap) {
+          healthWizard.recordMaintenanceCompletion?.('create_restore_point', userDataPath, {
+            note: res?.throttledByFrequencyCap ? 'Recent checkpoint verified (24h cap)' : 'Restore checkpoint ready'
+          });
+          return {
+            success: true,
+            note: res?.throttledByFrequencyCap ? 'Recent Windows checkpoint verified (24h cap active)' : 'Restore checkpoint ready'
+          };
+        }
+        return { success: false, requiresAdmin: true, error: res?.error || 'Admin required' };
+      }
+
+      return { success: false, error: `Unsupported actionKind: ${actionKind}` };
+    } catch (err) {
+      return { success: false, error: err?.message || 'Health fix failed' };
+    }
+  }));
   ipcMain.handle('profile:exportSuiteProfile', ipcValidator.guard('profile:exportSuiteProfile', (_e, options) => {
     const payload = profileBackup.exportSuiteProfile(userDataPath, options || {});
     return { success: true, payload, json: JSON.stringify(payload, null, 2) };

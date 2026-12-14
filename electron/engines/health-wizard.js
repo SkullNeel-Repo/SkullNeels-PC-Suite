@@ -5,12 +5,45 @@
  * actionable safe-by-default remediation plan that genuinely updates & clears resolved items.
  */
 
+const path = require('path');
 const appPaths = require('./app-paths');
 const { writeJsonAtomicSync, readJsonResilientSync } = require('./engine-utils');
+const { isProtectedProcessName, isProtectedPath, isProtectedRegistryPath } = require('./anticheat-guard');
 
 const HEALTH_STATE_FILE = 'health_wizard_state.json';
 const FRESH_24H_MS = 24 * 60 * 60 * 1000;
 const FRESH_2H_MS = 2 * 60 * 60 * 1000;
+
+function extractStartupExePath(rawCommand) {
+  const cmd = String(rawCommand || '').trim();
+  if (!cmd) return '';
+  if (cmd.startsWith('"')) {
+    const closeIdx = cmd.indexOf('"', 1);
+    if (closeIdx > 1) return cmd.slice(1, closeIdx).trim();
+  }
+  const m = cmd.match(/^(.+?\.(?:exe|bat|cmd|lnk|vbs|msc))(?:\s|$)/i);
+  if (m) return m[1].trim();
+  const spaceIdx = cmd.indexOf(' ');
+  return spaceIdx > 0 ? cmd.slice(0, spaceIdx).trim() : cmd;
+}
+
+function isProtectedStartupEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.Protected === true || entry.CanModify === false) return true;
+  const name = String(entry.Name || entry.name || '').trim();
+  const loc = String(entry.Path || entry.path || entry.Location || entry.location || '').trim();
+  const cmd = String(entry.Command || entry.command || '').trim();
+  const exePath = extractStartupExePath(cmd);
+  const exeBase = exePath ? path.win32.basename(exePath) : '';
+  return Boolean(
+    isProtectedProcessName(name) ||
+    (exeBase && isProtectedProcessName(exeBase)) ||
+    isProtectedPath(name) ||
+    (loc && isProtectedPath(loc)) ||
+    (exePath && isProtectedPath(exePath)) ||
+    (loc && /^(HKCU|HKLM):/i.test(loc) && isProtectedRegistryPath(loc))
+  );
+}
 
 function clampScore(n) {
   return Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
@@ -29,7 +62,11 @@ function loadMaintenanceState(userDataPath) {
     lastRamTrimAt: 0,
     lastRamTrimNote: '',
     lastRestorePointAt: 0,
-    lastRestorePointNote: ''
+    lastRestorePointNote: '',
+    lastStartupDelayAt: 0,
+    lastStartupDelayNote: '',
+    lastDohEnableAt: 0,
+    lastDohEnableNote: ''
   };
   if (!userDataPath) return empty;
   try {
@@ -58,6 +95,12 @@ function recordMaintenanceCompletion(kind, userDataPath, meta = {}) {
   } else if (kind === 'create_restore_point') {
     next.lastRestorePointAt = now;
     next.lastRestorePointNote = note || 'Restore checkpoint verified';
+  } else if (kind === 'delay_startups') {
+    next.lastStartupDelayAt = now;
+    next.lastStartupDelayNote = note || 'Non-critical startups delayed (+45s)';
+  } else if (kind === 'enable_doh') {
+    next.lastDohEnableAt = now;
+    next.lastDohEnableNote = note || 'Cloudflare DoH encryption active';
   }
 
   if (userDataPath) {
@@ -93,6 +136,8 @@ function computeSystemHealthScore(snapshot = {}) {
   const dnsFlushFresh = isFreshTimestamp(maint.lastDnsFlushAt, FRESH_24H_MS, nowMs);
   const ramTrimFresh = isFreshTimestamp(maint.lastRamTrimAt, FRESH_2H_MS, nowMs);
   const restorePointFresh = isFreshTimestamp(maint.lastRestorePointAt, FRESH_24H_MS, nowMs);
+  const startupDelayFresh = isFreshTimestamp(maint.lastStartupDelayAt, FRESH_24H_MS, nowMs);
+  const dohEnableFresh = isFreshTimestamp(maint.lastDohEnableAt, FRESH_24H_MS, nowMs);
 
   // 1. Storage Free Space & Temp Cache Hygiene
   const drives = Array.isArray(snapshot.drives) ? snapshot.drives : [];
@@ -185,10 +230,12 @@ function computeSystemHealthScore(snapshot = {}) {
     });
   }
 
-  // 2. Startup App Bloat (counts only active/immediate startups — delayed or paused apps do not penalize boot)
+  // 2. Startup App Bloat (counts only modifiable active/immediate startups — protected, delayed, or paused apps NEVER penalize PC Health)
   const startups = Array.isArray(snapshot.startups) ? snapshot.startups : [];
+  const protectedStartups = startups.filter((s) => isProtectedStartupEntry(s));
   const enabledStartups = startups.filter((s) => {
     if (!s) return false;
+    if (isProtectedStartupEntry(s)) return false;
     if (s.Status === 'paused' || s.Status === 'delayed') return false;
     if (Number(s.DelayedSeconds) > 0) return false;
     return s.Enabled !== false;
@@ -199,15 +246,15 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'ded_startup_high',
       area: 'Startup',
       points: -12,
-      detail: `${enabledStartups.length} active startup apps slowing boot.`
+      detail: `${enabledStartups.length} modifiable startup apps slowing boot.`
     });
     actions.push({
       id: 'wizard_review_startup',
-      title: 'Review Heavy Startup Apps',
-      description: `You have ${enabledStartups.length} active startup apps. Delay or pause non-essential entries non-destructively via StartupApproved.`,
-      tier: 'optional',
-      defaultSelected: false,
-      actionKind: 'navigate_tab',
+      title: 'Delay Non-Critical Startup Apps (+45s)',
+      description: `1-click staggers ${enabledStartups.length} modifiable startup apps by +45s after sign-in via Task Scheduler (reversible; protected OS/launcher entries untouched).`,
+      tier: 'safe_recommended',
+      defaultSelected: true,
+      actionKind: 'delay_startups',
       targetTab: 'optimizer',
       targetSubTab: 'startup',
       pointsValue: 12,
@@ -219,19 +266,27 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'ded_startup_med',
       area: 'Startup',
       points: -5,
-      detail: `${enabledStartups.length} startup apps active at sign-in.`
+      detail: `${enabledStartups.length} modifiable startup apps active at sign-in.`
     });
     actions.push({
       id: 'wizard_review_startup',
-      title: 'Trim Boot Startup Queue',
-      description: `${enabledStartups.length} apps launch immediately at logon. Set non-critical entries to +45s Delayed or Paused.`,
-      tier: 'optional',
-      defaultSelected: false,
-      actionKind: 'navigate_tab',
+      title: 'Trim Boot Startup Queue (+45s Delay)',
+      description: `1-click delays excess modifiable startup apps by +45s after logon (non-destructive, Config Ledger tracked, skips protected entries).`,
+      tier: 'safe_recommended',
+      defaultSelected: true,
+      actionKind: 'delay_startups',
       targetTab: 'optimizer',
       targetSubTab: 'startup',
       pointsValue: 5,
       impact: 'Low'
+    });
+  } else if (startupDelayFresh) {
+    resolvedActions.push({
+      id: 'wizard_review_startup',
+      title: 'Delayed Boot Startup Queue',
+      pointsRecovered: 5,
+      note: maint.lastStartupDelayNote || 'Excess startups delayed +45s',
+      completedAt: new Date(maint.lastStartupDelayAt).toISOString()
     });
   }
 
@@ -370,13 +425,22 @@ function computeSystemHealthScore(snapshot = {}) {
     actions.push({
       id: 'wizard_enable_doh',
       title: 'Enable Encrypted DNS-over-HTTPS (DoH)',
-      description: 'Switch to Cloudflare, Quad9, or AdGuard DoH in DNS & Security to encrypt DNS lookups.',
-      tier: 'optional',
-      defaultSelected: false,
-      actionKind: 'navigate_tab',
-      targetTab: 'dns',
+      description: '1-click enables Cloudflare 1.1.1.1 + native Windows DoH encryption on your primary adapter (fully reversible in Config Ledger).',
+      tier: 'safe_recommended',
+      defaultSelected: true,
+      actionKind: 'enable_doh',
+      targetTab: 'network',
+      targetSubTab: 'dns',
       pointsValue: 6,
       impact: 'Medium'
+    });
+  } else if (dohEnableFresh && snapshot.dnsDohActive === true) {
+    resolvedActions.push({
+      id: 'wizard_enable_doh',
+      title: 'Encrypted DNS-over-HTTPS (DoH)',
+      pointsRecovered: 6,
+      note: maint.lastDohEnableNote || 'Cloudflare DoH encryption active',
+      completedAt: new Date(maint.lastDohEnableAt).toISOString()
     });
   }
 
@@ -424,7 +488,7 @@ function computeSystemHealthScore(snapshot = {}) {
       : 'Maintenance Recommended';
 
   const executableSafeActions = actions.filter(
-    (a) => a.tier === 'safe_recommended' && ['quick_clean', 'flush_dns', 'trim_ram', 'flush_ram', 'create_restore_point'].includes(a.actionKind)
+    (a) => a.tier === 'safe_recommended' && ['quick_clean', 'flush_dns', 'trim_ram', 'flush_ram', 'create_restore_point', 'delay_startups', 'enable_doh'].includes(a.actionKind)
   );
   const potentialSafeGain = executableSafeActions.reduce((acc, a) => acc + (Number(a.pointsValue) || 0), 0);
 
@@ -435,6 +499,7 @@ function computeSystemHealthScore(snapshot = {}) {
     deductions,
     actions,
     resolvedActions,
+    protectedStartupsCount: protectedStartups.length,
     pendingSafeCount: executableSafeActions.length,
     potentialSafeGain,
     evaluatedAt: new Date(nowMs).toISOString()
@@ -445,6 +510,7 @@ module.exports = {
   computeSystemHealthScore,
   loadMaintenanceState,
   recordMaintenanceCompletion,
+  isProtectedStartupEntry,
   FRESH_24H_MS,
   FRESH_2H_MS
 };

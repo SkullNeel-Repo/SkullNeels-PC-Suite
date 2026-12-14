@@ -43,8 +43,8 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     id: 'disk-smart-health',
     title: 'NVMe / SSD SMART Wear & Thermal Health',
     category: 'Hardware Health',
-    route: 'overview',
-    subTab: 'hardware',
+    route: 'smart',
+    subTab: null,
     description: 'Read-only WMI/CIM storage wear level, media error counters, and NVMe controller temperatures.',
     embedText: 'SSD NVMe hard drive failing SMART health wear percentage bad sectors disk temperature storage controller I/O error slow disk'
   },

@@ -210,8 +210,11 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       gaming: ['gaming', 'ultra'],
       'gaming-hub': ['gaming', 'ultra'],
       ultra: ['gaming', 'ultra'],
+      hudstyles: ['gaming', 'hudstyles'],
+      hud: ['gaming', 'hudstyles'],
       profiles: ['gaming', 'profiles'],
       framepacing: ['gaming', 'framepacing'],
+      benchmark: ['gaming', 'benchmark'],
       apps: ['apps', 'uninstaller'],
       extensions: ['apps', 'extensions'],
       tools: ['apps', 'uninstaller'],
@@ -962,6 +965,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
         onToggleNetOverlay={handleToggleNetOverlay}
         onOpenThemePicker={handleOpenThemePicker}
         onOpenCommandPalette={handleOpenCommandPalette}
+        onOpenHudStudio={() => navigateTo('gaming', 'hudstyles')}
         availableUpdate={updaterState.availableUpdate}
         onOpenUpdateModal={handleOpenUpdateModal}
         onCheckUpdates={handleCheckUpdates}
@@ -1150,6 +1154,12 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
                     isAdmin={isAdmin}
                     initialSubTab={subTabNav.target || 'ultra'}
                     subTabKey={subTabNav.seq}
+                    traySettings={traySettings}
+                    onUpdateTraySetting={handleUpdateTraySetting}
+                    isOverlayEnabled={isOverlayEnabled}
+                    onToggleOverlay={handleToggleOverlay}
+                    isNetOverlayEnabled={isNetOverlayEnabled}
+                    onToggleNetOverlay={handleToggleNetOverlay}
                   />
                 )}
                 {activeTab === 'apps' && (

@@ -21,10 +21,7 @@ import SafetyTierBadge from '../components/SafetyTierBadge';
 import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
-import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
 import SuiteProfileBackupCard from '../components/checkpoints/SuiteProfileBackupCard';
-import PowerWakeInspectorPanel from '../components/checkpoints/PowerWakeInspectorPanel';
-import UpdateDriverAdvisorPanel from '../components/checkpoints/UpdateDriverAdvisorPanel';
 
 function formatLedgerState(kind, state) {
   if (!state || typeof state !== 'object') return 'Unknown';
@@ -97,10 +94,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
   useEffect(() => {
     if (!focusTargetId) return;
     const targetToView = {
-      'checkpoints-crash-doctor': 'crashdoctor',
       'checkpoints-profile-backup': 'backup',
-      'checkpoints-power-wake': 'powerwake',
-      'checkpoints-update-advisor': 'drivers',
       'security-config-ledger': 'ledger',
       'security-restore-points': 'timeline'
     };
@@ -791,64 +785,10 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           <Icon3D name="diag_export" size={14} active={activeView === 'backup'} />
           <span>SUITE PROFILE BACKUP</span>
         </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-crash-doctor"
-          aria-selected={activeView === 'crashdoctor'}
-          onClick={() => setActiveView('crashdoctor')}
-          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
-            activeView === 'crashdoctor'
-              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
-              : 'chrono-btn-subtle text-slate-400'
-          }`}
-        >
-          <Icon3D name="crash_doctor" size={14} active={activeView === 'crashdoctor'} />
-          <span>BSOD &amp; CRASH DOCTOR</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-power-wake"
-          aria-selected={activeView === 'powerwake'}
-          onClick={() => setActiveView('powerwake')}
-          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
-            activeView === 'powerwake'
-              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
-              : 'chrono-btn-subtle text-slate-400'
-          }`}
-        >
-          <Icon3D name="chassis_power" size={14} active={activeView === 'powerwake'} />
-          <span>POWER &amp; WAKE INSPECTOR</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-update-advisor"
-          aria-selected={activeView === 'drivers'}
-          onClick={() => setActiveView('drivers')}
-          className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer flex items-center space-x-2 ${
-            activeView === 'drivers'
-              ? 'bg-[#ff5500]/20 border border-[#ff5500] text-white shadow-[0_0_12px_rgba(255,85,0,0.3)]'
-              : 'chrono-btn-subtle text-slate-400'
-          }`}
-        >
-          <Icon3D name="cpu_chip" size={14} active={activeView === 'drivers'} />
-          <span>DRIVER &amp; UPDATE ADVISOR</span>
-        </button>
       </div>
 
-      {activeView === 'crashdoctor' ? (
-        <CrashDoctorPanel onLog={onLog} />
-      ) : activeView === 'backup' ? (
+      {activeView === 'backup' ? (
         <SuiteProfileBackupCard onLog={onLog} />
-      ) : activeView === 'powerwake' ? (
-        <PowerWakeInspectorPanel onLog={onLog} />
-      ) : activeView === 'drivers' ? (
-        <UpdateDriverAdvisorPanel onLog={onLog} />
       ) : activeView === 'ledger' ? (
         <div role="tabpanel" aria-labelledby="tab-config-ledger" className="space-y-3 font-mono">
           <div className="flex flex-wrap items-center justify-between gap-2">

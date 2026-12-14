@@ -1403,6 +1403,16 @@ const CHANNEL_VALIDATORS = {
       return fail('options must be a plain object.');
     }
     return ok(args);
+  },
+
+  'system:applyHealthFix': (args) => {
+    const allowed = new Set(['quick_clean', 'flush_dns', 'trim_ram', 'flush_ram', 'create_restore_point', 'delay_startups', 'enable_doh']);
+    const kindRes = validateString(args[0], { maxLength: 64, label: 'actionKind' });
+    if (!kindRes.valid) return kindRes;
+    if (!allowed.has(kindRes.value)) {
+      return fail(`Unsupported health fix actionKind "${kindRes.value}".`);
+    }
+    return ok(args);
   }
 };
 

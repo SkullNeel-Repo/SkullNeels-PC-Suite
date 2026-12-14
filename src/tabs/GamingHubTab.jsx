@@ -9,13 +9,24 @@ import RigBenchmarkPanel from '../components/gaming/RigBenchmarkPanel';
 
 const GAMING_SUBTABS = [
   { id: 'ultra', label: 'Gaming Ultra Mode', icon: 'gaming', badge: 'BOOST' },
-  { id: 'hudstyles', label: 'HUD Styles & Preview', icon: 'overview', badge: '5 PREVIEWS' },
-  { id: 'framepacing', label: 'Frame Pacing & HUD', icon: 'speedtest', badge: '1% LOW' },
+  { id: 'hudstyles', label: 'In-Game HUD & Overlay', icon: 'overview', badge: 'STUDIO' },
+  { id: 'framepacing', label: 'Frame Pacing & Lows', icon: 'speedtest', badge: '1% LOW' },
   { id: 'profiles', label: 'Game Profiles & Auto-Switch', icon: 'apps', badge: 'EXE' },
   { id: 'benchmark', label: 'Rig Benchmark', icon: 'overview', badge: 'BEFORE/AFTER' }
 ];
 
-export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', subTabKey = 0 }) {
+export default function GamingHubTab({
+  onLog,
+  isAdmin,
+  initialSubTab = 'ultra',
+  subTabKey = 0,
+  traySettings,
+  onUpdateTraySetting,
+  isOverlayEnabled = false,
+  onToggleOverlay,
+  isNetOverlayEnabled = true,
+  onToggleNetOverlay
+}) {
   const validSubTabs = ['ultra', 'hudstyles', 'framepacing', 'profiles', 'benchmark'];
   const [subTab, setSubTab] = useState(validSubTabs.includes(initialSubTab) ? initialSubTab : 'ultra');
 
@@ -54,7 +65,18 @@ export default function GamingHubTab({ onLog, isAdmin, initialSubTab = 'ultra', 
       />
 
       {subTab === 'ultra' && <GamingUltraModePanel onLog={onLog} isAdmin={isAdmin} />}
-      {subTab === 'hudstyles' && <HudStyleGallery onLog={onLog} />}
+      {subTab === 'hudstyles' && (
+        <HudStyleGallery
+          onLog={onLog}
+          isAdmin={isAdmin}
+          traySettings={traySettings}
+          onUpdateTraySetting={onUpdateTraySetting}
+          isOverlayEnabled={isOverlayEnabled}
+          onToggleOverlay={onToggleOverlay}
+          isNetOverlayEnabled={isNetOverlayEnabled}
+          onToggleNetOverlay={onToggleNetOverlay}
+        />
+      )}
       {subTab === 'profiles' && <GameProfilesPanel onLog={onLog} />}
       {subTab === 'framepacing' && <FrameTimeAnalyticsCard onLog={onLog} />}
       {subTab === 'benchmark' && <RigBenchmarkPanel onLog={onLog} />}

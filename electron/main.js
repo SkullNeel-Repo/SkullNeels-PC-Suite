@@ -1298,6 +1298,7 @@ function setupIpc() {
     syncBackgroundMonitors,
     deps: {
       systemInfo,
+      cleaner,
       network,
       dns,
       optimizer,

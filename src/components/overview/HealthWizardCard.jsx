@@ -13,7 +13,15 @@ import Icon3D from '../Icon3D';
 import SafetyTierBadge from '../SafetyTierBadge';
 import { useActionModal } from '../../context/ActionModalContext';
 
-const EXECUTABLE_KINDS = new Set(['quick_clean', 'flush_dns', 'trim_ram', 'flush_ram', 'create_restore_point']);
+const EXECUTABLE_KINDS = new Set([
+  'quick_clean',
+  'flush_dns',
+  'trim_ram',
+  'flush_ram',
+  'create_restore_point',
+  'delay_startups',
+  'enable_doh'
+]);
 
 function getGradeTone(grade) {
   if (grade === 'A+' || grade === 'A') return 'keep';
@@ -68,6 +76,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       const res = await window.electronAPI?.quickCleanCache?.();
       return {
         ok: Boolean(res?.success),
+        requiresAdmin: Boolean(res?.requiresAdmin),
         note: res?.success ? `Freed ${res.freedFormatted || 'temp caches'}` : (res?.error || 'Skipped')
       };
     }
@@ -75,6 +84,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       const res = await window.electronAPI?.flushDns?.();
       return {
         ok: Boolean(res?.success),
+        requiresAdmin: Boolean(res?.requiresAdmin),
         note: res?.success ? 'DNS cache flushed' : (res?.error || 'Failed')
       };
     }
@@ -82,6 +92,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       const res = await window.electronAPI?.flushRamWorkingSet?.();
       return {
         ok: Boolean(res?.success),
+        requiresAdmin: Boolean(res?.requiresAdmin),
         note: res?.success ? `Reclaimed ${res.freedFormatted || 'idle RAM'}` : (res?.error || 'No extra RAM freed')
       };
     }
@@ -92,43 +103,47 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
       }
       return {
         ok: Boolean(res?.success),
+        requiresAdmin: !res?.success,
         note: res?.success ? 'Restore checkpoint ready' : (res?.error || 'Admin required')
+      };
+    }
+    if (kind === 'delay_startups' || kind === 'enable_doh') {
+      const res = await window.electronAPI?.applyHealthFix?.(kind);
+      return {
+        ok: Boolean(res?.success),
+        requiresAdmin: Boolean(res?.requiresAdmin),
+        note: res?.success
+          ? (res.note || (kind === 'enable_doh' ? 'Encrypted DoH active' : 'Startup queue delayed +45s'))
+          : (res?.error || 'Failed to apply fix')
       };
     }
     return { ok: true, note: 'Reviewed' };
   };
 
-  const handleRunWizard = async () => {
-    if (running || !plan?.actions?.length) return;
-    const chosen = plan.actions.filter((a) => selectedIds.includes(a.id) && EXECUTABLE_KINDS.has(a.actionKind));
-    if (chosen.length === 0) {
-      showToast?.({
-        title: 'No Actions Selected',
-        message: 'Select at least one safe maintenance step before running the wizard.',
-        type: 'warning'
-      });
-      return;
-    }
-
-    const scoreBefore = Number(plan.score) || 0;
-    const issuesBefore = Array.isArray(plan.deductions) ? plan.deductions.length : 0;
+  const runActionsBatch = async (chosen) => {
+    if (running || !chosen?.length) return;
+    const scoreBefore = Number(plan?.score) || 0;
+    const issuesBefore = Array.isArray(plan?.deductions) ? plan.deductions.length : 0;
 
     setRunning(true);
     let completed = 0;
+    let needsAdmin = false;
     const completedNotes = [];
     onLog?.({
-      title: 'Guided Health Maintenance Started',
+      title: '1-Click Health Fix Started',
       type: 'info',
-      message: `Executing ${chosen.length} selected safe maintenance step(s)...`
+      message: `Executing ${chosen.length} guided maintenance fix(es)...`
     });
 
     for (const action of chosen) {
-      setActionStatus((prev) => ({ ...prev, [action.id]: { state: 'running', note: 'Running...' } }));
+      setActionStatus((prev) => ({ ...prev, [action.id]: { state: 'running', note: 'Applying...' } }));
       try {
         const outcome = await executeSingleAction(action);
         if (outcome.ok) {
           completed += 1;
           completedNotes.push(`${action.title}: ${outcome.note}`);
+        } else if (outcome.requiresAdmin) {
+          needsAdmin = true;
         }
         setActionStatus((prev) => ({
           ...prev,
@@ -150,7 +165,6 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
     const issuesAfter = updatedPlan && Array.isArray(updatedPlan.deductions) ? updatedPlan.deductions.length : issuesBefore;
     const clearedCount = Math.max(0, issuesBefore - issuesAfter);
 
-    // Clear per-card status for items that have now vanished from the pending list
     const remainingIds = new Set((updatedPlan?.actions || []).map((a) => a.id));
     setActionStatus((prev) => {
       const next = {};
@@ -172,20 +186,40 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
     }
 
     const toastMessage = scoreDelta > 0
-      ? `Health Score increased ${scoreBefore} → ${scoreAfter} (+${scoreDelta} pts). Resolved ${completed}/${chosen.length} step(s)${clearedCount > 0 ? ` and cleared ${clearedCount} issue(s)` : ''}.`
-      : `Completed ${completed} of ${chosen.length} maintenance step(s). Score: ${scoreAfter}/100.`;
+      ? `Health Score increased ${scoreBefore} → ${scoreAfter} (+${scoreDelta} pts). Resolved ${completed}/${chosen.length} fix(es)${clearedCount > 0 ? ` and cleared ${clearedCount} issue(s)` : ''}.`
+      : completed > 0
+        ? `Completed ${completed} of ${chosen.length} fix(es). Score: ${scoreAfter}/100.`
+        : (needsAdmin ? 'Administrator rights required to apply remaining system fixes.' : 'No fixes could be applied automatically.');
 
     showToast?.({
-      title: scoreDelta > 0 ? `Health Score Boosted (+${scoreDelta} pts)` : 'Guided Maintenance Finished',
+      title: scoreDelta > 0 ? `Health Score Boosted (+${scoreDelta} pts)` : (completed === chosen.length ? 'Guided Maintenance Finished' : 'Fix Notice'),
       message: toastMessage,
       type: completed === chosen.length ? 'success' : 'warning',
+      requiresAdmin: needsAdmin && completed < chosen.length,
       statusLabel: scoreDelta > 0 ? `${scoreBefore} → ${scoreAfter}` : (completed === chosen.length ? 'HEALTH UPDATED' : 'PARTIAL')
     });
     onLog?.({
-      title: 'Guided Maintenance Complete',
+      title: '1-Click Health Fix Complete',
       type: completed === chosen.length ? 'success' : 'warning',
       message: toastMessage
     });
+  };
+
+  const handleRunWizard = async () => {
+    if (running || !plan?.actions?.length) return;
+    const allExecutable = plan.actions.filter((a) => EXECUTABLE_KINDS.has(a.actionKind));
+    const chosen = selectedIds.length > 0
+      ? allExecutable.filter((a) => selectedIds.includes(a.id))
+      : allExecutable;
+    if (chosen.length === 0) {
+      showToast?.({
+        title: 'No 1-Click Fixes Pending',
+        message: 'All automated fixes are already complete.',
+        type: 'info'
+      });
+      return;
+    }
+    await runActionsBatch(chosen);
   };
 
   const score = plan?.score ?? 0;
@@ -255,8 +289,13 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
               )}
             </div>
             <p className="text-xs text-slate-400">
-              1-click safe maintenance checklist — only <strong className="text-emerald-400">Safe &amp; Recommended</strong> steps are pre-selected. Completed fixes immediately update your score and clear from pending issues.
+              1-click safe maintenance &amp; fix engine — click <strong className="text-emerald-400">1-Click Fix All</strong> or fix any card individually. Protected OS/launcher startups are automatically excluded.
             </p>
+            {Number(plan?.protectedStartupsCount) > 0 && (
+              <div className="text-[10px] font-mono text-cyan-300/90">
+                ✓ {plan.protectedStartupsCount} protected OS / security / launcher startup app(s) safely excluded from penalties
+              </div>
+            )}
           </div>
         </div>
 
@@ -273,7 +312,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
           <button
             type="button"
             onClick={handleRunWizard}
-            disabled={running || loading || selectedIds.length === 0}
+            disabled={running || loading || pendingExecutableCount === 0}
             className="chrono-btn px-4 py-2 rounded-xl text-[11px] font-mono font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {running ? (
@@ -285,10 +324,12 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
             )}
             <span>
               {running
-                ? 'RUNNING...'
+                ? 'FIXING...'
                 : pendingExecutableCount === 0
-                  ? 'ALL SAFE STEPS DONE'
-                  : `RUN ${selectedIds.length} SAFE STEP${selectedIds.length === 1 ? '' : 'S'}`}
+                  ? 'ALL ISSUES RESOLVED'
+                  : selectedIds.length > 0
+                    ? `1-CLICK FIX (${selectedIds.length})`
+                    : `1-CLICK FIX ALL (${pendingExecutableCount})`}
             </span>
           </button>
         </div>
@@ -375,8 +416,21 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <SafetyTierBadge tier={action.tier || 'safe_recommended'} compact />
                   {status?.note ? (
-                    <span className="text-[10px] font-mono text-emerald-300 truncate">{status.note}</span>
-                  ) : !isExecutable && action.targetTab && onSelectTab ? (
+                    <span className={`text-[10px] font-mono truncate ${status.state === 'warn' ? 'text-amber-300' : 'text-emerald-300'}`}>{status.note}</span>
+                  ) : isExecutable ? (
+                    <button
+                      type="button"
+                      disabled={running}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runActionsBatch([action]);
+                      }}
+                      className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/45 text-emerald-300 flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      <span>FIX NOW</span>
+                    </button>
+                  ) : action.targetTab && onSelectTab ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -385,7 +439,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                       }}
                       className="text-[10px] font-mono font-bold text-[#ff7029] hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
-                      <span>OPEN</span>
+                      <span>INSPECT</span>
                       <ArrowUpRight className="w-3 h-3" />
                     </button>
                   ) : (

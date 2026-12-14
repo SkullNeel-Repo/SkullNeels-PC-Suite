@@ -14,8 +14,9 @@ const VALID_TABS_AND_SUBTABS = {
   overview: new Set(['cockpit', 'hardware', 'triage', null]),
   cleaner: new Set(['general', 'system', 'browser', null]),
   storage: new Set(['visualizer', 'largefiles', 'duplicates', 'shortcuts', 'captures', null]),
+  smart: new Set([null]),
   optimizer: new Set(['memory', 'startup', 'services', 'debloaters', null]),
-  gaming: new Set(['ultra', 'profiles', 'framepacing', 'benchmark', null]),
+  gaming: new Set(['ultra', 'hudstyles', 'profiles', 'framepacing', 'benchmark', null]),
   apps: new Set(['uninstaller', 'updates', 'extensions', 'scheduler', null]),
   network: new Set(['sockets', 'dns', 'lan', 'route', 'repair', 'wifi', null]),
   speedtest: new Set([null]),
@@ -105,7 +106,7 @@ test('All SUITE_KNOWLEDGE_CORPUS semantic routes resolve to valid tabs and sub-t
   }
   const byId = new Map(mod.SUITE_KNOWLEDGE_CORPUS.map((e) => [e.id, e]));
   assert.equal(byId.get('crash-doctor')?.subTab, 'triage');
-  assert.equal(byId.get('disk-smart-health')?.subTab, 'hardware');
+  assert.equal(byId.get('disk-smart-health')?.route, 'smart');
 });
 
 test('Electron main process gates renderer telemetry IPC on window visibility and pauses on powerMonitor suspend/lock', () => {

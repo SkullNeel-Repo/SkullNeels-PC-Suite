@@ -304,6 +304,28 @@ export const PALETTE_STATIC_ENTRIES = [
     keywords: ['gaming', 'gaming hub', 'gaming ultra', 'fps boost', 'power plan', 'core park']
   },
   {
+    id: 'nav:gaming-hud',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'hudstyles',
+    category: 'Gaming Hub',
+    title: 'In-Game HUD & Overlay Studio',
+    subtitle: 'Interactive HUD styles, 8-zone screen anchors, metrics, font size, opacity & hotkey',
+    priority: 54,
+    keywords: ['hud', 'overlay', 'safe zone', 'hud style', 'opacity', 'hotkey', 'font size']
+  },
+  {
+    id: 'nav:smart-health',
+    kind: 'navigate',
+    tab: 'smart',
+    subTab: null,
+    category: 'Storage & Health',
+    title: 'SSD / NVMe SMART Health & Wear Monitor',
+    subtitle: 'Live TBW wear %, temperatures, power-on hours & early failure warnings',
+    priority: 67,
+    keywords: ['smart', 'nvme', 'ssd', 'wear', 'tbw', 'disk health']
+  },
+  {
     id: 'nav:gaming-profiles',
     kind: 'navigate',
     tab: 'gaming',

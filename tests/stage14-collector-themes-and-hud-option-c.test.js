@@ -113,10 +113,10 @@ test('Stage 14: Option C Side-Edge HUD layout, alignment, empty-capacity % micro
 
   const gamingTabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'GamingHubTab.jsx'), 'utf8');
   assert.ok(!gamingTabSrc.includes('Preview Zero-Drop FPS HUDs'), 'GamingHubTab must remove Preview Zero-Drop FPS HUDs button');
-  assert.ok(gamingTabSrc.includes("id: 'hudstyles'") && gamingTabSrc.includes('HudStyleGallery'), 'GamingHubTab must expose dedicated HUD Styles & Preview sub-tab');
+  assert.ok(gamingTabSrc.includes("id: 'hudstyles'") && gamingTabSrc.includes('HudStyleGallery'), 'GamingHubTab must expose dedicated In-Game HUD & Overlay sub-tab');
 
   const frameCardSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'optimizer', 'FrameTimeAnalyticsCard.jsx'), 'utf8');
-  assert.ok(frameCardSrc.includes('HudStyleGallery'), 'FrameTimeAnalyticsCard must embed interactive HudStyleGallery');
+  assert.equal(frameCardSrc.includes('HudStyleGallery'), false, 'FrameTimeAnalyticsCard must NOT duplicate HudStyleGallery');
 });
 
 test('Stage 14: Pure collector backdrops have zero legacy wireframe SVG overlap & full-app theme chrome is wired', () => {

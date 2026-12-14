@@ -244,13 +244,19 @@ async function getStartupPrograms(options = {}) {
           Enabled: enabled
         };
         const impact = classifyStartupBootImpact(base);
+        const protection = classifyStartupProtection(base);
         return {
           ...base,
           BootImpact: impact.level,
           BootImpactReason: impact.reason,
           DelayedSeconds: delayedSeconds,
           DelayedTaskName: delayedSeconds > 0 ? buildDelayedTaskName(name) : '',
-          Status: status
+          Status: status,
+          Protected: protection.protected,
+          ProtectedCategory: protection.category,
+          ProtectedReason: protection.reason,
+          CanModify: !protection.protected,
+          CanDelay: protection.canDelay
         };
       });
     } catch {
@@ -323,6 +329,113 @@ function parseStartupCommand(rawCommand) {
     return { exe: cmd.slice(0, spaceIdx).trim(), args: cmd.slice(spaceIdx + 1).trim() };
   }
   return { exe: cmd, args: '' };
+}
+
+/**
+ * Classifies whether a Windows startup entry is protected by OS/security/driver or anti-cheat/launcher policy.
+ * Protected entries cannot be disabled, delayed, or removed and must never be flagged as PC Health errors.
+ */
+function classifyStartupProtection(item) {
+  const name = safeStr(item?.Name ?? item?.name, '').trim();
+  const loc = safeStr(item?.Path ?? item?.path ?? item?.Location ?? item?.location, '').trim();
+  const cmd = safeStr(item?.Command ?? item?.command, '').trim();
+  const parsed = parseStartupCommand(cmd);
+  const exePath = parsed.exe || '';
+  const exeBase = exePath ? path.win32.basename(exePath) : '';
+
+  const isOsOrSecurity = (
+    /^(?:securityhealth|windefend|msmpeng|smartscreen|rtkauduservice)/i.test(name) ||
+    /(?:windows[\\/](?:system32|syswow64)|securityhealth|windows[\s._-]*defender|smartscreen|driverstore)/i.test(`${name} ${loc} ${exePath}`)
+  );
+
+  const isProtected = Boolean(
+    isProtectedProcessName(name) ||
+    (exeBase && isProtectedProcessName(exeBase)) ||
+    isProtectedPath(name) ||
+    (loc && isProtectedPath(loc)) ||
+    (exePath && isProtectedPath(exePath)) ||
+    (loc && /^(HKCU|HKLM):/i.test(loc) && isProtectedRegistryPath(loc))
+  );
+
+  if (isProtected) {
+    return {
+      protected: true,
+      canDelay: false,
+      category: isOsOrSecurity ? 'os_security' : 'anticheat_launcher',
+      reason: isOsOrSecurity
+        ? 'Protected Windows OS, security, or system driver entry — cannot be disabled or delayed.'
+        : 'Protected anti-cheat or game launcher startup entry — preserved by safety policy.'
+    };
+  }
+
+  return {
+    protected: false,
+    canDelay: Boolean(exePath) && !isProtectedPath(exePath),
+    category: null,
+    reason: ''
+  };
+}
+
+/**
+ * Delays excess non-protected active startup entries by +45s via Task Scheduler + StartupApproved
+ * (100% non-destructive and reversible via Config Ledger).
+ */
+async function delayNonCriticalStartupApps(options = {}) {
+  const keepImmediateCount = Math.max(0, Number.isFinite(Number(options.keepImmediateCount)) ? Number(options.keepImmediateCount) : 2);
+  const delaySeconds = Math.max(15, Math.min(180, Math.round(Number(options.delaySeconds) || 45)));
+  const getStartupsFn = typeof options.getStartupProgramsFn === 'function' ? options.getStartupProgramsFn : getStartupPrograms;
+  const delayFn = typeof options.scheduleDelayedFn === 'function' ? options.scheduleDelayedFn : scheduleDelayedStartupLaunch;
+
+  const startups = await getStartupsFn(options);
+  const list = Array.isArray(startups) ? startups : [];
+  const activeModifiable = list.filter((s) => {
+    if (!s) return false;
+    const prot = s.Protected !== undefined ? Boolean(s.Protected) : classifyStartupProtection(s).protected;
+    if (prot) return false;
+    if (s.Status === 'paused' || s.Status === 'delayed' || Number(s.DelayedSeconds) > 0 || s.Enabled === false) return false;
+    return s.CanDelay !== false && Boolean(parseStartupCommand(s.Command || s.command || '').exe);
+  });
+
+  if (activeModifiable.length === 0) {
+    return {
+      success: true,
+      delayedCount: 0,
+      delayedNames: [],
+      remainingActiveModifiable: 0,
+      message: 'No modifiable immediate-boot startup entries require delaying.'
+    };
+  }
+
+  const impactRank = { High: 3, Medium: 2, Low: 1, None: 0 };
+  const sorted = [...activeModifiable].sort((a, b) => (impactRank[b.BootImpact] || 1) - (impactRank[a.BootImpact] || 1));
+  const targetCount = Math.max(1, sorted.length - keepImmediateCount);
+  const candidates = sorted.slice(0, targetCount);
+
+  const delayedNames = [];
+  const errors = [];
+  for (const item of candidates) {
+    const res = await delayFn(item.Name || item.name, item.Path || item.path, item.Command || item.command, delaySeconds, options);
+    if (res?.success) {
+      delayedNames.push(item.Name || item.name);
+    } else if (res?.error) {
+      errors.push(`${item.Name || item.name}: ${res.error}`);
+    }
+  }
+
+  const remainingActiveModifiable = Math.max(0, activeModifiable.length - delayedNames.length);
+  const success = delayedNames.length > 0;
+  const combinedErr = errors.join('; ');
+  return {
+    success,
+    delayedCount: delayedNames.length,
+    delayedNames,
+    remainingActiveModifiable,
+    requiresAdmin: !success && /administrator|access|denied|privilege/i.test(combinedErr),
+    message: success
+      ? `Delayed ${delayedNames.length} startup app${delayedNames.length === 1 ? '' : 's'} by +${delaySeconds}s (${delayedNames.join(', ')}).`
+      : (combinedErr || 'Could not delay active startup entries.'),
+    error: success ? null : (combinedErr || 'Could not delay active startup entries.')
+  };
 }
 
 /**
@@ -2500,11 +2613,13 @@ module.exports = {
   parseStartupApprovedBytes,
   resolveStartupApprovedTarget,
   classifyStartupBootImpact,
+  classifyStartupProtection,
   parseStartupCommand,
   buildDelayedTaskName,
   getStartupPrograms,
   setStartupProgramEnabled,
   scheduleDelayedStartupLaunch,
+  delayNonCriticalStartupApps,
   cancelDelayedStartupLaunch,
   getOverviewSnapshot,
   isAllowedStartupTarget,

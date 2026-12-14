@@ -11,7 +11,6 @@ import {
   Check,
   Power,
   Monitor,
-  Gauge,
   ArrowUpCircle,
   ArrowDownToLine
 } from 'lucide-react';
@@ -22,120 +21,11 @@ import { getThemeSignature } from '../themes/themeSignatures.mjs';
 import Icon3D from './Icon3D';
 import ThemeSignatureEmblem from './ThemeSignatureEmblem';
 
-const FONT_SIZE_OPTIONS = [
-  { id: 'medium', label: 'Medium' },
-  { id: 'large', label: 'Large' },
-  { id: 'xlarge', label: 'X-Large' }
-];
-
 const VISUAL_MODE_OPTIONS = [
   { id: 'full_3d', label: 'Full 3D' },
   { id: 'lite', label: 'Lite' },
   { id: 'reduced_motion', label: 'Reduced' }
 ];
-
-const CORNER_OPTIONS = [
-  { id: 'top-left', short: 'TL', label: 'Top-Left' },
-  { id: 'top-center', short: 'TC', label: 'Top-Center' },
-  { id: 'top-right', short: 'TR', label: 'Top-Right' },
-  { id: 'middle-left', short: 'ML', label: 'Middle-Left (Avoids Corners)' },
-  { id: 'middle-right', short: 'MR', label: 'Middle-Right (Avoids Corners)' },
-  { id: 'bottom-left', short: 'BL', label: 'Bottom-Left' },
-  { id: 'bottom-center', short: 'BC', label: 'Bottom-Center' },
-  { id: 'bottom-right', short: 'BR', label: 'Bottom-Right' }
-];
-const VALID_CORNER_IDS = CORNER_OPTIONS.map((c) => c.id);
-const HUD_GRID_CELLS = [
-  'top-left', 'top-center', 'top-right',
-  'middle-left', '__game__', 'middle-right',
-  'bottom-left', 'bottom-center', 'bottom-right'
-];
-
-const HUD_LAYOUT_OPTIONS = [
-  { id: 'horizontal', label: 'Horizontal' },
-  { id: 'vertical', label: 'Vertical' },
-  { id: 'side-stack', label: 'Side-Edge' }
-];
-
-const STATS_METRIC_CONTROLS = [
-  { key: 'fps', label: 'FPS' },
-  { key: 'fps1Low', label: '1% Low FPS' },
-  { key: 'fps01Low', label: '0.1% Low FPS' },
-  { key: 'frameTimeMs', label: 'Frame Time (ms)' },
-  { key: 'sparkline', label: 'Sparkline Graph' },
-  { key: 'microBars', label: 'CPU/GPU Micro-Bars' },
-  { key: 'cpuUsage', label: 'CPU Usage (%)' },
-  { key: 'cpuTemp', label: 'CPU Temp (°C)' },
-  { key: 'gpuUsage', label: 'GPU Usage (%)' },
-  { key: 'gpuTemp', label: 'GPU Temp (°C)' },
-  { key: 'ram', label: 'RAM Usage (%)' },
-  { key: 'gameProfile', label: 'Game Profile Badge' }
-];
-
-const NET_METRIC_CONTROLS = [
-  { key: 'download', label: 'Download (↓)' },
-  { key: 'upload', label: 'Upload (↑)' },
-  { key: 'sessionTotal', label: 'Session Total' },
-  { key: 'sparkline', label: 'Activity Sparkline' },
-  { key: 'autoDimIdle', label: 'Auto-Dim Idle' },
-  { key: 'ping', label: 'Live Ping (ms)' }
-];
-
-const VISUAL_ONLY_HUD_KEYS = new Set(['sparkline', 'microBars', 'autoDimIdle']);
-
-const DEFAULT_STATS_METRICS = {
-  fps: true,
-  fps1Low: true,
-  fps01Low: false,
-  frameTimeMs: true,
-  cpuUsage: true,
-  cpuTemp: true,
-  gpuUsage: true,
-  gpuTemp: true,
-  ram: true,
-  gameProfile: true,
-  sparkline: true,
-  microBars: true
-};
-
-const DEFAULT_NET_METRICS = {
-  download: true,
-  upload: true,
-  sessionTotal: true,
-  sparkline: true,
-  autoDimIdle: true,
-  ping: false
-};
-
-function mapKeyEventToAccelerator(e) {
-  const rawKey = e.key || '';
-  if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(rawKey)) {
-    return { pending: true };
-  }
-  if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-    if (rawKey === 'Backspace' || rawKey === 'Delete') {
-      return { accelerator: '' };
-    }
-    return { error: 'Bare modifierless keys are not allowed. Hold Alt, Ctrl, or Shift.' };
-  }
-  const mods = [];
-  if (e.ctrlKey) mods.push('Ctrl');
-  if (e.altKey) mods.push('Alt');
-  if (e.shiftKey) mods.push('Shift');
-  if (e.metaKey) mods.push('Super');
-
-  let keyToken = '';
-  if (rawKey === ' ') keyToken = 'Space';
-  else if (rawKey === '+') keyToken = 'Plus';
-  else if (/^Arrow(Up|Down|Left|Right)$/i.test(rawKey)) keyToken = rawKey.replace(/^Arrow/i, '');
-  else if (/^[a-z]$/i.test(rawKey) || /^F(?:[1-9]|1[0-9]|2[0-4])$/i.test(rawKey)) keyToken = rawKey.toUpperCase();
-  else if (/^[0-9]$/.test(rawKey)) keyToken = rawKey;
-  else if (['Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete', 'Tab', 'Escape'].includes(rawKey)) keyToken = rawKey;
-  else if (/^[,.\-\/\\[\];'`=]$/.test(rawKey)) keyToken = rawKey;
-  else return { error: `Key "${rawKey}" is not supported as a global hotkey.` };
-
-  return { accelerator: [...mods, keyToken].join('+') };
-}
 
 export default React.memo(function Header({
   appVersion = '',
@@ -150,28 +40,15 @@ export default React.memo(function Header({
     closeToTray: true,
     runAtStartup: false,
     startMinimized: false,
-    showTraySpeedWidget: true,
-    hudFontSize: 'medium',
-    statsHudCorner: 'top-right',
-    statsHudLayout: 'horizontal',
-    netHudCorner: 'bottom-left',
-    hudOpacity: 1.0,
-    hudToggleHotkey: 'Alt+Shift+O',
-    statsHudMetrics: DEFAULT_STATS_METRICS,
-    netHudMetrics: DEFAULT_NET_METRICS,
-    enablePerAppBandwidth: false,
     visualMode: 'full_3d',
     hibernateWindowInTray: false
   },
   onUpdateTraySetting,
   onHideToTray,
   onQuitApp,
-  isOverlayEnabled = false,
-  onToggleOverlay,
-  isNetOverlayEnabled = true,
-  onToggleNetOverlay,
   onOpenThemePicker,
   onOpenCommandPalette,
+  onOpenHudStudio,
   availableUpdate = null,
   onOpenUpdateModal,
   onCheckUpdates,
@@ -198,11 +75,8 @@ export default React.memo(function Header({
   const [flushSuccess, setFlushSuccess] = useState(false);
   const [freedNotice, setFreedNotice] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [hotkeyError, setHotkeyError] = useState('');
   const [fetchedVersion, setFetchedVersion] = useState('');
   const settingsRef = useRef(null);
-
-  const [hwStats, setHwStats] = useState(null);
 
   useEffect(() => {
     if (appVersion) return;
@@ -214,26 +88,6 @@ export default React.memo(function Header({
     }).catch(() => {});
     return () => { active = false; };
   }, [appVersion]);
-
-  // Only inspect ETW FPS advisory while Settings popover is open (zero idle Header re-renders)
-  useEffect(() => {
-    if (!isSettingsOpen) return;
-    let active = true;
-    window.electronAPI?.getHardwareStats?.().then((hw) => {
-      if (active && hw) setHwStats(hw);
-    }).catch(() => {});
-    const unsub = window.electronAPI?.onHardwareStats?.((hw) => {
-      if (!active || !hw) return;
-      setHwStats((prev) => {
-        if (prev && prev.fpsAdvisory === hw.fpsAdvisory) return prev;
-        return hw;
-      });
-    });
-    return () => {
-      active = false;
-      if (typeof unsub === 'function') unsub();
-    };
-  }, [isSettingsOpen]);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -286,67 +140,6 @@ export default React.memo(function Header({
   };
 
   const ramPercent = sysStats?.memUsagePercent || 0;
-  const activeFontSize = ['medium', 'large', 'xlarge'].includes(traySettings.hudFontSize)
-    ? traySettings.hudFontSize
-    : 'medium';
-  const activeStatsCorner = VALID_CORNER_IDS.includes(traySettings.statsHudCorner)
-    ? traySettings.statsHudCorner
-    : 'top-right';
-  const activeStatsLayout = (traySettings.statsHudLayout === 'vertical' || traySettings.statsHudLayout === 'side-stack')
-    ? traySettings.statsHudLayout
-    : 'horizontal';
-  const activeStatsOffsetX = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetX) || 0));
-  const activeStatsOffsetY = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetY) || 0));
-  const activeNetCorner = VALID_CORNER_IDS.includes(traySettings.netHudCorner)
-    ? traySettings.netHudCorner
-    : 'bottom-left';
-  const activeNetOffsetX = Math.max(0, Math.min(320, Number(traySettings.netHudOffsetX) || 0));
-  const activeNetOffsetY = Math.max(0, Math.min(320, Number(traySettings.netHudOffsetY) || 0));
-  const activeOpacity = (typeof traySettings.hudOpacity === 'number' && Number.isFinite(traySettings.hudOpacity))
-    ? Math.min(1, Math.max(0.4, traySettings.hudOpacity))
-    : 1.0;
-  const activeStatsMetrics = { ...DEFAULT_STATS_METRICS, ...(traySettings.statsHudMetrics || {}) };
-  const activeNetMetrics = { ...DEFAULT_NET_METRICS, ...(traySettings.netHudMetrics || {}) };
-  const statsMetricsRef = useRef(activeStatsMetrics);
-  const netMetricsRef = useRef(activeNetMetrics);
-  statsMetricsRef.current = activeStatsMetrics;
-  netMetricsRef.current = activeNetMetrics;
-  const anyStatsMetricTicked = Object.entries(activeStatsMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
-  const anyNetMetricTicked = Object.entries(activeNetMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
-  const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : 'Alt+Shift+O';
-
-  const handleToggleStatsMetric = (key, checked) => {
-    const nextStats = { ...statsMetricsRef.current, [key]: checked };
-    statsMetricsRef.current = nextStats;
-    onUpdateTraySetting?.({ statsHudMetrics: nextStats });
-  };
-
-  const handleToggleNetMetric = (key, checked) => {
-    const nextNet = { ...netMetricsRef.current, [key]: checked };
-    netMetricsRef.current = nextNet;
-    onUpdateTraySetting?.({ netHudMetrics: nextNet });
-  };
-
-  const handleApplyHotkey = async (nextKey) => {
-    setHotkeyError('');
-    const res = await onUpdateTraySetting?.({ hudToggleHotkey: nextKey });
-    if (res?.hotkeyError) {
-      setHotkeyError(res.hotkeyError);
-    }
-  };
-
-  const handleHotkeyKeyDown = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const mapped = mapKeyEventToAccelerator(e);
-    if (mapped.pending) return;
-    if (mapped.error) {
-      setHotkeyError(mapped.error);
-      return;
-    }
-    handleApplyHotkey(mapped.accelerator);
-  };
-
   const rawVersion = String(appVersion || fetchedVersion || '').trim();
   const versionBadgeText = rawVersion
     ? `v${rawVersion.replace(/^v/i, '')}`
@@ -637,415 +430,26 @@ export default React.memo(function Header({
                 </div>
               </div>
 
-              {/* Overlay Font Size & Opacity */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  <span>Overlay Font Size</span>
-                  <span className="text-[9px] text-slate-500 font-normal">FPS &amp; Net HUDs</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 bg-black/45 p-1 rounded-xl border border-white/10" role="group" aria-label="Overlay font size">
-                  {FONT_SIZE_OPTIONS.map((opt) => {
-                    const active = activeFontSize === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onUpdateTraySetting?.({ hudFontSize: opt.id })}
-                        className={`py-1 rounded-lg text-[10.5px] font-mono font-bold transition cursor-pointer ${
-                          active
-                            ? 'chrono-btn'
-                            : 'text-slate-400 hover:text-white hover:bg-white/5'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="bg-black/35 border border-white/10 rounded-xl px-2.5 py-2 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-mono">
-                    <label htmlFor="hud-opacity-slider" className="text-slate-300 font-bold uppercase tracking-wider">
-                      HUD Opacity
-                    </label>
-                    <span className="text-[#ff7029] font-bold">{Math.round(activeOpacity * 100)}%</span>
-                  </div>
-                  <input
-                    id="hud-opacity-slider"
-                    type="range"
-                    min="0.4"
-                    max="1"
-                    step="0.05"
-                    value={activeOpacity}
-                    onChange={(e) => onUpdateTraySetting?.({ hudOpacity: Number(e.target.value) })}
-                    className="w-full accent-[#ff5500] cursor-pointer"
-                  />
-                </div>
-
-                <div className="bg-black/35 border border-white/10 rounded-xl px-2.5 py-2 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-mono">
-                    <label htmlFor="hud-hotkey-input" className="text-slate-300 font-bold uppercase tracking-wider">
-                      Stats HUD Global Hotkey
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleApplyHotkey('Alt+Shift+O')}
-                        className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleApplyHotkey('')}
-                        className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-rose-950/60 text-slate-400 hover:text-rose-200 cursor-pointer"
-                      >
-                        Disable
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    id="hud-hotkey-input"
-                    type="text"
-                    readOnly
-                    value={activeHotkey || 'Disabled'}
-                    onKeyDown={handleHotkeyKeyDown}
-                    title="Focus and press a modifier + key combination (e.g. Alt+Shift+O), or Backspace to disable"
-                    className="w-full bg-[#07090e] border border-white/15 rounded-lg px-2.5 py-1 text-[11px] font-mono font-bold text-cyan-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-[#ff5500] cursor-pointer"
-                  />
-                  {hotkeyError && (
-                    <div className="text-[9.5px] font-mono text-amber-300 leading-snug">
-                      {hotkeyError}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Overlays, Granular Metric Ticks & 8-Zone Anti-Collision Anchors */}
-              <div className="space-y-2 text-xs border-t border-white/10 pt-2.5">
-                <div className="flex items-center justify-between gap-1.5 px-1">
-                  <span className="text-[9.5px] font-mono uppercase tracking-wider text-slate-400">
-                    Game HUD Safe-Zone Presets
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateTraySetting?.({ statsHudLayout: 'side-stack', statsHudCorner: 'middle-right', netHudCorner: 'middle-left', statsHudOffsetX: 6, statsHudOffsetY: 0, netHudOffsetX: 10, netHudOffsetY: 0 })}
-                      className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60 cursor-pointer"
-                      title="Option C: Places minimal vertical side-edge Stats HUD on Middle-Right and Net HUD on Middle-Left so game corners stay unobstructed"
-                    >
-                      Option C: Side-Edge
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateTraySetting?.({ statsHudCorner: 'top-right', netHudCorner: 'bottom-left', statsHudOffsetX: 0, statsHudOffsetY: 96, netHudOffsetX: 0, netHudOffsetY: 64 })}
-                      className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/5 border border-white/15 text-slate-300 hover:text-white cursor-pointer"
-                      title="Offsets HUDs cleanly below/above typical corner minimaps & kill feeds"
-                    >
-                      Clear Minimap
-                    </button>
-                  </div>
-                </div>
-
-                {/* Stats HUD Block */}
-                <div data-testid="stats-hud-settings-block" className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={onToggleOverlay}
-                      title="Anti-cheat safe desktop & Borderless Fullscreen HUD"
-                      className="flex-1 flex items-center justify-between hover:bg-white/[0.04] p-1 rounded-lg transition cursor-pointer"
-                    >
-                      <span className="flex items-center space-x-2 text-slate-200 text-[11px] font-semibold">
-                        <Monitor className="w-3.5 h-3.5 text-[#22f3c4]" />
-                        <span>In-Game Stats HUD</span>
-                      </span>
-                      <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
-                        isOverlayEnabled
-                          ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
-                          : 'bg-black/40 text-slate-400 border-white/10'
-                      }`}>
-                        {isOverlayEnabled ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* 8-Zone Monitor Grid + Edge Nudge Offsets for Stats HUD */}
-                  <div className="grid grid-cols-12 gap-2 items-center pt-1 border-t border-white/[0.06]">
-                    <div className="col-span-6 grid grid-cols-3 gap-0.5 bg-black/55 p-1 rounded-lg border border-white/10" role="group" aria-label="Stats HUD 8-zone anchor">
-                      {HUD_GRID_CELLS.map((cellId) => {
-                        if (cellId === '__game__') {
-                          return (
-                            <span key="stats-game" className="text-[7.5px] font-mono text-slate-500 flex items-center justify-center uppercase select-none">
-                              GAME
-                            </span>
-                          );
-                        }
-                        const opt = CORNER_OPTIONS.find((c) => c.id === cellId);
-                        const active = activeStatsCorner === cellId;
-                        return (
-                          <button
-                            key={cellId}
-                            type="button"
-                            aria-label={`Stats HUD ${opt.label}`}
-                            aria-pressed={active}
-                            title={`Anchor Stats HUD: ${opt.label}`}
-                            onClick={() => onUpdateTraySetting?.({ statsHudCorner: cellId })}
-                            className={`py-0.5 rounded text-[8.5px] font-mono font-bold cursor-pointer transition ${
-                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'
-                            }`}
-                          >
-                            {opt.short}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="col-span-6 space-y-1 font-mono text-[9px]">
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>Nudge X</span>
-                        <span className="text-[#ff7029] font-bold">{activeStatsOffsetX}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="320"
-                        step="8"
-                        aria-label="Stats HUD horizontal edge offset"
-                        value={activeStatsOffsetX}
-                        onChange={(e) => onUpdateTraySetting?.({ statsHudOffsetX: Number(e.target.value) })}
-                        className="w-full accent-[#ff5500] cursor-pointer h-1.5"
-                      />
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>Nudge Y</span>
-                        <span className="text-[#ff7029] font-bold">{activeStatsOffsetY}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="320"
-                        step="8"
-                        aria-label="Stats HUD vertical edge offset"
-                        value={activeStatsOffsetY}
-                        onChange={(e) => onUpdateTraySetting?.({ statsHudOffsetY: Number(e.target.value) })}
-                        className="w-full accent-[#ff5500] cursor-pointer h-1.5"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                      OSD Layout
-                    </span>
-                    <div className="grid grid-cols-3 gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD layout">
-                      {HUD_LAYOUT_OPTIONS.map((opt) => {
-                        const active = activeStatsLayout === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => onUpdateTraySetting?.({ statsHudLayout: opt.id })}
-                            className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-bold cursor-pointer transition ${
-                              active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-1 border-t border-white/[0.06]">
-                    {STATS_METRIC_CONTROLS.map((m) => (
-                      <label
-                        key={m.key}
-                        className="flex items-center gap-2 min-h-[30px] px-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10.5px] font-mono text-slate-200 select-none"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={Boolean(activeStatsMetrics[m.key])}
-                          onChange={(e) => handleToggleStatsMetric(m.key, e.target.checked)}
-                          className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
-                        />
-                        <span className="truncate">{m.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  {isOverlayEnabled && !anyStatsMetricTicked && (
-                    <div className="text-[9.5px] font-mono text-amber-300">
-                      All Stats HUD metrics unticked — window auto-hidden until a metric is checked.
-                    </div>
-                  )}
-                </div>
-
-                {/* Live Net Traffic HUD Block */}
-                <div data-testid="net-hud-settings-block" className="bg-black/30 border border-white/10 rounded-xl p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onToggleNetOverlay ? onToggleNetOverlay() : onUpdateTraySetting?.({ showTraySpeedWidget: !isNetOverlayEnabled })}
-                      className="flex-1 flex items-center justify-between hover:bg-white/[0.04] p-1 rounded-lg transition cursor-pointer"
-                    >
-                      <span className="flex items-center space-x-2 text-slate-200 text-[11px] font-semibold">
-                        <Gauge className="w-3.5 h-3.5 text-[#ff7029]" />
-                        <span>Live Net Traffic HUD</span>
-                      </span>
-                      <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
-                        isNetOverlayEnabled
-                          ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
-                          : 'bg-black/40 text-slate-400 border-white/10'
-                      }`}>
-                        {isNetOverlayEnabled ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* 8-Zone Monitor Grid + Edge Nudge Offsets for Net HUD */}
-                  <div className="grid grid-cols-12 gap-2 items-center pt-1 border-t border-white/[0.06]">
-                    <div className="col-span-6 grid grid-cols-3 gap-0.5 bg-black/55 p-1 rounded-lg border border-white/10" role="group" aria-label="Net HUD 8-zone anchor">
-                      {HUD_GRID_CELLS.map((cellId) => {
-                        if (cellId === '__game__') {
-                          return (
-                            <span key="net-game" className="text-[7.5px] font-mono text-slate-500 flex items-center justify-center uppercase select-none">
-                              GAME
-                            </span>
-                          );
-                        }
-                        const opt = CORNER_OPTIONS.find((c) => c.id === cellId);
-                        const active = activeNetCorner === cellId;
-                        return (
-                          <button
-                            key={cellId}
-                            type="button"
-                            aria-label={`Net HUD ${opt.label}`}
-                            aria-pressed={active}
-                            title={`Anchor Net HUD: ${opt.label}`}
-                            onClick={() => onUpdateTraySetting?.({ netHudCorner: cellId })}
-                            className={`py-0.5 rounded text-[8.5px] font-mono font-bold cursor-pointer transition ${
-                              active ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white hover:bg-white/5'
-                            }`}
-                          >
-                            {opt.short}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="col-span-6 space-y-1 font-mono text-[9px]">
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>Nudge X</span>
-                        <span className="text-cyan-300 font-bold">{activeNetOffsetX}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="320"
-                        step="8"
-                        aria-label="Net HUD horizontal edge offset"
-                        value={activeNetOffsetX}
-                        onChange={(e) => onUpdateTraySetting?.({ netHudOffsetX: Number(e.target.value) })}
-                        className="w-full accent-cyan-400 cursor-pointer h-1.5"
-                      />
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>Nudge Y</span>
-                        <span className="text-cyan-300 font-bold">{activeNetOffsetY}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="320"
-                        step="8"
-                        aria-label="Net HUD vertical edge offset"
-                        value={activeNetOffsetY}
-                        onChange={(e) => onUpdateTraySetting?.({ netHudOffsetY: Number(e.target.value) })}
-                        className="w-full accent-cyan-400 cursor-pointer h-1.5"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/[0.06]">
-                    {NET_METRIC_CONTROLS.map((m) => (
-                      <label
-                        key={m.key}
-                        className="flex items-center gap-1.5 min-h-[30px] px-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10.5px] font-mono text-slate-200 select-none"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={Boolean(activeNetMetrics[m.key])}
-                          onChange={(e) => handleToggleNetMetric(m.key, e.target.checked)}
-                          className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2 shrink-0"
-                        />
-                        <span className="truncate">{m.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  {isNetOverlayEnabled && !anyNetMetricTicked && (
-                    <div className="text-[9.5px] font-mono text-amber-300">
-                      All Net HUD metrics unticked — window auto-hidden until a metric is checked.
-                    </div>
-                  )}
-                </div>
-
-                {/* Opt-In ETW Per-App Bandwidth Watcher */}
-                <label className="flex items-center justify-between gap-2 min-h-[36px] bg-black/30 border border-white/10 rounded-xl px-2.5 py-1.5 cursor-pointer hover:bg-white/[0.04] transition select-none">
-                  <div className="min-w-0">
-                    <div className="text-[11px] text-slate-200 font-semibold">Live Per-App Bandwidth (User-Mode ETW)</div>
-                    <div className="text-[9px] font-mono text-slate-400">0% CPU when unticked or window hidden</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(traySettings.enablePerAppBandwidth)}
-                    onChange={(e) => onUpdateTraySetting?.({ enablePerAppBandwidth: e.target.checked })}
-                    className="w-4 h-4 accent-[#ff5500] rounded shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
-                  />
-                </label>
-
-                {hwStats?.fpsAdvisory === 'needs-admin' && (
+              {/* Window, System Tray & HUD Studio Shortcut */}
+              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                {onOpenHudStudio && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      const res = await window.electronAPI?.enableStandaloneTelemetry?.();
-                      if (res?.requiresRelogon) {
-                        onLog?.({
-                          title: 'ETW Telemetry Group Configured',
-                          type: 'info',
-                          message: 'Added your account to Performance Log Users (S-1-5-32-559). Please sign out and sign back in to Windows for standalone ETW FPS tracing.'
-                        });
-                      } else if (res?.addedToPerfLogUsers === false && res?.error) {
-                        onLog?.({
-                          title: 'ETW Telemetry Setup Failed',
-                          type: 'error',
-                          message: res.error
-                        });
-                      }
+                    data-testid="open-hud-studio"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onOpenHudStudio();
                     }}
-                    className="w-full text-left bg-amber-950/45 hover:bg-amber-900/55 border border-amber-500/40 rounded-lg p-2 text-[10px] font-mono text-amber-200 transition cursor-pointer"
+                    className="w-full chrono-well hover:border-[#ff5500]/60 px-3 py-2 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
                   >
-                    <div className="font-bold text-amber-300">
-                      {isAdmin ? 'Enable Performance Log Users (ETW FPS)' : 'Elevate Once for Standalone ETW FPS'}
-                    </div>
-                    <div className="text-[9px] text-amber-200/80 mt-0.5">
-                      Driverless Windows DXGI/Vulkan trace (zero injection, anti-cheat safe)
-                    </div>
-                  </button>
-                )}
-
-                <div className="bg-black/35 border border-emerald-500/20 rounded-lg p-2 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] text-slate-200 font-semibold">Telemetry &amp; HUD Mode</span>
-                    <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded border bg-emerald-950/75 text-emerald-300 border-emerald-500/45">
-                      ANTI-CHEAT SAFE
+                    <span className="flex items-center gap-2 text-[11px] font-bold text-white">
+                      <Monitor className="w-3.5 h-3.5 text-[#22f3c4]" />
+                      <span>In-Game HUD &amp; Overlay Studio</span>
                     </span>
-                  </div>
-                  <p className="text-[9px] font-mono text-slate-400 leading-snug">
-                    100% user-mode &amp; zero kernel drivers (NVML, Windows ACPI, PDH &amp; ETW). Safe with Vanguard, FACEIT, EAC, BattlEye &amp; VAC.
-                  </p>
-                </div>
-
-                {isOverlayEnabled && (
-                  <div className="px-1.5 py-0.5 text-[9.5px] text-slate-400 font-mono leading-snug">
-                    HUD is injection-free (VAC/Vanguard/FACEIT safe); use Borderless / Windowed Fullscreen in games.
-                  </div>
+                    <span className="text-[10px] font-mono text-[#ff7029] font-bold">
+                      GAMING HUB →
+                    </span>
+                  </button>
                 )}
 
                 <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">

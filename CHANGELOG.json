@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.2.1",
+      "date": "2026-12-14",
+      "title": "SkullNeel's PC Suite v2.2.1 — Unified Feature Homes, Protected Startups & 1-Click PC Health",
+      "changes": [
+        "Unified HUD Studio & Diagnostics Homes: Consolidated all In-Game HUD styling, 8-zone positioning, metric toggles, opacity, font scaling, and global hotkeys into Gaming Hub -> In-Game HUD & Overlay; removed duplicate controls from Header Settings Popover, Frame Pacing & Lows, Checkpoints subtabs, System Overview SMART duplicate, and dead preview modal.",
+        "1-Click PC Health Fixes: Replaced manual OPEN prompts in PC Health Score & Guided Maintenance with direct 1-click Trim Boot Startup Queue (delay_startups) and Enable Encrypted DNS-over-HTTPS (enable_doh) execution via system:applyHealthFix.",
+        "Protected Startup Classification: Flagged OS/Security/Driver and gaming launcher/anti-cheat startups (SecurityHealth, RtkAudUService, Steam, RiotClient, Epic Games Launcher, System32/DriverStore) with PROTECTED badges and locked modification controls in Startup Optimizer."
+      ],
+      "fixes": [
+        "Excluded OS, driver, and gaming/anti-cheat protected startup entries from PC Health boot penalties so unmodifiable entries no longer appear as health errors.",
+        "Fixed primary network adapter resolution in system:getHealthWizardPlan so Encrypted DNS-over-HTTPS (DoH) status is accurately detected instead of falsely reporting inactive."
+      ]
+    },
+    {
       "version": "2.2.0",
       "date": "2026-12-14",
       "title": "SkullNeel's PC Suite v2.2.0 — SMART Storage Health, 8-Zone HUD & Theme Collector Art",

@@ -256,6 +256,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportFrameTimeCsv: () => ipcRenderer.invoke('hardware:exportFrameTimeCsv'),
   runRouteDiagnostics: (targetHost, maxHops) => ipcRenderer.invoke('network:runRouteDiagnostics', targetHost, maxHops),
   getHealthWizardPlan: () => ipcRenderer.invoke('system:getHealthWizardPlan'),
+  applyHealthFix: (actionKind) => ipcRenderer.invoke('system:applyHealthFix', actionKind),
   exportSuiteProfile: (options) => ipcRenderer.invoke('profile:exportSuiteProfile', options),
   importSuiteProfile: (payload) => ipcRenderer.invoke('profile:importSuiteProfile', payload),
   auditBrowserExtensions: () => ipcRenderer.invoke('tools:auditBrowserExtensions'),

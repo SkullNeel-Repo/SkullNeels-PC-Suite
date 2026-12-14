@@ -122,14 +122,14 @@ test('Stage 9: uninstaller.js rejects unsafe Appx packageFullName injection stri
   assert.match(src, /Remove-AppxPackage\s+-Package\s+'\$\{escapePsSingle\(pkg\)\}'/);
 });
 
-test('Stage 9: Header.jsx and App.jsx guard rapid HUD metric toggles against stale-closure overwrite', () => {
-  const headerJsx = readText('src/components/Header.jsx');
+test('Stage 9: HudStyleGallery.jsx and App.jsx guard rapid HUD metric toggles against stale-closure overwrite', () => {
+  const hudGalleryJsx = readText('src/components/gaming/HudStyleGallery.jsx');
   const appJsx = readText('src/App.jsx');
 
-  assert.match(headerJsx, /statsMetricsRef\s*=\s*useRef\(/);
-  assert.match(headerJsx, /netMetricsRef\s*=\s*useRef\(/);
-  assert.match(headerJsx, /const nextStats\s*=\s*\{\s*\.\.\.statsMetricsRef\.current/);
-  assert.match(headerJsx, /const nextNet\s*=\s*\{\s*\.\.\.netMetricsRef\.current/);
+  assert.match(hudGalleryJsx, /statsMetricsRef\s*=\s*useRef\(/);
+  assert.match(hudGalleryJsx, /netMetricsRef\s*=\s*useRef\(/);
+  assert.match(hudGalleryJsx, /const nextStats\s*=\s*\{\s*\.\.\.statsMetricsRef\.current/);
+  assert.match(hudGalleryJsx, /const nextNet\s*=\s*\{\s*\.\.\.netMetricsRef\.current/);
 
   assert.match(appJsx, /inFlightTrayUpdatesRef\s*=\s*useRef\(0\)/);
   assert.match(appJsx, /trayUpdateSeqRef\s*=\s*useRef\(0\)/);
@@ -339,13 +339,16 @@ test('Stage 9 QA Audit Fix: BrowserWindows deny popups & untrusted navigation, t
   assert.ok(fullReport.sections.ipcParity.guardedCount >= 31);
 });
 
-test('Stage 9 regression: Header settings popover and smoke-test agree on open-theme-studio trigger', () => {
+test('Stage 9 regression: Header settings popover, HudStyleGallery, and smoke-test agree on studio triggers', () => {
   const headerSrc = readText('src/components/Header.jsx');
+  const hudGallerySrc = readText('src/components/gaming/HudStyleGallery.jsx');
   const smokeSrc = readText('scripts/smoke-test.js');
   assert.match(headerSrc, /id="app-settings-popover"[\s\S]*data-testid="open-theme-studio"/);
+  assert.match(headerSrc, /id="app-settings-popover"[\s\S]*data-testid="open-hud-studio"/);
   assert.match(smokeSrc, /data-testid="open-theme-studio"/);
-  assert.match(headerSrc, /data-testid="stats-hud-settings-block"/);
-  assert.match(headerSrc, /data-testid="net-hud-settings-block"/);
+  assert.match(smokeSrc, /data-testid="open-hud-studio"/);
+  assert.match(hudGallerySrc, /data-testid="stats-hud-settings-block"/);
+  assert.match(hudGallerySrc, /data-testid="net-hud-settings-block"/);
   assert.match(smokeSrc, /data-testid="stats-hud-settings-block"/);
   assert.match(smokeSrc, /data-testid="net-hud-settings-block"/);
 });

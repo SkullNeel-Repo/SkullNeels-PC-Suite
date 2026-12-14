@@ -339,8 +339,10 @@ export function createWebElectronAPI() {
     { Name: 'Discord', name: 'Discord', Command: 'C:\\Users\\Public\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', command: 'C:\\Users\\Public\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High' },
     { Name: 'Spotify', name: 'Spotify', Command: 'C:\\Users\\Public\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', command: 'C:\\Users\\Public\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: false, Status: 'delayed', BootImpact: 'Low', BootImpactReason: 'Delayed launch (+45s after logon via Task Scheduler)', DelayedSeconds: 45, impact: 'Low' },
     { Name: 'OneDrive', name: 'OneDrive', Command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: false, Status: 'paused', BootImpact: 'None', BootImpactReason: 'Disabled via StartupApproved', DelayedSeconds: 0, impact: 'None' },
-    { Name: 'Steam Client Bootstrapper', name: 'Steam Client Bootstrapper', Command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High' },
-    { Name: 'Realtek Audio Console', name: 'Realtek Audio Console', Command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', Location: 'HKLM (All Users)', location: 'HKLM\\Run', Path: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'Medium', BootImpactReason: 'Background agent, updater, or machine-wide startup entry', DelayedSeconds: 0, impact: 'Medium' }
+    { Name: 'Steam Client Bootstrapper', name: 'Steam Client Bootstrapper', Command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', command: 'C:\\Program Files (x86)\\Steam\\steam.exe -silent', Location: 'HKCU (Current User)', location: 'HKCU\\Run', Path: 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'High', BootImpactReason: 'Heavy launcher, cloud sync, or multi-process desktop suite', DelayedSeconds: 0, impact: 'High', Protected: true, ProtectedCategory: 'anticheat_launcher', ProtectedReason: 'Protected anti-cheat or game launcher startup entry — preserved by safety policy.', CanModify: false, CanDelay: false },
+    { Name: 'SecurityHealth', name: 'SecurityHealth', Command: 'C:\\Windows\\System32\\SecurityHealthSystray.exe', command: 'C:\\Windows\\System32\\SecurityHealthSystray.exe', Location: 'HKLM (All Users)', location: 'HKLM\\Run', Path: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'Medium', BootImpactReason: 'Windows Security tray monitor', DelayedSeconds: 0, impact: 'Medium', Protected: true, ProtectedCategory: 'os_security', ProtectedReason: 'Protected Windows OS, security, or system driver entry — cannot be disabled or delayed.', CanModify: false, CanDelay: false },
+    { Name: 'RtkAudUService', name: 'RtkAudUService', Command: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\realtek.inf\\RtkAudUService64.exe', command: 'C:\\Windows\\System32\\DriverStore\\FileRepository\\realtek.inf\\RtkAudUService64.exe', Location: 'HKLM (All Users)', location: 'HKLM\\Run', Path: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'Medium', BootImpactReason: 'Audio driver service', DelayedSeconds: 0, impact: 'Medium', Protected: true, ProtectedCategory: 'os_security', ProtectedReason: 'Protected Windows OS, security, or system driver entry — cannot be disabled or delayed.', CanModify: false, CanDelay: false },
+    { Name: 'Realtek Audio Console', name: 'Realtek Audio Console', Command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', command: 'C:\\Program Files\\Realtek\\Audio\\HDA\\RtkNGUI64.exe -s', Location: 'HKLM (All Users)', location: 'HKLM\\Run', Path: 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', Enabled: true, Status: 'active', BootImpact: 'Medium', BootImpactReason: 'Background agent, updater, or machine-wide startup entry', DelayedSeconds: 0, impact: 'Medium', Protected: false, CanModify: true, CanDelay: true }
   ];
 
   let services = [
@@ -954,10 +956,14 @@ export function createWebElectronAPI() {
     // Optimizer & Gaming Ultra
     getStartupPrograms: async () => startupPrograms.map((s) => ({ ...s })),
     removeStartupProgram: async (name) => {
+      const target = startupPrograms.find((s) => (s.Name || s.name) === name);
+      if (target?.Protected) return { success: false, error: target.ProtectedReason || 'Refused: Protected startup item.' };
       startupPrograms = startupPrograms.filter((s) => (s.Name || s.name) !== name);
       return { success: true, name };
     },
     setStartupProgramEnabled: async (name, _location, enabled) => {
+      const target = startupPrograms.find((s) => (s.Name || s.name) === name);
+      if (target?.Protected) return { success: false, error: target.ProtectedReason || 'Refused: Protected startup item.' };
       const nextEnabled = Boolean(enabled);
       startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? {
         ...s,
@@ -970,6 +976,8 @@ export function createWebElectronAPI() {
       return { success: true, name, enabled: nextEnabled };
     },
     scheduleDelayedStartup: async (name, _location, _command, delaySeconds = 45) => {
+      const target = startupPrograms.find((s) => (s.Name || s.name) === name);
+      if (target?.Protected) return { success: false, error: target.ProtectedReason || 'Refused: Protected startup item.' };
       const delay = Math.max(15, Math.min(180, Math.round(Number(delaySeconds) || 45)));
       startupPrograms = startupPrograms.map((s) => ((s.Name || s.name) === name ? {
         ...s,
@@ -1770,10 +1778,35 @@ export function createWebElectronAPI() {
         deductions,
         actions,
         resolvedActions,
+        protectedStartupsCount: startupPrograms.filter((s) => s.Protected).length,
         pendingSafeCount: safeActions.length,
         potentialSafeGain: safeActions.reduce((acc, a) => acc + (Number(a.pointsGain) || 0), 0),
         evaluatedAt: new Date().toISOString()
       };
+    },
+    applyHealthFix: async (actionKind) => {
+      if (actionKind === 'delay_startups') {
+        startupPrograms = startupPrograms.map((s) => (!s.Protected && s.Status === 'active'
+          ? { ...s, Enabled: false, Status: 'delayed', DelayedSeconds: 45, BootImpact: 'Low' }
+          : s));
+        return { success: true, note: 'Non-critical startups delayed (+45s)' };
+      }
+      if (actionKind === 'enable_doh') {
+        return { success: true, note: 'Encrypted Cloudflare DoH active on Ethernet' };
+      }
+      if (actionKind === 'flush_dns') {
+        healthMaintenanceState.lastDnsFlushAt = new Date().toISOString();
+        return { success: true, note: 'DNS cache flushed' };
+      }
+      if (actionKind === 'trim_ram' || actionKind === 'flush_ram') {
+        healthMaintenanceState.lastRamTrimAt = new Date().toISOString();
+        return { success: true, note: 'Reclaimed 412 MB idle RAM' };
+      }
+      if (actionKind === 'create_restore_point') {
+        healthMaintenanceState.lastRestorePointAt = new Date().toISOString();
+        return { success: true, note: 'Restore checkpoint ready' };
+      }
+      return { success: true, note: 'Completed' };
     },
     exportSuiteProfile: async (options = {}) => {
       const payload = {

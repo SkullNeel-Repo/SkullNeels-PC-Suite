@@ -876,8 +876,8 @@ export default function SystemOverviewTab({
             </div>
           </div>
 
-          {/* NVMe SMART Health & Laptop Battery Report */}
-          <HardwareHealthCards />
+          {/* Battery Health & Power Plan Intelligence */}
+          <HardwareHealthCards onSelectTab={onSelectTab} />
 
           {/* Sleep / Wake Drain Inspector & Windows Driver Age Advisor */}
           <PowerWakeInspectorPanel onLog={onLog} />

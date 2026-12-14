@@ -1,20 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Thermometer,
-  RefreshCw,
-  AlertTriangle,
   CheckCircle2,
   Zap,
-  Clock
+  ArrowUpRight,
+  RefreshCw
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
-
-function getDiskTone(grade) {
-  if (grade === 'Healthy') return 'keep';
-  if (grade === 'Warning') return 'warning';
-  if (grade === 'Critical') return 'danger';
-  return 'info';
-}
 
 function getBatteryTone(grade) {
   if (grade === 'Excellent' || grade === 'Good') return 'keep';
@@ -23,8 +14,7 @@ function getBatteryTone(grade) {
   return 'info';
 }
 
-export default function HardwareHealthCards() {
-  const [smartData, setSmartData] = useState(null);
+export default function HardwareHealthCards({ onSelectTab }) {
   const [batteryData, setBatteryData] = useState(null);
   const [powerPlans, setPowerPlans] = useState([]);
   const [switchingGuid, setSwitchingGuid] = useState(null);
@@ -34,12 +24,10 @@ export default function HardwareHealthCards() {
   const loadHealth = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const [smart, batt, plansRes] = await Promise.all([
-        window.electronAPI?.getDiskSmartHealth?.(force).catch(() => null),
+      const [batt, plansRes] = await Promise.all([
         window.electronAPI?.getBatteryHealth?.(force).catch(() => null),
         window.electronAPI?.listPowerPlans?.().catch(() => null)
       ]);
-      if (smart) setSmartData(smart);
       if (batt) setBatteryData(batt);
       if (plansRes?.ok && Array.isArray(plansRes.plans)) {
         setPowerPlans(plansRes.plans);
@@ -70,127 +58,12 @@ export default function HardwareHealthCards() {
     }
   };
 
-  const drives = Array.isArray(smartData?.drives) ? smartData.drives : [];
-
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-      {/* NVMe / SSD SMART Health & Wear Card */}
-      <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Icon3D name="smart_drive" size={22} active className="shrink-0" />
-            <div className="min-w-0">
-              <h3 className="text-xs font-mono font-extrabold uppercase tracking-wider text-white truncate">
-                NVMe / SSD SMART Health &amp; Wear Monitor
-              </h3>
-              <p className="text-[10px] font-mono text-slate-400">
-                100% User-Mode Windows Storage Reliability · Early Failure Warnings
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => loadHealth(true)}
-            disabled={loading}
-            className="chrono-well px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold text-slate-300 flex items-center gap-1 cursor-pointer hover:border-slate-500/60 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-            <span>DEEP SCAN</span>
-          </button>
-        </div>
-
-        {drives.length === 0 ? (
-          <div className="chrono-well rounded-xl p-4 text-xs text-slate-400 font-mono">
-            {loading ? 'Querying SMART storage reliability telemetry...' : 'No physical drive SMART counters exposed on this host.'}
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {drives.map((drv, idx) => {
-              const life = typeof drv.remainingLifePercent === 'number' ? drv.remainingLifePercent : null;
-              const wear = typeof drv.wearPercent === 'number' ? drv.wearPercent : (life !== null ? 100 - life : null);
-              const errors = (Number(drv.readErrorsTotal) || 0) + (Number(drv.writeErrorsTotal) || 0);
-              const tempC = typeof drv.temperatureC === 'number' ? drv.temperatureC : null;
-              const earlyWarnings = [];
-              if (errors > 0) earlyWarnings.push(`${errors} media error(s) logged — back up files now.`);
-              if (wear !== null && wear >= 70) earlyWarnings.push(`High flash wear (${wear}%) approaching rated TBW endurance.`);
-              if (tempC !== null && tempC >= 65) earlyWarnings.push(`Elevated drive temperature (${tempC}°C) — check NVMe cooling.`);
-              if (drv.grade === 'Critical') earlyWarnings.push('Windows Storage Reliability flagged degraded health.');
-
-              return (
-                <div key={drv.deviceId || `${drv.friendlyName}-${idx}`} className="chrono-well rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate" title={drv.friendlyName}>
-                        {drv.friendlyName}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-400">
-                        {drv.mediaType || 'Storage'} · {drv.busType || 'Bus N/A'} · {drv.sizeGB ? `${drv.sizeGB} GB` : 'Capacity N/A'}
-                      </div>
-                    </div>
-                    <span
-                      className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2 py-0.5 shrink-0"
-                      data-chip-tone={getDiskTone(drv.grade)}
-                    >
-                      {drv.grade || drv.healthStatus || 'Unknown'}
-                    </span>
-                  </div>
-
-                  {life !== null && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
-                        <span className="text-slate-400">DRIVE HEALTH / TBW LIFE REMAINING</span>
-                        <span className="font-bold text-white">
-                          {life}% <span className="text-slate-400">(Wear: {wear}%)</span>
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-slate-800/80 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            life >= 70 ? 'bg-emerald-400' : life >= 35 ? 'bg-amber-400' : 'bg-rose-500'
-                          }`}
-                          style={{ width: `${Math.max(2, Math.min(100, life))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono tabular-nums text-slate-300">
-                    <span className={`inline-flex items-center gap-1 ${tempC !== null && tempC >= 65 ? 'text-rose-400 font-bold' : ''}`}>
-                      <Thermometer className="w-3 h-3 text-[#ff661a]" />
-                      {tempC != null ? `${tempC}°C (${tempC >= 70 ? 'Hot' : tempC >= 55 ? 'Warm' : 'Cool'})` : 'Temp N/A'}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-cyan-400" />
-                      {drv.powerOnHours != null ? `${Number(drv.powerOnHours).toLocaleString()} hrs` : 'Hours N/A'}
-                    </span>
-                    <span className={`inline-flex items-center gap-1 ${errors > 0 ? 'text-rose-400 font-bold' : 'text-emerald-400'}`}>
-                      {errors > 0 ? <AlertTriangle className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
-                      {errors} Media Error{errors === 1 ? '' : 's'}
-                    </span>
-                  </div>
-
-                  {earlyWarnings.length > 0 && (
-                    <div role="alert" className="rounded-lg px-2.5 py-2 border border-amber-400/45 bg-amber-950/50 text-amber-200 text-[10.5px] font-mono space-y-0.5">
-                      <div className="font-bold flex items-center gap-1.5 text-amber-300">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>EARLY FAILURE ADVISORY</span>
-                      </div>
-                      {earlyWarnings.map((w, wi) => (
-                        <div key={wi}>• {w}</div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Battery Health & Windows Power Intelligence Card */}
+    <div className="space-y-4">
+      {/* Battery Health & Windows Power Intelligence Card (SMART Drive Monitor lives canonically in SSD / NVMe SMART tab) */}
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-3.5 flex flex-col justify-between">
         <div className="space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <Icon3D name="battery_health" size={22} active className="shrink-0" />
               <div className="min-w-0">
@@ -202,14 +75,35 @@ export default function HardwareHealthCards() {
                 </p>
               </div>
             </div>
-            {batteryData?.wearGrade && (
-              <span
-                className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2 py-0.5 shrink-0"
-                data-chip-tone={getBatteryTone(batteryData.wearGrade)}
+            <div className="flex items-center gap-2 shrink-0">
+              {onSelectTab && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('smart')}
+                  className="chrono-well hover:border-cyan-400/55 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold text-cyan-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>SSD / NVMe SMART Monitor</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => loadHealth(true)}
+                disabled={loading}
+                className="chrono-well px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold text-slate-300 flex items-center gap-1 cursor-pointer hover:border-slate-500/60 disabled:opacity-50"
               >
-                {batteryData.hasBattery ? batteryData.wearGrade : 'AC DESKTOP'}
-              </span>
-            )}
+                <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                <span>RESCAN</span>
+              </button>
+              {batteryData?.wearGrade && (
+                <span
+                  className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2 py-0.5 shrink-0"
+                  data-chip-tone={getBatteryTone(batteryData.wearGrade)}
+                >
+                  {batteryData.hasBattery ? batteryData.wearGrade : 'AC DESKTOP'}
+                </span>
+              )}
+            </div>
           </div>
 
           {!batteryData ? (
@@ -275,16 +169,16 @@ export default function HardwareHealthCards() {
             </div>
           )}
 
-          {/* Live Windows Power Plan Quick-Switcher (Also available in System Tray) */}
+          {/* Live Windows Power Plan Quick-Switcher */}
           {powerPlans.length > 0 && (
             <div className="chrono-well rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                  Windows Power Plan Switcher (Also in Tray)
+                  Windows Power Plan Switcher
                 </span>
                 <span className="text-[10px] font-mono text-cyan-300">powercfg /setactive</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
                 {powerPlans.map((plan) => (
                   <button
                     key={plan.guid}

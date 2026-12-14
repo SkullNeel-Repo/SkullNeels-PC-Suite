@@ -8,7 +8,6 @@ import {
   Thermometer
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
-import HudStyleGallery from '../gaming/HudStyleGallery';
 import { useActionModal } from '../../context/ActionModalContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -340,8 +339,6 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
         )}
         </div>
       </div>
-
-      <HudStyleGallery onLog={onLog} />
     </div>
   );
 }
