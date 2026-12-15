@@ -14,7 +14,7 @@ function computeFrameTimeMetrics(samplesMs) {
   let sum = 0;
   for (let i = 0; i < samplesMs.length; i++) {
     const v = Number(samplesMs[i]);
-    if (Number.isFinite(v) && v >= 0.4 && v <= FRAMETIME_MAX_GAP_MS) {
+    if (Number.isFinite(v) && v >= 0.01 && v <= FRAMETIME_MAX_GAP_MS) {
       valid.push(v);
       sum += v;
     }
@@ -67,7 +67,7 @@ class FrameTimeRingBuffer {
       this.fgPid = pid;
     }
     const v = Number(dtMs);
-    if (!Number.isFinite(v) || v < 0.4) return false;
+    if (!Number.isFinite(v) || v < 0.01) return false;
     if (v > FRAMETIME_MAX_GAP_MS) {
       this.reset(pid || this.fgPid);
       return false;

@@ -355,6 +355,47 @@ public static class SkullNeelTelemetry {
   [DllImport("advapi32.dll")]
   static extern uint CloseTrace(ulong traceHandle);
 
+  [DllImport("tdh.dll")]
+  static extern uint TdhGetEventInformation(
+    IntPtr pEvent, uint tdhContextCount, IntPtr pTdhContext,
+    IntPtr pBuffer, ref uint pBufferSize
+  );
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct TRACE_EVENT_INFO_HDR {
+    public Guid ProviderGuid;
+    public Guid EventGuid;
+    public uint E1, E2, E3, E4;
+    public uint DecodingSource;
+    public uint ProviderNameOffset;
+    public uint LevelNameOffset;
+    public uint ChannelNameOffset;
+    public uint KeywordsNameOffset;
+    public uint TaskNameOffset;
+    public uint OpcodeNameOffset;
+    public uint EventMessageOffset;
+    public uint ProviderMessageOffset;
+    public uint BinaryXMLOffset;
+    public uint BinaryXMLSize;
+    public uint ActivityIDNameOffset;
+    public uint RelatedActivityIDNameOffset;
+    public uint PropertyCount;
+    public uint TopLevelPropertyCount;
+    public uint Flags;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct EVENT_PROPERTY_INFO_ENTRY {
+    public uint Flags;
+    public uint NameOffset;
+    public ushort InType;
+    public ushort OutType;
+    public uint MapNameOffset;
+    public ushort Count;
+    public ushort Length;
+    public uint Reserved;
+  }
+
   // ── Shared Telemetry State ────────────────────────────────────────────────
   static string _wmiGpuName = "";
   static bool _wmiGpuAttempted = false;
@@ -547,8 +588,11 @@ public static class SkullNeelTelemetry {
     const int DXGI_ID_1 = unchecked((int)0xCA11C036);
     const int D3D9_ID_1 = 0x783ACA0A;
     const int DXGK_ID_1 = unchecked((int)0x802EC45A);
-    const int STREAM_COUNT = 5; // 0=DXGI(42), 1=DXGI_MPO(55), 2=D3D9(1), 3=DxgKrnl(171), 4=DxgKrnl(184)
-    const int RING_CAP = 512;
+    const int STREAM_COUNT = 6; // 0=DXGI(42), 1=DXGI_MPO(55), 2=D3D9(1), 3=DxgKrnl(171/215), 4=DxgKrnl(184), 5=DxgKrnl_Flip(469->259)
+    const int RING_CAP = 2048;
+
+    static readonly int _offUserDataLen = (int)Marshal.OffsetOf(typeof(EVENT_RECORD), "UserDataLength");
+    static readonly int _offUserData = (int)Marshal.OffsetOf(typeof(EVENT_RECORD), "UserData");
 
     sealed class TimestampRing {
       public readonly long[] Ts = new long[RING_CAP];
@@ -559,16 +603,107 @@ public static class SkullNeelTelemetry {
 
       public void Push(long tsEvent, long recvQpc, long minGapQpc) {
         if (tsEvent <= 0) return;
-        long gapFloor = tsEvent > 10000000000000000L ? 4000L : minGapQpc; // 0.4ms in 100ns or QPC ticks
+        long gapFloor = tsEvent > 10000000000000000L ? 100L : minGapQpc; // ~0.01ms duplicate floor (never drops burst/FG frames)
         if (Count > 0) {
-          // Discard out-of-order stale events or micro-duplicate Present triggers within same frame
-          if (tsEvent <= LastTs || (tsEvent - LastTs) < gapFloor) return;
+          if (tsEvent > LastTs) {
+            if ((tsEvent - LastTs) < gapFloor) return;
+          } else {
+            // Preserve slightly out-of-order multi-core ETW timestamps (within 50ms) in sorted order
+            long maxReorder = tsEvent > 10000000000000000L ? 500000L : (minGapQpc * 5000L);
+            if ((LastTs - tsEvent) > maxReorder) return;
+            int pos = Head;
+            int steps = 0;
+            int maxScan = Math.Min(Count, 32);
+            while (steps < maxScan) {
+              int prev = (pos - 1 + RING_CAP) % RING_CAP;
+              long prevTs = Ts[prev];
+              long diff = tsEvent - prevTs;
+              if (diff >= 0) {
+                if (diff < gapFloor) return;
+                break;
+              }
+              if ((prevTs - tsEvent) < gapFloor) return;
+              pos = prev;
+              steps++;
+            }
+            if (steps == maxScan) return;
+            int cur = Head;
+            for (int i = 0; i < steps; i++) {
+              int prev = (cur - 1 + RING_CAP) % RING_CAP;
+              Ts[cur] = Ts[prev];
+              cur = prev;
+            }
+            Ts[pos] = tsEvent;
+            Head = (Head + 1) % RING_CAP;
+            if (Count < RING_CAP) Count++;
+            if (recvQpc > LastRecvQpc) LastRecvQpc = recvQpc;
+            return;
+          }
         }
         Ts[Head] = tsEvent;
         Head = (Head + 1) % RING_CAP;
         if (Count < RING_CAP) Count++;
         LastTs = tsEvent;
         LastRecvQpc = recvQpc;
+      }
+    }
+
+    struct PendingFlipEntry {
+      public uint SubmitSeq;
+      public uint Pid;
+      public long EnqueuedQpc;
+      public bool Consumed;
+    }
+
+    const int FLIP_MAP_SIZE = 4096;
+    const int FLIP_MAP_MASK = FLIP_MAP_SIZE - 1;
+    static readonly PendingFlipEntry[] _pendingFlips = new PendingFlipEntry[FLIP_MAP_SIZE];
+
+    // Cached TDH layout for DxgKrnl MMIOFlipMultiPlaneOverlay (259) across Windows 10/11 versions
+    static readonly Dictionary<ushort, long> _mmioFlipSeqLayout = new Dictionary<ushort, long>();
+
+    static void ResolveMmioFlipSeqLayout(IntPtr pRec, ushort eid, byte ver, out int offset, out int size) {
+      offset = 16;
+      size = 8;
+      long packed;
+      lock (_mmioFlipSeqLayout) {
+        if (_mmioFlipSeqLayout.TryGetValue(ver, out packed)) {
+          offset = (int)(packed & 0xFFFF);
+          size = (int)((packed >> 16) & 0xFFFF);
+          return;
+        }
+      }
+      uint sz = 16384;
+      IntPtr buf = IntPtr.Zero;
+      try {
+        buf = Marshal.AllocHGlobal((int)sz);
+        if (TdhGetEventInformation(pRec, 0, IntPtr.Zero, buf, ref sz) == 0) {
+          uint topCount = (uint)Marshal.ReadInt32(buf, (int)Marshal.OffsetOf(typeof(TRACE_EVENT_INFO_HDR), "TopLevelPropertyCount"));
+          uint teiSize = (uint)Marshal.SizeOf(typeof(TRACE_EVENT_INFO_HDR));
+          uint epiSize = (uint)Marshal.SizeOf(typeof(EVENT_PROPERTY_INFO_ENTRY));
+          int curOff = 0;
+          for (uint i = 0; i < topCount; i++) {
+            IntPtr ep = new IntPtr(buf.ToInt64() + teiSize + i * epiSize);
+            uint nameOff = (uint)Marshal.ReadInt32(ep, (int)Marshal.OffsetOf(typeof(EVENT_PROPERTY_INFO_ENTRY), "NameOffset"));
+            ushort len = (ushort)Marshal.ReadInt16(ep, (int)Marshal.OffsetOf(typeof(EVENT_PROPERTY_INFO_ENTRY), "Length"));
+            string pname = (nameOff > 0 && nameOff < sz) ? Marshal.PtrToStringUni(new IntPtr(buf.ToInt64() + nameOff)) : "";
+            if (string.Equals(pname, "FlipSubmitSequence", StringComparison.Ordinal)) {
+              if (len == 4 || len == 8) {
+                offset = curOff;
+                size = len;
+              }
+              break;
+            }
+            if (len == 0) break;
+            curOff += len;
+          }
+        }
+      } catch {
+      } finally {
+        if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+      }
+      lock (_mmioFlipSeqLayout) {
+        _mmioFlipSeqLayout[ver] = ((long)(uint)size << 16) | (uint)offset;
       }
     }
 
@@ -690,7 +825,7 @@ public static class SkullNeelTelemetry {
       long tickFreq = tsEvent > 10000000000000000L ? 10000000L : _qpcFreq;
       if (tickFreq <= 0) return;
       double dtMs = ((double)(tsEvent - _ftLastTs) * 1000.0) / (double)tickFreq;
-      if (dtMs < 0.4) return;
+      if (dtMs < 0.01) return;
       if (dtMs > 2000.0) {
         // >2,000 ms pause (Alt-Tab / loading stall): reset cleanly so lows are never skewed
         _ftHead = 0;
@@ -712,13 +847,21 @@ public static class SkullNeelTelemetry {
       fps01Low = -1f;
       if (_ftCount < 1) return;
 
-      double sum = 0.0;
+      // Average frame time over trailing ~1.0s window (matching 1s FPS) while keeping 1,500 samples for 1%/0.1% lows
+      double winSum = 0.0;
+      int winCount = 0;
       for (int i = 0; i < _ftCount; i++) {
-        double v = _ftSamples[i];
-        sum += v;
-        _ftSortBuf[i] = v;
+        int idx = (_ftHead - 1 - i + FRAMETIME_CAP) % FRAMETIME_CAP;
+        double v = _ftSamples[idx];
+        winSum += v;
+        winCount++;
+        if (winCount >= 2 && winSum >= 1000.0) break;
       }
-      avgFrameTimeMs = (float)(sum / _ftCount);
+      if (winCount > 0) avgFrameTimeMs = (float)(winSum / winCount);
+
+      for (int i = 0; i < _ftCount; i++) {
+        _ftSortBuf[i] = _ftSamples[i];
+      }
 
       if (_ftCount < 100) return;
 
@@ -759,9 +902,87 @@ public static class SkullNeelTelemetry {
     static void OnEtwRecord(IntPtr pRec) {
       if (!_active || pRec == IntPtr.Zero) return;
       uint pid = (uint)Marshal.ReadInt32(pRec, 12);
-      if (pid <= 4) return;
       int prov1 = Marshal.ReadInt32(pRec, 24);
       ushort eid = (ushort)Marshal.ReadInt16(pRec, 40);
+
+      if (prov1 == DXGK_ID_1) {
+        if (eid == 469) {
+          if (pid <= 4) return;
+          ushort ulen = (ushort)Marshal.ReadInt16(pRec, _offUserDataLen);
+          IntPtr uptr = Marshal.ReadIntPtr(pRec, _offUserData);
+          if (uptr == IntPtr.Zero || ulen < 16) return;
+          uint pktType = unchecked((uint)Marshal.ReadInt32(uptr, 8));
+          uint subSeq = unchecked((uint)Marshal.ReadInt32(uptr, 12));
+          if ((pktType == 3U || pktType == 7U) && subSeq != 0U) {
+            long qpc469;
+            QueryPerformanceCounter(out qpc469);
+            lock (_lock) {
+              _pendingFlips[subSeq & FLIP_MAP_MASK] = new PendingFlipEntry {
+                SubmitSeq = subSeq,
+                Pid = pid,
+                EnqueuedQpc = qpc469,
+                Consumed = false
+              };
+            }
+          }
+          return;
+        }
+        if (eid == 259) {
+          long tsFlip = Marshal.ReadInt64(pRec, 16);
+          if (tsFlip <= 0) return;
+          ushort ulen = (ushort)Marshal.ReadInt16(pRec, _offUserDataLen);
+          IntPtr uptr = Marshal.ReadIntPtr(pRec, _offUserData);
+          if (uptr == IntPtr.Zero) return;
+          byte ver = Marshal.ReadByte(pRec, 42);
+          int fOff, fSize;
+          ResolveMmioFlipSeqLayout(pRec, eid, ver, out fOff, out fSize);
+          if (ulen < fOff + fSize) return;
+          uint hiSeq = 0U, loSeq = 0U;
+          if (fSize == 8) {
+            ulong flipSeq64 = unchecked((ulong)Marshal.ReadInt64(uptr, fOff));
+            hiSeq = (uint)(flipSeq64 >> 32);
+            loSeq = (uint)(flipSeq64 & 0xFFFFFFFFUL);
+          } else {
+            loSeq = unchecked((uint)Marshal.ReadInt32(uptr, fOff));
+          }
+          long qpc259;
+          QueryPerformanceCounter(out qpc259);
+          lock (_lock) {
+            uint matchedPid = 0U;
+            if (hiSeq != 0U) {
+              int idx = (int)(hiSeq & FLIP_MAP_MASK);
+              if (_pendingFlips[idx].SubmitSeq == hiSeq && !_pendingFlips[idx].Consumed &&
+                  (qpc259 - _pendingFlips[idx].EnqueuedQpc) <= (_qpcFreq * 2L)) {
+                matchedPid = _pendingFlips[idx].Pid;
+                _pendingFlips[idx].Consumed = true;
+              }
+            }
+            if (matchedPid == 0U && loSeq != 0U) {
+              int idx = (int)(loSeq & FLIP_MAP_MASK);
+              if (_pendingFlips[idx].SubmitSeq == loSeq && !_pendingFlips[idx].Consumed &&
+                  (qpc259 - _pendingFlips[idx].EnqueuedQpc) <= (_qpcFreq * 2L)) {
+                matchedPid = _pendingFlips[idx].Pid;
+                _pendingFlips[idx].Consumed = true;
+              }
+            }
+            if (matchedPid > 4U) {
+              PidTracker ftr;
+              if (!_trackers.TryGetValue(matchedPid, out ftr)) {
+                ftr = new PidTracker(matchedPid);
+                _trackers[matchedPid] = ftr;
+              }
+              ftr.Streams[5].Push(tsFlip, qpc259, _minGapQpc);
+              if (qpc259 > ftr.LastRecvQpc) ftr.LastRecvQpc = qpc259;
+              if (_ftTargetPid == matchedPid && _ftTargetStreamIdx == 5) {
+                PushFrameTimeEventLocked(tsFlip, qpc259);
+              }
+            }
+          }
+          return;
+        }
+      }
+
+      if (pid <= 4) return;
 
       int streamIdx = -1;
       if (prov1 == DXGI_ID_1) {
@@ -770,7 +991,7 @@ public static class SkullNeelTelemetry {
       } else if (prov1 == D3D9_ID_1) {
         if (eid == 1) streamIdx = 2;
       } else if (prov1 == DXGK_ID_1) {
-        if (eid == 171) streamIdx = 3;
+        if (eid == 171 || eid == 215) streamIdx = 3;
         else if (eid == 184) streamIdx = 4;
       }
       if (streamIdx < 0) return;
@@ -781,8 +1002,8 @@ public static class SkullNeelTelemetry {
       // PresentMon-style user-mode DXGI payload filtering (skip no-op test/discarded presents)
       ulong swapChainPtr = 0;
       if (streamIdx == 0 || streamIdx == 1) {
-        ushort userDataLen = (ushort)Marshal.ReadInt16(pRec, 84);
-        IntPtr userDataPtr = Marshal.ReadIntPtr(pRec, 96);
+        ushort userDataLen = (ushort)Marshal.ReadInt16(pRec, _offUserDataLen);
+        IntPtr userDataPtr = Marshal.ReadIntPtr(pRec, _offUserData);
         if (userDataPtr != IntPtr.Zero && userDataLen >= 16) {
           swapChainPtr = unchecked((ulong)Marshal.ReadInt64(userDataPtr, 0));
           uint presentFlags = unchecked((uint)Marshal.ReadInt32(userDataPtr, 8));
@@ -1007,6 +1228,7 @@ public static class SkullNeelTelemetry {
     }
 
     static string StreamLabel(int idx) {
+      if (idx == 5) return "ETW Flip";
       if (idx == 0 || idx == 1) return "ETW DXGI";
       if (idx == 2) return "ETW D3D9";
       if (idx == 3) return "ETW Vulkan/GL";
@@ -1052,9 +1274,18 @@ public static class SkullNeelTelemetry {
       if (spanSec < 0.04) return -1f;
 
       float fps = (float)((inWin - 1) / spanSec);
-      if (fps < 1f || fps > 2000f) return -1f;
+      if (fps < 1f || fps > 5000f) return -1f;
       usedCount = inWin;
       return fps;
+    }
+
+    static int StreamRank(int idx) {
+      if (idx == 5) return 0; // ETW Flip (MMIOFlip)
+      if (idx == 0) return 1; // ETW DXGI
+      if (idx == 2) return 2; // ETW D3D9
+      if (idx == 1) return 3; // ETW DXGI MPO
+      if (idx == 3) return 4; // ETW Vulkan/GL
+      return 5;               // ETW Present
     }
 
     static readonly int[] _streamPriority = new[] { 0, 2, 1, 3, 4 };
@@ -1063,6 +1294,9 @@ public static class SkullNeelTelemetry {
       sample = new TrackerSample();
       sample.Pid = tr.Pid;
       sample.Name = procName;
+
+      TrackerSample apiSample = new TrackerSample();
+      bool hasApi = false;
 
       // Pass 1: Prefer higher-priority swapchain stream with steady >= 3 frames
       for (int pass = 0; pass < 2; pass++) {
@@ -1073,14 +1307,40 @@ public static class SkullNeelTelemetry {
           long latestTs;
           float fps = ComputeRingFps(tr.Streams[si], nowQpc, maxStaleQpc, out fc, out latestTs);
           if (fps >= 1f && fc >= minFrames) {
-            sample.Fps = fps;
-            sample.FrameCount = fc;
-            sample.LatestTs = latestTs;
-            sample.StreamIdx = si;
-            sample.Source = StreamLabel(si);
-            return true;
+            apiSample.Pid = tr.Pid;
+            apiSample.Name = procName;
+            apiSample.Fps = fps;
+            apiSample.FrameCount = fc;
+            apiSample.LatestTs = latestTs;
+            apiSample.StreamIdx = si;
+            apiSample.Source = StreamLabel(si);
+            hasApi = true;
+            break;
           }
         }
+        if (hasApi) break;
+      }
+
+      // Evaluate hardware MMIOFlip (469->259) stream for true GPU/display-paced cadence (handles DLSS-G/MFG/Reflex bursts)
+      int flipFc;
+      long flipLatestTs;
+      float flipFps = ComputeRingFps(tr.Streams[5], nowQpc, maxStaleQpc, out flipFc, out flipLatestTs);
+      if (flipFps >= 1f && flipFc >= 3) {
+        bool alreadyOnFlip = (_ftTargetPid == tr.Pid && _ftTargetStreamIdx == 5);
+        float minRatio = alreadyOnFlip ? 0.75f : 0.90f;
+        if (!hasApi || flipFps >= (apiSample.Fps * minRatio)) {
+          sample.Fps = flipFps;
+          sample.FrameCount = flipFc;
+          sample.LatestTs = flipLatestTs;
+          sample.StreamIdx = 5;
+          sample.Source = StreamLabel(5);
+          return true;
+        }
+      }
+
+      if (hasApi) {
+        sample = apiSample;
+        return true;
       }
       return false;
     }
@@ -1116,7 +1376,7 @@ public static class SkullNeelTelemetry {
       if (_active) return;
       try {
         QueryPerformanceFrequency(out _qpcFreq);
-        _minGapQpc = _qpcFreq > 0 ? (_qpcFreq / 2500L) : 4000L; // 0.4ms min distinct frame spacing
+        _minGapQpc = _qpcFreq > 0 ? Math.Max(1L, _qpcFreq / 100000L) : 100L; // ~0.01ms duplicate floor (preserves burst/FG presents)
 
         _activeSessionName = SESSION_NAME;
         var p = BuildSessionProps();
@@ -1213,6 +1473,7 @@ public static class SkullNeelTelemetry {
       lock (_lock) {
         _trackers.Clear();
         ResetFrameTimeRingLocked(0, -1, 0);
+        Array.Clear(_pendingFlips, 0, _pendingFlips.Length);
       }
       _stickyPid = 0;
       _stickyName = "";
@@ -1318,7 +1579,9 @@ public static class SkullNeelTelemetry {
         }
 
         if (!isUtil && s.FrameCount >= 4) {
-          if (!hasBestGame || s.StreamIdx < bestGameSmp.StreamIdx || (s.StreamIdx == bestGameSmp.StreamIdx && s.FrameCount > bestGameSmp.FrameCount)) {
+          int sr = StreamRank(s.StreamIdx);
+          int br = hasBestGame ? StreamRank(bestGameSmp.StreamIdx) : 99;
+          if (!hasBestGame || sr < br || (sr == br && s.FrameCount > bestGameSmp.FrameCount)) {
             bestGameSmp = s;
             hasBestGame = true;
           }

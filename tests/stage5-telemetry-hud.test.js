@@ -520,3 +520,26 @@ test('Stage 5: Opacity/hotkey validation, xlarge->medium shrink fix (remeasure: 
   assert.match(layoutJs, /setIgnoreMouseEvents\(\s*true\s*\)/);
   assert.doesNotMatch(layoutJs, /setIgnoreMouseEvents\s*\([^)]*forward\s*:\s*true/);
 });
+
+test('Stage 5 regression: sub-0.4ms FrameGen/high-FPS bursts are preserved and telemetry_native.cs uses _offUserDataLen + ETW Flip correlation', () => {
+  // 1. Sub-0.4ms frame bursts (e.g., 0.15ms CPU-queued FrameGen presents) must not be dropped by a 0.4ms floor
+  const burstSamples = [...Array(120).fill(0.2), ...Array(120).fill(7.2)];
+  const burstRes = hardware.computeFrameTimeMetrics(burstSamples);
+  assert.equal(burstRes.count, 240);
+  assert.ok(burstRes.avgFrameTimeMs < 4.0, `Expected sub-0.4ms bursts preserved in average, got ${burstRes.avgFrameTimeMs}`);
+
+  const ring = new hardware.FrameTimeRingBuffer();
+  assert.equal(ring.push(0.15, 4444), true, '0.15ms valid frame interval must not be discarded');
+  assert.equal(ring.push(0.005, 4444), false, 'sub-0.01ms duplicate timestamp must be ignored');
+
+  // 2. Native C# ETW FPS tracker invariants
+  const cs = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'telemetry_native.cs'), 'utf8');
+  assert.match(cs, /Marshal\.OffsetOf\(typeof\(EVENT_RECORD\),\s*"UserDataLength"\)/);
+  assert.doesNotMatch(cs, /Marshal\.ReadInt16\(pRec,\s*84\)/, 'Must never read ExtendedDataCount (offset 84) as UserDataLength');
+  assert.match(cs, /const\s+int\s+RING_CAP\s*=\s*2048\s*;/);
+  assert.match(cs, /eid\s*==\s*469/);
+  assert.match(cs, /eid\s*==\s*259/);
+  assert.match(cs, /ResolveMmioFlipSeqLayout/);
+  assert.match(cs, /eid\s*==\s*171\s*\|\|\s*eid\s*==\s*215/);
+  assert.doesNotMatch(cs, /if\s*\(\s*dtMs\s*<\s*0\.4\s*\)\s*return\s*;/);
+});
