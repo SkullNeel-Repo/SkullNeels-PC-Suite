@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.2.2",
+      "date": "2026-12-15",
+      "title": "SkullNeel's PC Suite v2.2.2 — Accurate ETW Flip, Frame-Gen & 1%/0.1% Low Telemetry",
+      "changes": [
+        "Added DxgKrnl PresentQueuePacket (469) to MMIOFlipMultiPlaneOverlay (259) hardware flip correlation (ETW Flip) with TDH-resolved offsets and PresentHistoryDetailed (215) support for accurate GPU/display-paced frame timing."
+      ],
+      "fixes": [
+        "Fixed EVENT_RECORD UserDataLength offset (84 -> 86) in sn_telemetry.exe so primary DXGI swapchain isolation and DXGI_PRESENT_TEST / DO_NOT_SEQUENCE filtering execute properly.",
+        "Removed the 0.4 ms frame-gap floor in ETW and FrameTimeRingBuffer math so DLSS Frame Generation / Multi-Frame Generation / Reflex 2 CPU Present bursts and >2,500 FPS workloads are no longer under-counted.",
+        "Expanded ETW timestamp ring capacity to 2,048 samples, preserved slightly out-of-order multi-core ETW timestamps, and aligned live avgFrameTimeMs with the trailing 1.0 s window."
+      ]
+    },
+    {
       "version": "2.2.1",
       "date": "2026-12-14",
       "title": "SkullNeel's PC Suite v2.2.1 — Unified Feature Homes, Protected Startups & 1-Click PC Health",
