@@ -236,7 +236,7 @@ export default React.memo(function ChronoGaugeCard({
     <div
       onClick={onClick}
       data-gauge-variant={collector.gaugeVariant}
-      className={`chrono-plate chrono-plate-hover rounded-[22px] p-5 pb-6 flex flex-col items-center justify-center relative ${
+      className={`chrono-plate chrono-plate-hover rounded-[22px] p-5 sm:p-6 pb-7 flex flex-col items-center justify-center relative ${
         onClick ? 'cursor-pointer' : ''
       }`}
     >
@@ -301,7 +301,7 @@ export default React.memo(function ChronoGaugeCard({
 
         {/* Center Dial Cap (High-Contrast Dark & Light Theme Support) */}
         <div
-          className={`chrono-dial-face absolute inset-[17%] rounded-full flex flex-col items-center justify-center z-20 px-2 text-center select-none ${
+          className={`chrono-dial-face absolute inset-[16%] rounded-full flex flex-col items-center justify-center z-20 px-2.5 text-center select-none ${
             isLightTheme
               ? 'bg-gradient-to-b from-white via-slate-50 to-slate-100 border shadow-[0_6px_14px_rgba(15,23,42,0.14),inset_0_1px_1px_rgba(255,255,255,0.95)]'
               : 'bg-gradient-to-b from-[#171c26] via-[#10141c] to-[#0a0d13] border shadow-[0_8px_18px_rgba(0,0,0,0.9),inset_0_1px_1px_rgba(255,255,255,0.12)]'
@@ -310,14 +310,14 @@ export default React.memo(function ChronoGaugeCard({
             borderColor: isLightTheme ? `${collector.gaugeAccent}44` : `${collector.gaugeAccent}42`
           }}
         >
-          <span className={`text-[11px] font-sans font-bold tracking-[0.16em] uppercase ${isLightTheme ? 'text-slate-600' : 'text-slate-300'}`}>
+          <span className={`text-[10.5px] font-sans font-bold tracking-[0.16em] uppercase ${isLightTheme ? 'text-slate-600' : 'text-slate-300'}`}>
             {label}
           </span>
           <span className={`${valueClass} tabular-nums tracking-tight leading-none mt-1 font-sans ${isLightTheme ? 'text-slate-900' : 'text-white'}`}>
             {valueText}
           </span>
           {subLabel && (
-            <span className={`text-[10px] font-mono mt-1.5 truncate max-w-[95%] ${isLightTheme ? 'text-slate-600' : 'text-slate-400'}`}>
+            <span className={`text-[9.5px] font-mono font-semibold tracking-tight mt-1.5 max-w-full whitespace-nowrap leading-tight ${isLightTheme ? 'text-slate-600' : 'text-slate-300/90'}`}>
               {subLabel}
             </span>
           )}

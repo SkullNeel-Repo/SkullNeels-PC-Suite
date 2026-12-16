@@ -110,20 +110,20 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
   return (
     <section
       aria-label="Smart Semantic and Screenshot Diagnostic Search"
-      className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4"
+      className="chrono-plate rounded-2xl p-5 sm:p-6 space-y-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Icon3D name="semantic_match" size={22} active className="shrink-0" />
-            <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
+            <h3 className="text-base font-extrabold tracking-wide text-white uppercase">
               Smart Semantic &amp; Screenshot Match
             </h3>
             <span className="text-[10.5px] font-mono font-bold text-cyan-300">
               100% Free Local TF-IDF · Zero API Key
             </span>
           </div>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
             Describe any Windows symptom in plain English or attach a screenshot to jump directly to the best PC Suite module offline.
           </p>
         </div>
@@ -246,17 +246,17 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
             <span>{searchResult.dimensions}-dim vectors</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {searchResult.matches.map((match) => (
-              <div key={match.id} className="chrono-well rounded-xl p-3 flex flex-col justify-between gap-2.5">
-                <div className="space-y-1">
+              <div key={match.id} className="chrono-well rounded-xl p-4 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white truncate">{match.title}</span>
+                    <span className="text-[13px] font-bold text-white truncate">{match.title}</span>
                     <span className="safety-chip rounded-full border font-mono font-bold" data-chip-tone="keep">
                       {match.matchPercent}% ({match.similarity.toFixed(2)})
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-snug">{match.description}</p>
+                  <p className="text-xs text-slate-400 leading-relaxed">{match.description}</p>
                 </div>
 
                 <div className="space-y-1.5">

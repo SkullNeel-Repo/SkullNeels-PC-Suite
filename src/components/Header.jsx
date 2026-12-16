@@ -229,11 +229,13 @@ export default React.memo(function Header({
               </div>
 
               <button
+                type="button"
                 onClick={onRefreshStats}
+                aria-label="Refresh hardware telemetry"
                 title="Refresh hardware telemetry"
                 className="hover:text-[#ff661a] text-slate-500 transition cursor-pointer p-0.5"
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className="w-3 h-3" aria-hidden="true" />
               </button>
             </div>
 
@@ -641,25 +643,31 @@ export default React.memo(function Header({
         {/* Minimal Glass Window Controls */}
         <div className="flex items-center space-x-0.5 pl-1 border-l border-white/10">
           <button
+            type="button"
             onClick={handleMinimize}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
+            aria-label="Minimize to Taskbar"
             title="Minimize to Taskbar"
           >
-            <Minus className="w-3.5 h-3.5" />
+            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={handleMaximize}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
+            aria-label="Maximize Window"
             title="Maximize"
           >
-            <Square className="w-3 h-3" />
+            <Square className="w-3 h-3" aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={handleClose}
             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-white hover:bg-rose-600/80 rounded-lg transition cursor-pointer"
+            aria-label={traySettings.closeToTray ? 'Minimize to System Tray' : 'Quit Application'}
             title={traySettings.closeToTray ? 'Minimize to System Tray (Right-click tray icon to Quit)' : 'Quit Application'}
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>

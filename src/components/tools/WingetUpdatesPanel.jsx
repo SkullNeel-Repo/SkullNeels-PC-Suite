@@ -18,6 +18,7 @@ import {
 import SafetyTierBadge from '../SafetyTierBadge';
 import StickyActionBar from '../StickyActionBar';
 import { classifyWingetFallback } from '../../hooks/useSafetyAndRig';
+import AppBrandLogo from '../appstore/AppBrandLogo';
 
 const WINGET_CATEGORY_TABS = [
   { id: 'all', label: 'All' },
@@ -57,7 +58,8 @@ export default function WingetUpdatesPanel({
   onScanWinget,
   onUpdateAllSafeWinget,
   onUpdateWingetPackage,
-  onAbortWinget
+  onAbortWinget,
+  hideInlineSearch = false
 }) {
   const updatesOverviewSafety = resolveSafety?.('winget_updates') || {
     tier: 'safe_recommended',
@@ -92,22 +94,24 @@ export default function WingetUpdatesPanel({
               )}
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Scans outdated stable applications via Windows Package Manager (winget.exe). Unstable/beta builds, protected launchers, and flagged releases are guarded automatically.
+              Lists only apps with available stable updates. Updates apply in-place at each app&apos;s original install folder — unstable/beta builds, protected launchers, and flagged releases are guarded.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={wingetSearch}
-                onChange={(e) => setWingetSearch(e.target.value)}
-                aria-label="Filter outdated Winget packages"
-                placeholder="Filter packages..."
-                className="bg-[#07090e] border border-[#1b2230] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#ff5500] font-mono"
-              />
-            </div>
+            {!hideInlineSearch && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={wingetSearch}
+                  onChange={(e) => setWingetSearch(e.target.value)}
+                  aria-label="Filter outdated Winget packages"
+                  placeholder="Filter packages..."
+                  className="bg-[#07090e] border border-[#1b2230] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#ff5500] font-mono"
+                />
+              </div>
+            )}
 
             <button
               type="button"
@@ -163,7 +167,7 @@ export default function WingetUpdatesPanel({
         {/* Category Filter Pills + Safe & Stable Batch Selector */}
         {wingetHasScanned && outdatedApps.length > 0 && (
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Winget package categories">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Winget package categories">
               {WINGET_CATEGORY_TABS.map((tab) => {
                 const isActive = wingetCategoryFilter === tab.id;
                 const count = wingetCategoryCounts[tab.id] ?? 0;
@@ -171,8 +175,7 @@ export default function WingetUpdatesPanel({
                   <button
                     key={tab.id}
                     type="button"
-                    role="tab"
-                    aria-selected={isActive}
+                    aria-pressed={isActive}
                     onClick={() => setWingetCategoryFilter?.(tab.id)}
                     className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold transition cursor-pointer border inline-flex items-center gap-1.5 ${
                       isActive
@@ -353,8 +356,9 @@ export default function WingetUpdatesPanel({
                       </td>
 
                       <th scope="row" className="px-3 py-3 font-sans font-bold text-white align-top space-y-2 min-w-[290px]">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate max-w-[260px]" title={pkg.name}>{pkg.name}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <AppBrandLogo name={pkg.name} publisher={pkg.id} size={28} />
+                          <span className="truncate max-w-[230px]" title={pkg.name}>{pkg.name}</span>
 
                           {pkg.protected && (
                             <span className="inline-flex items-center space-x-1 text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-500/45 text-amber-300 shrink-0">

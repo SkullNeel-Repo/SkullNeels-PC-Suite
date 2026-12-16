@@ -231,9 +231,9 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
   const pendingExecutableCount = pendingActions.filter((a) => EXECUTABLE_KINDS.has(a.actionKind)).length;
 
   return (
-    <div data-health-wizard-card="true" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5 min-w-0">
+    <div data-health-wizard-card="true" className="chrono-plate rounded-2xl p-5 sm:p-6 space-y-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
           <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
             <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
               <circle
@@ -261,50 +261,50 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
               <span data-health-score-value={score} className="text-lg font-mono font-black text-white leading-none">
                 {loading ? '--' : score}
               </span>
-              <span className="text-[9px] font-mono font-bold text-slate-400 mt-0.5">
+              <span className="text-[10px] font-mono font-bold text-slate-300 mt-0.5">
                 {plan?.grade || '--'}
               </span>
             </div>
           </div>
 
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Icon3D name="health_score" size={24} active className="shrink-0" />
-              <h3 className="text-sm font-black uppercase tracking-wider text-white">
+              <h3 className="text-base font-black uppercase tracking-wider text-white leading-snug">
                 PC Health Score &amp; Guided Maintenance
               </h3>
               {plan?.statusLabel && (
                 <span
-                  className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2 py-0.5"
+                  className="safety-chip rounded-full border font-mono font-bold text-[10px] px-2.5 py-0.5"
                   data-chip-tone={getGradeTone(plan.grade)}
                 >
                   {plan.statusLabel}
                 </span>
               )}
               {lastGainBanner && lastGainBanner.scoreDelta > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-950/70 text-emerald-300 font-mono font-bold text-[10px] px-2 py-0.5">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-950/70 text-emerald-300 font-mono font-bold text-[10px] px-2.5 py-0.5">
                   <TrendingUp className="w-3 h-3" />
                   <span>+{lastGainBanner.scoreDelta} PTS ({lastGainBanner.scoreBefore} → {lastGainBanner.scoreAfter})</span>
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
               1-click safe maintenance &amp; fix engine — click <strong className="text-emerald-400">1-Click Fix All</strong> or fix any card individually. Protected OS/launcher startups are automatically excluded.
             </p>
             {Number(plan?.protectedStartupsCount) > 0 && (
-              <div className="text-[10px] font-mono text-cyan-300/90">
+              <div className="text-[11px] font-mono text-cyan-300/95">
                 ✓ {plan.protectedStartupsCount} protected OS / security / launcher startup app(s) safely excluded from penalties
               </div>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={loadPlan}
             disabled={loading || running}
-            className="chrono-well hover:border-slate-500/60 px-3 py-2 rounded-xl text-[11px] font-mono font-bold text-slate-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="chrono-well hover:border-slate-500/60 px-3.5 py-2 rounded-xl text-[11px] font-mono font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>RE-SCORE</span>
@@ -337,16 +337,16 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
 
       {/* Active Deductions Row (fixed issues vanish immediately) */}
       {Array.isArray(plan?.deductions) && plan.deductions.length > 0 && (
-        <div data-health-deductions="true" className="flex flex-wrap gap-2">
+        <div data-health-deductions="true" className="flex flex-wrap gap-2.5">
           {plan.deductions.map((ded, idx) => (
             <div
               key={ded.id || `${ded.area}-${idx}`}
-              className="chrono-well rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-mono"
+              className="chrono-well rounded-xl px-3 py-2 flex items-center gap-2 text-[11px] font-mono leading-snug"
             >
-              <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="font-bold text-amber-300">{ded.points}</span>
-              <span className="text-slate-300">{ded.area}:</span>
-              <span className="text-slate-400">{ded.detail}</span>
+              <span className="text-slate-200 font-semibold">{ded.area}:</span>
+              <span className="text-slate-300/90">{ded.detail}</span>
             </div>
           ))}
         </div>
@@ -354,7 +354,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
 
       {/* Pending Action Plan Checklist */}
       {pendingActions.length > 0 ? (
-        <div data-health-pending-actions="true" className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div data-health-pending-actions="true" className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {pendingActions.map((action) => {
             const isExecutable = EXECUTABLE_KINDS.has(action.actionKind);
             const isChecked = selectedIds.includes(action.id);
@@ -372,7 +372,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                       }
                     : undefined
                 }
-                className={`chrono-well rounded-xl p-3 border transition flex flex-col justify-between gap-2 ${
+                className={`chrono-well rounded-xl p-4 border transition flex flex-col justify-between gap-3 ${
                   isExecutable ? 'cursor-pointer' : ''
                 } ${
                   isChecked
@@ -380,7 +380,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                     : 'border-transparent hover:border-slate-600/50'
                 }`}
               >
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       {isExecutable ? (
@@ -397,7 +397,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                       ) : (
                         <Icon3D name="security" size={14} active className="shrink-0" />
                       )}
-                      <span className="text-xs font-bold text-white leading-tight truncate" title={action.title}>
+                      <span className="text-[13px] font-extrabold text-white leading-snug truncate" title={action.title}>
                         {action.title}
                       </span>
                     </div>
@@ -405,18 +405,18 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                     {status?.state === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                     {status?.state === 'warn' && <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
                     {!status && Number(action.pointsValue) > 0 && (
-                      <span className="text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/35 px-1.5 py-0.5 rounded shrink-0">
+                      <span className="text-[10px] font-mono font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/35 px-2 py-0.5 rounded shrink-0">
                         +{action.pointsValue} pts
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-snug">{action.description}</p>
+                  <p className="text-xs text-slate-300/90 leading-relaxed">{action.description}</p>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <SafetyTierBadge tier={action.tier || 'safe_recommended'} compact />
                   {status?.note ? (
-                    <span className={`text-[10px] font-mono truncate ${status.state === 'warn' ? 'text-amber-300' : 'text-emerald-300'}`}>{status.note}</span>
+                    <span className={`text-[10.5px] font-mono truncate ${status.state === 'warn' ? 'text-amber-300' : 'text-emerald-300'}`}>{status.note}</span>
                   ) : isExecutable ? (
                     <button
                       type="button"
@@ -425,7 +425,7 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                         e.stopPropagation();
                         runActionsBatch([action]);
                       }}
-                      className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/45 text-emerald-300 flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                      className="text-[10.5px] font-mono font-bold px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/45 text-emerald-300 flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
                     >
                       <Play className="w-2.5 h-2.5 fill-current" />
                       <span>FIX NOW</span>
@@ -437,13 +437,13 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
                         e.stopPropagation();
                         onSelectTab(action.targetTab, action.targetSubTab || null);
                       }}
-                      className="text-[10px] font-mono font-bold text-[#ff7029] hover:underline flex items-center gap-0.5 cursor-pointer"
+                      className="text-[10.5px] font-mono font-bold text-[#ff7029] hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
                       <span>INSPECT</span>
                       <ArrowUpRight className="w-3 h-3" />
                     </button>
                   ) : (
-                    <span className="text-[9px] font-mono text-slate-400 uppercase whitespace-nowrap shrink-0">
+                    <span className="text-[10px] font-mono text-slate-400 uppercase whitespace-nowrap shrink-0">
                       Impact: {action.impact || 'Low'}
                     </span>
                   )}
@@ -453,19 +453,19 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
           })}
         </div>
       ) : !loading && (
-        <div className="chrono-well rounded-xl p-4 border border-emerald-500/35 bg-emerald-950/20 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="chrono-well rounded-xl p-4 sm:p-5 border border-emerald-500/35 bg-emerald-950/20 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-emerald-200 uppercase tracking-wider">
+              <div className="text-sm font-extrabold text-emerald-200 uppercase tracking-wider">
                 All Safe Maintenance Steps Completed
               </div>
-              <p className="text-[11px] text-slate-300 mt-0.5">
+              <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
                 Zero pending safe issues detected. Your PC is running at peak hygiene ({score}/100 · {plan?.grade || 'A+'}).
               </p>
             </div>
           </div>
-          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 shrink-0">
+          <span className="text-[10.5px] font-mono font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 shrink-0">
             100% CLEAN
           </span>
         </div>
@@ -473,15 +473,15 @@ export default function HealthWizardCard({ onLog, onSelectTab, onRefreshOverview
 
       {/* Recently Resolved Today Confirmation Strip */}
       {resolvedActions.length > 0 && (
-        <div data-health-resolved="true" className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.06]">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 inline-flex items-center gap-1">
+        <div data-health-resolved="true" className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-white/[0.06]">
+          <span className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-emerald-400 inline-flex items-center gap-1">
             <CheckCircle2 className="w-3 h-3" />
             Resolved Today ({resolvedActions.length}):
           </span>
           {resolvedActions.map((res) => (
             <span
               key={res.id}
-              className="inline-flex items-center gap-1.5 text-[10.5px] font-mono px-2 py-0.5 rounded-lg bg-emerald-950/45 border border-emerald-500/30 text-emerald-200"
+              className="inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-950/45 border border-emerald-500/30 text-emerald-200"
             >
               <span>{res.title}</span>
               {res.note && <span className="text-emerald-400/85">· {res.note}</span>}

@@ -171,6 +171,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternalUrl: (url) => ipcRenderer.invoke('tools:openExternalUrl', url),
   updateWingetPackage: (id, options) => ipcRenderer.invoke('tools:updateWingetPackage', id, options),
   abortWingetUpdate: () => ipcRenderer.invoke('tools:abortWingetUpdate'),
+  getAppStoreCatalog: () => ipcRenderer.invoke('appstore:getCatalog'),
+  pickInstallDirectory: () => ipcRenderer.invoke('appstore:pickInstallDirectory'),
+  installAppStoreApp: (payload) => ipcRenderer.invoke('appstore:installApp', payload),
+  installRuntimesPack: (packId) => ipcRenderer.invoke('appstore:installRuntimesPack', packId),
   onWingetProgress: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('tools:wingetProgress', listener);

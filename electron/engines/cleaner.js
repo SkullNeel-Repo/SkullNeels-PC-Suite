@@ -390,6 +390,51 @@ function getGeneralTargets() {
       description: 'Clears text, images, and binary clips from memory clipboard.',
       type: 'special_clipboard',
       enabledDefault: false
+    },
+    {
+      id: 'webview2_cache',
+      category: 'general',
+      name: 'Microsoft Edge WebView2 App Caches',
+      description: 'Embedded WebView2 disk/GPU/code caches used by Microsoft apps, widgets, and utilities.',
+      paths: [
+        path.join(localAppData, 'Microsoft', 'EdgeWebView', 'User Data', 'Default', 'Cache'),
+        path.join(localAppData, 'Microsoft', 'EdgeWebView', 'User Data', 'Default', 'Code Cache'),
+        path.join(localAppData, 'Microsoft', 'EdgeWebView', 'User Data', 'Default', 'GPUCache')
+      ],
+      type: 'multi_path',
+      enabledDefault: true
+    },
+    {
+      id: 'directx_shader_cache',
+      category: 'general',
+      name: 'DirectX Shader Cache (D3DSCache)',
+      description: 'Compiled Direct3D shader caches (%LOCALAPPDATA%\\D3DSCache); regenerated cleanly by apps & games.',
+      path: path.join(localAppData, 'D3DSCache'),
+      type: 'directory',
+      enabledDefault: false
+    },
+    {
+      id: 'gpu_driver_packages',
+      category: 'general',
+      name: 'Unpacked GPU Driver Installers (NVIDIA / AMD)',
+      description: 'Old unpacked setup folders (C:\\NVIDIA, C:\\AMD, NVIDIA Downloader) left behind after driver installs.',
+      paths: [
+        'C:\\NVIDIA',
+        'C:\\AMD',
+        path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'NVIDIA Corporation', 'Downloader')
+      ],
+      type: 'multi_path',
+      requiresAdmin: true,
+      enabledDefault: false
+    },
+    {
+      id: 'wininet_cache',
+      category: 'general',
+      name: 'Windows INetCache (Legacy & Office Web Cache)',
+      description: 'Windows legacy WinINet HTTP cache files in %LOCALAPPDATA%\\Microsoft\\Windows\\INetCache.',
+      path: path.join(localAppData, 'Microsoft', 'Windows', 'INetCache'),
+      type: 'directory',
+      enabledDefault: false
     }
   ];
 
@@ -423,6 +468,24 @@ function getSystemTargets() {
       type: 'directory',
       requiresAdmin: true,
       enabledDefault: true
+    },
+    {
+      id: 'dns_resolver_cache',
+      category: 'system',
+      name: 'DNS Resolver Cache',
+      description: 'Flushes stale Windows DNS lookup cache (ipconfig /flushdns).',
+      type: 'special_dns_cache',
+      enabledDefault: false
+    },
+    {
+      id: 'windows_panther_logs',
+      category: 'system',
+      name: 'Windows Setup & Panther Upgrade Logs',
+      description: 'Historical *.log and *.etl setup logs in C:\\Windows\\Panther (preserves unattend configs).',
+      path: path.join(winDir, 'Panther'),
+      type: 'special_panther_logs',
+      requiresAdmin: true,
+      enabledDefault: false
     },
     {
       id: 'prefetch',
@@ -681,6 +744,42 @@ async function analyzeTarget(target, options = {}) {
       count = dism.reclaimablePackages || 0;
       exists = size > 0;
       extraFields.dismBreakdown = dism;
+    } else if (target.type === 'special_panther_logs') {
+      const script = `
+        $pantherDir = "$env:SystemRoot\\Panther"
+        if (Test-Path -LiteralPath $pantherDir) {
+          $m = Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+          [PSCustomObject]@{ Size = if ($m.Sum) { $m.Sum } else { 0 }; Count = if ($m.Count) { $m.Count } else { 0 } } | ConvertTo-Json
+        } else {
+          [PSCustomObject]@{ Size = 0; Count = 0 } | ConvertTo-Json
+        }
+      `;
+      const res = await runPs(script);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          size = p.Size || 0;
+          count = p.Count || 0;
+          exists = count > 0;
+        } catch {}
+      }
+    } else if (target.type === 'special_dns_cache') {
+      const res = await runPs(`
+        $c = @(Get-DnsClientCache -ErrorAction SilentlyContinue).Count
+        [PSCustomObject]@{ Count = $c; Size = $c * 512 } | ConvertTo-Json
+      `);
+      if (res.stdout) {
+        try {
+          const p = JSON.parse(res.stdout);
+          count = Math.max(1, Number(p.Count) || 0);
+          size = Math.max(1024, Number(p.Size) || 0);
+          exists = true;
+        } catch {}
+      } else {
+        exists = true;
+        count = 1;
+        size = 1024;
+      }
     } else if (target.type === 'special_clipboard') {
       exists = true;
       count = 1;
@@ -1467,6 +1566,68 @@ async function cleanTarget(target, options = {}) {
         status = 'error';
         actionStatus = 'FAILED';
         message = res.stderr || 'Failed to flush clipboard.';
+      }
+    } else if (target.type === 'special_dns_cache') {
+      await new Promise((resolve) => {
+        execFile(resolveSystemBinary('ipconfig.exe'), ['/flushdns'], { windowsHide: true, timeout: 10000 }, (err, stdout, stderr) => {
+          if (!err) {
+            deletedCount = target.count || 1;
+            freedSize = target.size || 1024;
+            status = 'success';
+            actionStatus = 'CLEANED';
+            message = 'Windows DNS Resolver cache flushed via ipconfig /flushdns.';
+          } else {
+            status = 'error';
+            actionStatus = 'FAILED';
+            message = (stderr || err.message || 'Failed to flush DNS resolver cache.').trim();
+          }
+          resolve();
+        });
+      });
+    } else if (target.type === 'special_panther_logs') {
+      const isAdmin = await resolveIsAdmin();
+      if (!isAdmin) {
+        status = 'error';
+        actionStatus = 'ADMIN REQUIRED';
+        message = 'Requires Administrator elevation to clean Windows Setup & Panther logs.';
+      } else {
+        const script = `
+          $ErrorActionPreference = 'SilentlyContinue'
+          $pantherDir = "$env:SystemRoot\\Panther"
+          $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
+          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
+          if (Test-Path -LiteralPath $pantherDir) {
+            Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Where-Object {
+              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern
+            } | ForEach-Object {
+              try {
+                $len = $_.Length
+                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+                $count++
+                $freed += $len
+              } catch {
+                $locked++
+                $lockedBytes += $_.Length
+                if ($samples.Count -lt 4) { $samples += $_.Name }
+              }
+            }
+          }
+          [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
+        `;
+        const res = await runPs(script, { timeoutMs: 25000 });
+        if (res.stdout) {
+          try {
+            const p = JSON.parse(res.stdout);
+            deletedCount = p.Count || 0;
+            freedSize = p.Freed || 0;
+            lockedCount = p.Locked || 0;
+            lockedSize = p.LockedSize || 0;
+            if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+            else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+          } catch {}
+        }
+        await applyOutcomeClassification('Windows Panther setup logs are already clean (0 B).');
       }
     } else if (target.type === 'special_windows_logs') {
       const isAdmin = await resolveIsAdmin();

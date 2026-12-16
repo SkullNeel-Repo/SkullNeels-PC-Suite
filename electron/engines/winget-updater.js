@@ -1466,6 +1466,371 @@ async function updateWingetPackage(id, options = {}, onProgress) {
   });
 }
 
+const PROTECTED_INSTALL_ROOTS = new Set([
+  'c:',
+  'c:\\',
+  'c:\\windows',
+  'c:\\windows\\system32',
+  'c:\\windows\\syswow64',
+  'c:\\program files',
+  'c:\\program files (x86)',
+  'c:\\programdata',
+  'c:\\users'
+]);
+
+const INSTALL_DISALLOWED_SYSTEM_OR_AC_REGEX = /(?:^|[\\/._\-\s])(?:windows[\\/](?:system32|syswow64|winsxs|servicing|boot)(?:[\\/]|$)|(?:windows[\s._-]*defender|windefend|securityhealth|smartscreen)(?:[\\/._\-\s]|$)|riot[\s._-]*vanguard|vanguard[^\\/]*|(?:vgc|vgk|vgtray)(?:[\\/._\-\s]|$)|faceit[^\\/]*|easyanticheat[^\\/]*|battleye[^\\/]*|ricochet[^\\/]*|punkbuster[^\\/]*|nprotect[^\\/]*|gameguard[^\\/]*|xigncode[^\\/]*|wellbia[^\\/]*|hoyokprotect[^\\/]*|mhyprot[^\\/]*|sguard[^\\/]*|tenprotect[^\\/]*|eaanticheat[^\\/]*|javelin[^\\/]*|blackcipher[^\\/]*|denuvo[^\\/]*|hyperion[^\\/]*|byfron[^\\/]*|[^\\/]*anti[\s._-]*cheat[^\\/]*)/i;
+
+function validateCustomInstallPath(rawPath) {
+  if (rawPath === undefined || rawPath === null || String(rawPath).trim() === '') {
+    return { valid: true, normalized: '' };
+  }
+  const str = String(rawPath).trim().replace(/^"+|"+$/g, '');
+  if (!str || str.indexOf('\0') !== -1 || /[\x00-\x1f\x7f]/.test(str)) {
+    return { valid: false, normalized: '', error: 'Install path contains invalid control characters.' };
+  }
+  if (/^\\\\/.test(str)) {
+    return { valid: false, normalized: '', error: 'Network UNC paths are not supported for app installation.' };
+  }
+  if (!/^[A-Za-z]:\\/.test(str)) {
+    return { valid: false, normalized: '', error: 'Custom install path must be an absolute local drive path (e.g. D:\\Apps\\VLC).' };
+  }
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(str)) {
+    return { valid: false, normalized: '', error: 'Install path must not contain parent directory traversal (..).' };
+  }
+  const body = str.slice(2);
+  if (/[:*?"<>|]/.test(body)) {
+    return { valid: false, normalized: '', error: 'Install path contains illegal Windows filename characters.' };
+  }
+  const normalized = str.replace(/\//g, '\\').replace(/\\+$/, '') || str.slice(0, 3);
+  const lower = normalized.toLowerCase();
+  if (/^[a-z]:$/.test(lower) || /^[a-z]:\\$/.test(lower)) {
+    return { valid: false, normalized: '', error: 'Choose a dedicated subfolder rather than a bare drive root.' };
+  }
+  if (PROTECTED_INSTALL_ROOTS.has(lower)) {
+    return { valid: false, normalized: '', error: 'Choose a dedicated subfolder inside Program Files or another drive, not an OS root folder.' };
+  }
+  if (INSTALL_DISALLOWED_SYSTEM_OR_AC_REGEX.test(normalized)) {
+    return { valid: false, normalized: '', error: 'Install path overlaps a protected Windows system or anti-cheat directory.' };
+  }
+  return { valid: true, normalized };
+}
+
+function buildWingetInstallArgs(id, options = {}) {
+  const safeSource = /^[a-zA-Z0-9._-]{2,32}$/.test(String(options.source || '').trim())
+    ? String(options.source).trim()
+    : '';
+  const interactive = Boolean(options.interactive);
+  const args = [
+    'install',
+    '--id',
+    id,
+    '--exact',
+    ...(safeSource ? ['--source', safeSource] : []),
+    interactive ? '--interactive' : '--silent',
+    ...(!interactive ? ['--disable-interactivity'] : []),
+    '--accept-package-agreements',
+    '--accept-source-agreements'
+  ];
+  if (options.installPath && String(options.installPath).trim()) {
+    args.push('--location', String(options.installPath).trim());
+  }
+  return args;
+}
+
+function isKernelAntiCheatInstallBlock(id, name = '') {
+  const combined = `${id || ''} ${name || ''}`;
+  return /\b(vgc|vgk|vanguard|easyanticheat|battleye|faceit|ricochet|denuvo|wellbia|xigncode)\b/i.test(combined);
+}
+
+/**
+ * Installs a Winget package by exact ID with optional validated custom install folder (`--location`),
+ * automatic fallback to default path when an installer does not support `--location`, and clear diagnostics.
+ */
+async function installWingetPackage(id, options = {}, onProgress) {
+  if (!isValidWingetId(id)) {
+    return {
+      success: false,
+      id: typeof id === 'string' ? id : '',
+      error: 'Invalid Winget package ID format.'
+    };
+  }
+
+  const pkgName = typeof options?.name === 'string' ? options.name : id;
+  if (isKernelAntiCheatInstallBlock(id, pkgName)) {
+    return {
+      success: false,
+      protected: true,
+      refused: true,
+      id,
+      error: `Refused: "${pkgName}" cannot be installed standalone because kernel anti-cheat modules must only be managed by official game clients.`
+    };
+  }
+
+  if (isUnstableRelease({ id, name: pkgName })) {
+    return {
+      success: false,
+      unstableBlocked: true,
+      refused: true,
+      id,
+      error: `Refused: "${pkgName}" is an unstable alpha/beta/preview release and is excluded.`
+    };
+  }
+
+  const pathCheck = validateCustomInstallPath(options?.installPath);
+  if (!pathCheck.valid) {
+    return {
+      success: false,
+      id,
+      invalidPath: true,
+      error: pathCheck.error
+    };
+  }
+
+  const diskInfo = checkSystemDriveFreeSpaceSync(options);
+  if (diskInfo.lowDiskSpace && !options.ignoreLowDisk) {
+    return {
+      success: false,
+      lowDiskSpace: true,
+      freeDiskGB: diskInfo.freeDiskGB,
+      refused: true,
+      id,
+      error: `Blocked: Only ${diskInfo.freeDiskGB} GB free on C:\\ (minimum ${LOW_DISK_THRESHOLD_GB} GB required).`
+    };
+  }
+
+  if (activeUpdateAbort) {
+    return {
+      success: false,
+      id,
+      error: 'Another Winget install or update operation is already running.'
+    };
+  }
+
+  const execFileFn = typeof options?.execFileFn === 'function' ? options.execFileFn : defaultExecFile;
+  const emitProgress = typeof onProgress === 'function' ? onProgress : () => {};
+  const interactive = Boolean(options?.interactive);
+  const customLocation = pathCheck.normalized;
+
+  const runSingleAttempt = async (locationToUse) => {
+    const args = buildWingetInstallArgs(id, {
+      interactive,
+      source: options?.source || '',
+      installPath: locationToUse
+    });
+
+    const controller = new AbortController();
+    activeUpdateAbort = controller;
+    let extAbortListener = null;
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        activeUpdateAbort = null;
+        return { success: false, aborted: true, id, error: 'Package install aborted before start.' };
+      }
+      extAbortListener = () => controller.abort();
+      options.signal.addEventListener('abort', extAbortListener, { once: true });
+    }
+
+    emitProgress({
+      id,
+      stage: 'starting',
+      percent: 0,
+      line: locationToUse
+        ? `Installing ${pkgName} into ${locationToUse}...`
+        : `Installing ${pkgName} using default system path...`
+    });
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      let child = null;
+
+      const cleanup = () => {
+        if (activeUpdateAbort === controller) activeUpdateAbort = null;
+        if (options?.signal && extAbortListener) {
+          try { options.signal.removeEventListener('abort', extAbortListener); } catch {}
+        }
+      };
+
+      const finish = (payload) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(payload);
+      };
+
+      const onAbort = () => {
+        try { child?.kill?.(); } catch {}
+        emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted install for ${pkgName}.` });
+        finish({
+          success: false,
+          aborted: true,
+          id,
+          error: 'Package installation aborted by user.'
+        });
+      };
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        child = execFileFn(
+          'winget.exe',
+          args,
+          {
+            windowsHide: true,
+            timeout: options?.timeoutMs || 10 * 60 * 1000,
+            maxBuffer: 10 * 1024 * 1024,
+            signal: controller.signal
+          },
+          async (err, stdout, stderr) => {
+            const outText = String(stdout || '');
+            const errText = String(stderr || '');
+            const combined = `${outText}\n${errText}`;
+            if (controller.signal.aborted || err?.name === 'AbortError' || err?.killed) {
+              emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted install for ${pkgName}.` });
+              return finish({
+                success: false,
+                aborted: true,
+                id,
+                error: 'Package installation aborted by user.'
+              });
+            }
+
+            if (err) {
+              const numericCode = typeof err.code === 'number' ? err.code : 1;
+              const decoded = decodeWingetError(numericCode, outText, errText, err);
+
+              // Already installed or newer version present -> treat cleanly as installed
+              if (
+                decoded.hexCode === '0x8A15010D' ||
+                decoded.hexCode === '0x8A15002B' ||
+                /found an existing package already installed|already installed|no available upgrade found/i.test(combined)
+              ) {
+                const msg = `${pkgName} is already installed.`;
+                emitProgress({ id, stage: 'completed', percent: 100, line: msg });
+                return finish({
+                  success: true,
+                  alreadyInstalled: true,
+                  id,
+                  installPath: locationToUse || 'default',
+                  message: msg,
+                  stdout: outText
+                });
+              }
+
+              if (decoded.treatAsSuccess) {
+                emitProgress({ id, stage: 'completed', percent: 100, line: decoded.message });
+                return finish({
+                  success: true,
+                  rebootRequired: Boolean(decoded.rebootRequired),
+                  id,
+                  code: numericCode,
+                  hexCode: decoded.hexCode,
+                  interactive,
+                  installPath: locationToUse || 'default',
+                  message: decoded.message,
+                  stdout: outText
+                });
+              }
+
+              let msg = decoded.message;
+              if (decoded.hexCode && /^0x8A15/i.test(decoded.hexCode) && !WINGET_HRESULT_MAP[decoded.hexCode] && options?.lookupUnknownError !== false) {
+                const extraText = await lookupWingetErrorCodeText(decoded.hexCode, execFileFn);
+                if (extraText) msg = `${extraText} [${decoded.hexCode}]`;
+              }
+              emitProgress({ id, stage: 'failed', percent: null, line: msg });
+              return finish({
+                success: false,
+                id,
+                code: numericCode,
+                hexCode: decoded.hexCode,
+                requiresAdmin: decoded.requiresAdmin,
+                error: msg,
+                stdout: outText,
+                stderr: errText
+              });
+            }
+
+            emitProgress({ id, stage: 'completed', percent: 100, line: `Successfully installed ${pkgName}.` });
+            finish({
+              success: true,
+              id,
+              code: 0,
+              interactive,
+              installPath: locationToUse || 'default',
+              stdout: outText
+            });
+          }
+        );
+
+        if (child && child.stdout && typeof child.stdout.on === 'function') {
+          child.stdout.on('data', (chunk) => {
+            if (controller.signal.aborted) return;
+            const info = parseProgressChunk(chunk.toString('utf8'));
+            if (info.line || info.percent !== null) {
+              emitProgress({
+                id,
+                stage: info.stage || 'downloading',
+                percent: info.percent,
+                line: info.line
+              });
+            }
+          });
+        }
+        if (child && child.stderr && typeof child.stderr.on === 'function') {
+          child.stderr.on('data', (chunk) => {
+            if (controller.signal.aborted) return;
+            const info = parseProgressChunk(chunk.toString('utf8'));
+            if (info.line) {
+              emitProgress({
+                id,
+                stage: info.stage || 'installing',
+                percent: info.percent,
+                line: info.line
+              });
+            }
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return finish({ success: false, aborted: true, id, error: 'Package installation aborted by user.' });
+        }
+        const msg = err?.message || 'Failed to launch winget.exe install.';
+        emitProgress({ id, stage: 'failed', percent: null, line: msg });
+        finish({ success: false, id, error: msg });
+      }
+    });
+  };
+
+  let res = await runSingleAttempt(customLocation);
+
+  // Fallback-safe recovery: if a custom --location failed because the installer doesn't support custom location,
+  // automatically retry using the vendor's default path when allowed.
+  if (
+    !res.success &&
+    !res.aborted &&
+    customLocation &&
+    options?.fallbackToDefaultOnLocationUnsupported !== false &&
+    (
+      res.hexCode === '0x8A150010' ||
+      res.hexCode === '0x8A150006' ||
+      /location|directory|not support|argument/i.test(`${res.error || ''} ${res.stdout || ''} ${res.stderr || ''}`)
+    )
+  ) {
+    emitProgress({
+      id,
+      stage: 'starting',
+      percent: 0,
+      line: `Custom folder rejected by installer — retrying ${pkgName} at default location...`
+    });
+    const retryRes = await runSingleAttempt('');
+    return {
+      ...retryRes,
+      usedFallbackDefaultPath: retryRes.success,
+      requestedInstallPath: customLocation
+    };
+  }
+
+  return res;
+}
+
 module.exports = {
   WINGET_ID_REGEX,
   UNSTABLE_RELEASE_REGEX,
@@ -1485,6 +1850,10 @@ module.exports = {
   checkSystemDriveFreeSpace,
   scanOutdatedApps,
   updateWingetPackage,
+  installWingetPackage,
+  validateCustomInstallPath,
+  buildWingetInstallArgs,
+  parseProgressChunk,
   abortWingetUpdate,
   decodeWingetError,
   toUnsignedHexCode,

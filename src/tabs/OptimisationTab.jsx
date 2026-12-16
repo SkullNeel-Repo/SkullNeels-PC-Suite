@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Cpu, 
   Trash2, 
@@ -21,6 +21,12 @@ import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import WindowsDebloaterTab from './WindowsDebloaterTab';
+
+const getStartupStatus = (item) => {
+  if (item?.Status === 'delayed' || Number(item?.DelayedSeconds) > 0) return 'delayed';
+  if (item?.Status === 'paused' || item?.Enabled === false) return 'paused';
+  return 'active';
+};
 
 export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysStats, onRefreshStats, initialSubTab = 'memory', subTabKey = 0 }) {
   const { showToast } = useActionModal();
@@ -46,6 +52,31 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
   const [startupFilter, setStartupFilter] = useState('all');
   const [watchdog, setWatchdog] = useState(null);
   const [isSavingWatchdog, setIsSavingWatchdog] = useState(false);
+
+  const startupCounts = useMemo(
+    () =>
+      startupItems.reduce(
+        (acc, item) => {
+          const st = getStartupStatus(item);
+          acc[st] += 1;
+          if (item.Protected) acc.protected += 1;
+          return acc;
+        },
+        { active: 0, delayed: 0, paused: 0, protected: 0 }
+      ),
+    [startupItems]
+  );
+
+  const visibleStartupItems = useMemo(() => {
+    if (startupFilter === 'all') return startupItems;
+    if (startupFilter === 'protected') return startupItems.filter((item) => Boolean(item.Protected));
+    return startupItems.filter((item) => getStartupStatus(item) === startupFilter);
+  }, [startupItems, startupFilter]);
+
+  const modifiableStartupKeys = useMemo(
+    () => startupItems.filter((i) => !i.Protected).map((i) => i.Path || i.Name),
+    [startupItems]
+  );
 
   const loadStartupWatchdog = async () => {
     try {
@@ -380,25 +411,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
       )}
 
       {/* 3. Startup Applications Manager */}
-      {subTab === 'startup' && (() => {
-        const getStartupStatus = (item) => {
-          if (item.Status === 'delayed' || Number(item.DelayedSeconds) > 0) return 'delayed';
-          if (item.Status === 'paused' || item.Enabled === false) return 'paused';
-          return 'active';
-        };
-        const counts = startupItems.reduce((acc, item) => {
-          const st = getStartupStatus(item);
-          acc[st] += 1;
-          if (item.Protected) acc.protected += 1;
-          return acc;
-        }, { active: 0, delayed: 0, paused: 0, protected: 0 });
-        const visibleStartupItems = startupFilter === 'all'
-          ? startupItems
-          : startupFilter === 'protected'
-            ? startupItems.filter((item) => Boolean(item.Protected))
-            : startupItems.filter((item) => getStartupStatus(item) === startupFilter);
-
-        return (
+      {subTab === 'startup' && (
         <div data-search-target="optimizer-startup" className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
             <div className="flex items-center space-x-2">
@@ -410,10 +423,10 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
               {[
                 { id: 'all', label: `ALL (${startupItems.length})`, activeCls: 'bg-white/15 border-white/30 text-white' },
-                { id: 'active', label: `ACTIVE (${counts.active})`, activeCls: 'bg-emerald-950/75 border-emerald-400/55 text-emerald-300' },
-                { id: 'delayed', label: `DELAYED (${counts.delayed})`, activeCls: 'bg-cyan-950/75 border-cyan-400/55 text-cyan-300' },
-                { id: 'paused', label: `PAUSED (${counts.paused})`, activeCls: 'bg-rose-950/70 border-rose-400/50 text-rose-300' },
-                { id: 'protected', label: `PROTECTED (${counts.protected})`, activeCls: 'bg-amber-950/70 border-amber-400/50 text-amber-300' }
+                { id: 'active', label: `ACTIVE (${startupCounts.active})`, activeCls: 'bg-emerald-950/75 border-emerald-400/55 text-emerald-300' },
+                { id: 'delayed', label: `DELAYED (${startupCounts.delayed})`, activeCls: 'bg-cyan-950/75 border-cyan-400/55 text-cyan-300' },
+                { id: 'paused', label: `PAUSED (${startupCounts.paused})`, activeCls: 'bg-rose-950/70 border-rose-400/50 text-rose-300' },
+                { id: 'protected', label: `PROTECTED (${startupCounts.protected})`, activeCls: 'bg-amber-950/70 border-amber-400/50 text-amber-300' }
               ].map((chip) => (
                 <button
                   key={chip.id}
@@ -689,9 +702,9 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
 
           <StickyActionBar
             selectedCount={selectedStartupKeys.size}
-            totalCount={startupItems.filter((i) => !i.Protected).length}
+            totalCount={modifiableStartupKeys.length}
             selectionLabel="modifiable startup apps selected"
-            onSelectAll={startupItems.some((i) => !i.Protected) ? () => setSelectedStartupKeys(new Set(startupItems.filter((i) => !i.Protected).map((i) => i.Path || i.Name))) : undefined}
+            onSelectAll={modifiableStartupKeys.length > 0 ? () => setSelectedStartupKeys(new Set(modifiableStartupKeys)) : undefined}
             onClear={() => setSelectedStartupKeys(new Set())}
             primaryAction={{
               label: busyStartup ? 'REMOVING...' : 'REMOVE SELECTED',
@@ -701,8 +714,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
             }}
           />
         </div>
-        );
-      })()}
+      )}
 
       {/* 4. Windows Services Optimizer */}
       {subTab === 'services' && (

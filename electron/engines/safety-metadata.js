@@ -239,8 +239,60 @@ const RAW_ENTRIES = [
     nativeMethod: 'PowerShell Set-Clipboard -Value $null',
     chips: []
   }),
+  entry({
+    id: 'webview2_cache',
+    category: 'general',
+    subcategory: 'webview2_cache',
+    title: 'Microsoft Edge WebView2 App Caches',
+    tier: 'safe_recommended',
+    defaultSelected: true,
+    plainSummary: 'Clears EdgeWebView2 GPU, script, and HTTP cache folders used by Office, widgets, and Electron/WinUI apps.',
+    expectedImpact: 'Reclaims hundreds of MB of embedded app cache without signing you out or touching saved app settings.',
+    sideEffects: 'Embedded widgets and apps will reload cached UI assets next time they open.',
+    nativeMethod: 'Multi-path async sweep across EdgeWebView User Data\\Default Cache, Code Cache & GPUCache',
+    chips: [ADVISORY_CHIPS.CLOSE_APP_FIRST]
+  }),
+  entry({
+    id: 'directx_shader_cache',
+    category: 'general',
+    subcategory: 'directx_shader_cache',
+    title: 'DirectX Shader Cache (D3DSCache)',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Deletes compiled Direct3D shader cache files stored in %LOCALAPPDATA%\\D3DSCache.',
+    expectedImpact: 'Fixes stale shader stutters after GPU driver updates and reclaims accumulated shader cache space.',
+    sideEffects: 'Games rebuild fresh shader pipelines during their next launch or first load screen.',
+    nativeMethod: 'Async fs sweep of %LOCALAPPDATA%\\D3DSCache',
+    chips: []
+  }),
+  entry({
+    id: 'gpu_driver_packages',
+    category: 'general',
+    subcategory: 'gpu_driver_packages',
+    title: 'Unpacked GPU Driver Installers (NVIDIA / AMD)',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Removes leftover extracted installer packages in C:\\NVIDIA, C:\\AMD, and NVIDIA Downloader.',
+    expectedImpact: 'Often recovers 3 GB to 15+ GB of old driver archives while keeping your active installed GPU drivers untouched.',
+    sideEffects: 'Does not affect your installed driver in Windows DriverStore; only removes extracted setup archives.',
+    nativeMethod: 'Multi-path fs sweep of C:\\NVIDIA, C:\\AMD & ProgramData\\NVIDIA Corporation\\Downloader',
+    chips: []
+  }),
+  entry({
+    id: 'wininet_cache',
+    category: 'general',
+    subcategory: 'wininet_cache',
+    title: 'Windows INetCache (Legacy & Office Web Cache)',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Clears WinINet HTTP caches stored in %LOCALAPPDATA%\\Microsoft\\Windows\\INetCache.',
+    expectedImpact: 'Removes stale web cache fragments accumulated by Windows services and desktop clients.',
+    sideEffects: 'Locked cache files currently used by Explorer or Office are automatically skipped.',
+    nativeMethod: 'Async fs sweep of %LOCALAPPDATA%\\Microsoft\\Windows\\INetCache',
+    chips: []
+  }),
 
-  // ── System Clean (7 targets incl. DISM & ResetBase) ───────────────────────
+  // ── System Clean (9 targets incl. DISM, ResetBase, Panther & DNS) ───────
   entry({
     id: 'software_distribution',
     category: 'system',
@@ -265,6 +317,32 @@ const RAW_ENTRIES = [
     expectedImpact: 'Frees stale update delivery cache safely.',
     sideEffects: 'Windows will simply download future updates directly when needed.',
     nativeMethod: 'Elevated purge of SoftwareDistribution\\DeliveryOptimization',
+    chips: []
+  }),
+  entry({
+    id: 'dns_resolver_cache',
+    category: 'system',
+    subcategory: 'dns_resolver_cache',
+    title: 'DNS Resolver Cache',
+    tier: 'safe_recommended',
+    defaultSelected: false,
+    plainSummary: 'Flushes stale Windows DNS lookup records using ipconfig /flushdns.',
+    expectedImpact: 'Fixes outdated website/server routing immediately with zero data loss.',
+    sideEffects: 'Fresh domain lookups take a few milliseconds on first visit while cache repopulates.',
+    nativeMethod: 'ipconfig.exe /flushdns + Get-DnsClientCache inspection',
+    chips: []
+  }),
+  entry({
+    id: 'windows_panther_logs',
+    category: 'system',
+    subcategory: 'windows_panther_logs',
+    title: 'Windows Setup & Panther Upgrade Logs',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Removes historical Windows setup & feature-upgrade *.log / *.etl files inside C:\\Windows\\Panther.',
+    expectedImpact: 'Reclaims leftover OS setup logs while preserving unattend and servicing config files.',
+    sideEffects: 'Historical Windows Upgrade diagnostic logs are removed; requires Administrator privileges.',
+    nativeMethod: 'Elevated PowerShell *.log/*.etl sweep inside C:\\Windows\\Panther',
     chips: []
   }),
   entry({

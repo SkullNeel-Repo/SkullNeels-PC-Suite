@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Trash2, 
   Search, 
@@ -262,7 +262,10 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
     await handleAnalyze({ preserveSummary: true });
   };
 
-  const totalCalculatedBytes = Object.values(analyzedData).reduce((acc, cur) => acc + (cur.size || 0), 0);
+  const totalCalculatedBytes = useMemo(
+    () => Object.values(analyzedData).reduce((acc, cur) => acc + (cur?.size || 0), 0),
+    [analyzedData]
+  );
 
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 lg:space-y-6 font-sans">
@@ -507,7 +510,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
             <div
               key={target.id}
               onClick={() => toggleSelect(target.id)}
-              className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
+              className={`chrono-list-row p-3.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                 isSelected
                   ? 'chrono-plate border-t-[#ff5500]/60'
                   : 'chrono-well border-white/[0.07] opacity-80 hover:opacity-100'

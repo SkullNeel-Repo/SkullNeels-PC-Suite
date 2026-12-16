@@ -131,20 +131,20 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
   return (
     <section
       aria-label="Calibrated PC Triage and Rubric Scorer"
-      className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4"
+      className="chrono-plate rounded-2xl p-5 sm:p-6 space-y-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Icon3D name="triage_scorer" size={22} active className="shrink-0" />
-            <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">
+            <h3 className="text-base font-extrabold tracking-wide text-white uppercase">
               Calibrated Triage &amp; Rubric Scorer
             </h3>
             <span className="text-[10.5px] font-mono font-bold text-emerald-300">
               100% Free Offline Engine · Zero API Key
             </span>
           </div>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
             Instantly score Windows BSOD stop codes, startup entries, browser extensions, or hardware events locally with calibrated confidence rubrics.
           </p>
         </div>
@@ -267,11 +267,11 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
       </form>
 
       {result && (
-        <div className="space-y-3 pt-2 border-t border-white/10" data-testid="triage-results">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="space-y-4 pt-3 border-t border-white/10" data-testid="triage-results">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
             {/* Score Rubric Card */}
             {scoreAns && (
-              <div className="chrono-well rounded-xl p-3.5 space-y-2.5">
+              <div className="chrono-well rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
                     Severity Rubric Score
@@ -300,7 +300,7 @@ export default function DecisionsTriagePanel({ onSelectTab, onLog }) {
 
             {/* Choice Routing Card */}
             {routeAns && (
-              <div className="chrono-well rounded-xl p-3.5 space-y-2.5">
+              <div className="chrono-well rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
                     Recommended Action Track

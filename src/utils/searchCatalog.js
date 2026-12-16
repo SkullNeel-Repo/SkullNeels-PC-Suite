@@ -84,17 +84,30 @@ export const SEARCH_CATALOG = [
     keywords: ['gaming', 'gaming hub', 'fps', 'ultra mode']
   },
   {
+    id: 'tab:appstore',
+    kind: 'navigate',
+    tab: 'appstore',
+    subTab: 'browse',
+    focusTargetId: 'appstore-browse',
+    breadcrumb: 'AppStore',
+    title: 'AppStore — Apps, Drivers & Runtimes',
+    subtitle: 'Role-based catalog for every user, 1-click .NET/VC++/DirectX packs, updates & deep uninstaller',
+    icon: 'apps',
+    priority: 87,
+    keywords: ['appstore', 'app store', 'install apps', 'runtimes', 'drivers', 'browsers', 'rgb', 'openrgb', 'gcc', 'lian li', 'business', 'coder', 'designer', 'streamer', 'gamer']
+  },
+  {
     id: 'tab:apps',
     kind: 'navigate',
     tab: 'apps',
-    subTab: 'uninstaller',
-    focusTargetId: 'apps-uninstaller',
-    breadcrumb: 'Apps',
-    title: 'Apps, Winget Updates & Scheduler',
-    subtitle: 'Revo-style leftover uninstaller, Winget app updater, and maintenance scheduler',
-    icon: 'uninstaller',
+    subTab: 'extensions',
+    focusTargetId: 'apps-extensions',
+    breadcrumb: 'Apps & Scheduler',
+    title: 'Browser Extensions & Maintenance Scheduler',
+    subtitle: 'Browser extension security audit and automated Windows Task Scheduler maintenance',
+    icon: 'extensions',
     priority: 83,
-    keywords: ['apps', 'programs', 'software', 'applications']
+    keywords: ['apps', 'scheduler', 'extensions', 'automation']
   },
   {
     id: 'tab:network',
@@ -294,27 +307,40 @@ export const SEARCH_CATALOG = [
     keywords: ['hibernation', 'hiberfil', 'powercfg', 'fast startup', 'sleep']
   },
   {
+    id: 'feat:appstore-runtimes',
+    kind: 'navigate',
+    tab: 'appstore',
+    subTab: 'browse',
+    focusTargetId: 'appstore-browse',
+    breadcrumb: 'AppStore -> Browse -> 1-Click Runtimes (.NET, VC++, DirectX)',
+    title: '1-Click Essential Runtimes (.NET, VC++ All, DirectX 11 & 12)',
+    subtitle: 'Install every mandatory .NET Desktop Runtime, Visual C++ 2005-2022 Redistributable & DirectX 11/12',
+    icon: 'apps',
+    priority: 95,
+    keywords: ['dotnet', '.net', 'vcredist', 'visual c++', 'directx', 'directx 11', 'directx 12', 'runtimes', '1-click']
+  },
+  {
     id: 'feat:revo-uninstaller',
     kind: 'navigate',
-    tab: 'apps',
-    subTab: 'uninstaller',
+    tab: 'appstore',
+    subTab: 'uninstall',
     focusTargetId: 'apps-uninstaller',
-    breadcrumb: 'Apps -> Uninstaller (Revo)',
-    title: 'Revo-Style App Uninstaller & Leftover Cleaner',
-    subtitle: 'Uninstall apps and deep-scan residual registry keys and leftover folders',
+    breadcrumb: 'AppStore -> Uninstall (Installed Apps & Deep Sweep)',
+    title: 'Installed Apps & Revo-Style Deep Uninstaller',
+    subtitle: 'Browse installed EXE, MSI & Store apps with official logos, open folders & sweep leftovers',
     icon: 'uninstaller',
     priority: 90,
-    keywords: ['revo', 'uninstaller', 'uninstall', 'leftovers', 'remove app']
+    keywords: ['revo', 'uninstaller', 'uninstall', 'leftovers', 'remove app', 'installed apps', 'installed software', 'programs list', 'app icons']
   },
   {
     id: 'feat:winget-updates',
     kind: 'navigate',
-    tab: 'apps',
+    tab: 'appstore',
     subTab: 'updates',
     focusTargetId: 'apps-winget',
-    breadcrumb: 'Apps -> App Updates (Winget)',
-    title: 'Winget Stable App Updates',
-    subtitle: 'Scan and batch-update outdated installed apps (strictly stable releases only)',
+    breadcrumb: 'AppStore -> Updates (In-Place Stable)',
+    title: 'AppStore In-Place App Updates',
+    subtitle: 'Scan and batch-update only outdated installed apps directly at their existing install path',
     icon: 'winget',
     priority: 94,
     keywords: ['winget', 'app updates', 'update apps', 'packages', 'outdated']

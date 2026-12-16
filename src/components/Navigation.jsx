@@ -41,7 +41,8 @@ const NAV_SECTIONS = [
     code: 'APPS & AUTOMATION',
     secIcon: 'sec_apps',
     items: [
-      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Uninstaller, Winget, Ext & Tasks' }
+      { id: 'appstore', icon: 'appstore', label: 'AppStore', desc: 'Browse, Runtimes, Updates & Uninstall' },
+      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Extensions & Auto-Maintenance' }
     ]
   },
   {
@@ -110,13 +111,13 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
       >
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-baseline gap-1 leading-tight">
-            <span className="text-[8.5px] text-slate-400 font-bold">CPU</span>
-            <span className="font-extrabold text-[10.5px]" style={{ color: cpuColor }}>
+            <span className="text-[9px] text-slate-400 font-bold">CPU</span>
+            <span className="font-extrabold text-[11px]" style={{ color: cpuColor }}>
               {cpuPct}%
             </span>
           </div>
           <span
-            className="font-bold text-[9.5px] text-slate-300"
+            className="font-bold text-[10px] text-slate-300"
             style={{ color: hwStats.cpuTemp != null ? getLevelTextColor(hwStats.cpuTemp, 'temp', isLight) : undefined }}
           >
             {hwStats.cpuTemp !== null && hwStats.cpuTemp !== undefined ? `${hwStats.cpuTemp}°C` : '--°C'}
@@ -147,13 +148,13 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
       >
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-baseline gap-1 leading-tight">
-            <span className="text-[8.5px] text-slate-400 font-bold">GPU</span>
-            <span className="font-extrabold text-[10.5px]" style={{ color: gpuColor }}>
+            <span className="text-[9px] text-slate-400 font-bold">GPU</span>
+            <span className="font-extrabold text-[11px]" style={{ color: gpuColor }}>
               {gpuPct}%
             </span>
           </div>
           <span
-            className="font-bold text-[9.5px] text-slate-300"
+            className="font-bold text-[10px] text-slate-300"
             style={{ color: hwStats.gpuTemp != null ? getLevelTextColor(hwStats.gpuTemp, 'temp', isLight) : undefined }}
           >
             {hwStats.gpuTemp !== null && hwStats.gpuTemp !== undefined ? `${hwStats.gpuTemp}°C` : '--°C'}
@@ -199,14 +200,14 @@ export default React.memo(function Navigation({
   const ramPercent = sysStats?.memUsagePercent ?? 0;
 
   return (
-    <aside className="w-[17rem] xl:w-[18.25rem] my-2 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-2 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
-      {/* Precision Machined Navigation Rail — Balanced to keep all 9 modules visible cleanly */}
-      <div className="space-y-1 overflow-y-auto pr-0.5 min-h-0">
+    <aside className="w-[17rem] xl:w-[18.25rem] my-2 ml-3 glass-dock rounded-2xl flex flex-col justify-between py-2 [@media(min-height:960px)]:py-2.5 px-2.5 select-none shrink-0 font-sans z-20 overflow-hidden">
+      {/* Precision Machined Navigation Rail — Balanced to keep all modules unclipped on 900p and airy on high-DPI */}
+      <div className="space-y-1 [@media(min-height:960px)]:space-y-1.5 overflow-y-auto pr-0.5 min-h-0">
         {NAV_SECTIONS.map((sec) => (
-          <div key={sec.code} className="space-y-[2px]">
+          <div key={sec.code} className="space-y-[2px] [@media(min-height:960px)]:space-y-0.5">
             <div className="px-2 flex items-center gap-1.5">
               <Icon3D name={sec.secIcon} size={13} active />
-              <span className={`text-[8.5px] font-mono font-bold tracking-[0.14em] uppercase whitespace-nowrap ${
+              <span className={`text-[9.5px] font-mono font-bold tracking-[0.14em] uppercase whitespace-nowrap ${
                 isLight ? 'text-slate-600' : 'text-slate-400'
               }`}>
                 {sec.code}
@@ -216,7 +217,7 @@ export default React.memo(function Navigation({
               }`} />
             </div>
 
-            <nav className="space-y-[2px]">
+            <nav className="space-y-[2px] [@media(min-height:960px)]:space-y-[3px]">
               {sec.items.map((tab) => {
                 const isActive = activeTab === tab.id;
 
@@ -226,7 +227,7 @@ export default React.memo(function Navigation({
                     type="button"
                     onClick={() => onSelectTab(tab.id)}
                     title={`${tab.label} — ${tab.desc}`}
-                    className={`group w-full flex items-center justify-between px-2 py-[4px] rounded-xl text-xs cursor-pointer text-left ${
+                    className={`group w-full flex items-center justify-between px-2.5 py-[3.5px] [@media(min-height:960px)]:py-[5px] rounded-xl text-xs cursor-pointer text-left ${
                       isActive
                         ? (isLight ? 'glass-nav-pill-active text-slate-950 font-bold' : 'glass-nav-pill-active text-white font-bold')
                         : (isLight ? 'glass-nav-pill text-slate-800 font-semibold hover:text-slate-950' : 'glass-nav-pill text-slate-200 font-medium hover:text-white')
@@ -248,10 +249,10 @@ export default React.memo(function Navigation({
                       </span>
 
                       <div className="flex flex-col min-w-0">
-                        <span className="truncate tracking-[0.01em] text-[12px] leading-tight">
+                        <span className="truncate tracking-[0.01em] text-[12.5px] leading-snug">
                           {tab.label}
                         </span>
-                        <span className={`hidden [@media(min-height:960px)]:block text-[8.5px] font-mono truncate leading-tight ${
+                        <span className={`hidden [@media(min-height:960px)]:block text-[9px] font-mono truncate leading-tight ${
                           isActive
                             ? (isLight ? 'font-semibold' : 'text-orange-200/85 font-medium')
                             : (isLight ? 'text-slate-600' : 'text-slate-400')
@@ -278,17 +279,17 @@ export default React.memo(function Navigation({
       </div>
 
       {/* Compact Lower Chassis Instrument Bay (RAM, CPU/GPU Telemetry, Game HUD & Console) */}
-      <div className="mt-1.5 space-y-1.5 shrink-0">
+      <div className="mt-1.5 [@media(min-height:960px)]:mt-2 space-y-1.5 [@media(min-height:960px)]:space-y-2 shrink-0">
         {sysStats && (
-          <div className="hidden [@media(min-height:680px)]:flex flex-col space-y-1.5 chrono-well rounded-xl p-2 border border-white/[0.08]">
-            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1 gap-2">
+          <div className="hidden [@media(min-height:680px)]:flex flex-col space-y-1.5 [@media(min-height:960px)]:space-y-2 chrono-well rounded-xl p-2 [@media(min-height:960px)]:p-2.5 border border-white/[0.08]">
+            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1 [@media(min-height:960px)]:pb-1.5 gap-2">
               <div className="flex items-center space-x-1.5 min-w-0">
                 <Icon3D name="cpu_chip" size={14} active className="shrink-0" />
-                <span className="text-[9.5px] font-mono font-bold text-slate-200 uppercase tracking-wider truncate">
+                <span className="text-[10px] font-mono font-bold text-slate-200 uppercase tracking-wider truncate">
                   {sysStats.hostname || 'WORKSTATION'}
                 </span>
               </div>
-              <span className={`text-[8.5px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
+              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
                 isAdmin
                   ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
                   : 'bg-amber-950/70 text-amber-300 border-amber-500/40'
@@ -299,7 +300,7 @@ export default React.memo(function Navigation({
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums">
+              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
                 <span className="text-slate-400">MEMORY</span>
                 <span className="text-white font-bold">
                   {sysStats.usedMemGB}/{sysStats.totalMemGB} GB <span className="text-[#ff7029]">({ramPercent}%)</span>
@@ -321,7 +322,7 @@ export default React.memo(function Navigation({
             {/* Real-Time CPU & GPU Usage + Temperature Matrix (Isolated 1Hz Subscriber) */}
             <SidebarHardwareSensors isLight={isLight} />
 
-            <div className="grid grid-cols-3 gap-1 text-[9px] font-mono text-slate-400 pt-1 border-t border-white/[0.06]">
+            <div className="grid grid-cols-3 gap-1.5 text-[9.5px] font-mono text-slate-400 pt-1.5 border-t border-white/[0.06]">
               {onToggleOverlay && (
                 <button
                   type="button"
@@ -371,7 +372,7 @@ export default React.memo(function Navigation({
         )}
 
         {/* Quiet Chassis Footer — Active Theme Collector Crest */}
-        <div className="pt-1 border-t border-white/[0.08] px-1.5 flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums gap-1.5">
+        <div className="pt-1.5 border-t border-white/[0.08] px-1.5 flex items-center justify-between text-[9.5px] font-mono text-slate-400 tabular-nums gap-1.5">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300 tracking-wider min-w-0 truncate">
             <ThemeSignatureEmblem themeId={themeId} size={15} className="shrink-0" />
             <span className="truncate">{sig.signatureLabel}</span>

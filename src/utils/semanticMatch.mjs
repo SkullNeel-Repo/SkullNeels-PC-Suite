@@ -155,6 +155,15 @@ export const SUITE_KNOWLEDGE_CORPUS = [
     subTab: 'captures',
     description: 'Find huge Xbox Game Bar, NVIDIA ShadowPlay, OBS Studio, and Steam recordings to preview, open, or reclaim gigabytes safely.',
     embedText: 'game clips recordings shadowplay xbox game bar obs videos huge captures mp4 mkv reclaim disk space screenshots'
+  },
+  {
+    id: 'appstore-runtimes-drivers',
+    title: 'AppStore, Drivers & 1-Click .NET / VC++ / DirectX Runtimes',
+    category: 'Apps & Drivers',
+    route: 'appstore',
+    subTab: 'browse',
+    description: 'Install curated browsers, gaming launchers, GPU/motherboard/RGB drivers (NVIDIA, AMD, Lian Li, OpenRGB, GCC), 1-click runtimes, updates, and uninstall leftovers.',
+    embedText: 'appstore install apps drivers nvidia amd radeon motherboard lian li openrgb gcc dotnet .net vcredist visual c++ directx 11 12 steam valorant epic winrar 7zip uninstall update'
   }
 ];
 

@@ -21,6 +21,7 @@ const loadNetworkTroubleshootTab = () => import('./tabs/NetworkTroubleshootTab')
 const loadSpeedtestTab = () => import('./tabs/SpeedtestTab');
 const loadSecurityHub = () => import('./tabs/SecurityHub');
 const loadAdvancedToolsTab = () => import('./tabs/AdvancedToolsTab');
+const loadAppStoreTab = () => import('./tabs/AppStoreTab');
 const loadSmartHealthTab = () => import('./tabs/SmartHealthTab');
 
 const ThemePickerModal = lazy(loadThemePickerModal);
@@ -31,6 +32,7 @@ const NetworkTroubleshootTab = lazy(loadNetworkTroubleshootTab);
 const SpeedtestTab = lazy(loadSpeedtestTab);
 const SecurityHub = lazy(loadSecurityHub);
 const AdvancedToolsTab = lazy(loadAdvancedToolsTab);
+const AppStoreTab = lazy(loadAppStoreTab);
 const SmartHealthTab = lazy(loadSmartHealthTab);
 
 const IDLE_PRELOAD_QUEUE = [
@@ -38,6 +40,7 @@ const IDLE_PRELOAD_QUEUE = [
   loadSmartHealthTab,
   loadOptimisationTab,
   loadGamingHubTab,
+  loadAppStoreTab,
   loadNetworkTroubleshootTab,
   loadAdvancedToolsTab,
   loadSpeedtestTab,
@@ -162,17 +165,19 @@ export default function App() {
   }, [addLog]);
 
   return (
-    <ThemeProvider>
-      <ActionModalProvider isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin}>
-        <AppShell
-          isAdmin={isAdmin}
-          setIsAdmin={setIsAdmin}
-          logStore={logStoreRef.current}
-          addLog={addLog}
-          handleRestartAdmin={handleRestartAdmin}
-        />
-      </ActionModalProvider>
-    </ThemeProvider>
+    <ErrorBoundary tabName="application shell">
+      <ThemeProvider>
+        <ActionModalProvider isAdmin={isAdmin} onRestartAdmin={handleRestartAdmin}>
+          <AppShell
+            isAdmin={isAdmin}
+            setIsAdmin={setIsAdmin}
+            logStore={logStoreRef.current}
+            addLog={addLog}
+            handleRestartAdmin={handleRestartAdmin}
+          />
+        </ActionModalProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -215,12 +220,17 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       profiles: ['gaming', 'profiles'],
       framepacing: ['gaming', 'framepacing'],
       benchmark: ['gaming', 'benchmark'],
-      apps: ['apps', 'uninstaller'],
+      appstore: ['appstore', 'browse'],
+      browse: ['appstore', 'browse'],
+      installed: ['appstore', 'uninstall'],
+      runtimes: ['appstore', 'browse'],
+      uninstall: ['appstore', 'uninstall'],
+      uninstaller: ['appstore', 'uninstall'],
+      tools: ['appstore', 'uninstall'],
+      updates: ['appstore', 'updates'],
+      winget: ['appstore', 'updates'],
+      apps: ['apps', 'extensions'],
       extensions: ['apps', 'extensions'],
-      tools: ['apps', 'uninstaller'],
-      uninstaller: ['apps', 'uninstaller'],
-      updates: ['apps', 'updates'],
-      winget: ['apps', 'updates'],
       scheduler: ['apps', 'scheduler'],
       'tools:scheduler': ['apps', 'scheduler'],
       network: ['network', 'sockets'],
@@ -1162,13 +1172,21 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
                     onToggleNetOverlay={handleToggleNetOverlay}
                   />
                 )}
+                {activeTab === 'appstore' && (
+                  <AppStoreTab
+                    onLog={addLog}
+                    isAdmin={isAdmin}
+                    initialSubTab={subTabNav.target || 'browse'}
+                    subTabKey={subTabNav.seq}
+                  />
+                )}
                 {activeTab === 'apps' && (
                   <AdvancedToolsTab
                     key="apps"
                     sectionMode="apps"
                     onLog={addLog}
                     isAdmin={isAdmin}
-                    initialSubTab={subTabNav.target || 'uninstaller'}
+                    initialSubTab={subTabNav.target || 'extensions'}
                     subTabKey={subTabNav.seq}
                   />
                 )}

@@ -146,6 +146,7 @@ export const ICON_3D_ALIASES = {
   memory: 'ram',
   ram_trim: 'ram',
   updates: 'winget',
+  appstore: 'apps',
   tools: 'apps',
   gaming_ultra: 'gaming',
   battery_health: 'chassis_power',
@@ -357,7 +358,7 @@ export default React.memo(function Icon3D({
             alt={alt}
             width={512}
             height={512}
-            loading="lazy"
+            loading="eager"
             decoding="async"
             draggable={false}
             onError={() => setImgFailed(true)}
@@ -411,7 +412,7 @@ export default React.memo(function Icon3D({
             alt=""
             width={512}
             height={512}
-            loading="lazy"
+            loading="eager"
             decoding="async"
             draggable={false}
             onError={() => setImgFailed(true)}

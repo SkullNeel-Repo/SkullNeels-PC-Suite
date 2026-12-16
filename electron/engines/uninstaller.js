@@ -1153,6 +1153,55 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
           }
         }
       }
+
+      # Explorer right-click Context-Menu shell handlers referencing InstallDir
+      $shellMenuRoots = @(
+        "HKCU:\\Software\\Classes\\*\\shell",
+        "HKCU:\\Software\\Classes\\Directory\\shell",
+        "HKCU:\\Software\\Classes\\Directory\\Background\\shell",
+        "HKCU:\\Software\\Classes\\Folder\\shell"
+      )
+      foreach ($smRoot in $shellMenuRoots) {
+        if (Test-Path -LiteralPath $smRoot) {
+          Get-ChildItem -LiteralPath $smRoot | Select-Object -First 120 | ForEach-Object {
+            $smCmd = Join-Path $_.PSPath "command"
+            if (Test-Path -LiteralPath $smCmd) {
+              $smVal = [string](Get-ItemProperty -LiteralPath $smCmd).'(default)'
+              if ($smVal -and $smVal -like "*$installDir*") {
+                $smPath = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
+                Add-RegItem $smPath "" "KEY" "Explorer Context-Menu Handler ($($_.PSChildName))" $smVal
+              }
+            }
+          }
+        }
+      }
+
+      # Orphan Scheduled Tasks pointing inside InstallDir (never touch Microsoft\\Windows\\* or anti-cheat)
+      if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        $acTaskPathPattern = '${anticheatGuard.PS_PROTECTED_PATH_PATTERN}'
+        Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+          $_.TaskPath -and $_.TaskPath -notlike '\\Microsoft\\Windows\\*' -and $_.TaskName -notmatch $acProtectedSvcPattern
+        } | ForEach-Object {
+          $taskObj = $_
+          $execs = @($taskObj.Actions | ForEach-Object { [string]$_.Execute + ' ' + [string]$_.Arguments }) -join ' '
+          if ($execs -and $execs -like "*$installDir*" -and $execs -notmatch $acTaskPathPattern) {
+            $tid = "TASK|$($taskObj.TaskPath)|$($taskObj.TaskName)"
+            if (-not $regSeen.Contains($tid)) {
+              [void]$regSeen.Add($tid)
+              [void]$regItems.Add([PSCustomObject]@{
+                Id = $tid
+                Hive = 'TASK'
+                PSPath = $taskObj.TaskPath
+                DisplayPath = "Task Scheduler -> $($taskObj.TaskPath)$($taskObj.TaskName)"
+                ValueName = $taskObj.TaskName
+                Kind = 'TASK'
+                Reason = 'Orphan Scheduled Task'
+                Preview = $execs.Trim()
+              })
+            }
+          }
+        }
+      }
     }
 
     [PSCustomObject]@{
@@ -1247,10 +1296,14 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     addFileItem(inferredDir, 'INSTALL_DIR', 'Residual Program Installation Directory');
   }
 
-  // B. AppData, LocalAppData, Programs, ProgramData, Temp
+  // B. AppData (Roaming, Local, LocalLow), Programs, ProgramData, Documents, Dotfiles, Temp
+  const localLowDir = process.env.LOCALAPPDATA
+    ? path.join(path.dirname(process.env.LOCALAPPDATA), 'LocalLow')
+    : '';
   const appDataRoots = [
     { dir: process.env.APPDATA, kind: 'APPDATA', label: 'AppData Roaming Data' },
     { dir: process.env.LOCALAPPDATA, kind: 'LOCALAPPDATA', label: 'Local AppData Cache' },
+    { dir: localLowDir, kind: 'LOCALLOW', label: 'AppData LocalLow Data' },
     { dir: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '', kind: 'INSTALL_DIR', label: 'Per-User Programs Directory' },
     { dir: process.env.ProgramData, kind: 'PROGRAMDATA', label: 'ProgramData Shared Config' }
   ];
@@ -1269,8 +1322,21 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     }
   }
 
-  // Moderate + Advanced: User Documents app config folders + Temp folders
+  // Moderate + Advanced: User Documents app config folders, user dotfiles & Temp folders
   if (mode === 'moderate' || mode === 'advanced') {
+    const userProfileDir = process.env.USERPROFILE || os.homedir();
+    const documentsDir = userProfileDir ? path.join(userProfileDir, 'Documents') : '';
+    if (documentsDir && fs.existsSync(documentsDir)) {
+      for (const mName of exactNames) {
+        if (!isSafeLeafName(mName) || mName.length < 4) continue;
+        addFileItem(path.join(documentsDir, mName), 'DOCUMENTS', 'Documents App Data Folder');
+      }
+    }
+    if (userProfileDir && cleanName && cleanName.length >= 4 && !/[\s\\/:*?"<>|]/.test(cleanName)) {
+      addFileItem(path.join(userProfileDir, `.${cleanName}`), 'USER_DOTDIR', 'User Profile Config Folder');
+      addFileItem(path.join(userProfileDir, `.${cleanName.toLowerCase()}`), 'USER_DOTDIR', 'User Profile Config Folder');
+    }
+
     const tempDir = process.env.TEMP || os.tmpdir();
     if (tempDir && fs.existsSync(tempDir)) {
       for (const mName of exactNames) {
@@ -1406,7 +1472,15 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
             Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
             & sc.exe delete $svcName | Out-Null
           }
-          if ($t.Kind -eq 'VALUE' -and $t.ValueName) {
+          if ($t.Kind -eq 'TASK' -and $t.ValueName) {
+            if ($t.PSPath -like '\\Microsoft\\Windows\\*' -or $t.ValueName -match $acProtectedSvcPattern) {
+              throw "Refused: protected Windows or security scheduled task cannot be removed."
+            }
+            if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
+              Unregister-ScheduledTask -TaskName $t.ValueName -TaskPath $(if ($t.PSPath) { $t.PSPath } else { '\\' }) -Confirm:$false -ErrorAction Stop
+              $ok = $true
+            }
+          } elseif ($t.Kind -eq 'VALUE' -and $t.ValueName) {
             if (Test-Path -LiteralPath $t.PSPath) {
               Remove-ItemProperty -LiteralPath $t.PSPath -Name $t.ValueName -Force -ErrorAction Stop
               $ok = $true

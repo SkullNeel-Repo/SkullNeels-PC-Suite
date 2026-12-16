@@ -6,6 +6,8 @@
  * Windows desktop app, `installWebElectronShim()` is a complete no-op.
  */
 
+import { APPSTORE_CATALOG } from '../data/appStoreCatalog.mjs';
+
 const APP_VERSION = '2.0.0';
 
 function formatBytesHuman(bytes) {
@@ -37,18 +39,26 @@ const CLEANER_TARGETS = {
   general: [
     { id: 'user_temp', name: 'User Temporary Files', description: 'Temporary scratch files in %TEMP%', defaultSelected: true, mockBytes: 418 * 1024 * 1024, mockFiles: 642 },
     { id: 'windows_temp', name: 'Windows System Temp', description: 'Stale setup & service files in C:\\Windows\\Temp', defaultSelected: true, mockBytes: 286 * 1024 * 1024, mockFiles: 184 },
-    { id: 'thumbnails', name: 'Thumbnail Cache', description: 'Explorer image/video thumbnail cache databases', defaultSelected: true, mockBytes: 94 * 1024 * 1024, mockFiles: 19 },
+    { id: 'webview2_cache', name: 'Microsoft Edge WebView2 App Caches', description: 'Embedded EdgeWebView2 GPU, script & HTTP caches across desktop apps', defaultSelected: true, mockBytes: 342 * 1024 * 1024, mockFiles: 495 },
+    { id: 'error_reporting', name: 'Windows Error Reporting (WER)', description: 'Archived Windows Error Reporting crash queue telemetry folders', defaultSelected: true, mockBytes: 128 * 1024 * 1024, mockFiles: 34 },
     { id: 'windows_logs', name: 'Windows Log Files', description: 'Diagnostic CBS and setup logs', defaultSelected: true, mockBytes: 152 * 1024 * 1024, mockFiles: 47 },
-    { id: 'crash_dumps', name: 'Crash Dumps & Error Reports', description: 'Local WER reports and minidump archives', defaultSelected: true, mockBytes: 215 * 1024 * 1024, mockFiles: 12 },
+    { id: 'directx_shader_cache', name: 'DirectX Shader Cache (D3DSCache)', description: 'Compiled Direct3D pipeline cache (regenerates cleanly on launch)', defaultSelected: false, mockBytes: 390 * 1024 * 1024, mockFiles: 128 },
+    { id: 'gpu_driver_packages', name: 'Unpacked GPU Driver Installers (NVIDIA / AMD)', description: 'Leftover setup folders in C:\\NVIDIA, C:\\AMD & NVIDIA Downloader', defaultSelected: false, mockBytes: 2840 * 1024 * 1024, mockFiles: 214 },
+    { id: 'wininet_cache', name: 'Windows INetCache (Legacy & Office Web Cache)', description: 'Windows WinINet HTTP cache files in %LOCALAPPDATA%', defaultSelected: false, mockBytes: 88 * 1024 * 1024, mockFiles: 192 },
+    { id: 'thumbnails', name: 'Thumbnail Cache', description: 'Explorer image/video thumbnail cache databases', defaultSelected: false, mockBytes: 94 * 1024 * 1024, mockFiles: 19 },
+    { id: 'crash_dumps', name: 'Crash Dumps & Minidumps', description: 'Windows BSOD minidumps and local app crash dumps', defaultSelected: false, mockBytes: 215 * 1024 * 1024, mockFiles: 12 },
     { id: 'recycle_bin', name: 'Recycle Bin', description: 'Permanently empty deleted items in Recycle Bin', defaultSelected: false, mockBytes: 612 * 1024 * 1024, mockFiles: 88 },
     { id: 'recent_items', name: 'Recent Documents & JumpLists', description: 'Shortcut links in Quick Access and Jump Lists', defaultSelected: false, mockBytes: 6 * 1024 * 1024, mockFiles: 134 }
   ],
   system: [
-    { id: 'windows_update_cache', name: 'Windows Update Download Cache', description: 'Redundant SoftwareDistribution download staging files', defaultSelected: true, mockBytes: 1180 * 1024 * 1024, mockFiles: 96 },
+    { id: 'software_distribution', name: 'Windows Update Download Cache', description: 'Redundant SoftwareDistribution download staging files', defaultSelected: true, mockBytes: 1180 * 1024 * 1024, mockFiles: 96 },
     { id: 'delivery_optimization', name: 'Delivery Optimization Cache', description: 'Peer-to-peer Windows Update cache fragments', defaultSelected: true, mockBytes: 540 * 1024 * 1024, mockFiles: 41 },
-    { id: 'directx_shader_cache', name: 'DirectX Shader Cache', description: 'Compiled D3D pipeline cache (regenerates on launch)', defaultSelected: false, mockBytes: 390 * 1024 * 1024, mockFiles: 128 },
-    { id: 'defender_scan_history', name: 'Windows Security Scan History', description: 'Older scan log history entries', defaultSelected: false, mockBytes: 28 * 1024 * 1024, mockFiles: 35 },
-    { id: 'dism_component_cleanup', name: 'WinSxS Superseded Components (DISM)', description: 'Runs DISM StartComponentCleanup to reclaim superseded updates', defaultSelected: false, mockBytes: 1450 * 1024 * 1024, mockFiles: 420 }
+    { id: 'dns_resolver_cache', name: 'DNS Resolver Cache', description: 'Flushes stale Windows DNS lookup cache (ipconfig /flushdns)', defaultSelected: false, mockBytes: 64 * 1024, mockFiles: 124 },
+    { id: 'windows_panther_logs', name: 'Windows Setup & Panther Upgrade Logs', description: 'Historical *.log and *.etl setup logs in C:\\Windows\\Panther', defaultSelected: false, mockBytes: 175 * 1024 * 1024, mockFiles: 28 },
+    { id: 'defender_scans', name: 'Windows Defender Scan History', description: 'Older scan log history entries', defaultSelected: false, mockBytes: 28 * 1024 * 1024, mockFiles: 35 },
+    { id: 'prefetch', name: 'Windows Prefetch', description: 'Application preloading traces (*.pf) in C:\\Windows\\Prefetch', defaultSelected: false, mockBytes: 42 * 1024 * 1024, mockFiles: 164 },
+    { id: 'event_logs', name: 'Windows Event Logs', description: 'Application, System, Security & Setup logs in Event Viewer', defaultSelected: false, mockBytes: 96 * 1024 * 1024, mockFiles: 4 },
+    { id: 'dism_cleanup', name: 'WinSxS Superseded Components (DISM)', description: 'Runs DISM StartComponentCleanup to reclaim superseded updates', defaultSelected: false, mockBytes: 1450 * 1024 * 1024, mockFiles: 420 }
   ],
   browser: [
     { id: 'chrome_cache', name: 'Google Chrome — Disk & GPU Cache', browser: 'Chrome', processName: 'chrome.exe', description: 'Cached web assets, code cache, and shader cache', defaultSelected: true, mockBytes: 684 * 1024 * 1024, mockFiles: 1420 },
@@ -421,18 +431,19 @@ export function createWebElectronAPI() {
   ];
 
   let installedApps = [
-    { name: 'Google Chrome', publisher: 'Google LLC', version: '132.0.6834.110', sizeMB: 618, sourceType: 'exe', windowsInstaller: false, scope: 'HKLM', registryPath: 'HKLM\\Chrome', uninstallString: 'chrome_setup.exe --uninstall' },
-    { name: 'Visual Studio Code', publisher: 'Microsoft Corporation', version: '1.96.4', sizeMB: 412, sourceType: 'exe', windowsInstaller: false, scope: 'HKCU', registryPath: 'HKCU\\VSCode', uninstallString: 'unins000.exe' },
-    { name: '7-Zip 24.09 (x64)', publisher: 'Igor Pavlov', version: '24.09', sizeMB: 6, sourceType: 'msi', windowsInstaller: true, scope: 'HKLM', registryPath: 'HKLM\\7Zip', uninstallString: 'msiexec /x {7ZIP}' },
-    { name: 'Discord', publisher: 'Discord Inc.', version: '1.0.9175', sizeMB: 345, sourceType: 'exe', windowsInstaller: false, scope: 'HKCU', registryPath: 'HKCU\\Discord', uninstallString: 'Update.exe --uninstall' },
-    { name: 'Windows Terminal', publisher: 'Microsoft Corporation', version: '1.21.3231.0', sizeMB: 48, sourceType: 'appx', windowsInstaller: false, scope: 'Store', packageFullName: 'Microsoft.WindowsTerminal_1.21' }
+    { name: 'Google Chrome', publisher: 'Google LLC', version: '132.0.6834.110', sizeMB: 618, sourceType: 'exe', windowsInstaller: false, scope: 'HKLM', registryPath: 'HKLM\\Chrome', installLocation: 'C:\\Program Files\\Google\\Chrome\\Application', uninstallString: 'chrome_setup.exe --uninstall' },
+    { name: 'Visual Studio Code', publisher: 'Microsoft Corporation', version: '1.96.4', sizeMB: 412, sourceType: 'exe', windowsInstaller: false, scope: 'HKCU', registryPath: 'HKCU\\VSCode', installLocation: 'C:\\Program Files\\Microsoft VS Code', uninstallString: 'unins000.exe' },
+    { name: '7-Zip 24.09 (x64)', publisher: 'Igor Pavlov', version: '24.09', sizeMB: 6, sourceType: 'msi', windowsInstaller: true, scope: 'HKLM', registryPath: 'HKLM\\7Zip', installLocation: 'C:\\Program Files\\7-Zip', uninstallString: 'msiexec /x {7ZIP}' },
+    { name: 'Steam', publisher: 'Valve Corporation', version: '2.10.91.91', sizeMB: 1120, sourceType: 'exe', windowsInstaller: false, scope: 'HKLM', registryPath: 'HKLM\\Steam', installLocation: 'C:\\Program Files (x86)\\Steam', uninstallString: 'uninstall.exe' },
+    { name: 'Discord', publisher: 'Discord Inc.', version: '1.0.9175', sizeMB: 345, sourceType: 'exe', windowsInstaller: false, scope: 'HKCU', registryPath: 'HKCU\\Discord', installLocation: 'C:\\Users\\Public\\Programs\\Discord', uninstallString: 'Update.exe --uninstall' },
+    { name: 'Windows Terminal', publisher: 'Microsoft Corporation', version: '1.21.3231.0', sizeMB: 48, sourceType: 'appx', windowsInstaller: false, scope: 'Store', installLocation: 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal', packageFullName: 'Microsoft.WindowsTerminal_1.21' }
   ];
 
   let outdatedApps = [
-    { id: '7zip.7zip', name: '7-Zip', version: '24.08', available: '24.09', source: 'winget', category: 'utilities_apps', tier: 'safe_recommended', isRunning: false, protected: false, pinned: false },
-    { id: 'Mozilla.Firefox', name: 'Mozilla Firefox', version: '133.0.3', available: '134.0.1', source: 'winget', category: 'utilities_apps', tier: 'safe_recommended', isRunning: false, protected: false, pinned: false },
-    { id: 'Git.Git', name: 'Git', version: '2.47.0', available: '2.47.1.2', source: 'winget', category: 'dev_runtimes', tier: 'safe_recommended', isRunning: false, protected: false, pinned: false },
-    { id: 'NVIDIA.PhysX', name: 'NVIDIA PhysX System Software', version: '9.23.1019', available: '9.24.0102', source: 'winget', category: 'drivers_hardware', tier: 'caution', vendorMatch: 'NVIDIA', driverVendor: 'NVIDIA', interactiveRecommended: true, isRunning: false, protected: false, pinned: false }
+    { id: '7zip.7zip', name: '7-Zip', version: '24.08', available: '24.09', source: 'winget', category: 'third_party', tier: 'safe_recommended', defaultSelected: true, isRunning: false, protected: false, pinned: false },
+    { id: 'Mozilla.Firefox', name: 'Mozilla Firefox', version: '133.0.3', available: '134.0.1', source: 'winget', category: 'third_party', tier: 'safe_recommended', defaultSelected: true, isRunning: false, protected: false, pinned: false },
+    { id: 'Git.Git', name: 'Git', version: '2.47.0', available: '2.47.1.2', source: 'winget', category: 'system_runtime', tier: 'safe_recommended', defaultSelected: true, isRunning: false, protected: false, pinned: false },
+    { id: 'NVIDIA.PhysX', name: 'NVIDIA PhysX System Software', version: '9.23.1019', available: '9.24.0102', source: 'winget', category: 'drivers_hardware', tier: 'caution', defaultSelected: false, vendorMatch: true, driverVendor: 'NVIDIA', interactiveRecommended: true, isRunning: false, protected: false, pinned: false }
   ];
 
   let largeFiles = [
@@ -1182,15 +1193,30 @@ export function createWebElectronAPI() {
     skipWaitingNativeUninstaller: async () => ({ success: true }),
     scanApplicationLeftovers: async (appObj) => ({
       success: true,
+      verification: { registryExists: false, installDirExists: false, installDir: appObj?.installLocation || null, runningProcesses: [], cleanlyRemoved: true },
+      registryItems: [{ id: `reg|${appObj?.name}`, hive: 'HKCU', psPath: `HKCU:\\Software\\${appObj?.name || 'App'}`, displayPath: `HKEY_CURRENT_USER\\Software\\${appObj?.name || 'App'}`, valueName: '', kind: 'KEY', reason: 'Software Configuration Key', preview: appObj?.name || 'App', checked: true }],
+      fileItems: [{ id: `file|${appObj?.name}`, path: `C:\\Users\\Public\\AppData\\Local\\${appObj?.name || 'App'}\\cache.db`, kind: 'LOCALAPPDATA', reason: 'Local AppData Cache', sizeBytes: 18 * 1024 * 1024, sizeMB: 18, itemCount: 1, checked: true }],
       files: [{ path: `C:\\Users\\Public\\AppData\\Local\\${appObj?.name || 'App'}\\cache.db`, sizeBytes: 18 * 1024 * 1024, selected: true }],
-      registry: [{ path: `HKCU\\Software\\${appObj?.name || 'App'}`, selected: true }]
+      registry: [{ path: `HKCU\\Software\\${appObj?.name || 'App'}`, selected: true }],
+      totalLeftoverMB: 18
     }),
     deleteApplicationLeftovers: async (payload) => {
       const name = payload?.app?.name;
       if (name) installedApps = installedApps.filter((a) => a.name !== name);
-      return { success: true, deletedFiles: 1, deletedRegistry: 1, freedBytes: 18 * 1024 * 1024 };
+      return {
+        success: true,
+        deletedRegistryCount: 1,
+        failedRegistry: [],
+        deletedFileCount: 1,
+        freedMB: 18,
+        failedFiles: [],
+        deletedFiles: 1,
+        deletedRegistry: 1,
+        freedBytes: 18 * 1024 * 1024,
+        verification: { registryExists: false, installDirExists: false, cleanlyRemoved: true }
+      };
     },
-    verifyApplicationRemoved: async () => ({ success: true, stillPresent: false }),
+    verifyApplicationRemoved: async () => ({ success: true, registryExists: false, installDirExists: false, stillPresent: false }),
     onUninstallProgress: (cb) => uninstallEmitter.on(cb),
     scanEmptyDirsAndBrokenShortcuts: async () => ({ success: true, items: emptyAndBroken.map((i) => ({ ...i })) }),
     cleanEmptyDirsAndBrokenShortcuts: async (paths = []) => {
@@ -1241,6 +1267,7 @@ export function createWebElectronAPI() {
     checkWingetAvailable: async () => ({ available: true, version: 'v1.9.25200', error: null }),
     scanOutdatedApps: async () => ({
       success: true,
+      apps: outdatedApps.map((p) => ({ ...p })),
       packages: outdatedApps.map((p) => ({ ...p })),
       lowDiskSpace: false,
       freeDiskGB: 1060
@@ -1252,16 +1279,138 @@ export function createWebElectronAPI() {
     openExternalUrl: async () => ({ success: true }),
     updateWingetPackage: async (id) => {
       wingetAborted = false;
-      wingetEmitter.emit({ id, stage: 'downloading', message: `Updating ${id}...` });
-      await new Promise((r) => setTimeout(r, 250));
+      wingetEmitter.emit({ id, stage: 'downloading', percent: 35, line: `Downloading ${id} in-place...`, message: `Updating ${id}...` });
+      await new Promise((r) => setTimeout(r, 150));
       if (wingetAborted) return { success: false, aborted: true };
+      const target = outdatedApps.find((p) => p.id === id);
       outdatedApps = outdatedApps.filter((p) => p.id !== id);
-      wingetEmitter.emit({ id, stage: 'done', message: `Updated ${id} cleanly.` });
+      if (target) {
+        installedApps = installedApps.map((app) =>
+          app.name.toLowerCase().includes(target.name.toLowerCase())
+            ? { ...app, version: target.available }
+            : app
+        );
+      }
+      wingetEmitter.emit({ id, stage: 'completed', percent: 100, line: `Updated ${id} cleanly.`, message: `Updated ${id} cleanly.` });
       return { success: true, id };
     },
     abortWingetUpdate: async () => {
       wingetAborted = true;
-      return { success: true };
+      return { aborted: true, success: true };
+    },
+    getAppStoreCatalog: async () => APPSTORE_CATALOG,
+    pickInstallDirectory: async () => ({ canceled: false, valid: true, path: 'D:\\Apps' }),
+    installAppStoreApp: async (payload = {}) => {
+      wingetAborted = false;
+      const entry = (APPSTORE_CATALOG.apps || []).find(
+        (a) => a.id === payload.appId || (payload.wingetId && a.wingetId === payload.wingetId)
+      );
+      if (entry?.vendorPortalOnly && !entry?.wingetId) {
+        return {
+          success: false,
+          useVendorPortal: true,
+          id: entry.id,
+          name: entry.name,
+          officialUrl: entry.officialUrl,
+          error: `"${entry.name}" uses the official vendor installer portal.`
+        };
+      }
+      const targetId = entry?.wingetId || payload.wingetId || payload.appId || 'AppStore.Package';
+      const targetName = entry?.name || payload.name || targetId;
+      const loc = entry?.supportsCustomPath === false ? '' : String(payload.installPath || '').trim();
+      wingetEmitter.emit({ id: targetId, stage: 'downloading', percent: 45, line: loc ? `Installing ${targetName} to ${loc}...` : `Installing ${targetName} (default path)...` });
+      await new Promise((r) => setTimeout(r, 120));
+      if (wingetAborted) return { success: false, aborted: true, id: targetId };
+      const exists = installedApps.some((a) => a.name.toLowerCase().includes(targetName.toLowerCase()));
+      if (!exists) {
+        installedApps = [
+          {
+            name: targetName,
+            publisher: entry?.publisher || 'Verified Publisher',
+            version: entry?.versionHint || 'Latest',
+            sizeMB: 185,
+            sourceType: 'exe',
+            windowsInstaller: false,
+            scope: 'HKLM',
+            registryPath: `HKLM\\${entry?.id || targetId}`,
+            installLocation: loc || `C:\\Program Files\\${targetName}`,
+            uninstallString: 'uninstall.exe'
+          },
+          ...installedApps
+        ];
+      }
+      wingetEmitter.emit({ id: targetId, stage: 'completed', percent: 100, line: `Installed ${targetName}.` });
+      return {
+        success: true,
+        id: targetId,
+        appId: entry?.id || payload.appId || null,
+        name: targetName,
+        installPath: loc || 'default',
+        officialUrl: entry?.officialUrl || null
+      };
+    },
+    installRuntimesPack: async (packId = 'all') => {
+      wingetAborted = false;
+      const packs = packId === 'all'
+        ? (APPSTORE_CATALOG.runtimePacks || [])
+        : (APPSTORE_CATALOG.runtimePacks || []).filter((p) => p.id === packId);
+      const total = packs.reduce((sum, p) => sum + (p.packages?.length || 0), 0) || 1;
+      let done = 0;
+      const results = [];
+      for (const pack of packs) {
+        for (const pkg of pack.packages || []) {
+          if (wingetAborted) break;
+          done += 1;
+          wingetEmitter.emit({
+            phase: 'runtimes',
+            packId,
+            id: pkg.wingetId,
+            name: pkg.name,
+            current: done,
+            total,
+            stage: 'installing',
+            percent: Math.round((done / total) * 100),
+            line: `[${done}/${total}] Installed ${pkg.name}`
+          });
+          results.push({ packId: pack.id, name: pkg.name, wingetId: pkg.wingetId, success: true, alreadyInstalled: false });
+          if (!installedApps.some((a) => a.name === pkg.name)) {
+            installedApps.push({
+              name: pkg.name,
+              publisher: 'Microsoft Corporation',
+              version: 'Installed',
+              sizeMB: 42,
+              sourceType: 'exe',
+              windowsInstaller: true,
+              scope: 'HKLM',
+              registryPath: `HKLM\\${pkg.wingetId}`,
+              installLocation: 'C:\\Windows\\System32',
+              uninstallString: 'msiexec /x'
+            });
+          }
+        }
+      }
+      wingetEmitter.emit({
+        phase: 'runtimes',
+        packId,
+        id: packId,
+        name: 'Mandatory Runtimes Pack',
+        current: done,
+        total,
+        stage: 'completed',
+        percent: 100,
+        line: `All ${done} runtime package(s) installed & verified.`
+      });
+      return {
+        success: !wingetAborted,
+        aborted: wingetAborted,
+        packId,
+        total,
+        installedCount: done,
+        alreadyInstalledCount: 0,
+        failedCount: 0,
+        rebootRequired: false,
+        results
+      };
     },
     onWingetProgress: (cb) => wingetEmitter.on(cb),
 

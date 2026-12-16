@@ -45,6 +45,7 @@ const scheduler = require('./engines/scheduler');
 const tools = require('./engines/tools');
 const configLedger = require('./engines/config-ledger');
 const wingetUpdater = require('./engines/winget-updater');
+const appstore = require('./engines/appstore');
 const speedtest = require('./engines/speedtest');
 const bandwidth = require('./engines/bandwidth');
 const hardware = require('./engines/hardware');
@@ -1286,6 +1287,34 @@ function setupIpc() {
     return await wingetUpdater.updateWingetPackage(id, safeOpts, sendWingetProgress);
   }));
   ipcMain.handle('tools:abortWingetUpdate', () => wingetUpdater.abortWingetUpdate());
+
+  // AppStore Catalog, Directory Picker, Custom/Default Path Install & 1-Click Runtime Packs
+  ipcMain.handle('appstore:getCatalog', () => appstore.getCatalog());
+  ipcMain.handle('appstore:pickInstallDirectory', async () => {
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose Installation Folder',
+        properties: ['openDirectory', 'createDirectory']
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true, path: '' };
+      }
+      const picked = result.filePaths[0];
+      const check = appstore.validateCustomInstallPath(picked);
+      if (!check.valid) {
+        return { canceled: false, valid: false, path: picked, error: check.error };
+      }
+      return { canceled: false, valid: true, path: check.normalized };
+    } catch (err) {
+      return { canceled: true, path: '', error: err?.message || 'Failed to open directory picker.' };
+    }
+  });
+  ipcMain.handle('appstore:installApp', ipcValidator.guard('appstore:installApp', async (_e, payload) => {
+    return await appstore.installCatalogApp(payload, sendWingetProgress);
+  }));
+  ipcMain.handle('appstore:installRuntimesPack', ipcValidator.guard('appstore:installRuntimesPack', async (_e, packId) => {
+    return await appstore.installRuntimesPack(packId || 'all', sendWingetProgress);
+  }));
 
   // Extended Modular Routes: Hardware Health, Disk Visualizer, Crash Doctor, Power/Wake Inspector, Update/Driver Advisor, Live Game Profile Watcher, Frame Analytics, Route Diagnostics, Health Wizard, Profile Backup, Browser Extensions, NextDNS Auto-Refresh
   const extendedRuntime = registerExtendedIpcRoutes({

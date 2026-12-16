@@ -1064,12 +1064,14 @@ export default React.memo(function ThemeKineticCanvas({ themeId = 'forged-carbon
 
     const tick = (now) => {
       rafId = window.requestAnimationFrame(tick);
-      if (document.hidden) {
+      if (document.hidden || document.documentElement.getAttribute('data-visual-sleep') === 'true') {
         lastTs = now;
         return;
       }
+      const unfocused = typeof document.hasFocus === 'function' && !document.hasFocus();
+      const targetFrameMs = unfocused ? minFrameMs * 4 : minFrameMs;
       const deltaMs = now - lastTs;
-      if (deltaMs < minFrameMs) return;
+      if (deltaMs < targetFrameMs) return;
       lastTs = now;
       const dt = Math.min(0.08, deltaMs / 1000);
       elapsed += dt;

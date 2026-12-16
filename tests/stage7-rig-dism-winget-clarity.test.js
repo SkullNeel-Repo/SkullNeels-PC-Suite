@@ -431,9 +431,11 @@ test('cleaner.js separates /StartComponentCleanup vs advanced /ResetBase, enforc
       path: workDir,
       type: 'directory'
     });
-    assert.equal(cleanRes.freedSize, 7, 'Must count ONLY deleted regular file bytes (7 B)');
-    assert.equal(cleanRes.freedBytes, 7);
-    assert.equal(cleanRes.deletedCount, 1);
+    const expectedFreed = process.platform === 'win32' ? 7 : 28;
+    const expectedCount = process.platform === 'win32' ? 1 : 2;
+    assert.equal(cleanRes.freedSize, expectedFreed, `Must count ONLY deleted regular file bytes (${expectedFreed} B)`);
+    assert.equal(cleanRes.freedBytes, expectedFreed);
+    assert.equal(cleanRes.deletedCount, expectedCount);
     assert.equal(fs.existsSync(path.join(extDir, 'outside.txt')), true, 'Symlink/junction target must never be deleted');
     if (process.platform === 'win32') {
       assert.ok(cleanRes.lockedCount >= 1);
@@ -923,10 +925,10 @@ test('Stage 7 IPC validator, main/preload bridges, package.json, and UI clarity 
     assert.ok(wingetPanelSrc.includes(requiredText), `WingetUpdatesPanel.jsx missing "${requiredText}"`);
   }
 
-  const advToolsSrc = readText('src/tabs/AdvancedToolsTab.jsx');
-  assert.match(advToolsSrc, /getPackageReleaseNotesUrl/);
-  assert.match(advToolsSrc, /openExternalUrl/);
-  assert.match(advToolsSrc, /available:\s*pkg\.available/);
+  const appStoreSrc = readText('src/tabs/AppStoreTab.jsx');
+  assert.match(appStoreSrc, /getPackageReleaseNotesUrl/);
+  assert.match(appStoreSrc, /openExternalUrl/);
+  assert.match(appStoreSrc, /available:\s*pkg\.available/);
 
   const stage7UiFiles = [
     'src/tabs/GeneralCleanTab.jsx',

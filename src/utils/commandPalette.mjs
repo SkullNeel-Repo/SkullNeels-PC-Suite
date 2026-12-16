@@ -348,26 +348,37 @@ export const PALETTE_STATIC_ENTRIES = [
     keywords: ['frame pacing', 'frame time', 'frametime', '1% low', '0.1% low', 'stutter']
   },
   {
+    id: 'nav:appstore-browse',
+    kind: 'navigate',
+    tab: 'appstore',
+    subTab: 'browse',
+    category: 'AppStore',
+    title: 'AppStore — Browse Apps, Drivers & 1-Click Runtimes',
+    subtitle: 'Install Browsers, Gaming Tools, GPU/Mobo/RGB Drivers & .NET/VC++/DirectX Packs',
+    priority: 58,
+    keywords: ['appstore', 'browse', 'runtimes', 'dotnet', 'vcredist', 'directx', 'drivers', 'nvidia', 'amd', 'openrgb', 'gcc', 'lian li']
+  },
+  {
     id: 'nav:apps-uninstaller',
     kind: 'navigate',
-    tab: 'apps',
-    subTab: 'uninstaller',
-    category: 'Apps & Scheduler',
-    title: 'Revo-Style App Uninstaller',
-    subtitle: 'Uninstall desktop apps with deep registry & leftover file cleanup',
-    priority: 52,
-    keywords: ['uninstaller', 'apps', 'revo', 'programs', 'leftovers', 'remove app']
+    tab: 'appstore',
+    subTab: 'uninstall',
+    category: 'AppStore',
+    title: 'AppStore — Installed Apps & Revo Uninstaller',
+    subtitle: 'Browse installed EXE/MSI/Store apps with logos & uninstall with deep leftover cleanup',
+    priority: 54,
+    keywords: ['uninstaller', 'uninstall', 'installed', 'apps', 'software', 'programs', 'logos', 'revo', 'leftovers', 'remove app']
   },
   {
     id: 'nav:apps-updates',
     kind: 'navigate',
-    tab: 'apps',
+    tab: 'appstore',
     subTab: 'updates',
-    category: 'Apps & Scheduler',
-    title: 'App Updates (Winget Stable)',
-    subtitle: 'Scan & update installed apps via winget with stability & advisory hold-offs',
+    category: 'AppStore',
+    title: 'AppStore — Available App Updates',
+    subtitle: 'Scan & update outdated installed apps in-place at existing install locations',
     priority: 51,
-    keywords: ['winget', 'app updates', 'packages', 'outdated apps', 'drivers']
+    keywords: ['winget', 'app updates', 'updates', 'packages', 'outdated apps']
   },
   {
     id: 'nav:apps-extensions',

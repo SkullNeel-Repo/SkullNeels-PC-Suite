@@ -13,7 +13,7 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="chrono-well p-1.5 rounded-2xl border border-white/[0.08] flex flex-wrap items-center gap-1.5"
+      className="chrono-well p-2 rounded-2xl border border-white/[0.08] flex flex-wrap items-center gap-2"
     >
       {tabs.map((tab) => {
         const isActive = activeId === tab.id;
@@ -24,7 +24,7 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
             type="button"
             aria-selected={isActive}
             onClick={() => onChange?.(tab.id)}
-            className={`group flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11.5px] font-sans font-semibold tracking-[0.01em] cursor-pointer whitespace-nowrap shrink-0 border ${
+            className={`group flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-sans font-semibold tracking-[0.01em] cursor-pointer whitespace-nowrap shrink-0 border ${
               isActive
                 ? 'chrono-btn font-bold border-transparent shadow-[0_6px_16px_rgba(var(--th-accent-rgb),0.28)]'
                 : isLight
@@ -48,7 +48,7 @@ export default function SubTabBar({ tabs = [], activeId, onChange, ariaLabel = '
             <span>{tab.label}</span>
             {tab.badge !== undefined && tab.badge !== null && tab.badge !== '' && (
               <span
-                className={`text-[9.5px] font-mono font-bold whitespace-nowrap shrink-0 ${
+                className={`text-[10px] font-mono font-bold whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'opacity-85'
                     : isLight

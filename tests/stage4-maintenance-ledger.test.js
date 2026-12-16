@@ -586,7 +586,8 @@ test('Stage 4 IPC, preload, CheckpointsTab, and AdvancedToolsTab wiring is compl
   const mainJs = fs.readFileSync(path.join(ROOT, 'electron', 'main.js'), 'utf8');
   const preloadJs = fs.readFileSync(path.join(ROOT, 'electron', 'preload.js'), 'utf8');
   const checkpointsTab = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'CheckpointsTab.jsx'), 'utf8');
-  const advancedToolsTab = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'AdvancedToolsTab.jsx'), 'utf8');
+  const appStoreTab = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'AppStoreTab.jsx'), 'utf8');
+  const wingetPanel = fs.readFileSync(path.join(ROOT, 'src', 'components', 'tools', 'WingetUpdatesPanel.jsx'), 'utf8');
 
   assert.match(mainJs, /ledger:getSuiteConfigLedger/);
   assert.match(mainJs, /ledger:revertLedgerEntry/);
@@ -611,7 +612,8 @@ test('Stage 4 IPC, preload, CheckpointsTab, and AdvancedToolsTab wiring is compl
   assert.match(checkpointsTab, /runActionModal/);
   assert.match(checkpointsTab, /revertAllSuiteChanges/);
 
-  assert.match(advancedToolsTab, /App Updates \(Winget\)/);
-  assert.match(advancedToolsTab, /onWingetProgress/);
-  assert.match(advancedToolsTab, /updateWingetPackage/);
+  assert.match(wingetPanel, /App Updates \(Winget\)/);
+  assert.match(appStoreTab, /WingetUpdatesPanel/);
+  assert.match(appStoreTab, /onWingetProgress/);
+  assert.match(appStoreTab, /updateWingetPackage/);
 });

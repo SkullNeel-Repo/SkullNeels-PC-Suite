@@ -1413,6 +1413,46 @@ const CHANNEL_VALIDATORS = {
       return fail(`Unsupported health fix actionKind "${kindRes.value}".`);
     }
     return ok(args);
+  },
+
+  'appstore:installApp': (args) => {
+    const payload = args[0];
+    if (!isPlainObject(payload)) {
+      return fail('installApp payload must be a plain object.');
+    }
+    if (payload.appId !== undefined && payload.appId !== null && payload.appId !== '') {
+      const idRes = validateString(payload.appId, { maxLength: 80, pattern: /^[a-zA-Z0-9._-]+$/, label: 'appId' });
+      if (!idRes.valid) return idRes;
+    }
+    if (payload.wingetId !== undefined && payload.wingetId !== null && payload.wingetId !== '') {
+      const wgRes = validateString(payload.wingetId, { maxLength: 128, pattern: WINGET_ID_RE, label: 'wingetId' });
+      if (!wgRes.valid) return wgRes;
+    }
+    if (!payload.appId && !payload.wingetId) {
+      return fail('Either appId or wingetId is required.');
+    }
+    if (payload.name !== undefined && payload.name !== null && payload.name !== '') {
+      const nameRes = validateString(payload.name, { maxLength: 200, label: 'name' });
+      if (!nameRes.valid) return nameRes;
+    }
+    if (payload.installPath !== undefined && payload.installPath !== null && payload.installPath !== '') {
+      const pathRes = validateWindowsPath(payload.installPath, { allowUnc: false, label: 'installPath' });
+      if (!pathRes.valid) return pathRes;
+    }
+    if (payload.interactive !== undefined && typeof payload.interactive !== 'boolean') {
+      return fail('interactive must be a boolean.');
+    }
+    return ok(args);
+  },
+
+  'appstore:installRuntimesPack': (args) => {
+    const allowed = new Set(['all', 'dotnet_all', 'vcredist_all', 'directx_all']);
+    const packRes = validateString(args[0] || 'all', { maxLength: 32, label: 'packId' });
+    if (!packRes.valid) return packRes;
+    if (!allowed.has(packRes.value)) {
+      return fail(`Unsupported runtime pack "${packRes.value}".`);
+    }
+    return ok(args);
   }
 };
 

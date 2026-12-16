@@ -71,7 +71,7 @@ async function startServer() {
   const rootDir = process.cwd();
   const distDir = path.join(rootDir, 'dist');
 
-  if (!IS_PROD) {
+  if (!IS_PROD || !fs.existsSync(distDir)) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       root: rootDir,
@@ -82,9 +82,24 @@ async function startServer() {
       appType: 'spa'
     });
     app.use(vite.middlewares);
-  } else if (fs.existsSync(distDir)) {
+  } else {
+    const assetsDir = path.join(distDir, 'assets');
+    app.use('/assets', express.static(assetsDir));
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('/{*splat}', (req, res, next) => {
+      const idx = req.path.indexOf('/assets/');
+      if (idx > 0) {
+        const assetSubpath = req.path.slice(idx + '/assets/'.length);
+        const candidate = path.resolve(assetsDir, assetSubpath);
+        if (candidate.startsWith(assetsDir + path.sep) && fs.existsSync(candidate)) {
+          res.sendFile(candidate);
+          return;
+        }
+      }
+      if (path.extname(req.path)) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

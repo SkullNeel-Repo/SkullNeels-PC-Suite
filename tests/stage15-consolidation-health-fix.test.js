@@ -48,6 +48,19 @@ test('Stage 15: Single canonical place for every feature (zero UI duplicates)', 
   const hwCardsSrc = readRepo('src/components/overview/HardwareHealthCards.jsx');
   assert.equal(hwCardsSrc.includes('NVMe / SSD SMART Health'), false, 'HardwareHealthCards must not duplicate SMART Drive Monitor');
   assert.ok(hwCardsSrc.includes("onSelectTab('smart')"), 'HardwareHealthCards should jump to canonical SMART tab');
+
+  // 4. AppStore owns Browse, Updates & Uninstall (Installed + Deep Uninstaller merged) without duplicating them in AdvancedToolsTab
+  const advToolsSrc = readRepo('src/tabs/AdvancedToolsTab.jsx');
+  assert.equal(advToolsSrc.includes('WingetUpdatesPanel'), false, 'AdvancedToolsTab must not duplicate WingetUpdatesPanel');
+  assert.equal(advToolsSrc.includes('AppUninstallerPanel'), false, 'AdvancedToolsTab must not duplicate AppUninstallerPanel');
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'src', 'components', 'appstore', 'AppStoreInstalledPanel.jsx')),
+    false,
+    'Duplicate AppStoreInstalledPanel.jsx must be removed in favor of unified Uninstall & Installed section'
+  );
+  const appStoreSrc = readRepo('src/tabs/AppStoreTab.jsx');
+  assert.ok(appStoreSrc.includes('AppStoreBrowsePanel') && appStoreSrc.includes('WingetUpdatesPanel') && appStoreSrc.includes('AppUninstallerPanel'), 'AppStoreTab must host Browse, Updates, and Uninstall sections canonically');
+  assert.equal(appStoreSrc.includes('AppStoreInstalledPanel'), false, 'AppStoreTab must not reference removed AppStoreInstalledPanel');
 });
 
 test('Stage 15: Protected OS, driver, and anti-cheat/launcher startups are locked and excluded from PC Health errors', () => {

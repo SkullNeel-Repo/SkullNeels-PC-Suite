@@ -408,7 +408,7 @@ export default function SystemOverviewTab({
   const hddCount = storageList.filter(d => d.mediaType === 'HDD').length;
 
   return (
-    <div className="w-full max-w-[104rem] mx-auto space-y-5 font-sans">
+    <div className="w-full max-w-[104rem] mx-auto space-y-6 font-sans">
       {/* Structured Overview Navigation Bar — Eliminates vertical dumping */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <SubTabBar
@@ -421,9 +421,9 @@ export default function SystemOverviewTab({
 
       {/* SUB-TAB 1: EXECUTIVE COCKPIT & HEALTH */}
       {subTab === 'cockpit' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {/* Primary Trio of Circular Chronograph Telemetry Pods */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-0.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 pt-1">
             <ChronoGaugeCard
               label="RAM"
               valueText={`${ramPercent}%`}
@@ -473,12 +473,12 @@ export default function SystemOverviewTab({
           />
 
           {/* 4 Studio Quick Action Pads */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-5">
             <button
               type="button"
               onClick={handleQuickCleanCache}
               disabled={isQuickCleaning}
-              className="glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+              className="glass-action-tile glass-action-ember rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-center text-center space-y-3 cursor-pointer group overflow-hidden"
             >
               <div className="w-11 h-11 flex items-center justify-center">
                 {isQuickCleaning ? (
@@ -487,11 +487,11 @@ export default function SystemOverviewTab({
                   <Icon3D name="general" size={34} active className="group-hover:scale-110 transition-transform" />
                 )}
               </div>
-              <div>
-                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-extrabold tracking-[0.11em] text-white uppercase leading-snug">
                   {isQuickCleaning ? 'CLEANING...' : quickCleanBadge ? quickCleanBadge : 'QUICK CLEAN'}
                 </div>
-                <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                <div className="text-[11px] font-mono text-slate-300/90 leading-snug">
                   Temp &amp; Cache Sweep
                 </div>
               </div>
@@ -502,7 +502,7 @@ export default function SystemOverviewTab({
               type="button"
               onClick={handleToggleGamingUltra}
               disabled={isTogglingGaming}
-              className={`glass-action-tile glass-action-ember rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden ${
+              className={`glass-action-tile glass-action-ember rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-center text-center space-y-3 cursor-pointer group overflow-hidden ${
                 gamingStatus.active ? 'border-[#ff661a]/60 bg-[#ff5500]/[0.08]' : ''
               }`}
             >
@@ -513,14 +513,14 @@ export default function SystemOverviewTab({
                   <Icon3D name="gaming" size={34} active={gamingStatus.active} className="group-hover:scale-110 transition-transform" />
                 )}
               </div>
-              <div>
-                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase flex items-center justify-center space-x-1.5">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-extrabold tracking-[0.11em] text-white uppercase leading-snug flex items-center justify-center space-x-1.5">
                   <span>GAMING ULTRA</span>
                   {gamingStatus.active && (
                     <span className="w-1.5 h-1.5 rounded-full bg-[#ff661a] shadow-[0_0_8px_#ff5500]" />
                   )}
                 </div>
-                <div className={`text-[10px] font-mono mt-0.5 ${gamingStatus.active ? 'text-[#ff7a2f] font-bold' : 'text-slate-400'}`}>
+                <div className={`text-[11px] font-mono leading-snug ${gamingStatus.active ? 'text-[#ff7a2f] font-bold' : 'text-slate-300/90'}`}>
                   {gamingStatus.active ? 'ENGAGED • 0% PARK' : '1-Click Boost Mode'}
                 </div>
               </div>
@@ -531,7 +531,7 @@ export default function SystemOverviewTab({
               type="button"
               onClick={handleQuickRevertDns}
               disabled={isRevertingDns}
-              className="glass-action-tile glass-action-cyan rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+              className="glass-action-tile glass-action-cyan rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-center text-center space-y-3 cursor-pointer group overflow-hidden"
             >
               <div className="w-11 h-11 flex items-center justify-center">
                 {isRevertingDns ? (
@@ -540,11 +540,11 @@ export default function SystemOverviewTab({
                   <Icon3D name="dns" size={34} className="group-hover:scale-110 transition-transform" />
                 )}
               </div>
-              <div>
-                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              <div className="space-y-0.5 w-full min-w-0">
+                <div className="text-[13px] font-extrabold tracking-[0.11em] text-white uppercase leading-snug">
                   {isRevertingDns ? 'RESETTING...' : dnsBadge ? dnsBadge : 'REVERT DNS'}
                 </div>
-                <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate w-full">
+                <div className="text-[11px] font-mono text-slate-300/90 leading-snug truncate w-full">
                   {adapters[0]?.Name || 'Adapter'} DHCP Reset
                 </div>
               </div>
@@ -554,16 +554,16 @@ export default function SystemOverviewTab({
             <button
               type="button"
               onClick={() => onSelectTab('checkpoints')}
-              className="glass-action-tile glass-action-mint rounded-2xl p-4 flex flex-col items-center justify-center text-center space-y-2.5 cursor-pointer group overflow-hidden"
+              className="glass-action-tile glass-action-mint rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-center text-center space-y-3 cursor-pointer group overflow-hidden"
             >
               <div className="w-11 h-11 flex items-center justify-center">
                 <Icon3D name="checkpoints" size={34} active className="group-hover:scale-110 transition-transform" />
               </div>
-              <div>
-                <div className="text-xs font-extrabold tracking-[0.12em] text-white uppercase">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-extrabold tracking-[0.11em] text-white uppercase leading-snug">
                   RESTORE POINT
                 </div>
-                <div className="text-[10px] font-mono text-[#22f3c4]/90 mt-0.5">
+                <div className="text-[11px] font-mono text-[#22f3c4]/95 leading-snug">
                   Snapshots &amp; Rollback
                 </div>
               </div>
@@ -571,22 +571,22 @@ export default function SystemOverviewTab({
             </button>
           </div>
 
-          {/* 4 Compact Live Status KPI Cards — All Studio-Baked 3D Icons */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs tabular-nums">
-            <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="font-bold tracking-wider">PRIVILEGE</span>
+          {/* 4 Compact Live Status KPI Cards — Crisp 3-Tier Typographic Hierarchy */}
+          <div className="grid grid-cols-2 lg:grid-cols-[0.95fr_1.55fr_1fr_1fr] gap-4 tabular-nums">
+            <div className="chrono-plate rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
+                <span className="font-bold tracking-[0.12em]">PRIVILEGE</span>
                 <Icon3D name="security" size={18} active={isAdmin} />
               </div>
-              <div className="font-bold text-white text-[11px] truncate">
+              <div className="font-extrabold text-white text-sm tracking-tight truncate">
                 {isAdmin ? 'ADMINISTRATOR' : 'STANDARD USER'}
               </div>
               {isAdmin ? (
-                <div className="text-[10px] text-slate-400 truncate">
+                <div className="text-[11px] font-mono text-slate-300/90 truncate">
                   Elevated UAC Session
                 </div>
               ) : (
-                <button type="button" onClick={onRestartAdmin} className="text-[10px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
+                <button type="button" onClick={onRestartAdmin} className="text-[11px] text-[#ff661a] underline font-sans font-bold hover:text-white cursor-pointer">
                   Elevate Access
                 </button>
               )}
@@ -595,30 +595,30 @@ export default function SystemOverviewTab({
             <button
               type="button"
               onClick={() => setSubTab('hardware')}
-              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 text-left cursor-pointer"
+              className="chrono-plate chrono-plate-hover rounded-2xl p-4 space-y-1.5 text-left cursor-pointer"
             >
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="font-bold tracking-wider">PROCESSOR</span>
+              <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
+                <span className="font-bold tracking-[0.12em]">PROCESSOR</span>
                 <Icon3D name="cpu_chip" size={18} active />
               </div>
-              <div className="font-bold text-white text-[11px] truncate" title={sysStats?.cpuModel}>
+              <div className="font-extrabold text-white text-sm tracking-tight truncate" title={sysStats?.cpuModel}>
                 {sysStats?.cpuModel || 'Windows CPU'}
               </div>
-              <div className="text-[10px] text-slate-400 truncate flex items-center justify-between">
-                <span>{sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}</span>
-                <span className="text-cyan-300">Specs →</span>
+              <div className="text-[11px] font-mono text-slate-300/90 truncate flex items-center justify-between gap-2">
+                <span className="truncate">{sysStats ? `${sysStats.cpuCores} Logical Threads` : '...'}</span>
+                <span className="text-cyan-300 shrink-0">Specs →</span>
               </div>
             </button>
 
-            <div className="chrono-plate rounded-2xl p-3.5 space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="font-bold tracking-wider">OS KERNEL</span>
+            <div className="chrono-plate rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
+                <span className="font-bold tracking-[0.12em]">OS KERNEL</span>
                 <Icon3D name="system" size={18} active />
               </div>
-              <div className="font-bold text-white text-[11px] truncate">
+              <div className="font-extrabold text-white text-sm tracking-tight truncate">
                 WINDOWS {sysStats?.arch?.toUpperCase() || 'X64'}
               </div>
-              <div className="text-[10px] text-slate-400 truncate" title={`Build ${sysStats?.osRelease || '...'} (${sysStats?.uptimeHours || 0}h uptime)`}>
+              <div className="text-[11px] font-mono text-slate-300/90 truncate" title={`Build ${sysStats?.osRelease || '...'} (${sysStats?.uptimeHours || 0}h uptime)`}>
                 Build {sysStats?.osRelease || '...'} · {sysStats?.uptimeHours || 0}h up
               </div>
             </div>
@@ -626,16 +626,16 @@ export default function SystemOverviewTab({
             <button
               type="button"
               onClick={() => onSelectTab('dns')}
-              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 space-y-1 text-left cursor-pointer"
+              className="chrono-plate chrono-plate-hover rounded-2xl p-4 space-y-1.5 text-left cursor-pointer"
             >
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="font-bold tracking-wider">ACTIVE ADAPTER</span>
+              <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
+                <span className="font-bold tracking-[0.12em]">ACTIVE ADAPTER</span>
                 <Icon3D name="network" size={18} active />
               </div>
-              <div className="font-bold text-white text-[11px] truncate">
+              <div className="font-extrabold text-white text-sm tracking-tight truncate">
                 {adapters[0]?.Name || 'Detecting...'}
               </div>
-              <div className="text-[10px] text-cyan-300 truncate">
+              <div className="text-[11px] font-mono text-cyan-300 truncate">
                 Configure DoH &amp; DNS →
               </div>
             </button>
@@ -652,19 +652,19 @@ export default function SystemOverviewTab({
           />
 
           {/* Compact Jump Strip to Hardware & Diagnostics Sub-Views */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <button
               type="button"
               onClick={() => setSubTab('hardware')}
-              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer group"
+              className="chrono-plate chrono-plate-hover rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3.5 text-left cursor-pointer group"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <Icon3D name="smart_drive" size={26} active />
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white uppercase tracking-wider truncate">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Icon3D name="smart_drive" size={28} active />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-sm font-extrabold text-white uppercase tracking-wide leading-snug">
                     Hardware Inventory, SMART &amp; Power Report
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-xs text-slate-300/90 line-clamp-2 leading-relaxed">
                     Rig Specs, NVMe Wear, Battery Health, Sleep/Wake Drain &amp; Driver Age
                   </div>
                 </div>
@@ -675,15 +675,15 @@ export default function SystemOverviewTab({
             <button
               type="button"
               onClick={() => setSubTab('triage')}
-              className="chrono-plate chrono-plate-hover rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer group"
+              className="chrono-plate chrono-plate-hover rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3.5 text-left cursor-pointer group"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <Icon3D name="triage_scorer" size={26} active />
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white uppercase tracking-wider truncate">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <Icon3D name="triage_scorer" size={28} active />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-sm font-extrabold text-white uppercase tracking-wide leading-snug">
                     AI Triage, Semantic Search &amp; Crash Doctor
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <div className="text-xs text-slate-300/90 line-clamp-2 leading-relaxed">
                     Score crash/startup/extension logs, match symptoms &amp; inspect BSOD minidumps
                   </div>
                 </div>
@@ -696,15 +696,15 @@ export default function SystemOverviewTab({
 
       {/* SUB-TAB 2: HARDWARE, POWER & DRIVERS */}
       {subTab === 'hardware' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {/* Verified Hardware Rig Profile & Sanitized Diagnostic Export */}
-          <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div className="chrono-plate rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
               <div className="flex items-center space-x-3">
                 <Icon3D name="diag_export" size={28} active />
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-xs font-extrabold text-white uppercase tracking-[0.14em] font-mono">
+                    <h3 className="text-sm font-extrabold text-white uppercase tracking-[0.12em] font-mono">
                       Verified Rig Specs
                     </h3>
                     {rigProfile?.chassis?.formFactor && (
@@ -716,14 +716,14 @@ export default function SystemOverviewTab({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 font-sans mt-0.5">
+                  <p className="text-xs text-slate-300/90 font-sans mt-0.5 leading-relaxed">
                     100% user-mode WMI/CIM hardware inventory &amp; privacy-redacted diagnostics export.
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300 px-2 py-1 rounded-lg chrono-well cursor-pointer select-none">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="flex items-center gap-1.5 text-[11px] font-mono text-slate-200 px-2.5 py-1.5 rounded-lg chrono-well cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={includePublicIpInDiag}
@@ -738,7 +738,7 @@ export default function SystemOverviewTab({
                   onClick={handleRefreshRig}
                   disabled={isRefreshingRig}
                   title="Re-scan WMI/CIM rig specs"
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[11px] font-mono font-bold text-slate-200 hover:text-white transition cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3 h-3 ${isRefreshingRig ? 'animate-spin text-[#ff661a]' : ''}`} />
                   <span>RESCAN</span>
@@ -748,7 +748,7 @@ export default function SystemOverviewTab({
                   type="button"
                   onClick={handleCopyDiagnosticReport}
                   disabled={isExportingDiag}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[10.5px] font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-[11px] font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer disabled:opacity-50"
                 >
                   <Copy className="w-3 h-3" />
                   <span>COPY DIAGNOSTIC MD</span>
@@ -758,7 +758,7 @@ export default function SystemOverviewTab({
                   type="button"
                   onClick={() => handleSaveDiagnosticReport('markdown')}
                   disabled={isExportingDiag}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl chrono-btn text-[10.5px] font-mono font-extrabold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl chrono-btn text-[11px] font-mono font-extrabold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
                 >
                   <FileDown className="w-3.5 h-3.5" />
                   <span>EXPORT REPORT</span>
@@ -766,56 +766,56 @@ export default function SystemOverviewTab({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 font-mono text-xs">
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">CPU</span>
                   <Icon3D name="cpu_chip" size={20} active />
                 </div>
-                <div className="font-bold text-white text-[11px] truncate" title={rigProfile?.cpu?.name || sysStats?.cpuModel}>
+                <div className="font-extrabold text-white text-sm tracking-tight truncate" title={rigProfile?.cpu?.name || sysStats?.cpuModel}>
                   {rigProfile?.cpu?.name || sysStats?.cpuModel || 'Detecting CPU...'}
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] font-mono text-slate-300/90 leading-snug">
                   {rigProfile?.cpu
                     ? `${rigProfile.cpu.cores} Cores / ${rigProfile.cpu.logicalProcessors} Threads • ${rigProfile.cpu.architecture}`
                     : (sysStats ? `${sysStats.cpuCores} Logical Threads` : 'Loading...')}
                 </div>
               </div>
 
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">GPU</span>
                   <Icon3D name="gpu_card" size={20} active />
                 </div>
-                <div className="font-bold text-white text-[11px] truncate" title={primaryGpu?.name}>
+                <div className="font-extrabold text-white text-sm tracking-tight truncate" title={primaryGpu?.name}>
                   {primaryGpu?.name || 'Detecting Display Adapter...'}
                 </div>
-                <div className="text-[10px] text-slate-400 truncate">
+                <div className="text-[11px] font-mono text-slate-300/90 truncate leading-snug">
                   {primaryGpu
                     ? `${primaryGpu.vendor}${primaryGpu.isDiscrete ? ' (Discrete)' : primaryGpu.isIntegrated ? ' (Integrated)' : ''}${primaryGpu.driverVersion ? ` • Drv ${primaryGpu.driverVersion}` : ''}${secondaryGpu ? ` + ${secondaryGpu.name}` : ''}`
                     : 'Querying WMI VideoController...'}
                 </div>
               </div>
 
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">MEMORY (RAM)</span>
                   <Icon3D name="ram" size={20} active />
                 </div>
-                <div className="font-bold text-white text-[11px]">
+                <div className="font-extrabold text-white text-sm tracking-tight">
                   {rigProfile?.ram?.totalGB
                     ? `${rigProfile.ram.totalGB} GB ${rigProfile.ram.memoryType && rigProfile.ram.memoryType !== 'Unknown' ? rigProfile.ram.memoryType : ''}`
                     : (sysStats?.totalMemGB ? `${sysStats.totalMemGB} GB` : 'Detecting RAM...')}
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] font-mono text-slate-300/90 leading-snug">
                   {rigProfile?.ram
                     ? `${rigProfile.ram.speedMHz ? `${rigProfile.ram.speedMHz} MHz` : 'Clock N/A'} • ${rigProfile.ram.moduleCount || 0} DIMM(s)`
                     : 'Reading SMBIOS memory table...'}
                 </div>
               </div>
 
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">STORAGE MEDIA</span>
                   <Icon3D name="storage" size={20} active />
                 </div>
@@ -830,42 +830,42 @@ export default function SystemOverviewTab({
                     <span className="safety-chip rounded-full border font-bold" data-chip-tone="warning">{hddCount} HDD</span>
                   )}
                   {storageList.length === 0 && (
-                    <span className="font-bold text-white text-[11px]">Detecting Physical Disks...</span>
+                    <span className="font-extrabold text-white text-sm">Detecting Physical Disks...</span>
                   )}
                 </div>
-                <div className="text-[10px] text-slate-400 truncate" title={storageList.map(d => `${d.friendlyName} (${d.mediaType}, ${d.sizeGB} GB)`).join(' • ')}>
+                <div className="text-[11px] font-mono text-slate-300/90 truncate leading-snug" title={storageList.map(d => `${d.friendlyName} (${d.mediaType}, ${d.sizeGB} GB)`).join(' • ')}>
                   {storageList.length > 0
                     ? storageList.map(d => `${d.friendlyName} (${d.mediaType} ${d.sizeGB}G)`).join(' · ')
                     : 'NVMe / SSD / HDD classification'}
                 </div>
               </div>
 
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">MOTHERBOARD &amp; BIOS</span>
                   <Icon3D name="motherboard" size={20} active />
                 </div>
-                <div className="font-bold text-white text-[11px] truncate" title={`${rigProfile?.motherboard?.vendor || ''} ${rigProfile?.motherboard?.product || ''}`}>
+                <div className="font-extrabold text-white text-sm tracking-tight truncate" title={`${rigProfile?.motherboard?.vendor || ''} ${rigProfile?.motherboard?.product || ''}`}>
                   {rigProfile?.motherboard
                     ? `${rigProfile.motherboard.vendor} ${rigProfile.motherboard.product}`
                     : 'Detecting BaseBoard...'}
                 </div>
-                <div className="text-[10px] text-slate-400 truncate">
+                <div className="text-[11px] font-mono text-slate-300/90 truncate leading-snug">
                   {rigProfile?.bios
                     ? `BIOS ${rigProfile.bios.version}${rigProfile.bios.releaseDate ? ` (${rigProfile.bios.releaseDate})` : ''}`
                     : 'Reading SMBIOS BIOS...'}
                 </div>
               </div>
 
-              <div className="chrono-well rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <div className="chrono-well rounded-xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                   <span className="font-bold tracking-wider">CHASSIS &amp; POWER</span>
                   <Icon3D name="chassis_power" size={20} active />
                 </div>
-                <div className="font-bold text-white text-[11px]">
+                <div className="font-extrabold text-white text-sm tracking-tight">
                   {rigProfile?.chassis?.formFactor || 'Detecting Chassis...'}
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] font-mono text-slate-300/90 leading-snug">
                   {rigProfile
                     ? (rigProfile.power?.hasBattery
                         ? `${rigProfile.power.onBattery ? 'On Battery' : 'AC Plugged In'}${rigProfile.power.estimatedChargeRemaining !== null ? ` (${rigProfile.power.estimatedChargeRemaining}%)` : ''}`

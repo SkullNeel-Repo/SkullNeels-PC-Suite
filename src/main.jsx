@@ -18,6 +18,16 @@ import App from './App';
 import './index.css';
 import { installWebElectronShim } from './utils/webElectronShim.mjs';
 
+const isNativeElectronRuntime =
+  typeof window !== 'undefined' &&
+  typeof window.electronAPI !== 'undefined' &&
+  window.electronAPI?.__isWebPreviewShim !== true &&
+  window.electronAPI?.__isWebPreview !== true;
+
+if (typeof document !== 'undefined' && isNativeElectronRuntime) {
+  document.documentElement.dataset.electronFrameless = 'true';
+}
+
 installWebElectronShim();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
