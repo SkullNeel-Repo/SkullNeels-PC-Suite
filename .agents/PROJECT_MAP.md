@@ -22,7 +22,7 @@
   - `diagnostics-export.js` (16.4 KB): Rig-enriched Markdown/JSON diagnostic generator (`generateDiagnosticReport`, `sanitizeDiagnosticText`) redacting Wi-Fi keys, NextDNS secrets, `C:\Users\` usernames, MAC suffixes, & public IP (opt-in).
   - `updater.js` (32.8 KB): Strictly stable-only GitHub updater (`checkForStableUpdate`, `isAllowedReleaseUrl`, `parseSha256Sums`, `downloadAndVerifyUpdate` w/ `timingSafeEqual` + tamper delete, `launchVerifiedInstaller`, `createUpdateNotifier`, `getPostUpdateChangelog`).
   - `config-ledger.js` (16.9 KB): Atomic JSON baseline ledger (`suite_config_ledger.json`, `.bak` recovery, immutable `originalState`, `revertLedgerEntry`, `revertAllSuiteChanges`).
-  - `winget-updater.js` **[>35 KB | 41.7 KB, 1291 L]**: Strict `execFile('winget.exe')` stable-only updater (`UNSTABLE_RELEASE_REGEX`, 4-cat `classifyWingetPackage`, `loadAdvisories` HTTPS fallback, `getPackageReleaseNotesUrl`, `isRunning`/pin/`<2 GB` guards).
+  - `winget-updater.js` **[>35 KB | 41.7 KB, 1291 L]** & `appstore.js` (8.7 KB): Strict `execFile('winget.exe')` stable-only updater/installer (`--location` custom path + default fallback), `loadAdvisories` HTTPS fallback, `appstore-catalog.json` & 1-click runtime packs.
   - `rig-profile.js` (17.4 KB): User-mode WMI/CIM batched hardware/chassis/battery detector (`getRigProfile`, `clearRigProfileCache`, `parseRigProfileData`; zero cooler/fan fields).
   - `safety-metadata.js` **[>35 KB | 53.6 KB, 1216 L]**: Universal 4-tier clarity registry, 8 advisory chips, strict default-false invariant for non-`safe_recommended`, & `adaptMetadataForRig`.
   - `scheduler.js` (32.9 KB, 799 L), `tools.js` (24.1 KB: recursive dedupe, bottom-up empty dirs, `revealWifiKey`), `system-info.js` (24.4 KB, 747 L: `PersistentPsWorker`, `isPrivateOrRestrictedHost`).
@@ -43,7 +43,7 @@
 - **`src/tabs/`** — Feature views & hubs:
   - `CheckpointsTab.jsx` **[>35 KB | 43.3 KB]** (includes **Suite Config Ledger & Instant Rollback** + guarded **Revert All Suite Changes**)
   - `SpeedtestTab.jsx` **[>35 KB | 50.4 KB, 1088 L]**
-  - `AdvancedToolsTab.jsx` (33.6 KB, 871 L, **App Updates (Winget)**, Uninstaller & opt-in Wi-Fi key UI), `WindowsDebloaterTab.jsx` (29.4 KB), `SystemOverviewTab.jsx` (34.3 KB: Verified Rig Specs & Diagnostic Export).
+  - `AdvancedToolsTab.jsx` (33.6 KB, 871 L: Extensions, Storage & Scheduler), `AppStoreTab.jsx` (916 L: Browse, 1-Click Runtimes, Updates & Uninstaller), `WindowsDebloaterTab.jsx`, `SystemOverviewTab.jsx` (Verified Rig Specs & Diagnostic Export).
   - `BrowserCleanTab.jsx` (20.5 KB), `OptimisationTab.jsx` (17.7 KB), `SystemCleanTab.jsx` (25.1 KB: WinSxS 7-field card), `GeneralCleanTab.jsx` (14.0 KB).
   - `NetworkTroubleshootTab.jsx` (6.4 KB, 140 L), `DNSChangerTab.jsx` (5.1 KB, 118 L), `CleanerHub.jsx` (2.4 KB), `SecurityHub.jsx` (2.1 KB).
 - **`src/components/`** — Shared UI, modals & extracted feature panels:
@@ -60,7 +60,7 @@
   - `audit-suite.js` **[>35 KB | 38.4 KB]** (`npm run audit:all`): Static JS/MJS/PS1 AST, BrowserWindow posture, 1:1 IPC/validator parity, offline CSP/asset, JSON schema, native PE/SHA-256, release consistency & secret/path audit.
   - `release.mjs` (14.5 KB, `release:patch|minor|major`) & `sync-version.mjs` (`version:sync`): Self-correcting SemVer base detection across `package.json`/tags/`gh`, atomic sync (`package.json`, `package-lock.json`, `telemetry_native.cs`, `sn_telemetry.exe`, `CHANGELOG.json`), `--check`, and tag/dispatch CI parity.
   - `smoke-test.js` (`npm run test:smoke`): Isolated temp-AppData Electron runtime QA walking all 9 tabs/15 subtabs, Ctrl+K, themes, Update modal/changelog, HUD ticks/shrink, ActionStage3D & orphan checks.
-  - `tests/stage0-anticheat.test.js` .. `tests/stage9_3-updater-version-sync.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3–9.2 suites, and Stage 9.3 decoupled updater & version-sync tests.
+  - `tests/stage0-anticheat.test.js` .. `tests/stage18-preview-and-highdpi-typography.test.js` (`npm test`): Anti-cheat, LPE/SHA-256, sandbox/CSP, AV/signing, Stage 3–18 suites (AppStore, perf, high-DPI, decoupled updater & version-sync).
 
 ## NPM Scripts (`package.json`)
 - `dev` / `dev:vite` — Vite dev server (`:5173`) + Electron
@@ -94,3 +94,4 @@
 - **Build & CI Sync (`fix/build-run-sync`, `fix/ci-sync`)**: Restored `build/installer.nsh`, aligned Vite `--port 5173 --strictPort`, split `vendor-3d-webgpu`, synced `sn_telemetry.*` hashes, removed duplicate preload binding, sanitized `webElectronShim.mjs`, and aligned `smoke-test.js` routes + PE32+ test stubs.
 - **Stage 15 (Feature Consolidation, Protected Startup Exclusion & 1-Click PC Health Fixes)**: Consolidated HUD Studio/Settings into `GamingHubTab` (`HudStyleGallery.jsx`), diagnostics into `SystemOverviewTab`, and SMART health into `SmartHealthTab` (removing Header/FrameTime/Checkpoints/Overview/Modal duplicates); added `classifyStartupProtection` + `delayNonCriticalStartupApps` in `optimizer.js`, excluded protected startups from `health-wizard.js` scoring, and wired 1-click `system:applyHealthFix` (`delay_startups`, `enable_doh`) with DoH adapter resolution (`tests/stage15-consolidation-health-fix.test.js`).
 - **Stage 16 (ETW FPS & Frame-Gen Flip Accuracy Fix)**: Fixed `EVENT_RECORD` offset `84`->`86` (`_offUserDataLen`) for swapchain/flag filtering, lowered burst floor (`0.4ms`->`0.01ms`) in `telemetry_native.cs` & `hardware.js`, bumped `RING_CAP=2048`, added `469->259` `MMIOFlipMultiPlaneOverlay` (`ETW Flip`) TDH-resolved correlation + `PresentHistoryDetailed (215)`, and added Stage 5 regression tests.
+- **Stage 17–19 (AppStore, CCleaner/Revo Parity, Validator/Perf Hardening & `v2.2.3`)**: Synced `appstore.js`/`AppStoreTab.jsx`, new cleaner targets (`webview2_cache`, `directx_shader_cache`, `gpu_driver_packages`, `wininet_cache`, `dns_resolver_cache`, `windows_panther_logs`), and Revo `TASK`/shell-handler scanning; fixed `ipc-validator.js` (`special_dns_cache`/`special_panther_logs`/`TASK`), `uninstaller.js` `lstatSync` junction safety, `cleaner.js` bounded recursion & empty-state copy, `OptimisationTab.jsx` toast, `AppBrandLogo.jsx` `useId`/fallback, `smoke-test.js` AppStore routes, and `telemetry_native.cs` 60s ACPI backoff & 850ms NVML/ADL cadence.

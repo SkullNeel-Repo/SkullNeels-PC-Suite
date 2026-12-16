@@ -353,7 +353,7 @@ async function runSmokeTest() {
       { nav: 'SSD / NVMe SMART', subtabs: [] },
       { nav: 'PC Optimization', subtabs: ['RAM & Storage Drives', 'Boot Startup Apps', 'Background Services', 'Windows Debloater'] },
       { nav: 'Gaming Hub', subtabs: ['Gaming Ultra Mode', 'In-Game HUD & Overlay', 'Frame Pacing & Lows', 'Game Profiles & Auto-Switch', 'Rig Benchmark'] },
-      { nav: 'AppStore', subtabs: ['Browse', 'Installed', 'Updates', 'Uninstall'] },
+      { nav: 'AppStore', subtabs: ['Browse', 'Updates', 'Uninstall'] },
       { nav: 'Apps & Scheduler', subtabs: ['Browser Extensions', 'Maintenance Scheduler'] },
       { nav: 'Network & DNS', subtabs: ['Socket Guard', 'DNS & DoH', 'IP Repairs', 'Route Loss', 'Wi-Fi Keys'] },
       { nav: 'Speedtest', subtabs: [] },

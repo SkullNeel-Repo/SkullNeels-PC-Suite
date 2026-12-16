@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { resolveActionDiagnostics } from '../utils/actionDiagnostics';
 import { formatBytes, nowTimestamp } from '../utils/actionHelpers';
 
@@ -40,14 +40,18 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
     setToasts(prev => prev.filter(item => item.id !== id));
   }, []);
 
-  const showToast = useCallback(({
-    title,
-    message = '',
-    type = 'success', // 'success' | 'info' | 'warning' | 'error'
-    statusLabel = '',
-    requiresAdmin = false,
-    durationMs
-  }) => {
+  const showToast = useCallback((toastOrTitle, legacyType = 'success') => {
+    const opts = typeof toastOrTitle === 'string'
+      ? { title: toastOrTitle, type: legacyType }
+      : (toastOrTitle && typeof toastOrTitle === 'object' ? toastOrTitle : {});
+    const {
+      title,
+      message = '',
+      type = 'success', // 'success' | 'info' | 'warning' | 'error'
+      statusLabel = '',
+      requiresAdmin = false,
+      durationMs
+    } = opts;
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const autoMs = typeof durationMs === 'number'
       ? durationMs
@@ -280,29 +284,45 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
   const totalLocked = modalState.items.reduce((s, i) => s + (i.lockedCount || 0), 0);
   const totalLockedSize = modalState.items.reduce((s, i) => s + (i.lockedSize || 0), 0);
 
+  const contextValue = useMemo(() => ({
+    modalState: {
+      ...modalState,
+      freedFormatted: formatBytes(totalFreed),
+      deletedCount: totalDeleted,
+      lockedCount: totalLocked,
+      lockedSizeFormatted: formatBytes(totalLockedSize)
+    },
+    hasLastReport: Boolean(lastCompletedReport),
+    lastCompletedReport,
+    toasts,
+    showToast,
+    dismissToast,
+    runActionModal,
+    cancelRunningAction,
+    closeModal,
+    reopenLastReport,
+    isAdmin,
+    onRestartAdmin
+  }), [
+    modalState,
+    totalFreed,
+    totalDeleted,
+    totalLocked,
+    totalLockedSize,
+    lastCompletedReport,
+    toasts,
+    showToast,
+    dismissToast,
+    runActionModal,
+    cancelRunningAction,
+    closeModal,
+    reopenLastReport,
+    isAdmin,
+    onRestartAdmin
+  ]);
+
   return (
-    <ActionModalContext.Provider
-      value={{
-        modalState: {
-          ...modalState,
-          freedFormatted: formatBytes(totalFreed),
-          deletedCount: totalDeleted,
-          lockedCount: totalLocked,
-          lockedSizeFormatted: formatBytes(totalLockedSize)
-        },
-        hasLastReport: Boolean(lastCompletedReport),
-        lastCompletedReport,
-        toasts,
-        showToast,
-        dismissToast,
-        runActionModal,
-        cancelRunningAction,
-        closeModal,
-        reopenLastReport,
-        isAdmin,
-        onRestartAdmin
-      }}
-    >
+    <ActionModalContext.Provider value={contextValue}>
       {children}
     </ActionModalContext.Provider>
   );

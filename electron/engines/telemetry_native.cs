@@ -473,6 +473,7 @@ public static class SkullNeelTelemetry {
   static bool _pdhThermAttempted = false;
   static readonly List<PerformanceCounter> _pdhThermCounters = new List<PerformanceCounter>();
   static long _lastThermMs = 0;
+  static long _thermPollIntervalMs = 5000;
   static float _cachedThermTemp = -1f;
 
   static readonly Regex VirtualDescRegex = new Regex(
@@ -859,11 +860,11 @@ public static class SkullNeelTelemetry {
       }
       if (winCount > 0) avgFrameTimeMs = (float)(winSum / winCount);
 
+      if (_ftCount < 100) return;
+
       for (int i = 0; i < _ftCount; i++) {
         _ftSortBuf[i] = _ftSamples[i];
       }
-
-      if (_ftCount < 100) return;
 
       Array.Sort(_ftSortBuf, 0, _ftCount);
       int k1 = Math.Max(1, (int)Math.Floor(_ftCount * 0.01));
@@ -1072,12 +1073,16 @@ public static class SkullNeelTelemetry {
       }
     }
 
+    [ThreadStatic]
+    static StringBuilder _clsBuf;
+
     static string GetClassNameSafe(IntPtr hWnd) {
       if (hWnd == IntPtr.Zero) return "";
       try {
-        var sb = new StringBuilder(96);
-        int len = GetClassNameW(hWnd, sb, sb.Capacity);
-        return len > 0 ? sb.ToString() : "";
+        if (_clsBuf == null) _clsBuf = new StringBuilder(96);
+        else _clsBuf.Length = 0;
+        int len = GetClassNameW(hWnd, _clsBuf, _clsBuf.Capacity);
+        return len > 0 ? _clsBuf.ToString() : "";
       } catch {
         return "";
       }
@@ -2215,7 +2220,7 @@ public static class SkullNeelTelemetry {
     if (!_nvmlReady || _nvmlDevices.Count == 0) { gpuUsage = -1f; gpuTemp = -1f; return; }
 
     long nowMs = MonotonicMs();
-    if (_lastNvmlPollMs != 0 && (nowMs - _lastNvmlPollMs) < 1500) {
+    if (_lastNvmlPollMs != 0 && (nowMs - _lastNvmlPollMs) < 850) {
       gpuUsage = _cachedNvmlUsage; gpuTemp = _cachedNvmlTemp; return;
     }
     _lastNvmlPollMs = nowMs;
@@ -2316,7 +2321,7 @@ public static class SkullNeelTelemetry {
     if (!_adlReady || _adlContext == IntPtr.Zero) { gpuUsage = -1f; gpuTemp = -1f; return; }
 
     long nowMs = MonotonicMs();
-    if (_lastAdlPollMs != 0 && (nowMs - _lastAdlPollMs) < 1500) {
+    if (_lastAdlPollMs != 0 && (nowMs - _lastAdlPollMs) < 850) {
       gpuUsage = _cachedAdlUsage; gpuTemp = _cachedAdlTemp; return;
     }
     _lastAdlPollMs = nowMs;
@@ -2409,13 +2414,13 @@ public static class SkullNeelTelemetry {
 
   static float ReadPdhGpuFallback() {
     long nowMs = MonotonicMs();
-    if (_lastPdhGpuPollMs != 0 && (nowMs - _lastPdhGpuPollMs) < 2000) {
+    if (_lastPdhGpuPollMs != 0 && (nowMs - _lastPdhGpuPollMs) < 1800) {
       return _cachedPdhGpuUsage;
     }
     _lastPdhGpuPollMs = nowMs;
 
-    // Periodically refresh GPU Engine instances (every 8s) so newly launched games on AMD/Intel are tracked live
-    if (_lastPdhGpuRefreshMs == 0 || (nowMs - _lastPdhGpuRefreshMs) >= 8000) {
+    // Periodically refresh GPU Engine instances (every 12s) so newly launched games on AMD/Intel are tracked live
+    if (_lastPdhGpuRefreshMs == 0 || (nowMs - _lastPdhGpuRefreshMs) >= 12000) {
       bool firstInit = (_lastPdhGpuRefreshMs == 0);
       _lastPdhGpuRefreshMs = nowMs;
       RefreshPdhGpuCounters();
@@ -2447,7 +2452,7 @@ public static class SkullNeelTelemetry {
 
   static float ReadAcpiCpuTempFallback() {
     long nowMs = MonotonicMs();
-    if (_lastThermMs != 0 && (nowMs - _lastThermMs) < 5000) {
+    if (_lastThermMs != 0 && (nowMs - _lastThermMs) < _thermPollIntervalMs) {
       return _cachedThermTemp;
     }
     _lastThermMs = nowMs;
@@ -2491,6 +2496,7 @@ public static class SkullNeelTelemetry {
       }
     }
 
+    _thermPollIntervalMs = maxC > 0f ? 5000 : 60000;
     _cachedThermTemp = maxC;
     return maxC;
   }

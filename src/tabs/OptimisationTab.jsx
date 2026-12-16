@@ -91,7 +91,12 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
       const res = await window.electronAPI?.saveStartupWatchdogBaseline?.();
       if (res?.ok) {
         setWatchdog(res);
-        showToast?.('Startup Watchdog baseline updated.', 'success');
+        showToast?.({
+          title: 'Startup Watchdog Baseline Updated',
+          message: 'Approved current startup entries as the trusted baseline.',
+          type: 'success',
+          statusLabel: 'SAVED'
+        });
       }
     } finally {
       setIsSavingWatchdog(false);

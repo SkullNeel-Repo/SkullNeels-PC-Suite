@@ -9,6 +9,8 @@ const CLEAN_TARGET_TYPES = new Set([
   'special_recycle_bin',
   'special_windows_logs',
   'special_clipboard',
+  'special_dns_cache',
+  'special_panther_logs',
   'special_prefetch',
   'special_defender',
   'special_event_logs',
@@ -27,6 +29,7 @@ const WIN_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
 const WIN_UNC_PATH_RE = /^\\\\[^\\/:*?"<>|\x00-\x1f]+\\[^\\/:*?"<>|\x00-\x1f]+/;
 const REGISTRY_RUN_PATH_RE = /^(?:HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run|HKLM:\\Software\\(?:WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Run)$/i;
 const LEFTOVER_REG_PATH_RE = /^(?:HKLM|HKCU|HKCR|HKU|HKCC):\\[^\x00-\x1f]+$/i;
+const TASK_SCHEDULER_PATH_RE = /^\\[^\x00-\x1f]*$/;
 
 function ok(value) {
   return { valid: true, value };
@@ -313,19 +316,30 @@ function validateDeleteApplicationLeftovers(payload) {
       payload.registryItems,
       (item) => {
         if (!isPlainObject(item)) return fail('registry item must be an object.');
+        if (item.kind !== 'KEY' && item.kind !== 'VALUE' && item.kind !== 'TASK') {
+          return fail('kind must be KEY, VALUE, or TASK.');
+        }
         const psRes = validateString(item.psPath, {
           maxLength: 1024,
-          pattern: LEFTOVER_REG_PATH_RE,
+          pattern: item.kind === 'TASK' ? TASK_SCHEDULER_PATH_RE : LEFTOVER_REG_PATH_RE,
           label: 'psPath'
         });
         if (!psRes.valid) return psRes;
         if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(psRes.value)) {
           return fail('psPath must not contain parent traversal segments.');
         }
-        if (item.kind !== 'KEY' && item.kind !== 'VALUE') {
-          return fail('kind must be KEY or VALUE.');
-        }
-        if (item.valueName !== undefined) {
+        if (item.kind === 'TASK') {
+          if (/^\\Microsoft\\Windows(?:\\|$)/i.test(psRes.value)) {
+            return fail('Protected Windows scheduled tasks cannot be deleted.');
+          }
+          const taskNameRes = validateString(item.valueName, {
+            allowEmpty: false,
+            trim: false,
+            maxLength: 512,
+            label: 'valueName'
+          });
+          if (!taskNameRes.valid) return taskNameRes;
+        } else if (item.valueName !== undefined) {
           const vnRes = validateString(item.valueName, {
             allowEmpty: true,
             trim: false,

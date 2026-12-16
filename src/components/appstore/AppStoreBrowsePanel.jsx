@@ -25,8 +25,13 @@ function validateClientCustomPath(raw) {
   if (/^\\\\/.test(val)) return { valid: false, message: 'UNC network paths are not allowed.' };
   if (!/^[A-Za-z]:\\/.test(val)) return { valid: false, message: 'Must start with a drive letter (e.g. D:\\Apps\\Steam).' };
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(val)) return { valid: false, message: 'Path cannot contain "..".' };
-  const norm = val.replace(/\\+$/, '').toLowerCase();
-  if (/^[a-z]:$/.test(norm) || ['c:\\windows', 'c:\\program files', 'c:\\program files (x86)', 'c:\\programdata', 'c:\\users'].includes(norm)) {
+  if (/[:*?"<>|]/.test(val.slice(2))) return { valid: false, message: 'Path contains illegal Windows filename characters.' };
+  const norm = val.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  if (
+    /^[a-z]:$/.test(norm) ||
+    /^[a-z]:\\windows(?:\\|$)/.test(norm) ||
+    ['c:\\program files', 'c:\\program files (x86)', 'c:\\programdata', 'c:\\users'].includes(norm)
+  ) {
     return { valid: false, message: 'Choose a dedicated subfolder rather than a protected OS root.' };
   }
   return { valid: true, message: '' };

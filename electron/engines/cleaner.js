@@ -166,7 +166,8 @@ async function getDirSizeAsync(dirPath, depth = 0, options = {}) {
     }
 
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
-    await runPool(entries, depth === 0 ? 6 : 4, async (ent) => {
+    const dirConcurrency = depth === 0 ? 6 : depth === 1 ? 3 : 1;
+    await runPool(entries, dirConcurrency, async (ent) => {
       if (isAborted()) return;
       const fullPath = path.join(dirPath, ent.name);
       try {
@@ -234,7 +235,8 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
     }
 
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
-    await runPool(entries, 8, async (ent) => {
+    const cleanConcurrency = depth === 0 ? 8 : depth === 1 ? 4 : 1;
+    await runPool(entries, cleanConcurrency, async (ent) => {
       if (isAborted()) return;
       const file = ent.name;
       if (depth === 0 && options.skipSelfTemp && file === 'pccleaner_scripts') return;
@@ -666,12 +668,12 @@ async function analyzeTarget(target, options = {}) {
       `;
       const res = await runPs(script);
       if (res.stdout) {
-        try {
-          const parsed = JSON.parse(res.stdout);
+        const parsed = parseLastJsonPayload(res.stdout, null);
+        if (parsed && typeof parsed === 'object') {
           size = parsed.Size || 0;
           count = parsed.Count || 0;
           exists = count > 0;
-        } catch {}
+        }
       }
     } else if (target.type === 'special_windows_logs') {
       const script = `
@@ -683,12 +685,12 @@ async function analyzeTarget(target, options = {}) {
       `;
       const res = await runPs(script);
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           size = p.Size || 0;
           count = p.Count || 0;
           exists = count > 0;
-        } catch {}
+        }
       }
     } else if (target.type === 'special_prefetch') {
       const script = `
@@ -700,12 +702,12 @@ async function analyzeTarget(target, options = {}) {
       `;
       const res = await runPs(script);
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           size = p.Size || 0;
           count = p.Count || 0;
           exists = count > 0;
-        } catch {}
+        }
       }
     } else if (target.type === 'special_event_logs') {
       // Check actual event log records rather than empty .evtx shell file size
@@ -723,12 +725,12 @@ async function analyzeTarget(target, options = {}) {
       `;
       const res = await runPs(script);
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           size = p.Size || 0;
           count = p.Count || 0;
           exists = count > 0;
-        } catch {}
+        }
       }
     } else if (target.type === 'special_defender') {
       const p = path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows Defender', 'Scans', 'History');
@@ -756,25 +758,23 @@ async function analyzeTarget(target, options = {}) {
       `;
       const res = await runPs(script);
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           size = p.Size || 0;
           count = p.Count || 0;
           exists = count > 0;
-        } catch {}
+        }
       }
     } else if (target.type === 'special_dns_cache') {
       const res = await runPs(`
         $c = @(Get-DnsClientCache -ErrorAction SilentlyContinue).Count
         [PSCustomObject]@{ Count = $c; Size = $c * 512 } | ConvertTo-Json
       `);
-      if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
-          count = Math.max(1, Number(p.Count) || 0);
-          size = Math.max(1024, Number(p.Size) || 0);
-          exists = true;
-        } catch {}
+      const p = res.stdout ? parseLastJsonPayload(res.stdout, null) : null;
+      if (p && typeof p === 'object') {
+        count = Math.max(1, Number(p.Count) || 0);
+        size = Math.max(1024, Number(p.Size) || 0);
+        exists = true;
       } else {
         exists = true;
         count = 1;
@@ -1512,7 +1512,10 @@ async function cleanTarget(target, options = {}) {
           if (sampleLocked.length < 4 && !sampleLocked.includes(s)) sampleLocked.push(s);
         }
       }
-      await applyOutcomeClassification(`No crash dumps or diagnostic files present in "${target.name}".`);
+      const multiEmptyMsg = target.id === 'crash_dumps'
+        ? `No crash dumps or diagnostic files present in "${target.name}".`
+        : `"${target.name}" is already clean (0 B).`;
+      await applyOutcomeClassification(multiEmptyMsg);
     } else if (target.type === 'special_recycle_bin') {
       const script = `
         $ErrorActionPreference = 'SilentlyContinue'
@@ -1617,15 +1620,15 @@ async function cleanTarget(target, options = {}) {
         `;
         const res = await runPs(script, { timeoutMs: 25000 });
         if (res.stdout) {
-          try {
-            const p = JSON.parse(res.stdout);
+          const p = parseLastJsonPayload(res.stdout, null);
+          if (p && typeof p === 'object') {
             deletedCount = p.Count || 0;
             freedSize = p.Freed || 0;
             lockedCount = p.Locked || 0;
             lockedSize = p.LockedSize || 0;
             if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
             else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
-          } catch {}
+          }
         }
         await applyOutcomeClassification('Windows Panther setup logs are already clean (0 B).');
       }

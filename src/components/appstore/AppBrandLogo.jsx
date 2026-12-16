@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId, useState, useEffect } from 'react';
 
 const BRAND_MATCHERS = [
   { key: 'chrome', re: /\b(google\s*chrome|chrome)\b/i },
@@ -93,7 +93,9 @@ export function resolveBrandKey(name = '', publisher = '', explicitKey = '') {
   return '';
 }
 
-function renderBrandSvg(key) {
+function renderBrandSvg(key, uid = '') {
+  const ffGradId = `ffG-${uid}`;
+  const edgeGradId = `edgeG-${uid}`;
   switch (key) {
     case 'chrome':
       return (
@@ -110,13 +112,13 @@ function renderBrandSvg(key) {
       return (
         <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
           <defs>
-            <linearGradient id="ffG" x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={ffGradId} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#FF980E" />
               <stop offset="65%" stopColor="#FF5319" />
               <stop offset="100%" stopColor="#D61F69" />
             </linearGradient>
           </defs>
-          <circle cx="18" cy="18" r="14.5" fill="url(#ffG)" />
+          <circle cx="18" cy="18" r="14.5" fill={`url(#${ffGradId})`} />
           <circle cx="19" cy="18.5" r="7.2" fill="#4E2A8E" />
           <path d="M8 14c2.8-5.5 10-8.5 15.5-5.5-4.5 0-6.8 2.8-5.2 6 3 1 5.2 3.8 4.4 7-1 3.7-5 5.4-8.8 4-3.7-1.4-7-6-5.9-11.5Z" fill="#FFD13B" opacity="0.92" />
         </svg>
@@ -148,13 +150,13 @@ function renderBrandSvg(key) {
       return (
         <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
           <defs>
-            <linearGradient id="edgeG" x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={edgeGradId} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#0C59A4" />
               <stop offset="60%" stopColor="#0089D6" />
               <stop offset="100%" stopColor="#35D07F" />
             </linearGradient>
           </defs>
-          <path d="M29.5 23.2c-2.6 5.2-8.2 8.8-14.2 8.3-6.6-.6-11.8-6.4-11.3-13.2.5-7 6.5-12.8 14-12.8 7 0 13 4.8 13.5 11.3.2 2.2-1.4 3.4-4 3.4H16.2c.5 3.6 3.5 6 7 6 2.5 0 4.5-.8 6.3-3Z" fill="url(#edgeG)" />
+          <path d="M29.5 23.2c-2.6 5.2-8.2 8.8-14.2 8.3-6.6-.6-11.8-6.4-11.3-13.2.5-7 6.5-12.8 14-12.8 7 0 13 4.8 13.5 11.3.2 2.2-1.4 3.4-4 3.4H16.2c.5 3.6 3.5 6 7 6 2.5 0 4.5-.8 6.3-3Z" fill={`url(#${edgeGradId})`} />
         </svg>
       );
     case 'vlc':
@@ -755,8 +757,16 @@ export default React.memo(function AppBrandLogo({
   size = 40,
   className = ''
 }) {
+  const rawUid = useId();
+  const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [iconUrl]);
+
   const brandKey = resolveBrandKey(name, publisher, iconKey);
-  const svgNode = renderBrandSvg(brandKey);
+  const svgNode = renderBrandSvg(brandKey, uid);
   const monogram = (name || 'AP')
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .trim()
@@ -767,16 +777,19 @@ export default React.memo(function AppBrandLogo({
     .join('')
     .toUpperCase() || 'AP';
 
+  const showImg = Boolean(iconUrl) && !imgFailed;
+
   return (
     <div
       style={{ width: size, height: size }}
       className={`rounded-xl flex items-center justify-center shrink-0 overflow-hidden border border-white/15 bg-black/50 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_12px_rgba(0,0,0,0.45)] ${className}`}
     >
-      {iconUrl ? (
+      {showImg ? (
         <img
           src={iconUrl}
           alt=""
           loading="eager"
+          onError={() => setImgFailed(true)}
           className="w-full h-full object-contain"
         />
       ) : svgNode ? (

@@ -1506,7 +1506,7 @@ function validateCustomInstallPath(rawPath) {
   if (/^[a-z]:$/.test(lower) || /^[a-z]:\\$/.test(lower)) {
     return { valid: false, normalized: '', error: 'Choose a dedicated subfolder rather than a bare drive root.' };
   }
-  if (PROTECTED_INSTALL_ROOTS.has(lower)) {
+  if (PROTECTED_INSTALL_ROOTS.has(lower) || /^[a-z]:\\windows(?:\\|$)/.test(lower)) {
     return { valid: false, normalized: '', error: 'Choose a dedicated subfolder inside Program Files or another drive, not an OS root folder.' };
   }
   if (INSTALL_DISALLOWED_SYSTEM_OR_AC_REGEX.test(normalized)) {

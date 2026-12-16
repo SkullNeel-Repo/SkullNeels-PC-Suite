@@ -73,6 +73,14 @@ export default function AppStoreTab({
   const [appIcons, setAppIcons] = useState(() => getTabCache('tools:apps')?.appIcons || {});
   const appIconsRef = useRef(appIcons);
   appIconsRef.current = appIcons;
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [isAppsLoading, setIsAppsLoading] = useState(false);
   const [storeSearch, setStoreSearch] = useState('');
@@ -111,19 +119,20 @@ export default function AppStoreTab({
     try {
       const list = await window.electronAPI?.getInstalledApplications?.(Boolean(force));
       normalizedList = Array.isArray(list) ? list.filter(Boolean) : [];
-      setApps(normalizedList);
+      if (mountedRef.current) setApps(normalizedList);
     } catch (e) {
       console.error(e);
     } finally {
-      setIsAppsLoading(false);
+      if (mountedRef.current) setIsAppsLoading(false);
     }
 
-    if (normalizedList.length > 0 && window.electronAPI?.getApplicationIcons) {
+    if (mountedRef.current && normalizedList.length > 0 && window.electronAPI?.getApplicationIcons) {
       try {
         const knownIcons = appIconsRef.current || {};
         const missing = force ? normalizedList : normalizedList.filter((a) => !knownIcons[getAppKey(a)]);
         const chunkSize = 24;
         for (let i = 0; i < missing.length; i += chunkSize) {
+          if (!mountedRef.current) break;
           const chunk = missing.slice(i, i + chunkSize).map((a) => ({
             name: a.name,
             version: a.version,
@@ -137,6 +146,7 @@ export default function AppStoreTab({
             uninstallString: a.uninstallString
           }));
           const iconsMap = await window.electronAPI.getApplicationIcons(chunk);
+          if (!mountedRef.current) break;
           if (iconsMap && Object.keys(iconsMap).length > 0) {
             setAppIcons((prev) => ({ ...prev, ...iconsMap }));
           }

@@ -1,4 +1,5 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
+const { parseLastJsonPayload } = require('./engine-utils');
 const anticheatGuard = require('./anticheat-guard');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -1214,7 +1215,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
   let registryItems = [];
   try {
     if (regRes.stdout) {
-      const parsed = JSON.parse(regRes.stdout);
+      const parsed = parseLastJsonPayload(regRes.stdout, null);
       const rawItems = parsed && typeof parsed === 'object' ? parsed.RegistryItems : null;
       const raw = Array.isArray(rawItems) ? rawItems : (rawItems ? [rawItems] : []);
       registryItems = raw
@@ -1508,8 +1509,8 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
 
     const res = await runPowerShell(regScript);
     try {
-      const parsed = JSON.parse(res.stdout || '[]');
-      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const parsed = parseLastJsonPayload(res.stdout || '[]', []);
+      const list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
       for (const r of list) {
         const label = r.ValueName ? `${r.DisplayPath} -> ${r.ValueName}` : r.DisplayPath;
         if (r.Success) {
@@ -1542,8 +1543,15 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
         continue;
       }
 
-      const st = fs.statSync(resolved);
-      if (st.isDirectory()) {
+      const st = fs.lstatSync(resolved);
+      if (st.isSymbolicLink()) {
+        // Remove the symlink/junction itself without traversing into its target
+        try {
+          fs.unlinkSync(resolved);
+        } catch {
+          fs.rmdirSync(resolved);
+        }
+      } else if (st.isDirectory()) {
         fs.rmSync(resolved, { recursive: true, force: true });
       } else {
         fs.unlinkSync(resolved);

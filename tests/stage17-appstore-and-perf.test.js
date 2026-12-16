@@ -233,3 +233,93 @@ test('Stage 17: Zero duplicate sections, unified AppStore global search, Revo le
   assert.ok(generalCleanSrc.includes('chrono-list-row') && generalCleanSrc.includes('useMemo'), 'GeneralCleanTab must use CSS containment and memoized byte totals');
   assert.ok(systemCleanSrc.includes('chrono-list-row') && systemCleanSrc.includes('useMemo'), 'SystemCleanTab must use CSS containment and memoized byte totals');
 });
+
+test('Stage 17+ regressions: IPC validator parity for cleaner/TASK leftovers, junction safety, UI & telemetry perf', async () => {
+  const os = require('node:os');
+  const cleaner = require(path.join(ROOT, 'electron', 'engines', 'cleaner.js'));
+  const uninstaller = require(path.join(ROOT, 'electron', 'engines', 'uninstaller.js'));
+
+  // 1. Every cleaner target (including special_dns_cache & special_panther_logs) passes IPC validation
+  const allTargets = [
+    ...cleaner.getGeneralTargets(),
+    ...cleaner.getSystemTargets(),
+    ...cleaner.getBrowserTargets()
+  ];
+  for (const target of allTargets) {
+    const aRes = ipcValidator.CHANNEL_VALIDATORS['cleaner:analyzeTarget']([target]);
+    assert.equal(aRes.valid, true, `cleaner:analyzeTarget rejected "${target.id}" (${target.type}): ${aRes.error}`);
+    const cRes = ipcValidator.CHANNEL_VALIDATORS['cleaner:cleanTarget']([target]);
+    assert.equal(cRes.valid, true, `cleaner:cleanTarget rejected "${target.id}" (${target.type}): ${cRes.error}`);
+  }
+
+  // 2. Orphan Scheduled Tasks (kind: 'TASK') pass IPC validation while Windows core tasks & empty names fail
+  assert.equal(
+    ipcValidator.CHANNEL_VALIDATORS['tools:deleteApplicationLeftovers']([{
+      app: { name: 'ExampleApp' },
+      registryItems: [{ psPath: '\\ExampleVendor\\', valueName: 'ExampleUpdater', kind: 'TASK' }]
+    }]).valid,
+    true
+  );
+  assert.equal(
+    ipcValidator.CHANNEL_VALIDATORS['tools:deleteApplicationLeftovers']([{
+      app: { name: 'ExampleApp' },
+      registryItems: [{ psPath: '\\Microsoft\\Windows\\Maintenance\\', valueName: 'WinSAT', kind: 'TASK' }]
+    }]).valid,
+    false
+  );
+  assert.equal(
+    ipcValidator.CHANNEL_VALIDATORS['tools:deleteApplicationLeftovers']([{
+      app: { name: 'ExampleApp' },
+      registryItems: [{ psPath: '\\', valueName: '', kind: 'TASK' }]
+    }]).valid,
+    false
+  );
+
+  // 3. validateCustomInstallPath rejects any subpath under X:\Windows
+  assert.equal(wingetUpdater.validateCustomInstallPath('C:\\Windows\\MyApp').valid, false);
+  assert.equal(wingetUpdater.validateCustomInstallPath('C:\\Windows\\Temp\\App').valid, false);
+
+  // 4. multi_path cleaner targets emit clean target-specific empty messages (not crash-dumps text)
+  const missingDir = path.join(os.tmpdir(), `sn-nonexistent-${Date.now()}`);
+  const emptyMultiRes = await cleaner.cleanTarget({
+    id: 'webview2_cache',
+    name: 'Microsoft Edge WebView2 App Caches',
+    type: 'multi_path',
+    paths: [missingDir]
+  });
+  assert.equal(emptyMultiRes.status, 'skipped');
+  assert.doesNotMatch(emptyMultiRes.message, /crash dumps/i);
+
+  // 5. Uninstaller leftover purge removes symlink/junction itself without deleting target folder contents
+  const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-uninst-junc-'));
+  try {
+    const realTargetDir = path.join(tmpSandbox, 'RealUserData');
+    const keepFile = path.join(realTargetDir, 'precious.txt');
+    const junctionPath = path.join(tmpSandbox, 'AppLeftoverLink');
+    fs.mkdirSync(realTargetDir, { recursive: true });
+    fs.writeFileSync(keepFile, 'keep-me', 'utf8');
+    fs.symlinkSync(realTargetDir, junctionPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    await uninstaller.deleteApplicationLeftovers({
+      app: { name: 'SandboxTestApp' },
+      registryItems: [],
+      fileItems: [{ path: junctionPath, sizeBytes: 0, sizeMB: 0 }]
+    });
+    assert.equal(fs.existsSync(junctionPath), false, 'Junction/symlink leftover should be unlinked');
+    assert.equal(fs.existsSync(keepFile), true, 'Target directory contents must NEVER be deleted via junction');
+  } finally {
+    fs.rmSync(tmpSandbox, { recursive: true, force: true });
+  }
+
+  // 6. UI & telemetry performance / correctness checks
+  const optSrc = readRepo('src/tabs/OptimisationTab.jsx');
+  const logoSrc = readRepo('src/components/appstore/AppBrandLogo.jsx');
+  const appStoreSrc = readRepo('src/tabs/AppStoreTab.jsx');
+  const nativeSrc = readRepo('electron/engines/telemetry_native.cs');
+  const smokeSrc = readRepo('scripts/smoke-test.js');
+  assert.doesNotMatch(optSrc, /showToast\?\.\(\s*['"]/);
+  assert.ok(logoSrc.includes('useId') && logoSrc.includes('onError'), 'AppBrandLogo must use unique SVG gradient IDs and image error fallback');
+  assert.ok(appStoreSrc.includes('mountedRef'), 'AppStoreTab must guard async icon batches against unmount');
+  assert.ok(nativeSrc.includes('_thermPollIntervalMs') && nativeSrc.includes('[ThreadStatic]'), 'telemetry_native.cs must apply ACPI backoff and ThreadStatic buffer reuse');
+  assert.ok(smokeSrc.includes("subtabs: ['Browse', 'Updates', 'Uninstall']"), 'smoke-test.js AppStore subtabs must match AppStoreTab');
+});
