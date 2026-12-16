@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.2.3",
+      "date": "2026-12-17",
+      "title": "SkullNeel's PC Suite v2.2.3 — Performance, Stability & Validator Hardening",
+      "changes": [
+        "Synced AppStore & Runtime Center, CCleaner-grade cache/Panther/DNS targets, Revo Explorer shell & Scheduled Task residue scanning, and high-DPI overview polish.",
+        "Optimized sn_telemetry.exe sensor cadence: 60 s adaptive WMI ACPI thermal-zone backoff when unavailable, 850 ms NVML/ADL GPU polling for 1 Hz HUD accuracy, 12 s PDH GPU refresh, early frame-time warmup exit, and ThreadStatic window-class buffer reuse.",
+        "Bounded recursive directory-walk concurrency in cleaner.js, memoized ActionModalContext provider state, and added unmount-safe icon batching in AppStoreTab."
+      ],
+      "fixes": [
+        "Fixed ipc-validator.js rejecting cleaner targets (special_dns_cache, special_panther_logs) and Revo Orphan Scheduled Task cleanup (kind: 'TASK') while continuing to block protected Windows tasks.",
+        "Fixed uninstaller.js leftover deletion to inspect paths with lstatSync so NTFS junctions/symlinks are unlinked safely without recursing into target directories, and switched PowerShell JSON parsing to parseLastJsonPayload.",
+        "Fixed cleaner.js multi_path empty-state copy for non-crash-dump targets, aligned Winget/AppStore custom path validation to block all Windows subdirectories, fixed OptimisationTab Startup Watchdog toast formatting, eliminated duplicate SVG gradient IDs with image onError fallback in AppBrandLogo, and updated smoke-test.js AppStore subtabs."
+      ]
+    },
+    {
       "version": "2.2.2",
       "date": "2026-12-15",
       "title": "SkullNeel's PC Suite v2.2.2 — Accurate ETW Flip, Frame-Gen & 1%/0.1% Low Telemetry",
