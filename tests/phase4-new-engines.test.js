@@ -192,7 +192,7 @@ test('Phase 4: health-wizard respects 4-tier safety defaults & profile-backup st
 
   const dir = makeTempDir('sn-backup-');
   try {
-    dns.saveCustomProfiles([{ id: 'nd1', name: 'NextDNS', ipv4: ['45.90.28.0'], linkIpUrl: 'https://link-ip.nextdns.io/abc/supersecret' }], dir);
+    dns.saveCustomProfiles([{ id: 'nd1', name: 'NextDNS', ipv4: ['45.90.28.0'], linkIpUrl: 'https://link-ip.nextdns.io/abc/supersecret' }], dir, { allowPlaintextFallback: true });
     const exported = profileBackup.exportSuiteProfile(dir, { includeSecrets: false });
     assert.equal(exported.schemaVersion, 1);
     assert.equal(exported.data.customDnsProfiles[0].linkIpUrl, undefined, 'Secrets must be stripped by default');

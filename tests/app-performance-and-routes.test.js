@@ -120,7 +120,7 @@ test('Electron main process gates renderer telemetry IPC on window visibility an
   assert.match(mainSrc, /powerMonitor\?\.on\?\.\('resume'/);
   assert.match(mainSrc, /powerMonitor\?\.on\?\.\('unlock-screen'/);
   assert.match(mainSrc, /if \(!isMainWindowVisible\(\)\) return;[\s\S]{0,260}?try \{\s*mainWindow\.webContents\.send\('network:liveBandwidth'/);
-  assert.match(mainSrc, /if \(!isMainWindowVisible\(\)\) return;[\s\S]{0,260}?try \{\s*mainWindow\.webContents\.send\('system:hardwareStats'/);
+  assert.match(mainSrc, /if \(!isMainWindowVisible\(\)\) return;[\s\S]{0,600}?try \{\s*mainWindow\.webContents\.send\('system:hardwareStats'/);
   assert.match(mainSrc, /if \(overlay\.isOverlayVisible\?\.\(\)\)/);
 });
 

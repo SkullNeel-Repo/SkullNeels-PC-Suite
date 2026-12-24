@@ -706,6 +706,7 @@ test('downloadAndVerifyUpdate emits retrying progress events before succeeding o
     const progressEvents = [];
     const res = await updater.downloadAndVerifyUpdate({
       userDataPath: tmpDir,
+      currentVersion: '1.4.4',
       retries: 2,
       retryDelayMs: 5,
       onProgress: (evt) => progressEvents.push(evt),

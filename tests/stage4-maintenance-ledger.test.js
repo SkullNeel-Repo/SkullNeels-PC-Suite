@@ -558,6 +558,7 @@ test('winget-updater.js uses strict execFile, locale-independent column parser, 
 
   // 6. Cooperative abort via abortWingetUpdate()
   let killed = false;
+  let abortTrigger = null;
   const abortPromise = wingetUpdater.updateWingetPackage('OpenJS.NodeJS.LTS', {
     interactive: true,
     execFileFn: (_file, args, opts, cb) => {
@@ -571,12 +572,14 @@ test('winget-updater.js uses strict execFile, locale-independent column parser, 
         err.name = 'AbortError';
         cb(err, '', '');
       }, { once: true });
+      setImmediate(() => {
+        abortTrigger = wingetUpdater.abortWingetUpdate();
+      });
       return fakeChild;
     }
   });
-  const abortTrigger = wingetUpdater.abortWingetUpdate();
-  assert.equal(abortTrigger.aborted, true);
   const abortedRes = await abortPromise;
+  assert.equal(abortTrigger?.aborted, true);
   assert.equal(abortedRes.success, false);
   assert.equal(abortedRes.aborted, true);
   assert.equal(killed, true);

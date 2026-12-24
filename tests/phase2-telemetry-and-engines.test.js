@@ -136,7 +136,7 @@ test('dns atomic profile persistence, InterfaceGuid revert fallback, and Linked-
         ipv4: ['45.90.28.0'],
         linkIpUrl: 'https://link-ip.nextdns.io/abc123/secret999'
       }
-    ], dir);
+    ], dir, { allowPlaintextFallback: true });
     assert.equal(saveRes.success, true);
 
     const loaded = dns.loadCustomProfiles(dir);

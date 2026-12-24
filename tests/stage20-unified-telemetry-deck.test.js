@@ -311,7 +311,7 @@ test('Auto-Switch: non-blocking transition queue reverts on mid-apply game exit 
   // Static checks: non-blocking WSearch flags, bounded timeout, and unified statsHudMode preservation
   const watcherSrc = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'game-profiles.js'), 'utf8');
   assert.match(watcherSrc, /transitionTimeoutMs/);
-  assert.match(watcherSrc, /runWithTimeout\(onApplyProfile\(profile\)/);
+  assert.match(watcherSrc, /runWithTimeout\(guardedApply/);
   assert.match(watcherSrc, /runWithTimeout\(onRevertProfile\(/);
 
   const routesSrc = fs.readFileSync(path.join(ROOT, 'electron', 'ipc-extended-routes.js'), 'utf8');
