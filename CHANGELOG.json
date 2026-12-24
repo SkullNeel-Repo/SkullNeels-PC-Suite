@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.3.0",
+      "date": "2026-12-24",
+      "title": "SkullNeel's PC Suite v2.3.0 — Maintenance & Feature Release",
+      "changes": [
+        "Unified telemetry deck & granular HUD display modes (default, compact, important, detailed, off)",
+        "frame-gen telemetry & async Gaming Ultra / game-profile auto-switch tuning",
+        "cleaner scan improvements",
+        "fixed Windows Game Profile Watcher debounce unit test",
+        "removed 43 orphaned PNGs from public/assets/aistudio (~13 MB packaged bloat)",
+        "regrouped sidebar navigation into COCKPIT & SAFETY (Overview + Recovery & Backups) and NETWORK & SPEED (Network & DNS + Speedtest)."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.2.3",
       "date": "2026-12-17",
       "title": "SkullNeel's PC Suite v2.2.3 — Performance, Stability & Validator Hardening",
