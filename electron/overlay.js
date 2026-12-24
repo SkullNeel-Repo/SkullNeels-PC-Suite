@@ -88,10 +88,21 @@ function createOverlayController(deps = {}) {
     }
   };
 
-  const buildFullPayload = () => {
-    const activeGameName = resolveActiveGameName(latestStats || {});
-    const gamePingMs = resolveGamePingForHud(latestStats || {}, activeGameName);
-    const frameGen = resolveFrameGenInfo(latestStats || {});
+  let lastFgStatsRef = null;
+  let lastFgResult = null;
+  const getCachedFrameGen = (stats) => {
+    if (!stats || typeof stats !== 'object') return resolveFrameGenInfo({});
+    if (stats === lastFgStatsRef && lastFgResult) return lastFgResult;
+    lastFgStatsRef = stats;
+    lastFgResult = resolveFrameGenInfo(stats);
+    return lastFgResult;
+  };
+
+  const buildFullPayload = (preResolvedName, preResolvedPing) => {
+    const s = latestStats || {};
+    const activeGameName = preResolvedName !== undefined ? preResolvedName : resolveActiveGameName(s);
+    const gamePingMs = preResolvedPing !== undefined ? preResolvedPing : resolveGamePingForHud(s, activeGameName);
+    const frameGen = getCachedFrameGen(s);
     return {
       mode: activeMode,
       scale: normalizeHudScale(activeScale, DEFAULT_HUD_SCALE),
@@ -100,9 +111,9 @@ function createOverlayController(deps = {}) {
       activeGameName,
       gamePingMs,
       frameGen,
-      longestFrameMs: computeRollingLongestFrameMs(ftHistory, 60000),
-      bottleneck: analyzeHudBottleneck(latestStats || {}),
-      stats: latestStats || {}
+      longestFrameMs: activeMode === 'detailed' ? computeRollingLongestFrameMs(ftHistory, 60000) : null,
+      bottleneck: analyzeHudBottleneck(s),
+      stats: s
     };
   };
 
@@ -114,20 +125,24 @@ function createOverlayController(deps = {}) {
       return;
     }
     if (!hudWinCtrl.isDomReady()) return;
-    const payload = buildFullPayload();
+    const s = latestStats || {};
+    const scale = normalizeHudScale(activeScale, DEFAULT_HUD_SCALE);
+    const opacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
+    const activeGameName = resolveActiveGameName(s);
+    const gamePingMs = resolveGamePingForHud(s, activeGameName);
     const nextSig = buildStatsSig(
-      payload.mode,
-      payload.scale,
+      activeMode,
+      scale,
       activeCorner,
-      payload.opacity,
-      payload.hotkey,
-      payload.activeGameName,
-      payload.gamePingMs,
+      opacity,
+      activeHotkey,
+      activeGameName,
+      gamePingMs,
       latestStats
     );
     if (!force && nextSig === lastPushedSig) return;
     lastPushedSig = nextSig;
-    hudWinCtrl.sendPayload(payload);
+    hudWinCtrl.sendPayload(buildFullPayload(activeGameName, gamePingMs));
   };
 
   hudWinCtrl = createHudWindowController({
@@ -218,7 +233,10 @@ function createOverlayController(deps = {}) {
 
   const updateOverlayStats = (stats) => {
     latestStats = stats;
-    recordSample(stats);
+    // Track frame-time history only when Detailed mode could consume MAX 60S or active HUD needs it
+    if (activeMode === 'detailed') {
+      recordSample(stats);
+    }
     if (activeMode === 'off') return;
     const win = hudWinCtrl.getWindow();
     if (!win || win.isDestroyed() || !hudWinCtrl.isDomReady()) return;

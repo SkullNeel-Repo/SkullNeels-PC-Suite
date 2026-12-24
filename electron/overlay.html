@@ -68,15 +68,6 @@
   .game-title:empty {
     display: none;
   }
-  .enigma-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 1.5px;
-    transform: rotate(45deg);
-    background: #22c55e;
-    box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
-    flex-shrink: 0;
-  }
   .brand-ver {
     font-size: 10px;
     color: rgba(226, 232, 240, 0.65);
@@ -483,8 +474,7 @@
         <div class="imp-head">
           <img class="app-logo-mark" src="../public/logo.png" alt="" />
           <span class="game-title" id="iGameName"></span>
-          <span class="enigma-dot"></span>
-          <span class="brand-ver" id="iSrcTag">ETW</span>
+          <span class="brand-ver is-hidden" id="iSrcTag">LIVE</span>
         </div>
         <div class="imp-hero-row">
           <div class="hero-fps-wrap">
@@ -525,7 +515,6 @@
         <div class="det-head">
           <img class="app-logo-mark" src="../public/logo.png" alt="" />
           <span class="game-title" id="dGameName"></span>
-          <span class="enigma-dot"></span>
         </div>
         <div class="det-hero-row">
           <div class="hero-fps-wrap">
@@ -534,7 +523,7 @@
             <span class="fg-badge is-hidden" id="dFgBadge">FG</span>
           </div>
           <div class="det-real-col">
-            <span class="det-src-tag" id="dSrc">ETW · 0-HOOK</span>
+            <span class="det-src-tag" id="dSrc">STANDBY</span>
             <span class="det-real-val" id="dRealSub">-- rendered FPS</span>
           </div>
         </div>
@@ -626,7 +615,7 @@
         </div>
         <div class="det-divider"></div>
         <div class="det-foot">
-          <span id="dPipe">0-Hook User-Mode</span>
+          <span id="dPipe">Standby</span>
           <span id="dHotkeyHint">Cycle: Alt+Shift+P</span>
         </div>
       </div>

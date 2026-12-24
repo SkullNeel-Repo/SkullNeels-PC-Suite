@@ -267,11 +267,32 @@ test('HUD Upgrade: overlay-renderer.js unified deck modes, FG badge, rendered FP
   assert.equal(sb.map.get('iFgBadge').classList.contains('is-hidden'), false);
   assert.equal(sb.map.get('iFgBadge').textContent, 'FG 2x');
   assert.equal(sb.map.get('dRealSub').textContent, '60 rendered FPS');
+  assert.equal(sb.map.get('dSrc').textContent, 'LIVE');
+  assert.equal(sb.map.get('dPipe').textContent, 'Live');
+  assert.ok(!/ETW|0-HOOK|Flip/i.test(sb.map.get('dSrc').textContent));
+  assert.ok(!/ETW|0-HOOK|Flip/i.test(sb.map.get('dPipe').textContent));
   assert.equal(sb.map.get('dPingRow').classList.contains('is-hidden'), true);
-  assert.equal(sb.map.get('cPingWrap').classList.contains('is-hidden'), true);
 
   const linePts = sb.map.get('detSparkLine').getAttribute('points') || '';
   assert.equal(linePts.split(' ').length, frameTimes.length, `Expected ${frameTimes.length} sparkline points, got "${linePts}"`);
+  // Hidden mode sparkline (impSparkLine) must NOT be rebuilt while Detailed mode is active
+  assert.equal(sb.map.get('impSparkLine').getAttribute('points'), null);
+
+  // Unknown hex / raw registry prefix must never leak onto HUD
+  onPayload({
+    mode: 'detailed',
+    stats: { fps: 120, renderedFps: 60, activePowerPlan: 'SCHEME_MIN', activePriority: 'Win32PrioritySeparation=0x26', gamingUltraStatus: 'partial' }
+  });
+  assert.equal(sb.map.get('dPowerPlan').textContent, 'High Performance');
+  assert.equal(sb.map.get('dPriority').textContent, 'High Foreground');
+  assert.equal(sb.map.get('dUltraStatus').textContent, 'Partial');
+  onPayload({
+    mode: 'detailed',
+    stats: { fps: 120, renderedFps: 60, activePowerPlan: '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', activePriority: '0x16', gamingUltraStatus: 'off' }
+  });
+  assert.equal(sb.map.get('dPowerPlan').textContent, 'High Performance');
+  assert.equal(sb.map.get('dPriority').textContent, 'Custom');
+  assert.equal(sb.map.get('dUltraStatus').textContent, 'Off');
 
   // Idle / no Frame Gen hides game title separator and FG badges without hiding the HUD
   onPayload({
@@ -291,6 +312,7 @@ test('HUD Upgrade: overlay-renderer.js unified deck modes, FG badge, rendered FP
     }
   });
   assert.equal(sb.map.get('deckRoot').dataset.mode, 'compact');
+  assert.equal(sb.map.get('cPingWrap').classList.contains('is-hidden'), true);
   assert.equal(sb.map.get('cGameName').textContent, '');
   assert.equal(sb.map.get('cGameSep').classList.contains('is-hidden'), true);
   assert.equal(sb.map.get('cFgBadge').classList.contains('is-hidden'), true);
@@ -301,6 +323,22 @@ test('HUD Upgrade: overlay-renderer.js unified deck modes, FG badge, rendered FP
   assert.equal(sb.map.get('cGpuTemp').textContent, '40°C');
   assert.equal(sb.map.get('cGpuTemp').classList.contains('is-hidden'), false);
   assert.equal(sb.map.get('dFgBadge').classList.contains('is-hidden'), true);
+
+  // Repeated compact ticks with same layout shape must NOT spam notifySize IPC
+  const sizeCountAfterSwitch = sb.sizeNotifications.length;
+  const detPtsBeforeCompact = sb.map.get('detSparkLine').getAttribute('points');
+  for (let tick = 0; tick < 5; tick++) {
+    onPayload({
+      mode: 'compact',
+      activeGameName: '',
+      gamePingMs: null,
+      frameGen: { displayedFps: 140 + tick, renderedFps: 140 + tick, isFrameGenActive: false },
+      stats: { fps: 140 + tick, avgFrameTimeMs: 7.0, cpuUsage: 21 + tick, cpuTemp: 49, gpuUsage: 16, gpuTemp: 41 }
+    });
+  }
+  assert.equal(sb.sizeNotifications.length, sizeCountAfterSwitch, 'Compact ticks with unchanged layout shape must skip notifySize IPC');
+  assert.equal(sb.map.get('impSparkLine').getAttribute('points'), null, 'Compact mode must not build Important SVG sparkline');
+  assert.equal(sb.map.get('detSparkLine').getAttribute('points'), detPtsBeforeCompact, 'Compact mode must not rebuild Detailed SVG sparkline');
 });
 
 test('HUD Upgrade: tray-widget-renderer.js dual sparkline bars, idle auto-dim, and color-coded live ping', () => {

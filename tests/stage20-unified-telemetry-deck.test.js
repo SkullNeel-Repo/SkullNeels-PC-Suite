@@ -150,8 +150,16 @@ test('Unified HUD: overlay.html strict CSP, logo watermark, zero backdrop-filter
   assert.ok(!compactHtml.includes('cFt') && !compactHtml.includes('c1Low'), 'Compact must not include ms or 1% low');
   assert.ok(compactHtml.includes('cCpu') && compactHtml.includes('cCpuTemp') && compactHtml.includes('cGpu') && compactHtml.includes('cGpuTemp'), 'Compact must show CPU/GPU usage and temps');
   assert.ok(compactHtml.includes('cFgBadge') && compactHtml.includes('cPingWrap'), 'Compact must keep conditional FG badge and game ping');
-  // Important & Detailed must still retain their green dot / ms / 1%
-  assert.ok(html.includes('id="i1Low"') && html.includes('id="d1Low"') && html.includes('enigma-dot'));
+  // Green dot must be removed from ALL three modes (Compact, Important, Detailed)
+  assert.ok(!html.includes('enigma-dot'), 'overlay.html must not include green dot in any mode');
+  assert.ok(!/bg-emerald-400/.test(gallerySrc.slice(gallerySrc.indexOf('function DeckCardPreview'), gallerySrc.indexOf('export default function HudStyleGallery'))), 'HudStyleGallery DeckCardPreview must not include green dot in any mode');
+  // No internal labels (ETW, Flip, 0-HOOK, 0-Hook, Present) in any HUD view
+  const hudPreviewSrc = gallerySrc.slice(gallerySrc.indexOf('const PREVIEW_SCENARIOS'), gallerySrc.indexOf('export default function HudStyleGallery'));
+  assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(html), 'overlay.html must not display internal labels');
+  assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(rendererSrc), 'overlay-renderer.js must not display internal labels');
+  assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(hudPreviewSrc), 'HudStyleGallery preview must not display internal labels');
+  // Important & Detailed must still retain their ms / 1%
+  assert.ok(html.includes('id="i1Low"') && html.includes('id="d1Low"'));
 
   assert.equal(typeof overlayMod.createOverlayController, 'function');
   assert.equal(typeof overlayMod.updateOverlayMode, 'function');
@@ -226,7 +234,7 @@ test('Unified HUD: refined zero-hook resolveFrameGenInfo handles delta guard, in
   const renderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
   const gallery = fs.readFileSync(path.join(ROOT, 'src', 'components', 'gaming', 'HudStyleGallery.jsx'), 'utf8');
   assert.ok(html.includes('cFgBadge') && html.includes('iFgBadge') && html.includes('dFgBadge'));
-  assert.ok(renderer.includes('fgBadgeText') && renderer.includes('rendered FPS'));
+  assert.ok(renderer.includes('badgeText') && renderer.includes('rendered FPS'));
   assert.ok(gallery.includes('framegen:') && gallery.includes('computeFrameGenPreview'));
   assert.ok(!/DLSS\s*\dx/i.test(html) && !/DLSS\s*\dx/i.test(gallery));
 });
@@ -320,24 +328,36 @@ test('Auto-Switch: non-blocking transition queue reverts on mid-apply game exit 
   assert.match(optSrc, /sc\.exe start WSearch/);
 });
 
-test('Unified HUD: Detailed system status formatters output plain English without hex codewords', () => {
+test('Unified HUD: Detailed system status formatters output plain English without hex codewords or GUIDs', () => {
   assert.equal(deck.formatPowerPlanLabel('ultimate_performance'), 'Ultimate Performance');
   assert.equal(deck.formatPowerPlanLabel('high_performance'), 'High Performance');
+  assert.equal(deck.formatPowerPlanLabel('SCHEME_MIN'), 'High Performance');
+  assert.equal(deck.formatPowerPlanLabel('SCHEME_MAX'), 'Power Saver');
   assert.equal(deck.formatPowerPlanLabel('balanced'), 'Balanced');
+  assert.equal(deck.formatPowerPlanLabel('e9a42b02-d5df-448d-aa00-03f14749eb61'), 'Ultimate Performance');
+  assert.equal(deck.formatPowerPlanLabel('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'), 'High Performance');
+  assert.equal(deck.formatPowerPlanLabel('381b4222-f694-41f0-9685-ff5bb260df2e'), 'Balanced');
   assert.equal(deck.formatPowerPlanLabel('Ultimate Performance (e9a42b02-d5df-448d-aa00-03f14749eb61)'), 'Ultimate Performance');
+  assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}/i.test(deck.formatPowerPlanLabel('Custom Plan (11111111-2222-3333-4444-555555555555)')));
 
   assert.equal(deck.formatPriorityLabel(38), 'High Foreground');
   assert.equal(deck.formatPriorityLabel('0x26'), 'High Foreground');
+  assert.equal(deck.formatPriorityLabel('Win32PrioritySeparation=0x26'), 'High Foreground');
   assert.equal(deck.formatPriorityLabel('high_foreground'), 'High Foreground');
   assert.equal(deck.formatPriorityLabel(2), 'Balanced');
   assert.equal(deck.formatPriorityLabel('0x02'), 'Balanced');
-  assert.ok(!/0x26/i.test(deck.formatPriorityLabel('0x26')));
+  assert.equal(deck.formatPriorityLabel('0x16'), 'Custom');
+  assert.ok(!/0x/i.test(deck.formatPriorityLabel('0x26')));
+  assert.ok(!/0x/i.test(deck.formatPriorityLabel('0x16')));
+  assert.ok(!/Win32Priority/i.test(deck.formatPriorityLabel('Win32PrioritySeparation=0x26')));
 
   assert.equal(deck.formatGamingUltraLabel(true), 'Active');
   assert.equal(deck.formatGamingUltraLabel({ active: true }), 'Active');
   assert.equal(deck.formatGamingUltraLabel({ active: false, verifiedCount: 3, totalChecks: 6 }), 'Partial');
   assert.equal(deck.formatGamingUltraLabel({ active: false, verifiedCount: 0, totalChecks: 6 }), 'Off');
   assert.equal(deck.formatGamingUltraLabel(false), 'Off');
+
+  assert.ok(!/ETW/i.test(deck.analyzeHudBottleneck({ fpsAdvisory: 'needs-admin' }).headline));
 
   const html = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
   const detHtml = html.slice(html.indexOf('id="detailedView"'));

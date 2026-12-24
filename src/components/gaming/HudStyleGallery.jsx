@@ -79,7 +79,6 @@ const PREVIEW_SCENARIOS = {
     powerPlan: 'Ultimate Performance',
     priority: 'High Foreground',
     ultraMode: 'Active',
-    source: 'ETW',
     advTone: 'good',
     advTitle: 'Balanced frame pacing',
     advHint: 'CPU & GPU headroom healthy for competitive play',
@@ -108,7 +107,6 @@ const PREVIEW_SCENARIOS = {
     powerPlan: 'High Performance',
     priority: 'High Foreground',
     ultraMode: 'Partial',
-    source: 'ETW',
     advTone: 'amber',
     advTitle: 'GPU is the limit',
     advHint: 'Lower upscaling, shadows, or ray tracing',
@@ -137,7 +135,6 @@ const PREVIEW_SCENARIOS = {
     powerPlan: 'Ultimate Performance',
     priority: 'High Foreground',
     ultraMode: 'Active',
-    source: 'ETW',
     advTone: 'danger',
     advTitle: 'High system pressure',
     advHint: 'Close background apps or lower draw distance',
@@ -166,7 +163,6 @@ const PREVIEW_SCENARIOS = {
     powerPlan: 'Balanced',
     priority: 'Balanced',
     ultraMode: 'Off',
-    source: 'ETW',
     advTone: 'neutral',
     advTitle: 'System telemetry ready',
     advHint: 'Launch a game to capture live frame pacing',
@@ -197,10 +193,9 @@ const PREVIEW_SCENARIOS = {
     powerPlan: 'Ultimate Performance',
     priority: 'High Foreground',
     ultraMode: 'Active',
-    source: 'ETW Flip',
     advTone: 'good',
     advTitle: 'Frame Generation detected',
-    advHint: 'Displayed cadence exceeds rendered Present frames (zero-hook ETW)',
+    advHint: 'Extra frames inserted between rendered frames',
     spark: [16.4, 16.8, 16.5, 16.9, 16.3, 17.1, 16.5, 16.6]
   }
 };
@@ -418,8 +413,7 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
           <div className="flex items-center gap-2 px-3 pt-2.5 pb-1">
             <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 ring-1 ring-white/20 shrink-0" />
             {hasGame && <span className="text-[11.5px] font-extrabold text-white truncate">{s.gameName}</span>}
-            <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 shrink-0" />
-            <span className="ml-auto text-[10px] font-mono text-slate-300/70">{s.source}</span>
+            {hasFps && <span className="ml-auto text-[10px] font-mono text-slate-300/70">LIVE</span>}
           </div>
           <div className="flex items-end justify-between px-3 pb-2 gap-2">
             <div className="flex items-baseline gap-1.5">
@@ -483,7 +477,6 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 ring-1 ring-white/20 shrink-0" />
           {hasGame && <span className="text-[12px] font-extrabold text-white truncate">{s.gameName}</span>}
-          <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 shrink-0" />
         </div>
         <div className="flex items-end justify-between py-0.5">
           <div className="flex items-baseline gap-1.5">
@@ -498,7 +491,7 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
             )}
           </div>
           <div className="text-right font-mono leading-tight space-y-0.5 pb-0.5">
-            <div className="text-[9.5px] font-bold text-cyan-300">{s.source} · 0-HOOK</div>
+            <div className="text-[9.5px] font-bold text-cyan-300">{hasFps ? 'LIVE' : 'STANDBY'}</div>
             <div className="text-[10.5px] text-slate-200">{hasFps ? `${renderedFps} rendered FPS` : '-- rendered FPS'}</div>
           </div>
         </div>
@@ -607,7 +600,7 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
         </div>
         <div className="h-px bg-white/10" />
         <div className="flex justify-between text-[9.5px] font-mono text-slate-400">
-          <span>{hasFps ? 'ETW Live · 0-Hook' : 'Standby · 0-Hook'}</span>
+          <span>{hasFps ? 'Live' : 'Standby'}</span>
           <span>{activeHotkey ? `Cycle: ${activeHotkey}` : 'Hotkey disabled'}</span>
         </div>
       </div>

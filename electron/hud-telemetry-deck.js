@@ -210,26 +210,27 @@ function resolveGamePingForHud(stats = {}, activeGameName = '') {
  * Snaps clean ratios (within ±12%) to integer multipliers (2x, 3x, 4x, 5x, 6x);
  * shows plain 'FG' for dynamic/fractional ratios without guessing vendor branding.
  */
+const FG_MULT_CANDIDATES = Object.freeze([2, 3, 4, 5, 6]);
+const EMPTY_FG_INFO = Object.freeze({
+  displayedFps: null,
+  renderedFps: null,
+  isFrameGenActive: false,
+  ratio: null,
+  multiplier: null,
+  multiplierLabel: '',
+  badgeText: ''
+});
+
 function resolveFrameGenInfo(stats = {}) {
-  const empty = {
-    displayedFps: null,
-    renderedFps: null,
-    isFrameGenActive: false,
-    ratio: null,
-    multiplier: null,
-    multiplierLabel: '',
-    badgeText: ''
-  };
-  if (!stats || typeof stats !== 'object') return empty;
+  if (!stats || typeof stats !== 'object') return EMPTY_FG_INFO;
 
   const disp = Number(stats.fps);
-  const displayedFps = (Number.isFinite(disp) && disp > 0) ? Math.round(disp) : null;
-  if (displayedFps === null) return empty;
+  if (!(disp > 0) || !Number.isFinite(disp)) return EMPTY_FG_INFO;
+  const displayedFps = Math.round(disp);
 
   const rend = Number(stats.renderedFps);
-  const renderedFps = (Number.isFinite(rend) && rend > 0) ? Math.round(rend) : displayedFps;
+  const renderedFps = (rend > 0 && Number.isFinite(rend)) ? Math.round(rend) : displayedFps;
   const rawRatio = renderedFps > 0 ? displayedFps / renderedFps : 1;
-  const ratio = Number(rawRatio.toFixed(2));
   const deltaFps = displayedFps - renderedFps;
 
   const isFrameGenActive = Boolean(
@@ -249,20 +250,18 @@ function resolveFrameGenInfo(stats = {}) {
 
   let multiplier = null;
   if (renderedFps > 0 && rawRatio >= 1.30) {
-    const candidates = [2, 3, 4, 5, 6];
-    let best = null;
-    let bestRelErr = Infinity;
-    for (let i = 0; i < candidates.length; i += 1) {
-      const n = candidates[i];
+    let bestErr = Infinity;
+    for (let i = 0; i < FG_MULT_CANDIDATES.length; i += 1) {
+      const n = FG_MULT_CANDIDATES[i];
       const relErr = Math.abs(rawRatio - n) / n;
-      if (relErr <= 0.12 && relErr < bestRelErr) {
-        best = n;
-        bestRelErr = relErr;
+      if (relErr <= 0.12 && relErr < bestErr) {
+        multiplier = n;
+        bestErr = relErr;
       }
     }
-    multiplier = best;
   }
 
+  const ratio = Math.round(rawRatio * 100) / 100;
   const multiplierLabel = multiplier !== null ? `${multiplier}x` : '';
   const badgeText = multiplierLabel ? `FG ${multiplierLabel}` : 'FG';
 
@@ -319,8 +318,8 @@ function analyzeHudBottleneck(stats = {}) {
   if (!hasFps) {
     if (stats?.fpsAdvisory === 'needs-admin') {
       return {
-        headline: 'ETW FPS needs elevation',
-        hint: 'Run as Administrator to stream live game frames',
+        headline: 'FPS needs Administrator',
+        hint: 'Run as Administrator to show live game FPS',
         tone: 'amber'
       };
     }
@@ -437,15 +436,31 @@ const TONE_HEX = {
   neutral: '#cbd5e1'
 };
 
+const KNOWN_POWER_PLAN_GUIDS = {
+  'e9a42b02-d5df-448d-aa00-03f14749eb61': 'Ultimate Performance',
+  '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c': 'High Performance',
+  '381b4222-f694-41f0-9685-ff5bb260df2e': 'Balanced',
+  'a1841308-3541-4fab-bc81-f71556f20b4a': 'Power Saver'
+};
+
 function formatPowerPlanLabel(raw) {
   const s = String(raw || '').trim();
   if (!s || /^unchanged$/i.test(s)) return '';
-  if (/ultimate[_\s-]*performance/i.test(s)) return 'Ultimate Performance';
-  if (/high[_\s-]*performance/i.test(s)) return 'High Performance';
-  if (/power[_\s-]*saver/i.test(s)) return 'Power Saver';
-  if (/balanced/i.test(s)) return 'Balanced';
-  // Strip trailing GUIDs or parenthesized scheme IDs if present
-  return s.replace(/\s*\([0-9a-fA-F-]{36}\)\s*/g, '').replace(/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}/g, '').trim() || 'Unknown';
+  const lower = s.toLowerCase();
+  if (KNOWN_POWER_PLAN_GUIDS[lower]) return KNOWN_POWER_PLAN_GUIDS[lower];
+  if (/ultimate[_\s-]*perf(?:ormance)?|e9a42b02-d5df-448d-aa00-03f14749eb61/i.test(s)) return 'Ultimate Performance';
+  if (/high[_\s-]*perf(?:ormance)?|scheme_min|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c/i.test(s)) return 'High Performance';
+  if (/power[_\s-]*saver|scheme_max|a1841308-3541-4fab-bc81-f71556f20b4a/i.test(s)) return 'Power Saver';
+  if (/balanced|scheme_balanced|381b4222-f694-41f0-9685-ff5bb260df2e/i.test(s)) return 'Balanced';
+  // Strip GUIDs, internal scheme tokens, and parenthesized IDs
+  const stripped = s
+    .replace(/\s*\([0-9a-fA-F-]{36}\)\s*/g, '')
+    .replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped || /^0x[0-9a-f]+$/i.test(stripped) || /^power\s*scheme$/i.test(stripped)) return 'Custom';
+  return stripped;
 }
 
 function formatPriorityLabel(raw) {
@@ -462,19 +477,21 @@ function formatPriorityLabel(raw) {
   }
   const s = String(raw).trim();
   if (!s || /^unchanged$/i.test(s)) return '';
-  if (/^0x26$/i.test(s) || /^38$/i.test(s) || /high[_\s-]*foreground/i.test(s)) return 'High Foreground';
-  if (/^0x28$/i.test(s) || /^40$/i.test(s)) return 'High (Fixed)';
-  if (/^0x24$/i.test(s) || /^36$/i.test(s)) return 'High (Variable)';
-  if (/^0x18$/i.test(s) || /^24$/i.test(s)) return 'Long Fixed';
-  if (/^0x1a$/i.test(s) || /^26$/i.test(s)) return 'Background Favored';
-  if (/^0x0?2$/i.test(s) || /^2$/i.test(s) || /^balanced$/i.test(s) || /^normal$/i.test(s)) return 'Balanced';
-  if (/high/i.test(s)) return 'High';
-  if (/normal|default/i.test(s)) return 'Balanced';
-  return 'Custom';
+  const cleaned = s.replace(/^win32priorityseparation\s*=\s*/i, '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  if (/^0x26$/i.test(cleaned) || /^38$/i.test(cleaned) || /high[_\s-]*foreground/i.test(cleaned)) return 'High Foreground';
+  if (/^0x28$/i.test(cleaned) || /^40$/i.test(cleaned)) return 'High (Fixed)';
+  if (/^0x24$/i.test(cleaned) || /^36$/i.test(cleaned)) return 'High (Variable)';
+  if (/^0x18$/i.test(cleaned) || /^24$/i.test(cleaned)) return 'Long Fixed';
+  if (/^0x1a$/i.test(cleaned) || /^26$/i.test(cleaned)) return 'Background Favored';
+  if (/^0x0?2$/i.test(cleaned) || /^2$/i.test(cleaned) || /^0$/i.test(cleaned) || /^balanced$/i.test(cleaned) || /^normal$/i.test(cleaned) || /^default$/i.test(cleaned)) return 'Balanced';
+  if (/high/i.test(cleaned)) return 'High';
+  if (/normal|default|standard/i.test(cleaned)) return 'Balanced';
+  if (/^0x[0-9a-f]+$/i.test(cleaned) || /^\d+$/.test(cleaned)) return 'Custom';
+  return cleaned.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Custom';
 }
 
 function formatGamingUltraLabel(status) {
-  if (status === true || /^active$|^on$|^enabled$/i.test(String(status || '').trim())) return 'Active';
+  if (status === true || /^active$|^on$|^enabled$|^true$/i.test(String(status || '').trim())) return 'Active';
   if (/^partial$/i.test(String(status || '').trim())) return 'Partial';
   if (status && typeof status === 'object') {
     if (status.active === true) return 'Active';
