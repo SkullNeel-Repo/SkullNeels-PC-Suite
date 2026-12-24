@@ -21,7 +21,9 @@ const PS_WORKER_MAX_CRASHES_IN_WINDOW = 4;
  * Single-quoted strings in PowerShell never expand variables or subexpressions.
  */
 function escapePsSingle(value) {
-  return String(value ?? '').replace(/[\r\n\0]/g, ' ').replace(/'/g, "''");
+  return String(value ?? '')
+    .replace(/[\r\n\0]/g, ' ')
+    .replace(/['\u2018\u2019\u201A\u201B]/g, "''");
 }
 
 function isValidHostOrIp(host) {

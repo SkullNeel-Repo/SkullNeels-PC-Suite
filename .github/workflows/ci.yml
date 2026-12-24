@@ -47,7 +47,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
+      - name: Setup Node.js (Node 22 LTS)
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -171,7 +171,7 @@ jobs:
             & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-signatures.ps1
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            Write-Host "No Azure Trusted Signing, WIN_CERT_SHA1, or CSC_LINK secret configured; skipping Authenticode signature verification."
+            Write-Host "::warning title=Unsigned Release Build::No Azure Trusted Signing, WIN_CERT_SHA1, or CSC_LINK secret configured. Proceeding with unsigned release artifacts."
           }
 
       - name: Generate SHA256SUMS.txt

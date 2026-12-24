@@ -12,6 +12,121 @@ const {
   getGeckoCacheDirs
 } = require('./cleaner-browsers');
 
+function buildReparseSafeWalkPs({
+  rootExpr,
+  extRegex = '',
+  skipProtected = true,
+  skipClause = '',
+  pruneEmptyDirs = false,
+  clearContentOnFail = false,
+  mode = 'delete',
+  countVar = '$count',
+  freedVar = '$freed',
+  lockedVar = '$locked',
+  lockedBytesVar = '$lockedBytes',
+  samplesVar = '$samples',
+  sizeVar = '$size'
+}) {
+  const safeExtCheck = extRegex ? `if ($item.Name -notmatch '${extRegex}') { continue }` : '';
+  const protectedCheck = skipProtected
+    ? `if ($item.FullName -match $acProtectedPathPattern -or $item.Name -match $acProtectedPathPattern) { continue }`
+    : '';
+  const extraSkip = skipClause ? `if (${skipClause}) { continue }` : '';
+
+  if (mode === 'scan') {
+    return `
+      $rootItem = Get-Item -LiteralPath ${rootExpr} -Force -ErrorAction SilentlyContinue
+      if ($rootItem -and -not ($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        $stack.Push($rootItem.FullName)
+        while ($stack.Count -gt 0) {
+          $curDir = $stack.Pop()
+          foreach ($item in (Get-ChildItem -LiteralPath $curDir -Force -ErrorAction SilentlyContinue)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if ($item.PSIsContainer) {
+              $stack.Push($item.FullName)
+            } else {
+              ${safeExtCheck}
+              ${sizeVar} += [int64]$item.Length
+              ${countVar}++
+            }
+          }
+        }
+      }
+    `;
+  }
+
+  const clearFallback = clearContentOnFail
+    ? `
+                  try {
+                    Clear-Content -LiteralPath $fileFull -Force -ErrorAction Stop
+                    ${countVar}++
+                    ${freedVar} += $len
+                  } catch {
+                    ${lockedVar}++
+                    ${lockedBytesVar} += $len
+                    if (${samplesVar}.Count -lt 4) { ${samplesVar} += $fileName }
+                  }
+      `
+    : `
+                  ${lockedVar}++
+                  ${lockedBytesVar} += $len
+                  if (${samplesVar}.Count -lt 4) { ${samplesVar} += $fileName }
+      `;
+
+  const pruneBlock = pruneEmptyDirs
+    ? `
+        for ($di = $dirsToPrune.Count - 1; $di -ge 0; $di--) {
+          try {
+            $dPath = $dirsToPrune[$di]
+            $dItem = Get-Item -LiteralPath $dPath -Force -ErrorAction SilentlyContinue
+            if ($dItem -and -not ($dItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+              $left = Get-ChildItem -LiteralPath $dPath -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (-not $left) {
+                Remove-Item -LiteralPath $dPath -Force -ErrorAction Stop
+              }
+            }
+          } catch {}
+        }
+      `
+    : '';
+
+  return `
+      $rootItem = Get-Item -LiteralPath ${rootExpr} -Force -ErrorAction SilentlyContinue
+      if ($rootItem -and -not ($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        $dirsToPrune = New-Object System.Collections.Generic.List[string]
+        $stack.Push($rootItem.FullName)
+        while ($stack.Count -gt 0) {
+          $curDir = $stack.Pop()
+          foreach ($item in (Get-ChildItem -LiteralPath $curDir -Force -ErrorAction SilentlyContinue)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            ${protectedCheck}
+            ${extraSkip}
+            if ($item.PSIsContainer) {
+              $stack.Push($item.FullName)
+              ${pruneEmptyDirs ? '$dirsToPrune.Add($item.FullName)' : ''}
+            } else {
+              ${safeExtCheck}
+              $fileFull = $item.FullName
+              $fileName = $item.Name
+              $len = [int64]$item.Length
+              try {
+                [System.IO.File]::SetAttributes($fileFull, [System.IO.FileAttributes]::Normal)
+                Remove-Item -LiteralPath $fileFull -Force -ErrorAction Stop
+                ${countVar}++
+                ${freedVar} += $len
+              } catch {
+                ${clearFallback}
+              }
+            }
+          }
+        }
+        ${pruneBlock}
+      }
+  `;
+}
+
 function attachSafetyMetadata(target, categoryHint = '') {
   const safety = getSafetyMetadata(target.id, categoryHint || target.category);
   if (!safety) return target;
@@ -679,11 +794,9 @@ async function analyzeTarget(target, options = {}) {
       const logsDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Logs');
       if (typeof options.runPowerShellFn === 'function') {
         const script = `
-          $logs = Get-ChildItem -Path "$env:SystemRoot\\Logs" -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-          [PSCustomObject]@{
-            Size = if ($logs.Sum) { $logs.Sum } else { 0 }
-            Count = if ($logs.Count) { $logs.Count } else { 0 }
-          } | ConvertTo-Json
+          $size = [int64]0; $count = 0
+          ${buildReparseSafeWalkPs({ rootExpr: '"$env:SystemRoot\\Logs"', skipProtected: false, mode: 'scan', sizeVar: '$size', countVar: '$count' })}
+          [PSCustomObject]@{ Size = $size; Count = $count } | ConvertTo-Json
         `;
         const res = await runPs(script);
         if (res.stdout) {
@@ -704,11 +817,18 @@ async function analyzeTarget(target, options = {}) {
       const prefetchDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Prefetch');
       if (typeof options.runPowerShellFn === 'function') {
         const script = `
-          $pf = Get-ChildItem -Path "$env:SystemRoot\\Prefetch\\*.pf" -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-          [PSCustomObject]@{
-            Size = if ($pf.Sum) { $pf.Sum } else { 0 }
-            Count = if ($pf.Count) { $pf.Count } else { 0 }
-          } | ConvertTo-Json
+          $size = [int64]0; $count = 0
+          $pfRoot = Get-Item -LiteralPath "$env:SystemRoot\\Prefetch" -Force -ErrorAction SilentlyContinue
+          if ($pfRoot -and -not ($pfRoot.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            foreach ($item in (Get-ChildItem -LiteralPath $pfRoot.FullName -Force -ErrorAction SilentlyContinue)) {
+              if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+              if (-not $item.PSIsContainer -and $item.Name -match '\\.pf$') {
+                $size += [int64]$item.Length
+                $count++
+              }
+            }
+          }
+          [PSCustomObject]@{ Size = $size; Count = $count } | ConvertTo-Json
         `;
         const res = await runPs(script);
         if (res.stdout) {
@@ -776,13 +896,9 @@ async function analyzeTarget(target, options = {}) {
       const pantherDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Panther');
       if (typeof options.runPowerShellFn === 'function') {
         const script = `
-          $pantherDir = "$env:SystemRoot\\Panther"
-          if (Test-Path -LiteralPath $pantherDir) {
-            $m = Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-            [PSCustomObject]@{ Size = if ($m.Sum) { $m.Sum } else { 0 }; Count = if ($m.Count) { $m.Count } else { 0 } } | ConvertTo-Json
-          } else {
-            [PSCustomObject]@{ Size = 0; Count = 0 } | ConvertTo-Json
-          }
+          $size = [int64]0; $count = 0
+          ${buildReparseSafeWalkPs({ rootExpr: '"$env:SystemRoot\\Panther"', extRegex: '\\.(log|etl)$', skipProtected: false, mode: 'scan', sizeVar: '$size', countVar: '$count' })}
+          [PSCustomObject]@{ Size = $size; Count = $count } | ConvertTo-Json
         `;
         const res = await runPs(script);
         if (res.stdout) {
@@ -1452,40 +1568,19 @@ async function cleanTarget(target, options = {}) {
           $ErrorActionPreference = 'SilentlyContinue'
           $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
           $wasRunning = $false
-          $svc = Get-Service -Name "${svcName}" -ErrorAction SilentlyContinue
-          if ($svc -and $svc.Status -eq 'Running') {
-            $wasRunning = $true
-            Stop-Service -Name "${svcName}" -Force -ErrorAction SilentlyContinue
-          }
-          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
+          $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
           $targetPath = "${subFolder}"
-          if (Test-Path -LiteralPath $targetPath) {
-            Get-ChildItem -LiteralPath $targetPath -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern
-            } | ForEach-Object {
-              try {
-                $len = $_.Length
-                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-                $count++
-                $freed += $len
-              } catch {
-                $locked++
-                $lockedBytes += $_.Length
-                if ($samples.Count -lt 4) { $samples += $_.Name }
-              }
+          try {
+            $svc = Get-Service -Name "${svcName}" -ErrorAction SilentlyContinue
+            if ($svc -and $svc.Status -eq 'Running') {
+              $wasRunning = $true
+              Stop-Service -Name "${svcName}" -Force -ErrorAction SilentlyContinue
             }
-            Get-ChildItem -LiteralPath $targetPath -Recurse -Directory -Force -ErrorAction SilentlyContinue |
-              Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
-                try {
-                  if (-not $_.Attributes.ToString().Contains('ReparsePoint')) {
-                    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-                  }
-                } catch {}
-              }
-          }
-          if ($wasRunning) {
-            Start-Service -Name "${svcName}" -ErrorAction SilentlyContinue
+            ${buildReparseSafeWalkPs({ rootExpr: '$targetPath', skipProtected: true, pruneEmptyDirs: true, mode: 'delete' })}
+          } finally {
+            if ($wasRunning) {
+              Start-Service -Name "${svcName}" -ErrorAction SilentlyContinue
+            }
           }
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
@@ -1523,29 +1618,13 @@ async function cleanTarget(target, options = {}) {
         // 2. Deep PowerShell force sweep if locked/protected items remain in Temp folders
         if ((target.id === 'user_temp' || target.id === 'windows_temp') && lockedCount > 0) {
           const psRoot = target.id === 'user_temp' ? '$env:LOCALAPPDATA\\Temp' : '$env:SystemRoot\\Temp';
-          const skipClause = target.id === 'user_temp' ? '-and $_.FullName -notlike "$env:LOCALAPPDATA\\Temp\\pccleaner_scripts*"' : '';
+          const skipClause = target.id === 'user_temp' ? '$item.FullName -like "$env:LOCALAPPDATA\\Temp\\pccleaner_scripts*"' : '';
           const script = `
             $ErrorActionPreference = 'SilentlyContinue'
             $root = "${psRoot}"
             $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
-            $count = 0; $freed = 0; $rem = 0; $remSize = 0; $samples = @()
-            if (Test-Path -LiteralPath $root) {
-              Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-                -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern -and $_.Name -notmatch $acProtectedPathPattern ${skipClause}
-              } | ForEach-Object {
-                try {
-                  $len = $_.Length
-                  [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
-                  Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-                  $count++
-                  $freed += $len
-                } catch {
-                  $rem++
-                  $remSize += $_.Length
-                  if ($samples.Count -lt 4) { $samples += $_.Name }
-                }
-              }
-            }
+            $count = 0; $freed = [int64]0; $rem = 0; $remSize = [int64]0; $samples = @()
+            ${buildReparseSafeWalkPs({ rootExpr: '$root', skipProtected: true, skipClause, mode: 'delete', lockedVar: '$rem', lockedBytesVar: '$remSize' })}
             [PSCustomObject]@{ Count = $count; Freed = $freed; Remaining = $rem; RemainingSize = $remSize; Samples = $samples } | ConvertTo-Json
           `;
           const psRes = await runPs(script, { timeoutMs: 30000 });
@@ -1688,24 +1767,8 @@ async function cleanTarget(target, options = {}) {
           $ErrorActionPreference = 'SilentlyContinue'
           $pantherDir = "$env:SystemRoot\\Panther"
           $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
-          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
-          if (Test-Path -LiteralPath $pantherDir) {
-            Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Where-Object {
-              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern
-            } | ForEach-Object {
-              try {
-                $len = $_.Length
-                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-                $count++
-                $freed += $len
-              } catch {
-                $locked++
-                $lockedBytes += $_.Length
-                if ($samples.Count -lt 4) { $samples += $_.Name }
-              }
-            }
-          }
+          $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
+          ${buildReparseSafeWalkPs({ rootExpr: '$pantherDir', extRegex: '\\.(log|etl)$', skipProtected: true, mode: 'delete' })}
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
         const res = await runPs(script, { timeoutMs: 25000 });
@@ -1738,31 +1801,8 @@ async function cleanTarget(target, options = {}) {
           $ErrorActionPreference = 'SilentlyContinue'
           $logsDir = "$env:SystemRoot\\Logs"
           $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
-          $count = 0; $freed = 0; $locked = 0; $lockedBytes = 0; $samples = @()
-          if (Test-Path -LiteralPath $logsDir) {
-            Get-ChildItem -LiteralPath $logsDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
-              -not $_.Attributes.ToString().Contains('ReparsePoint') -and $_.FullName -notmatch $acProtectedPathPattern -and $_.Name -notmatch $acProtectedPathPattern
-            } | ForEach-Object {
-              try {
-                $len = $_.Length
-                [System.IO.File]::SetAttributes($_.FullName, [System.IO.FileAttributes]::Normal)
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-                $count++
-                $freed += $len
-              } catch {
-                try {
-                  $prevLen = $_.Length
-                  Clear-Content -LiteralPath $_.FullName -Force -ErrorAction Stop
-                  $freed += $prevLen
-                  $count++
-                } catch {
-                  $locked++
-                  $lockedBytes += $_.Length
-                  if ($samples.Count -lt 4) { $samples += $_.Name }
-                }
-              }
-            }
-          }
+          $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
+          ${buildReparseSafeWalkPs({ rootExpr: '$logsDir', skipProtected: true, clearContentOnFail: true, mode: 'delete' })}
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
         const res = await runPs(script, { timeoutMs: 25000 });
@@ -1781,21 +1821,28 @@ async function cleanTarget(target, options = {}) {
       }
     } else if (target.type === 'special_prefetch') {
       const script = `
-        $count = 0; $freed = 0; $locked = 0
+        $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
         $pDir = "$env:SystemRoot\\Prefetch"
-        if (Test-Path -LiteralPath $pDir) {
-          Get-ChildItem -Path "$pDir\\*.pf" -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $pfRoot = Get-Item -LiteralPath $pDir -Force -ErrorAction SilentlyContinue
+        if ($pfRoot -and -not ($pfRoot.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+          foreach ($item in (Get-ChildItem -LiteralPath $pfRoot.FullName -Force -ErrorAction SilentlyContinue)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if ($item.PSIsContainer -or $item.Name -notmatch '\\.pf$') { continue }
+            $fileFull = $item.FullName
+            $fileName = $item.Name
+            $len = [int64]$item.Length
             try {
-              $len = $_.Length
-              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+              Remove-Item -LiteralPath $fileFull -Force -ErrorAction Stop
               $count++
               $freed += $len
             } catch {
               $locked++
+              $lockedBytes += $len
+              if ($samples.Count -lt 4) { $samples += $fileName }
             }
           }
         }
-        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked } | ConvertTo-Json
+        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
       `;
       const res = await runPs(script, { timeoutMs: 20000 });
       if (res.stdout) {
@@ -1845,18 +1892,9 @@ async function cleanTarget(target, options = {}) {
     } else if (target.type === 'special_defender') {
       const res = await runPs(`
         $p = "$env:ProgramData\\Microsoft\\Windows Defender\\Scans\\History\\Service"
-        $count = 0; $freed = 0; $locked = 0
-        if (Test-Path -LiteralPath $p) {
-          Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-            try {
-              $len = $_.Length
-              Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-              $count++
-              $freed += $len
-            } catch { $locked++ }
-          }
-        }
-        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked } | ConvertTo-Json
+        $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
+        ${buildReparseSafeWalkPs({ rootExpr: '$p', skipProtected: false, mode: 'delete' })}
+        [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
       `, { timeoutMs: 25000 });
       if (res.stdout) {
         try {

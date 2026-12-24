@@ -92,7 +92,12 @@ function normalizeProcKey(name) {
 }
 
 function normalizePathKey(p) {
-  return safeStr(p, '').trim().toLowerCase();
+  const raw = safeStr(p, '').trim().replace(/^"+|"+$/g, '');
+  if (!raw) return '';
+  const normalized = (/^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('\\\\') || raw.includes('\\'))
+    ? path.win32.normalize(raw.replace(/\//g, '\\'))
+    : path.posix.normalize(raw);
+  return normalized.replace(/[\\/]+$/, '').toLowerCase();
 }
 
 function isPrivateOrLoopbackIp(ip) {
@@ -296,7 +301,6 @@ function classifySocketProcess(conn, policy = { blocked: [], trustedFalsePositiv
 
   if (
     commandLine &&
-    !commandLine.toLowerCase().includes('pccleaner_scripts') &&
     /(-enc\s|-encodedcommand\s|downloadstring\(|downloadfile\(|frombase64string|invoke-expression|\biex\b|mshta\s+https?:|certutil.*-urlcache)/i.test(commandLine)
   ) {
     threatScore += 80;
@@ -507,7 +511,7 @@ function isTrustedInstallDir(procPath) {
 
 async function runTrustInspectBatch(paths) {
   if (!Array.isArray(paths) || paths.length === 0) return;
-  const escapedList = paths.map(p => `'${p.replace(/'/g, "''")}'`).join(', ');
+  const escapedList = paths.map(p => `'${escapePsSingle(p)}'`).join(', ');
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $paths = @(${escapedList})
@@ -1502,22 +1506,38 @@ async function blockProcess(target, userDataPath) {
   // Step 2: Apply exact-path NTFS Execute-Deny (*S-1-1-0:(X))
   let aclStep = { success: false, skipped: false, requiresAdmin: false, message: '' };
   if (processPath && fs.existsSync(processPath)) {
-    const icRes = await execIcacls([processPath, '/deny', '*S-1-1-0:(X)']);
-    if (icRes.success) {
-      aclStep = {
-        success: true,
-        skipped: false,
-        requiresAdmin: false,
-        message: `Applied NTFS Execute-Deny (*S-1-1-0:(X)) lock on "${processPath}". Windows will block relaunch with Access Denied.`
-      };
-    } else {
-      const needsElev = /access is denied/i.test(icRes.stderr || icRes.stdout);
+    let isSafeRegularFile = false;
+    try {
+      const lstat = fs.lstatSync(processPath);
+      isSafeRegularFile = !lstat.isSymbolicLink() && lstat.isFile();
+    } catch {
+      isSafeRegularFile = false;
+    }
+    if (!isSafeRegularFile) {
       aclStep = {
         success: false,
-        skipped: false,
-        requiresAdmin: !isAdmin && needsElev,
-        message: icRes.stderr || icRes.stdout || 'Failed to apply NTFS execute lock (system/TrustedInstaller ownership).'
+        skipped: true,
+        requiresAdmin: false,
+        message: 'Refused NTFS execute lock: target is a symbolic link/reparse point or not a regular file.'
       };
+    } else {
+      const icRes = await execIcacls([processPath, '/deny', '*S-1-1-0:(X)']);
+      if (icRes.success) {
+        aclStep = {
+          success: true,
+          skipped: false,
+          requiresAdmin: false,
+          message: `Applied NTFS Execute-Deny (*S-1-1-0:(X)) lock on "${processPath}". Windows will block relaunch with Access Denied.`
+        };
+      } else {
+        const needsElev = /access is denied/i.test(icRes.stderr || icRes.stdout);
+        aclStep = {
+          success: false,
+          skipped: false,
+          requiresAdmin: !isAdmin && needsElev,
+          message: icRes.stderr || icRes.stdout || 'Failed to apply NTFS execute lock (system/TrustedInstaller ownership).'
+        };
+      }
     }
   } else {
     aclStep = {
@@ -1539,9 +1559,9 @@ async function blockProcess(target, userDataPath) {
         message: 'Windows Defender Firewall block rules require Administrator elevation (NTFS launch lock and Active Guard remain active).'
       };
     } else {
-      const escapedProg = processPath.replace(/'/g, "''");
-      const escapedOut = fwOutName.replace(/'/g, "''");
-      const escapedIn = fwInName.replace(/'/g, "''");
+      const escapedProg = escapePsSingle(processPath);
+      const escapedOut = escapePsSingle(fwOutName);
+      const escapedIn = escapePsSingle(fwInName);
       const fwScript = `
         $ErrorActionPreference = 'Stop'
         New-NetFirewallRule -DisplayName '${escapedOut}' -Direction Outbound -Program '${escapedProg}' -Action Block -Profile Any -Enabled True | Out-Null
@@ -1681,8 +1701,8 @@ async function unblockProcess(target = {}, userDataPath) {
         message: 'Removing Windows Defender Firewall block rules requires Administrator elevation.'
       };
     } else {
-      const rOut = safeStr(entry.fwRuleOut, '').replace(/'/g, "''");
-      const rIn = safeStr(entry.fwRuleIn, '').replace(/'/g, "''");
+      const rOut = escapePsSingle(safeStr(entry.fwRuleOut, ''));
+      const rIn = escapePsSingle(safeStr(entry.fwRuleIn, ''));
       const fwScript = `
         $ErrorActionPreference = 'SilentlyContinue'
         ${rOut ? `Remove-NetFirewallRule -DisplayName '${rOut}'` : ''}
@@ -1820,7 +1840,7 @@ async function enforceBlockedProcessGuard(userDataPath) {
 
   // Fast pre-check via native tasklist.exe (skips PowerShell completely if no blocked executable name is active)
   const matchingActive = await new Promise((resolve) => {
-    execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+    execFile(resolveSystemBinary('tasklist.exe'), ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
       if (err || !stdout) return resolve(false);
       const lines = stdout.split(/\r?\n/);
       for (const line of lines) {
@@ -1847,8 +1867,8 @@ async function enforceBlockedProcessGuard(userDataPath) {
     $acProtectedPaths = '${PS_PROTECTED_PATH_PATTERN}'
     $caught = @()
     Get-Process | ForEach-Object {
-      $pId = [int]$_.Id
-      if ($pId -le 4) { return }
+      $targetPid = [int]$_.Id
+      if ($targetPid -le 4 -or $targetPid -eq $PID) { return }
       $pPath = ""
       try { $pPath = "$($_.Path)".ToLower() } catch {}
       $pName = "$($_.ProcessName)".ToLower() -replace '\\.exe$',''
@@ -1859,8 +1879,8 @@ async function enforceBlockedProcessGuard(userDataPath) {
         $winLower = "$($env:SystemRoot)".ToLower()
         if ($pPath -and ($pPath.StartsWith("$winLower\\system32\\") -or $pPath.StartsWith("$winLower\\syswow64\\"))) { return }
         try {
-          Stop-Process -Id $pId -Force -ErrorAction Stop
-          $caught += [PSCustomObject]@{ PID = $pId; ProcessName = $_.ProcessName; ProcessPath = $_.Path }
+          Stop-Process -Id $targetPid -Force -ErrorAction Stop
+          $caught += [PSCustomObject]@{ PID = $targetPid; ProcessName = $_.ProcessName; ProcessPath = $_.Path }
         } catch {}
       }
     }

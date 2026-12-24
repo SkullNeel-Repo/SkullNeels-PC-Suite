@@ -22,6 +22,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'src', 'assets', 'icons-3d');
+const OUT_DIR_128 = path.join(ROOT, 'src', 'assets', 'icons-3d-128');
 const THREE_DIR = path.join(ROOT, 'node_modules', 'three');
 
 export const ICON_NAMES = [
@@ -392,7 +393,9 @@ async function runBake() {
       }
     }
 
+    fs.mkdirSync(OUT_DIR_128, { recursive: true });
     let totalBytes = 0;
+    let total128Bytes = 0;
     for (const id of ICON_NAMES) {
       for (const layer of ['chassis', 'core']) {
         const key = `${id}-${layer}`;
@@ -413,11 +416,26 @@ async function runBake() {
         const outFile = path.join(OUT_DIR, `${key}.avif`);
         fs.writeFileSync(outFile, avifBuf);
         totalBytes += avifBuf.length;
+
+        const avif128Buf = await sharp(rawPng)
+          .resize(128, 128, { kernel: sharp.kernel.lanczos3 })
+          .toColorspace('srgb')
+          .avif({
+            quality: layer === 'chassis' ? 72 : 74,
+            effort: 4,
+            chromaSubsampling: '4:4:4',
+            bitdepth: 10
+          })
+          .toBuffer();
+
+        const outFile128 = path.join(OUT_DIR_128, `${key}.avif`);
+        fs.writeFileSync(outFile128, avif128Buf);
+        total128Bytes += avif128Buf.length;
       }
-      console.log(`[bake:icons3d] Baked ${id} (chassis + core)`);
+      console.log(`[bake:icons3d] Baked ${id} (512 + 128 chassis + core)`);
     }
 
-    console.log(`[bake:icons3d] Completed 30 2-layer icons (60 512x512 10-bit 4:4:4 AVIFs). Total size: ${(totalBytes / 1024).toFixed(1)} KB`);
+    console.log(`[bake:icons3d] Completed ${ICON_NAMES.length} 2-layer icons. 512px: ${(totalBytes / 1024).toFixed(1)} KB, 128px UI tier: ${(total128Bytes / 1024).toFixed(1)} KB`);
   } finally {
     try { child?.kill(); } catch {}
     server.close();

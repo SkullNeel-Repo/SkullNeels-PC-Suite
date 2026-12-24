@@ -63,15 +63,26 @@ async function installCatalogApp(payload = {}, onProgress, options = {}) {
   } = payload && typeof payload === 'object' ? payload : {};
 
   const entry = findCatalogApp(appId, wingetId);
-  const resolvedName = entry?.name || name || wingetId || appId || 'Application';
-  const resolvedWingetId = entry?.wingetId || wingetId || '';
-  const resolvedOfficialUrl = entry?.officialUrl && isSafeHttpsUrl(entry.officialUrl) ? entry.officialUrl : null;
+  if (!entry) {
+    return {
+      success: false,
+      rejected: true,
+      id: String(appId || ''),
+      name: 'Application',
+      officialUrl: null,
+      error: 'Refused: application is not present in the curated catalog.'
+    };
+  }
 
-  if ((entry?.vendorPortalOnly && !resolvedWingetId) || !resolvedWingetId) {
+  const resolvedName = entry.name || entry.id || 'Application';
+  const resolvedWingetId = typeof entry.wingetId === 'string' ? entry.wingetId.trim() : '';
+  const resolvedOfficialUrl = entry.officialUrl && isSafeHttpsUrl(entry.officialUrl) ? entry.officialUrl : null;
+
+  if ((entry.vendorPortalOnly && !resolvedWingetId) || !resolvedWingetId) {
     return {
       success: false,
       useVendorPortal: true,
-      id: entry?.id || appId || '',
+      id: entry.id || '',
       name: resolvedName,
       officialUrl: resolvedOfficialUrl,
       error: resolvedOfficialUrl

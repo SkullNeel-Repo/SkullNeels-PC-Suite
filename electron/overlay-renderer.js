@@ -19,6 +19,7 @@
   var _lastRail = '';
   var _lastScale = '';
   var _lastCorner = '';
+  var _lastBlurAttr = '';
   var _lastAdvTone = '';
   var _lastHotkey = undefined;
   var _lastGameName = null;
@@ -347,6 +348,13 @@
       }
     }
     var root = $('deckRoot');
+    if (root) {
+      var blurAttr = payload.disableBlur === true ? 'off' : 'on';
+      if (blurAttr !== _lastBlurAttr) {
+        _lastBlurAttr = blurAttr;
+        if (root.dataset) root.dataset.blur = blurAttr;
+      }
+    }
     if (payload.opacity !== undefined && payload.opacity !== null && root) {
       var opStr = String(Math.max(0.4, Math.min(1, Number(payload.opacity) || 1)));
       if (opStr !== _lastOpacity) {

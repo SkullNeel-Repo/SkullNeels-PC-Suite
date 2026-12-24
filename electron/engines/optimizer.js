@@ -489,7 +489,8 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
       $trigger = New-ScheduledTaskTrigger -AtLogOn
       $trigger.Delay = 'PT${delay}S'
       $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "SkullNeel PC Suite delayed logon startup (${delay}s) for ${escapePsSingle(safeName)}" -Force | Out-Null
+      $desc = '${escapePsSingle(`SkullNeel PC Suite delayed logon startup (${delay}s) for ${safeName}`)}'
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description $desc -Force | Out-Null
       "SUCCESS"
     } catch {
       Write-Error $_.Exception.Message

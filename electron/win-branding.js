@@ -12,9 +12,7 @@ const DEV_AUMID = 'com.skullneel.pcsuite.dev';
 const RUNTIME_AUMID = (app && app.isPackaged) ? APP_AUMID : DEV_AUMID;
 const APP_DISPLAY_NAME = "SkullNeel's PC Suite";
 
-function escapePsSingle(s) {
-  return String(s || '').replace(/'/g, "''");
-}
+const escapePsSingle = systemInfo.escapePsSingle;
 
 function applyMainWindowBranding(win) {
   if (!win || win.isDestroyed()) return;
@@ -141,8 +139,8 @@ async function ensureWindowsAppBrandingAndShortcuts() {
     let touched = false;
     const removedLinks = [];
 
-    // Purge any stale Electron.lnk or duplicate Start Menu shortcut stealing this app's AUMID
-    const repoElectronMarker = path.join('node_modules', 'electron', 'dist', 'electron.exe').toLowerCase();
+    // Purge any stale Electron.lnk (dev only) or duplicate Start Menu shortcut stealing this app's AUMID
+    const exactRepoElectronExe = path.resolve(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe').toLowerCase();
     for (const scanDir of [userPrograms, path.dirname(userPrograms)]) {
       try {
         if (!fs.existsSync(scanDir)) continue;
@@ -151,8 +149,10 @@ async function ensureWindowsAppBrandingAndShortcuts() {
           const full = path.join(scanDir, entry.name);
           if (full.toLowerCase() === userLnk.toLowerCase()) continue;
           const info = readLnk(full);
-          const isDevElectronLnk = entry.name.toLowerCase() === 'electron.lnk' &&
-            (!info || String(info.target || '').toLowerCase().includes(repoElectronMarker));
+          const resolvedTarget = info && info.target ? path.resolve(String(info.target)).toLowerCase() : '';
+          const isDevElectronLnk = !app.isPackaged &&
+            entry.name.toLowerCase() === 'electron.lnk' &&
+            Boolean(info && resolvedTarget === exactRepoElectronExe);
           const stealsAumid = Boolean(info && (info.appUserModelId === APP_AUMID || info.appUserModelId === DEV_AUMID));
           if (stealsAumid || isDevElectronLnk) {
             try {
@@ -245,17 +245,18 @@ function cleanupDevElectronShortcut() {
   let removed = false;
   try {
     const userPrograms = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
-    const repoElectronMarker = path.join('node_modules', 'electron', 'dist', 'electron.exe').toLowerCase();
+    const exactRepoElectronExe = path.resolve(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe').toLowerCase();
     for (const dir of [userPrograms, path.dirname(userPrograms)]) {
       const candidate = path.join(dir, 'Electron.lnk');
       if (!fs.existsSync(candidate)) continue;
       try {
         const info = shell.readShortcutLink(candidate);
-        const matchesThisRepo = info && (
-          String(info.target || '').toLowerCase().includes(repoElectronMarker) ||
+        const resolvedTarget = info && info.target ? path.resolve(String(info.target)).toLowerCase() : '';
+        const matchesThisRepo = Boolean(info && (
+          resolvedTarget === exactRepoElectronExe ||
           info.appUserModelId === APP_AUMID ||
           info.appUserModelId === DEV_AUMID
-        );
+        ));
         if (matchesThisRepo) {
           fs.unlinkSync(candidate);
           removed = true;

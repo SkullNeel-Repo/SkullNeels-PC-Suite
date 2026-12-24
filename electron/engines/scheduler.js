@@ -2,9 +2,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { runPowerShell, createTtlCache } = require('./system-info');
+const { runPowerShell, createTtlCache, escapePsSingle } = require('./system-info');
 const { buildSafeMemoryTrimPs } = require('./optimizer');
-const { PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
+const { PS_PROTECTED_PATH_PATTERN, PS_PROTECTED_PROCESS_PATTERN } = require('./anticheat-guard');
+const { resolveSystemBinary } = require('./engine-utils');
 const appPaths = require('./app-paths');
 
 const taskStatusCache = createTtlCache(15000);
@@ -14,17 +15,9 @@ const LEGACY_TASK_NAMES = ['SkullNeelSuiteMaintenance', 'PCCleanerMaintenance'];
 const AUTOSTART_TASK_NAME = 'SkullNeelPCSuiteAutoStart';
 const MAX_MAINTENANCE_HISTORY = 20;
 
-// Active anti-cheat engines & protected competitive games (always skip scheduled RAM trim if running)
-const PS_ACTIVE_GAMING_OR_AC_PROC_PATTERN =
-  '^(?:vgc|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|anticheat.*|anti-cheat.*|valorant.*|leagueclient.*|league of legends.*)$';
-
 // Game install library subdirectories (matches active games, not idle desktop OS utilities)
 const PS_ACTIVE_GAME_LIBRARY_PATH_PATTERN =
   '(?:[\\\\/](?:steamapps[\\\\/]common|riot\\s*games[\\\\/](?!riot\\s*client)|epic\\s*games[\\\\/](?!launcher)|ea\\s*games|origin\\s*games|ubisoft\\s*game\\s*launcher[\\\\/]games|gog\\s*galaxy[\\\\/]games|xboxgames)[\\\\/])';
-
-function escapePsSingle(value) {
-  return String(value ?? '').replace(/[\r\n\0]/g, ' ').replace(/'/g, "''");
-}
 
 function getMaintenanceDir() {
   return appPaths.getMaintenanceDir();
@@ -59,6 +52,8 @@ function isUserWritableStagePath(candidatePath) {
     process.env.APPDATA,
     process.env.TEMP,
     process.env.TMP,
+    process.env.USERPROFILE,
+    os.homedir(),
     os.tmpdir()
   ].filter(Boolean);
 
@@ -77,7 +72,7 @@ function extractScriptPathFromArgs(argumentsStr) {
 
 function execIcacls(args) {
   return new Promise((resolve) => {
-    execFile('icacls.exe', args, { windowsHide: true, timeout: 10000 }, (error, stdout, stderr) => {
+    execFile(resolveSystemBinary('icacls.exe'), args, { windowsHide: true, timeout: 10000 }, (error, stdout, stderr) => {
       resolve({
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
         stdout: String(stdout || '').trim(),
@@ -290,36 +285,57 @@ function normalizeMaintenanceRunEntry(raw) {
   };
 }
 
-function readLastMaintenanceSummary(userDataPath) {
+function readJsonEntryFile(filePath) {
   try {
-    const p = getLastMaintenancePath(userDataPath);
-    if (!fs.existsSync(p)) return null;
-    const raw = fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '').trim();
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    if (fs.lstatSync(filePath).isSymbolicLink()) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').trim();
     if (!raw) return null;
-    return normalizeMaintenanceRunEntry(JSON.parse(raw));
+    return JSON.parse(raw);
   } catch {
     return null;
   }
 }
 
+function getElevatedMaintenanceParentDir() {
+  return path.dirname(getElevatedMaintenanceScriptsDir());
+}
+
+function readLastMaintenanceSummary(userDataPath) {
+  const candidates = [getLastMaintenancePath(userDataPath)];
+  if (!userDataPath) {
+    candidates.push(path.join(getElevatedMaintenanceParentDir(), 'last_maintenance.json'));
+  }
+  const normalized = [];
+  for (const p of candidates) {
+    const parsed = readJsonEntryFile(p);
+    const norm = parsed ? normalizeMaintenanceRunEntry(parsed) : null;
+    if (norm) normalized.push(norm);
+  }
+  if (normalized.length === 0) return null;
+  normalized.sort((a, b) => Date.parse(b.ranAt || 0) - Date.parse(a.ranAt || 0));
+  return normalized[0];
+}
+
 function readMaintenanceHistory(userDataPath) {
   const entries = [];
   const seen = new Set();
-  try {
-    const histPath = getMaintenanceHistoryPath(userDataPath);
-    if (fs.existsSync(histPath)) {
-      const raw = fs.readFileSync(histPath, 'utf8').replace(/^\uFEFF/, '').trim();
-      const parsed = raw ? JSON.parse(raw) : [];
-      const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
-      for (const item of arr) {
-        const norm = normalizeMaintenanceRunEntry(item);
-        if (norm && !seen.has(norm.ranAt)) {
-          seen.add(norm.ranAt);
-          entries.push(norm);
-        }
+  const histCandidates = [getMaintenanceHistoryPath(userDataPath)];
+  if (!userDataPath) {
+    histCandidates.push(path.join(getElevatedMaintenanceParentDir(), 'maintenance_history.json'));
+  }
+  for (const histPath of histCandidates) {
+    const parsed = readJsonEntryFile(histPath);
+    if (!parsed) continue;
+    const arr = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of arr) {
+      const norm = normalizeMaintenanceRunEntry(item);
+      if (norm && !seen.has(norm.ranAt)) {
+        seen.add(norm.ranAt);
+        entries.push(norm);
       }
     }
-  } catch {}
+  }
 
   const latest = readLastMaintenanceSummary(userDataPath);
   if (latest && !seen.has(latest.ranAt)) {
@@ -411,6 +427,7 @@ async function registerInteractiveTaskPs({
 
     if (taskName === TASK_NAME) {
       const elevatedDir = getElevatedMaintenanceScriptsDir();
+      const parentDir = path.dirname(elevatedDir);
       if (!scriptTarget || !isPathInsideDir(scriptTarget, elevatedDir)) {
         return {
           code: 1,
@@ -418,9 +435,10 @@ async function registerInteractiveTaskPs({
           stderr: 'Security policy violation: elevated maintenance script must reside in ProgramData scripts directory.'
         };
       }
+      const parentAclOk = await verifyProtectedAcl(parentDir);
       const dirAclOk = await verifyProtectedAcl(elevatedDir);
       const fileAclOk = await verifyProtectedAcl(scriptTarget);
-      if (!dirAclOk || !fileAclOk) {
+      if (!parentAclOk || !dirAclOk || !fileAclOk) {
         return {
           code: 1,
           stdout: '',
@@ -473,7 +491,7 @@ async function unregisterTaskCleanly(taskName) {
 
 function execSchtasks(args) {
   return new Promise((resolve) => {
-    execFile('schtasks.exe', args, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) => {
+    execFile(resolveSystemBinary('schtasks.exe'), args, { windowsHide: true, timeout: 15000 }, (error, stdout, stderr) => {
       resolve({
         code: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
         stdout: String(stdout || '').trim(),
@@ -588,7 +606,7 @@ public class SnFullscreenGuard {
 }
 if (-not $skipTrim) {
   try {
-    $acGamingProcPattern = '${PS_ACTIVE_GAMING_OR_AC_PROC_PATTERN}'
+    $acGamingProcPattern = '${PS_PROTECTED_PROCESS_PATTERN}'
     $acGameLibPattern = '${PS_ACTIVE_GAME_LIBRARY_PATH_PATTERN}'
     $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
     $runningAc = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $acGamingProcPattern } | Select-Object -First 1
@@ -619,26 +637,47 @@ ${trimBlock}
 }
 $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
 if ($env:TEMP -and (Test-Path -LiteralPath $env:TEMP)) {
-  Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object {
-    $_.Name -ne 'pccleaner_scripts' -and
-    $_.Name -notlike 'sn-ps-*' -and
-    -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
-    $_.Name -notmatch $acProtectedPathPattern -and
-    $_.FullName -notmatch $acProtectedPathPattern
-  } | ForEach-Object {
-    try {
-      $itemSize = [int64]0
-      if ($_.PSIsContainer) {
-        $sumObj = Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-        if ($sumObj -and $sumObj.Sum) { $itemSize = [int64]$sumObj.Sum }
-      } else {
-        $itemSize = [int64]$_.Length
+  $tempRootItem = Get-Item -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue
+  if ($tempRootItem -and -not ($tempRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $dirsToPrune = New-Object System.Collections.Generic.List[string]
+    $stack.Push($tempRootItem.FullName)
+    $isRootPass = $true
+    while ($stack.Count -gt 0) {
+      $curDir = $stack.Pop()
+      $children = Get-ChildItem -LiteralPath $curDir -Force -ErrorAction SilentlyContinue
+      foreach ($child in $children) {
+        if ($isRootPass -and ($child.Name -eq 'pccleaner_scripts' -or $child.Name -like 'sn-ps-*')) { continue }
+        if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+        if ($child.Name -match $acProtectedPathPattern -or $child.FullName -match $acProtectedPathPattern) { continue }
+        if ($child.PSIsContainer) {
+          $stack.Push($child.FullName)
+          $dirsToPrune.Add($child.FullName)
+        } else {
+          try {
+            $itemSize = [int64]$child.Length
+            [System.IO.File]::SetAttributes($child.FullName, [System.IO.FileAttributes]::Normal)
+            Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop
+            $tempCnt++
+            $freedBytes += $itemSize
+          } catch {
+            $tempErrCnt++
+          }
+        }
       }
-      Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
-      $tempCnt++
-      $freedBytes += $itemSize
-    } catch {
-      $tempErrCnt++
+      $isRootPass = $false
+    }
+    for ($di = $dirsToPrune.Count - 1; $di -ge 0; $di--) {
+      try {
+        $dirPath = $dirsToPrune[$di]
+        $dItem = Get-Item -LiteralPath $dirPath -Force -ErrorAction SilentlyContinue
+        if ($dItem -and -not ($dItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+          $remaining = Get-ChildItem -LiteralPath $dirPath -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $remaining) {
+            Remove-Item -LiteralPath $dirPath -Force -ErrorAction Stop
+          }
+        }
+      } catch {}
     }
   }
 }
@@ -689,8 +728,8 @@ try {
 }
 
 async function ensureMaintenanceScript({ elevated = false } = {}) {
-  const scriptBody = buildMaintenanceScriptBody();
   if (!elevated) {
+    const scriptBody = buildMaintenanceScriptBody({ elevated: false });
     const baseDir = getMaintenanceDir();
     fs.mkdirSync(baseDir, { recursive: true });
     const scriptPath = path.join(baseDir, 'silent_maintenance.ps1');
@@ -703,12 +742,22 @@ async function ensureMaintenanceScript({ elevated = false } = {}) {
   if (fs.existsSync(parentDir) && fs.lstatSync(parentDir).isSymbolicLink()) {
     throw new Error('Refusing elevated script directory: parent directory is a symlink/reparse point.');
   }
+  fs.mkdirSync(parentDir, { recursive: true });
+  const parentAclOk = await applyProtectedAcl(parentDir, true);
+  if (!parentAclOk) {
+    throw new Error('Failed to enforce protected ACLs (SYSTEM:F, Administrators:F, Users:RX) on ProgramData parent directory.');
+  }
+
+  if (fs.existsSync(scriptsDir) && fs.lstatSync(scriptsDir).isSymbolicLink()) {
+    throw new Error('Refusing elevated script directory: scripts directory is a symlink/reparse point.');
+  }
   fs.mkdirSync(scriptsDir, { recursive: true });
   const dirAclOk = await applyProtectedAcl(scriptsDir, true);
   if (!dirAclOk) {
     throw new Error('Failed to enforce protected ACLs (SYSTEM:F, Administrators:F, Users:RX) on ProgramData scripts directory.');
   }
 
+  const scriptBody = buildMaintenanceScriptBody({ elevated: true, maintenanceDir: parentDir });
   const scriptPath = path.join(scriptsDir, 'silent_maintenance.ps1');
   if (fs.existsSync(scriptPath) && fs.lstatSync(scriptPath).isSymbolicLink()) {
     throw new Error('Refusing elevated script file: target is a symlink/reparse point.');
@@ -1007,16 +1056,29 @@ async function runScheduledTaskNow(taskName = TASK_NAME, options = {}) {
   }
   if (preStatus.runLevel === 'Highest') {
     const argScript = extractScriptPathFromArgs(preStatus.actionArguments);
+    const elevatedDir = getElevatedMaintenanceScriptsDir();
     const unsafeTarget =
       isUserWritableStagePath(preStatus.actionExecute) ||
       isUserWritableStagePath(argScript) ||
-      (taskName === TASK_NAME && !isPathInsideDir(argScript, getElevatedMaintenanceScriptsDir()));
+      (taskName === TASK_NAME && !isPathInsideDir(argScript, elevatedDir));
     if (unsafeTarget) {
       return {
         success: false,
         status: preStatus,
         error: 'Security policy violation: refusing to run elevated task pointing to a user-writable path. Re-save the schedule to migrate it safely.'
       };
+    }
+    if (taskName === TASK_NAME) {
+      const parentAclOk = await verifyProtectedAcl(path.dirname(elevatedDir));
+      const dirAclOk = await verifyProtectedAcl(elevatedDir);
+      const fileAclOk = await verifyProtectedAcl(argScript);
+      if (!parentAclOk || !dirAclOk || !fileAclOk) {
+        return {
+          success: false,
+          status: preStatus,
+          error: 'Security policy violation: elevated maintenance script ACL verification failed.'
+        };
+      }
     }
   }
   // Ensure the on-disk script is up to date before running

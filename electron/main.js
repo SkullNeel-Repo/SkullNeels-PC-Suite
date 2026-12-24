@@ -606,6 +606,7 @@ function applyStatsOverlaySettings(settings) {
   overlay.updateOverlayOffsets?.(settings.statsHudOffsetX ?? 0, settings.statsHudOffsetY ?? 0);
   overlay.updateOverlayOpacity(settings.hudOpacity);
   overlay.updateOverlayHotkey?.(settings.hudToggleHotkey);
+  overlay.updateOverlayVisualMode?.(settings.visualMode);
   if (mode === 'off') {
     hardware.setOverlayActive(false);
     overlay.destroyOverlay();
@@ -1080,6 +1081,9 @@ function setupIpc() {
     }
     if (safePartial?.statsHudScale !== undefined) {
       overlay.updateOverlayScale?.(next.statsHudScale);
+    }
+    if (safePartial?.visualMode !== undefined) {
+      overlay.updateOverlayVisualMode?.(next.visualMode);
     }
     if (safePartial?.statsHudCorner) {
       overlay.updateOverlayCorner(next.statsHudCorner);
@@ -1706,6 +1710,6 @@ function setupIpc() {
   ipcMain.handle('benchmark:run', async () => await universalSuite.runQuickRigBenchmark());
   ipcMain.handle('benchmark:saveBaseline', ipcValidator.guard('benchmark:saveBaseline', (_e, run) => universalSuite.saveRigBenchmarkBaseline(run)));
   ipcMain.handle('benchmark:clearHistory', () => universalSuite.clearRigBenchmarkHistory());
-  ipcMain.handle('storage:scanGameCaptures', async () => universalSuite.scanGameCaptures());
+  ipcMain.handle('storage:scanGameCaptures', async () => await universalSuite.scanGameCaptures());
   ipcMain.handle('storage:deleteGameCaptures', ipcValidator.guard('storage:deleteGameCaptures', async (_e, paths, opts) => await universalSuite.deleteGameCaptures(paths, opts || {})));
 }

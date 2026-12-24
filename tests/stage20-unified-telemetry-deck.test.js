@@ -414,4 +414,145 @@ test('Global HUD Cycle Hotkey: preserves previous hotkey on conflict, logs trans
   assert.ok(mainJs.includes('!globalShortcut.isRegistered(targetKey)'), 'handlePowerWake must re-register global hotkey if dropped on sleep/lock');
 });
 
+test('Phase 0: HUD disables backdrop blur in lite/reduced_motion/fullscreen and gates IPC on occlusion', () => {
+  const sentPayloads = [];
+  let winDestroyed = false;
+  let visible = false;
+  const mockWebContents = {
+    isDestroyed: () => false,
+    send: (ch, payload) => {
+      if (ch === 'hud:payload') sentPayloads.push(payload);
+    },
+    on: () => {},
+    once: () => {}
+  };
+  const mockWin = {
+    isDestroyed: () => winDestroyed,
+    isVisible: () => visible,
+    showInactive: () => { visible = true; },
+    hide: () => { visible = false; },
+    setBounds: () => {},
+    setPosition: () => {},
+    setSize: () => {},
+    setAlwaysOnTop: () => {},
+    setIgnoreMouseEvents: () => {},
+    setFocusable: () => {},
+    setSkipTaskbar: () => {},
+    setOpacity: () => {},
+    setContentProtection: () => {},
+    loadFile: () => {},
+    getNativeWindowHandle: () => Buffer.alloc(8),
+    getBounds: () => ({ x: 14, y: 12, width: 360, height: 60 }),
+    getContentBounds: () => ({ x: 14, y: 12, width: 360, height: 60 }),
+    destroy: () => { winDestroyed = true; visible = false; },
+    on: () => {},
+    once: () => {},
+    webContents: mockWebContents
+  };
+  const mockScreen = {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 }, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }],
+    on: () => {},
+    removeListener: () => {}
+  };
+  let domReadyCb = null;
+  mockWebContents.once = (ev, cb) => {
+    if (ev === 'did-finish-load') domReadyCb = cb;
+  };
+  mockWebContents.on = (ev, cb) => {
+    if (ev === 'did-finish-load') domReadyCb = cb;
+  };
 
+  const ctrl = overlayMod.createOverlayController({
+    BrowserWindow: function MockBW() { return mockWin; },
+    screen: mockScreen,
+    telemetryService: { setHudHwnd: () => {} }
+  });
+
+  ctrl.createOrShowOverlay({ mode: 'compact', stats: { fps: 120, cpuUsage: 25, gpuUsage: 60, d3dFullscreen: false } });
+  if (domReadyCb) domReadyCb();
+
+  assert.equal(ctrl.getState().disableBlur, false, 'full_3d windowed must keep blur enabled');
+  assert.equal(sentPayloads.at(-1)?.disableBlur, false);
+
+  ctrl.updateOverlayVisualMode('lite');
+  assert.equal(ctrl.getState().disableBlur, true, 'lite mode must disable HUD blur');
+  assert.equal(sentPayloads.at(-1)?.disableBlur, true);
+
+  ctrl.updateOverlayVisualMode('reduced_motion');
+  assert.equal(ctrl.getState().disableBlur, true, 'reduced_motion must disable HUD blur');
+
+  ctrl.updateOverlayVisualMode('full_3d');
+  assert.equal(ctrl.getState().disableBlur, false);
+
+  ctrl.updateOverlayStats({ fps: 118, cpuUsage: 30, gpuUsage: 70, d3dFullscreen: true });
+  assert.equal(ctrl.getState().disableBlur, true, 'd3dFullscreen must disable HUD blur');
+  assert.equal(sentPayloads.at(-1)?.disableBlur, true);
+
+  // Occlusion pauses IPC updates and flushes one fresh payload on resume
+  ctrl.updateOverlayOcclusion(true);
+  const countWhileOccluded = sentPayloads.length;
+  ctrl.updateOverlayStats({ fps: 95, cpuUsage: 35, gpuUsage: 75, d3dFullscreen: false });
+  ctrl.updateOverlayStats({ fps: 90, cpuUsage: 36, gpuUsage: 78, d3dFullscreen: false });
+  assert.equal(sentPayloads.length, countWhileOccluded, 'occluded HUD must not send IPC payloads');
+
+  ctrl.updateOverlayOcclusion(false);
+  assert.equal(sentPayloads.length, countWhileOccluded + 1, 'clearing occlusion must flush exactly one fresh payload');
+  assert.equal(sentPayloads.at(-1)?.stats?.fps, 90);
+  assert.equal(sentPayloads.at(-1)?.disableBlur, false);
+
+  // Renderer & CSS mirror blur-off cleanly
+  const html = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
+  assert.ok(html.includes('.deck-root[data-blur="off"]'), 'overlay.html must define blur-off fallback styles');
+  assert.ok(html.includes('backdrop-filter: none'), 'blur-off styles must disable backdrop-filter');
+  assert.ok(renderer.includes('root.dataset.blur'), 'overlay-renderer.js must sync data-blur attribute');
+  ctrl.destroyOverlay();
+});
+
+test('Phase 0: AVIF theme plates + glass-mica-milk art, 128px Icon3D tier, deps cleanup, ESLint & CI policy', async () => {
+  // 1. Theme plates all AVIF and glass-mica-milk has bespoke art & emit map
+  const themeCfg = await import('../src/themes/themeCollectorConfig.mjs');
+  const plateEntries = Object.entries(themeCfg.THEME_COLLECTOR_CONFIG || {});
+  assert.equal(plateEntries.length, 18, 'THEME_COLLECTOR_CONFIG must cover all 18 themes');
+  const milkArt = themeCfg.THEME_COLLECTOR_CONFIG['glass-mica-milk'];
+  assert.ok(milkArt, 'glass-mica-milk must have dedicated theme art entry');
+  assert.ok(String(milkArt.artFile || '').includes('glass_mica_milk_plate') && String(milkArt.artFile || '').endsWith('.avif'), 'glass-mica-milk artFile must point to its own .avif plate');
+  assert.ok(String(milkArt.emitFile || '').includes('emit_glass_mica_milk.avif'), 'glass-mica-milk emitFile must point to emit_glass_mica_milk.avif');
+  for (const [id, entry] of plateEntries) {
+    assert.ok(String(entry.artFile || '').endsWith('.avif'), `${id} artFile must be AVIF`);
+    assert.ok(String(entry.emitFile || '').endsWith('.avif'), `${id} emitFile must be AVIF`);
+  }
+  assert.equal(fs.existsSync(path.join(ROOT, 'src', 'assets', 'images', 'emit', 'emit_glass_mica_milk.avif')), true);
+
+  // 2. Icon3D 128x128 compact tier manifest & threshold
+  const icon3dSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Icon3D.jsx'), 'utf8');
+  assert.ok(icon3dSrc.includes('ICON_3D_ASSETS_128'), 'Icon3D.jsx must import ICON_3D_ASSETS_128');
+  assert.ok(icon3dSrc.includes('numericSize <= 32'), 'Icon3D.jsx must select 128px tier for icons 32px or smaller');
+  assert.ok(icon3dSrc.includes('data-icon-tier={tierRes}'), 'Icon3D.jsx must expose data-icon-tier attribute');
+  const manifest128 = fs.readFileSync(path.join(ROOT, 'src', 'assets', 'icons3d128.js'), 'utf8');
+  const dir128 = path.join(ROOT, 'src', 'assets', 'icons-3d-128');
+  assert.ok(fs.existsSync(dir128) && fs.readdirSync(dir128).filter((f) => f.endsWith('.avif')).length === 84, 'icons-3d-128 must contain 84 AVIF layers (42 chassis + 42 core)');
+  assert.ok(manifest128.includes('ICON_3D_ASSETS_128'));
+
+  // 3. package.json dependencies cleanup
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies['@google/genai'], undefined, '@google/genai must be removed from dependencies');
+  assert.equal(pkg.devDependencies['@google/genai'], undefined, '@google/genai must not be in devDependencies');
+  for (const devPkg of ['express', '@types/express', 'tsx']) {
+    assert.equal(pkg.dependencies[devPkg], undefined, `${devPkg} must not remain in runtime dependencies`);
+    assert.ok(pkg.devDependencies[devPkg], `${devPkg} must be listed in devDependencies`);
+  }
+
+  // 4. ESLint exhaustive-deps warn & rules-of-hooks error
+  const eslintCfg = fs.readFileSync(path.join(ROOT, 'eslint.config.mjs'), 'utf8');
+  assert.match(eslintCfg, /['"]react-hooks\/exhaustive-deps['"]\s*:\s*['"]warn['"]/);
+  assert.match(eslintCfg, /['"]react-hooks\/rules-of-hooks['"]\s*:\s*['"]error['"]/);
+
+  // 5. CI Node 22 LTS & unsigned release warning
+  const ciYaml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ciYaml, /node-version:\s*['"]?22['"]?/);
+  assert.match(ciYaml, /::warning title=Unsigned Release Build::/);
+});

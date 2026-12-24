@@ -712,6 +712,21 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
   const silentMode = Boolean(options.silentMode);
   const inferredDir = inferInstallDirectory(app);
 
+  // Enforce centralized anti-cheat, game launcher & OS core protection before any uninstall action
+  if (
+    (app?.name && anticheatGuard.isProtectedProcessName(app.name)) ||
+    (app?.installLocation && anticheatGuard.isProtectedPath(app.installLocation)) ||
+    (inferredDir && anticheatGuard.isProtectedPath(inferredDir))
+  ) {
+    return {
+      success: false,
+      blocked: true,
+      exitCode: 1,
+      skippedNative: true,
+      error: `Refused: "${app?.name || inferredDir}" is protected by the anti-cheat / OS core safety policy.`
+    };
+  }
+
   // 1. Handle Microsoft Store / MSIX packages
   if (app?.sourceType === 'appx' || (app?.uninstallString || '').startsWith('APPX:')) {
     const pkg = app.packageFullName || (app.uninstallString || '').slice(5).trim();
@@ -787,6 +802,15 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
   } else {
     const exeBase = path.basename(filePath || '').toLowerCase();
     const isSystemLauncher = ['msiexec.exe', 'rundll32.exe', 'cmd.exe', 'powershell.exe'].includes(exeBase);
+    if (!isSystemLauncher && (anticheatGuard.isProtectedPath(filePath) || anticheatGuard.isProtectedProcessName(exeBase))) {
+      return {
+        success: false,
+        blocked: true,
+        exitCode: 1,
+        skippedNative: true,
+        error: `Refused: "${filePath}" is protected by the anti-cheat / OS core safety policy.`
+      };
+    }
     if (!isSystemLauncher && !fs.existsSync(filePath)) {
       emit('native', 'warn', `Uninstaller binary missing on disk: "${filePath}". Switching to Forced Revo Cleanup Mode.`);
       const postVerify = await verifyApplicationRemoved(app);
@@ -844,9 +868,11 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
         const pollWorkers = async () => {
           if (settled) return;
           waitedChecks++;
+          const workerPayloadB64 = Buffer.from(JSON.stringify({ dir: inferredDir || '' }), 'utf8').toString('base64');
           const workerRes = await runPowerShell(`
             $ErrorActionPreference = 'SilentlyContinue'
-            $dir = "${inferredDir.replace(/"/g, '`"')}"
+            $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${workerPayloadB64}')) | ConvertFrom-Json
+            $dir = [string]$payload.dir
             $active = @()
             Get-Process | ForEach-Object {
               try {
@@ -885,13 +911,17 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
   // Fallback to ShellExecute / RunAs elevation if Node spawn hit EACCES (manifest requires admin)
   if (execResult.spawnError && (execResult.spawnError.code === 'EACCES' || execResult.spawnError.code === 'UNKNOWN')) {
     emit('native', 'warn', 'Installer requires UAC elevation (ERROR_ELEVATION_REQUIRED). Launching elevated via Windows RunAs...');
-    const psArgs = args.map(a => `"${a.replace(/"/g, '`"')}"`).join(', ');
+    const elevPayloadB64 = Buffer.from(JSON.stringify({ filePath: String(filePath || ''), args: args.map(String) }), 'utf8').toString('base64');
     const elevatedScript = `
       $ErrorActionPreference = 'Stop'
       try {
-        ${args.length > 0
-          ? `$p = Start-Process -FilePath "${filePath.replace(/"/g, '`"')}" -ArgumentList @(${psArgs}) -Verb RunAs -PassThru -Wait`
-          : `$p = Start-Process -FilePath "${filePath.replace(/"/g, '`"')}" -Verb RunAs -PassThru -Wait`
+        $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${elevPayloadB64}')) | ConvertFrom-Json
+        $fp = [string]$payload.filePath
+        $argList = @($payload.args | ForEach-Object { [string]$_ })
+        if ($argList.Count -gt 0) {
+          $p = Start-Process -FilePath $fp -ArgumentList $argList -Verb RunAs -PassThru -Wait
+        } else {
+          $p = Start-Process -FilePath $fp -Verb RunAs -PassThru -Wait
         }
         [PSCustomObject]@{ Success = $true; ExitCode = $p.ExitCode } | ConvertTo-Json
       } catch {
@@ -1773,14 +1803,28 @@ async function getApplicationIcons(apps = []) {
  * Backward-compatible direct wrapper if called programmatically.
  */
 async function uninstallApplication(appName, uninstallString) {
+  if (
+    (appName && anticheatGuard.isProtectedProcessName(appName)) ||
+    (uninstallString && anticheatGuard.isProtectedPath(uninstallString) && !/msiexec\.exe/i.test(String(uninstallString)))
+  ) {
+    return {
+      success: false,
+      blocked: true,
+      appName,
+      exitCode: 1,
+      error: `Refused: "${appName || uninstallString}" is protected by the anti-cheat / OS core safety policy.`
+    };
+  }
   installedAppsCache.invalidate();
   const res = await runNativeUninstaller({ name: appName, uninstallString }, {});
   installedAppsCache.invalidate();
   return {
     success: res.success,
+    blocked: Boolean(res.blocked),
     appName,
     exitCode: res.exitCode,
-    verification: res.verification
+    verification: res.verification,
+    ...(res.error ? { error: res.error } : {})
   };
 }
 

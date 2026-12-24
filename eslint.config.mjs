@@ -71,6 +71,7 @@ export default [
     rules: {
       ...js.configs.recommended.rules,
       'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
       'no-empty': ['error', { allowEmptyCatch: true }],
       'no-unused-vars': 'off',
       'no-control-regex': 'off',

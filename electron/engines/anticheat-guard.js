@@ -3,14 +3,19 @@
  * Single source of truth enforced across optimizer, scheduler, cleaner, network, and uninstaller engines.
  */
 
+const fs = require('fs');
+const path = require('path');
+
+const SHORT_83_SEGMENT_RE = /(?:^|[\\/])[^\\/]*~\d+(?:[\\/.]|$)/;
+
 const PS_PROTECTED_PROCESS_PATTERN =
   '^(?:' +
   // OS Core, Security & Self
-  'system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|' +
+  'system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|explorer|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|' +
   // Anti-Cheats (including EA Javelin, Nexon BlackCipher, Denuvo, ESEA, Roblox Hyperion/Byfron, and vendor-prefixed *anti-cheat*)
   'vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|eaanticheat.*|javelin.*|blackcipher.*|nexonguard.*|denuvo.*|esea.*|eseadriver.*|hyperion.*|byfron.*|robloxplayerbeta|.*anti[-_]?cheat.*|' +
   // Game Launchers & Libraries
-  'steam.*|riot.*|leagueclient.*|valorant.*|epicgames.*|epicwebhelper.*|battle\\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*' +
+  'steam.*|riot.*|leagueclient.*|league of legends.*|valorant.*|epicgames.*|epicwebhelper.*|battle\\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*' +
   ')$';
 
 const PS_PROTECTED_PATH_PATTERN =
@@ -59,7 +64,12 @@ function normalizeProcessToken(name) {
 
 function normalizePathInput(targetPath) {
   if (typeof targetPath !== 'string') return '';
-  return targetPath.replace(/^"+|"+$/g, '').trim();
+  const stripped = targetPath.replace(/^"+|"+$/g, '').trim();
+  if (!stripped) return '';
+  const isWinStyle = /^[a-zA-Z]:[\\/]/.test(stripped) || stripped.startsWith('\\\\') || stripped.includes('\\');
+  return isWinStyle
+    ? path.win32.normalize(stripped.replace(/\//g, '\\'))
+    : path.posix.normalize(stripped);
 }
 
 function normalizeRegistryPath(regPath) {
@@ -87,6 +97,18 @@ function isProtectedProcessName(name) {
 function isProtectedPath(targetPath) {
   const normalized = normalizePathInput(targetPath);
   if (!normalized) return false;
+  if (SHORT_83_SEGMENT_RE.test(normalized)) {
+    try {
+      const real = typeof fs.realpathSync.native === 'function'
+        ? fs.realpathSync.native(normalized)
+        : fs.realpathSync(normalized);
+      if (!real || SHORT_83_SEGMENT_RE.test(real)) return true;
+      return PROTECTED_PATH_REGEX.test(normalizePathInput(real));
+    } catch {
+      // Fail closed on unresolved Windows 8.3 short paths (e.g. PROGRA~1\RIOTVA~1)
+      return true;
+    }
+  }
   return PROTECTED_PATH_REGEX.test(normalized);
 }
 
@@ -101,7 +123,7 @@ function isProtectedRegistryPath(regPath) {
   const norm = normalizeRegistryPath(regPath);
   if (!norm) return true;
   if (norm.split('\\').length < 3) return true;
-  const svcMatch = norm.match(/\\CurrentControlSet\\Services\\([^\\]+)$/i);
+  const svcMatch = norm.match(/\\(?:CurrentControlSet|ControlSet\d+)\\Services\\([^\\]+)/i);
   if (svcMatch && isProtectedService(svcMatch[1])) return true;
   return PROTECTED_REGISTRY_REGEX.test(norm);
 }

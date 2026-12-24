@@ -183,11 +183,11 @@ test('Zero GEMINI_API_KEY errors remain in UI/server triage panels and all 6 pre
 
   const previewFiles = [
     'preview_hud_modes_1797245631844.jpg',
-    'preview_theme_ironman_static_1797245632098.jpg',
-    'preview_theme_spiderverse_animated_1797245633410.jpg',
-    'preview_theme_matrix_animated_1797245636414.jpg',
-    'preview_theme_doom_static_1797245635993.jpg',
-    'preview_theme_goldbronze_static_1797245635412.jpg'
+    'preview_theme_ironman_static_1797245632098.avif',
+    'preview_theme_spiderverse_animated_1797245633410.avif',
+    'preview_theme_matrix_animated_1797245636414.avif',
+    'preview_theme_doom_static_1797245635993.avif',
+    'preview_theme_goldbronze_static_1797245635412.avif'
   ];
   for (const file of previewFiles) {
     assert.equal(

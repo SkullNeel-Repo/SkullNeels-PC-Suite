@@ -2,7 +2,16 @@ const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const appPaths = require('./app-paths');
-const { writeJsonAtomicSync, readJsonResilientSync, suiteLogger } = require('./engine-utils');
+const { writeJsonAtomicSync, readJsonResilientSync, resolveSystemBinary, suiteLogger } = require('./engine-utils');
+
+function isManifestPathInsideRoot(candidatePath, rootDir) {
+  if (!candidatePath || !rootDir) return false;
+  const isWin = /^[a-zA-Z]:[\\/]/.test(String(rootDir)) || String(rootDir).includes('\\');
+  const p = isWin ? path.win32 : path;
+  const normRoot = p.resolve(String(rootDir)).replace(/[\\/]+$/, '').toLowerCase();
+  const normChild = p.resolve(String(candidatePath)).replace(/[\\/]+$/, '').toLowerCase();
+  return normChild.startsWith(normRoot + p.sep);
+}
 
 const PROFILE_FILE_NAME = 'game_profiles.json';
 const DIGEST_FILE_NAME = 'game_session_digests.json';
@@ -391,7 +400,7 @@ function pollForegroundAndConfiguredGames(profileProcessNames = []) {
     const targetMap = new Map(cleanTargets.map((n) => [n.toLowerCase(), n]));
 
     execFile(
-      'tasklist.exe',
+      resolveSystemBinary('tasklist.exe'),
       ['/FO', 'CSV', '/NH'],
       { timeout: 2500, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
       (err, stdout) => {
@@ -1239,7 +1248,7 @@ function readSteamPathFromRegistry() {
   ];
   for (const args of queries) {
     try {
-      const out = execFileSync('reg', ['query', ...args], {
+      const out = execFileSync(resolveSystemBinary('reg.exe'), ['query', ...args], {
         timeout: 2500,
         windowsHide: true,
         encoding: 'utf8'
@@ -1319,7 +1328,7 @@ function queryRegistryInstalledGames() {
 
   try {
     const stdout = execFileSync(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }
     );
@@ -1410,7 +1419,9 @@ function detectInstalledGames(options = {}) {
           // StateFlags 4 = Fully Installed; skip uninstalled/aborted manifests (StateFlags === 0)
           if (parsed.stateFlags === 0) continue;
 
-          const gameDir = path.join(steamapps, 'common', parsed.installDir);
+          const commonRoot = path.join(steamapps, 'common');
+          const gameDir = path.join(commonRoot, parsed.installDir);
+          if (!isManifestPathInsideRoot(gameDir, commonRoot)) continue;
           const exeHit = findPrimaryGameExe(gameDir, 4, parsed.name, {
             minBytes,
             allowSyntheticNonPe,
@@ -1450,6 +1461,7 @@ function detectInstalledGames(options = {}) {
           if (/^(Unreal Engine|Fab |Quixel|Twinmotion|MetaHuman)/i.test(data.DisplayName)) continue;
 
           const full = data.InstallLocation ? path.join(data.InstallLocation, data.LaunchExecutable) : data.LaunchExecutable;
+          if (data.InstallLocation && !isManifestPathInsideRoot(full, data.InstallLocation)) continue;
           const procName = path.basename(full);
           const pe = fs.existsSync(full) ? inspectPeBinary(full) : null;
           const launchIsValidGame = /\.exe$/i.test(procName) && !SKIP_EXE_RE.test(procName) && !(pe?.validPe && pe.isConsole);
@@ -1582,6 +1594,7 @@ function detectInstalledGames(options = {}) {
             const parsed = parseXboxMicrosoftGameConfig(fs.readFileSync(cfgPath, 'utf8'));
             if (parsed?.executable) {
               const full = path.join(contentDir, parsed.executable);
+              if (!isManifestPathInsideRoot(full, contentDir)) continue;
               const sigs = detectGameDirectorySignals(contentDir, 2);
               pushGame({
                 name: parsed.displayName || ent.name,
@@ -1675,7 +1688,7 @@ function queryRegistryInstalledGamesAsync() {
     ].join(' ');
 
     execFile(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' },
       (err, stdout) => {
@@ -1743,7 +1756,7 @@ function listRunningUserProcesses() {
     ].join(' ');
 
     execFile(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       { timeout: 6000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (err, stdout) => {

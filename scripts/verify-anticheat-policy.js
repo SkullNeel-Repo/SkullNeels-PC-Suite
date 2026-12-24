@@ -169,6 +169,62 @@ function verifyGuardWiring(rootDir, violations) {
   }
 }
 
+function extractCsRegexPattern(csText, fieldName) {
+  const re = new RegExp(`\\b${fieldName}\\s*=\\s*new\\s+Regex\\(\\s*@"([^"]+)"`);
+  const match = re.exec(csText);
+  return match ? match[1] : null;
+}
+
+function verifyNativeRegexParity(rootDir, violations) {
+  const csRel = 'electron/engines/telemetry_native.cs';
+  const guardRel = 'electron/engines/anticheat-guard.js';
+  const csFull = path.join(rootDir, csRel);
+  const guardFull = path.join(rootDir, guardRel);
+  if (!fs.existsSync(csFull) || !fs.existsSync(guardFull)) return;
+
+  const csText = fs.readFileSync(csFull, 'utf8');
+  let guard;
+  try {
+    delete require.cache[require.resolve(guardFull)];
+    guard = require(guardFull);
+  } catch (err) {
+    violations.push({
+      file: guardRel,
+      line: 1,
+      ruleId: 'native-regex-parity',
+      message: `Unable to load anticheat-guard.js for regex parity check: ${err.message}`,
+      snippet: ''
+    });
+    return;
+  }
+
+  const pairs = [
+    { csField: 'ProtectedTrimProcessRegex', jsField: 'PS_PROTECTED_PROCESS_PATTERN', jsPattern: guard.PS_PROTECTED_PROCESS_PATTERN },
+    { csField: 'ProtectedTrimPathRegex', jsField: 'PS_PROTECTED_PATH_PATTERN', jsPattern: guard.PS_PROTECTED_PATH_PATTERN }
+  ];
+
+  for (const pair of pairs) {
+    const csPattern = extractCsRegexPattern(csText, pair.csField);
+    if (!csPattern) {
+      violations.push({
+        file: csRel,
+        line: 1,
+        ruleId: 'native-regex-parity',
+        message: `Missing C# regex definition "${pair.csField}" for parity verification with ${pair.jsField}`,
+        snippet: pair.csField
+      });
+    } else if (csPattern !== pair.jsPattern) {
+      violations.push({
+        file: csRel,
+        line: 1,
+        ruleId: 'native-regex-parity',
+        message: `C# ${pair.csField} drifted from JS ${pair.jsField} (must match 1:1)`,
+        snippet: `cs.len=${csPattern.length} js.len=${String(pair.jsPattern || '').length}`
+      });
+    }
+  }
+}
+
 function verifyAntiCheatPolicy(rootDir = REPO_ROOT) {
   const violations = [];
   let scannedFiles = 0;
@@ -201,6 +257,7 @@ function verifyAntiCheatPolicy(rootDir = REPO_ROOT) {
 
   verifyOverlayIsolation(rootDir, violations);
   verifyGuardWiring(rootDir, violations);
+  verifyNativeRegexParity(rootDir, violations);
 
   return {
     ok: violations.length === 0,

@@ -22,8 +22,8 @@ const {
 } = require('./hud-telemetry-deck');
 const telemetryService = require('./engines/telemetry-service');
 
-function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gamePingMs, stats) {
-  const base = `${mode}|${scale}|${corner}|${opacity}|${hotkey}|${activeGameName}|${gamePingMs ?? ''}`;
+function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gamePingMs, stats, disableBlur = false) {
+  const base = `${mode}|${scale}|${corner}|${opacity}|${hotkey}|${activeGameName}|${gamePingMs ?? ''}|${disableBlur ? 'nb' : 'b'}`;
   if (!stats || typeof stats !== 'object') return `${base}|none`;
   return [
     base,
@@ -47,7 +47,8 @@ function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gam
     stats.vramTotalGB ?? '',
     stats.activePowerPlan ?? '',
     stats.activePriority ?? '',
-    stats.gamingUltraStatus ?? ''
+    stats.gamingUltraStatus ?? '',
+    stats.d3dFullscreen ? '1' : '0'
   ].join('|');
 }
 
@@ -60,12 +61,21 @@ function createOverlayController(deps = {}) {
   let activeOffsetX = 0;
   let activeOffsetY = 0;
   let activeHotkey = DEFAULT_TELEMETRY_DECK_HOTKEY;
+  let activeVisualMode = 'full_3d';
+  let isOccluded = false;
+  let pendingOcclusionSync = false;
   let appVersion = '';
   let latestStats = null;
   let ftHistory = [];
   let lastPushedSig = '';
   let wasD3dFullscreen = false;
   let lastTopmostBumpAt = 0;
+
+  const isBlurDisabled = () => {
+    const modeOff = activeVisualMode === 'lite' || activeVisualMode === 'reduced_motion';
+    const isFs = Boolean(latestStats && latestStats.d3dFullscreen);
+    return modeOff || isFs;
+  };
 
   const getMarginsForCorner = () => ({ marginX: 14, marginY: 12, offsetX: activeOffsetX, offsetY: activeOffsetY });
 
@@ -109,6 +119,9 @@ function createOverlayController(deps = {}) {
       corner: activeCorner,
       opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
       hotkey: activeHotkey,
+      disableBlur: isBlurDisabled(),
+      visualMode: activeVisualMode,
+      isFullscreen: Boolean(s.d3dFullscreen),
       activeGameName,
       gamePingMs,
       frameGen,
@@ -125,12 +138,17 @@ function createOverlayController(deps = {}) {
       hudWinCtrl.hide();
       return;
     }
+    if (isOccluded && !force) {
+      pendingOcclusionSync = true;
+      return;
+    }
     if (!hudWinCtrl.isDomReady()) return;
     const s = latestStats || {};
     const scale = normalizeHudScale(activeScale, DEFAULT_HUD_SCALE);
     const opacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
     const activeGameName = resolveActiveGameName(s);
     const gamePingMs = resolveGamePingForHud(s, activeGameName);
+    const disableBlur = isBlurDisabled();
     const nextSig = buildStatsSig(
       activeMode,
       scale,
@@ -139,9 +157,11 @@ function createOverlayController(deps = {}) {
       activeHotkey,
       activeGameName,
       gamePingMs,
-      latestStats
+      latestStats,
+      disableBlur
     );
     if (!force && nextSig === lastPushedSig) return;
+    pendingOcclusionSync = false;
     lastPushedSig = nextSig;
     hudWinCtrl.sendPayload(buildFullPayload(activeGameName, gamePingMs));
   };
@@ -234,6 +254,17 @@ function createOverlayController(deps = {}) {
 
   const updateOverlayStats = (stats) => {
     latestStats = stats;
+    // Sync native occlusion signal when telemetry provides it
+    if (stats && (typeof stats.isOccluded === 'boolean' || typeof stats.occluded === 'boolean')) {
+      const nextOcc = stats.isOccluded === true || stats.occluded === true;
+      if (nextOcc !== isOccluded) {
+        isOccluded = nextOcc;
+        if (!isOccluded && pendingOcclusionSync && activeMode !== 'off') {
+          pendingOcclusionSync = false;
+          pushOverlayData(true);
+        }
+      }
+    }
     // Track frame-time history only when Detailed mode could consume MAX 60S or active HUD needs it
     if (activeMode === 'detailed') {
       recordSample(stats);
@@ -241,6 +272,10 @@ function createOverlayController(deps = {}) {
     if (activeMode === 'off') return;
     const win = hudWinCtrl.getWindow();
     if (!win || win.isDestroyed() || !hudWinCtrl.isDomReady()) return;
+    if (isOccluded) {
+      pendingOcclusionSync = true;
+      return;
+    }
 
     const becameVisible = hudWinCtrl.showInactiveAndTrack();
     pushOverlayData(becameVisible);
@@ -289,6 +324,26 @@ function createOverlayController(deps = {}) {
     }
   };
 
+  const updateOverlayVisualMode = (visualMode) => {
+    const clean = typeof visualMode === 'string' ? visualMode.trim().toLowerCase() : '';
+    const nextMode = ['full_3d', 'lite', 'reduced_motion'].includes(clean) ? clean : 'full_3d';
+    if (nextMode === activeVisualMode) return;
+    activeVisualMode = nextMode;
+    if (hudWinCtrl.getWindow() && activeMode !== 'off') {
+      pushOverlayData(true);
+    }
+  };
+
+  const updateOverlayOcclusion = (occluded) => {
+    const nextOcc = Boolean(occluded);
+    if (nextOcc === isOccluded) return;
+    isOccluded = nextOcc;
+    if (!isOccluded && pendingOcclusionSync && activeMode !== 'off') {
+      pendingOcclusionSync = false;
+      pushOverlayData(true);
+    }
+  };
+
   // Compatibility no-ops for legacy call sites until all tests migrate
   const bumpTopmostIfVisible = () => {
     if (activeMode === 'off') {
@@ -310,6 +365,8 @@ function createOverlayController(deps = {}) {
     updateOverlayOpacity,
     updateOverlayOffsets,
     updateOverlayHotkey,
+    updateOverlayVisualMode,
+    updateOverlayOcclusion,
     updateOverlayTheme: () => {},
     updateOverlayFontSize: () => {},
     updateOverlayLayout: () => {},
@@ -327,6 +384,9 @@ function createOverlayController(deps = {}) {
       activeOffsetX,
       activeOffsetY,
       activeHotkey,
+      activeVisualMode,
+      disableBlur: isBlurDisabled(),
+      isOccluded,
       longestFrameMs: computeRollingLongestFrameMs(ftHistory, 60000),
       lastPushedSig
     })

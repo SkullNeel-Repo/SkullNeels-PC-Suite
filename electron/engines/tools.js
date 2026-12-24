@@ -1,6 +1,7 @@
 const { execFile } = require('child_process');
-const { runPowerShell, createTtlCache, safeStr } = require('./system-info');
+const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
 const { resolveSystemBinary } = require('./engine-utils');
+const { isProtectedPath } = require('./anticheat-guard');
 const uninstaller = require('./uninstaller');
 const fs = require('fs');
 const path = require('path');
@@ -164,7 +165,7 @@ async function scanEmptyDirsAndBrokenShortcuts(options = {}) {
   const scannedShortcuts = toScan.length;
   const truncated = totalShortcuts > scannedShortcuts;
 
-  const escapedLnks = toScan.map(p => `'${p.replace(/'/g, "''")}'`).join(', ');
+  const escapedLnks = toScan.map(p => `'${escapePsSingle(p)}'`).join(', ');
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $wsh = New-Object -ComObject WScript.Shell
@@ -249,7 +250,7 @@ async function cleanEmptyDirsAndBrokenShortcuts(paths = []) {
     }
     try {
       const resolved = path.resolve(p);
-      if (isProtectedFileSystemPath(resolved) || !fs.existsSync(resolved)) {
+      if (isProtectedFileSystemPath(resolved) || isProtectedPath(resolved) || !fs.existsSync(resolved)) {
         skippedCount++;
         continue;
       }
@@ -600,8 +601,14 @@ function validateWifiSsid(ssid) {
 
 function decodeXmlEntities(text) {
   return String(text || '')
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = Number(dec);
+      return cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : _m;
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : _m;
+    })
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -632,28 +639,38 @@ function extractKeyFromWlanXml(xmlText) {
   }
   const authMatch = xml.match(/<authentication>\s*([^<\s]+)\s*<\/authentication>/i);
   const authVal = authMatch ? authMatch[1].toLowerCase() : '';
-  if (authVal === 'open' || !sharedKeyMatch) {
+  if (authVal === 'open') {
     return { success: true, password: 'None / Open', isOpen: true };
+  }
+  if (!sharedKeyMatch && (authVal === 'wpa2' || authVal === 'wpa3sae' || authVal === 'wpa' || /enterprise|8021x|eap/i.test(authVal))) {
+    return {
+      success: false,
+      password: '',
+      isEnterprise: true,
+      error: 'Enterprise / 802.1X profile does not store a shared Wi-Fi key.'
+    };
   }
   return { success: false, password: '', error: 'No key material found in profile XML.' };
 }
 
 function restrictTempDirToCurrentUser(dirPath) {
   return new Promise((resolve) => {
-    try { fs.chmodSync(dirPath, 0o700); } catch {}
-    if (process.platform !== 'win32') return resolve();
+    try { fs.chmodSync(dirPath, 0o700); } catch {
+      if (process.platform !== 'win32') return resolve(false);
+    }
+    if (process.platform !== 'win32') return resolve(true);
     execFile(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
       { windowsHide: true, timeout: 4000 },
       (err, stdout) => {
         const sid = !err && stdout ? String(stdout).trim() : '';
-        if (!/^S-1-[\d-]+$/i.test(sid)) return resolve();
+        if (!/^S-1-[\d-]+$/i.test(sid)) return resolve(false);
         execFile(
-          'icacls.exe',
+          resolveSystemBinary('icacls.exe'),
           [dirPath, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`],
           { windowsHide: true, timeout: 4000 },
-          () => resolve()
+          (icaclsErr) => resolve(!icaclsErr)
         );
       }
     );
@@ -739,7 +756,15 @@ async function revealWifiKey(ssid, options = {}) {
   try {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-wifi-'));
     if (!options.skipAclHardening) {
-      await restrictTempDirToCurrentUser(tmpDir);
+      const aclOk = await restrictTempDirToCurrentUser(tmpDir);
+      if (!aclOk) {
+        return {
+          success: false,
+          ssid: validation.ssid,
+          password: '',
+          error: 'Failed to lock down temporary Wi-Fi export directory ACLs.'
+        };
+      }
     }
 
     const exportRes = await execNetshFn([
@@ -765,11 +790,18 @@ async function revealWifiKey(ssid, options = {}) {
     for (const fileName of xmlFiles) {
       const content = fs.readFileSync(path.join(tmpDir, fileName), 'utf8');
       const nameMatch = content.match(/<name>([\s\S]*?)<\/name>/i);
-      if (!nameMatch || decodeXmlEntities(nameMatch[1].trim()) === validation.ssid) {
+      if (nameMatch && decodeXmlEntities(nameMatch[1].trim()) === validation.ssid) {
         matchedXml = content;
         break;
       }
-      if (!matchedXml) matchedXml = content;
+    }
+    if (!matchedXml) {
+      return {
+        success: false,
+        ssid: validation.ssid,
+        password: '',
+        error: 'Exported Wi-Fi profile did not match the requested SSID.'
+      };
     }
 
     const extracted = extractKeyFromWlanXml(matchedXml);
@@ -797,6 +829,25 @@ async function revealWifiKey(ssid, options = {}) {
     };
   } finally {
     if (tmpDir) {
+      try {
+        for (const f of fs.readdirSync(tmpDir)) {
+          if (!f.toLowerCase().endsWith('.xml')) continue;
+          const xmlPath = path.join(tmpDir, f);
+          try {
+            const st = fs.lstatSync(xmlPath);
+            if (!st.isSymbolicLink() && st.isFile() && st.size > 0) {
+              const fd = fs.openSync(xmlPath, 'r+');
+              try {
+                fs.writeSync(fd, Buffer.alloc(st.size, 0), 0, st.size, 0);
+                fs.fsyncSync(fd);
+              } finally {
+                fs.closeSync(fd);
+              }
+            }
+          } catch {}
+          try { fs.unlinkSync(xmlPath); } catch {}
+        }
+      } catch {}
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       } catch {}

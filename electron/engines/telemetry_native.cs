@@ -2802,9 +2802,9 @@ public static class SkullNeelTelemetry {
   const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
   const int SHCNE_ASSOCCHANGED = 0x08000000;
 
-  // Synchronized with electron/engines/anticheat-guard.js
+  // Synchronized 1:1 with electron/engines/anticheat-guard.js (verified by scripts/verify-anticheat-policy.js)
   static readonly Regex ProtectedTrimProcessRegex = new Regex(
-    @"^(?:system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|anticheat.*|anti-cheat.*|steam.*|riot.*|leagueclient.*|valorant.*|epicgames.*|epicwebhelper.*|battle\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*)$",
+    @"^(?:system|idle|registry|memory compression|ntoskrnl|smss|csrss|wininit|services|lsass|lsaiso|dwm|audiodg|svchost|winlogon|fontdrvhost|sihost|explorer|msmpeng|nissrv|securityhealth.*|smartscreen|skullneel.*|sn_telemetry.*|vgc|vgk|vgtray|vanguard.*|faceit.*|easyanticheat.*|eac.*|beservice.*|bedaisy.*|beclient.*|battleye.*|ricochet.*|randgrid.*|pnkbstr.*|punkbuster.*|nprotect.*|gameguard.*|npgg.*|gamemon.*|xhunter.*|wellbia.*|xigncode.*|hoyokprotect.*|mhyprot.*|sguard.*|tenprotect.*|ace-guard.*|anti-cheat-expert.*|equ8.*|neac.*|akros.*|esportal.*|challengermode.*|fairfight.*|eaanticheat.*|javelin.*|blackcipher.*|nexonguard.*|denuvo.*|esea.*|eseadriver.*|hyperion.*|byfron.*|robloxplayerbeta|.*anti[-_]?cheat.*|steam.*|riot.*|leagueclient.*|league of legends.*|valorant.*|epicgames.*|epicwebhelper.*|battle\.net.*|battlenet.*|blizzard.*|eadesktop.*|eabackgroundservice.*|ealauncher.*|origin.*|ubisoft.*|upc|uplay.*|gog.*|galaxyclient.*|galaxycommunication.*|xbox.*|gamingservices.*)$",
     RegexOptions.IgnoreCase | RegexOptions.Compiled
   );
 
@@ -2814,7 +2814,7 @@ public static class SkullNeelTelemetry {
   );
 
   static readonly Regex ProtectedTrimPathRegex = new Regex(
-    @"(?:^|[\\/._\-\s])(?:riot[\s._-]*vanguard|vanguard[^\\/]*|(?:vgc|vgk|vgtray)(?:[\\/._\-\s]|$)|vgk[a-z0-9._-]*|faceit[^\\/]*|easyanticheat[^\\/]*|eac(?:[\\/._\-\s]|$)|battleye[^\\/]*|(?:beservice|bedaisy|beclient)[^\\/]*|ricochet[^\\/]*|randgrid[^\\/]*|(?:punkbuster|pnkbstr)[^\\/]*|(?:nprotect|gameguard|npgg)[^\\/]*|(?:xigncode|wellbia|xhunter)[^\\/]*|(?:hoyokprotect|mhyprot)[^\\/]*|(?:sguard|tenprotect|anti[-_\s]?cheat[-_\s]?expert)[^\\/]*|(?:equ8|neac|akros|esportal|challengermode|fairfight)[^\\/]*|anti[\s._-]*cheat[^\\/]*|riot[\s._-]*games|riotclient[^\\/]*|steam(?:apps|library|client|works|service)?(?:[\\/._\-\s]|$)|epic[\s._-]*games|epicgameslauncher|epicwebhelper|battle\.net|battlenet|blizzard|ea[\s._-]*(?:desktop|games|app)|electronic[\s._-]*arts|origin[\s._-]*games|origin(?:[\\/]|$)|ubisoft(?:[\s._-]*(?:connect|game[\s._-]*launcher))?|uplay|gog[\s._-]*galaxy|galaxyclient|gog\.com|xboxgames|gamingservices|windowsapps|xbox(?:[\\/._\-\s]|$)|windows[\\/](?:system32|syswow64)(?:[\\/]|$)|(?:windows[\s._-]*defender(?![\\/]scans[\\/]history)|windefend|securityhealth|smartscreen)(?:[\\/._\-\s]|$))",
+    @"(?:^|[\\/._\-\s])(?:riot[\s._-]*vanguard|vanguard[^\\/]*|(?:vgc|vgk|vgtray)(?:[\\/._\-\s]|$)|vgk[a-z0-9._-]*|faceit[^\\/]*|easyanticheat[^\\/]*|eac(?:[\\/._\-\s]|$)|battleye[^\\/]*|(?:beservice|bedaisy|beclient)[^\\/]*|ricochet[^\\/]*|randgrid[^\\/]*|(?:punkbuster|pnkbstr)[^\\/]*|(?:nprotect|gameguard|npgg)[^\\/]*|(?:xigncode|wellbia|xhunter)[^\\/]*|(?:hoyokprotect|mhyprot)[^\\/]*|(?:sguard|tenprotect|anti[-_\s]?cheat[-_\s]?expert)[^\\/]*|(?:equ8|neac|akros|esportal|challengermode|fairfight)[^\\/]*|(?:eaanticheat|javelin|blackcipher|nexonguard|denuvo|esea|eseadriver|hyperion|byfron)[^\\/]*|[^\\/]*anti[\s._-]*cheat[^\\/]*|riot[\s._-]*games|riotclient[^\\/]*|steam(?:apps|library|client|works|service)?(?:[\\/._\-\s]|$)|epic[\s._-]*games|epicgameslauncher|epicwebhelper|battle\.net|battlenet|blizzard|ea[\s._-]*(?:desktop|games|app)|electronic[\s._-]*arts|origin[\s._-]*games|origin(?:[\\/]|$)|ubisoft(?:[\s._-]*(?:connect|game[\s._-]*launcher))?|uplay|gog[\s._-]*galaxy|galaxyclient|gog\.com|xboxgames|gamingservices|windowsapps|xbox(?:[\\/._\-\s]|$)|windows[\\/](?:system32|syswow64)(?:[\\/]|$)|(?:windows[\s._-]*defender(?![\\/]scans[\\/]history)|windefend|securityhealth|smartscreen)(?:[\\/._\-\s]|$))",
     RegexOptions.IgnoreCase | RegexOptions.Compiled
   );
 
@@ -2863,17 +2863,18 @@ public static class SkullNeelTelemetry {
             continue;
           }
 
-          // Least-privilege handle only: PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION
-          IntPtr hProc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-          if (hProc == IntPtr.Zero) {
+          // Step 1: Strictly read-only handle (PROCESS_QUERY_LIMITED_INFORMATION) to validate image path/name
+          IntPtr hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+          if (hQuery == IntPtr.Zero) {
             skippedCount++;
             continue;
           }
 
+          bool eligibleForTrim = false;
           try {
             pathBuf.Length = 0;
             uint cap = (uint)pathBuf.Capacity;
-            if (!QueryFullProcessImageNameW(hProc, 0, pathBuf, ref cap) || cap == 0) {
+            if (!QueryFullProcessImageNameW(hQuery, 0, pathBuf, ref cap) || cap == 0) {
               skippedCount++;
               continue;
             }
@@ -2889,8 +2890,24 @@ public static class SkullNeelTelemetry {
               skippedCount++;
               continue;
             }
+            eligibleForTrim = true;
+          } catch {
+            skippedCount++;
+            continue;
+          } finally {
+            CloseHandle(hQuery);
+          }
 
-            if (EmptyWorkingSet(hProc) != 0) {
+          if (!eligibleForTrim) continue;
+
+          // Step 2: Reopen with minimal PROCESS_SET_QUOTA ONLY for verified eligible processes
+          IntPtr hTrim = OpenProcess(PROCESS_SET_QUOTA, false, pid);
+          if (hTrim == IntPtr.Zero) {
+            skippedCount++;
+            continue;
+          }
+          try {
+            if (EmptyWorkingSet(hTrim) != 0) {
               trimmedCount++;
             } else {
               skippedCount++;
@@ -2898,7 +2915,7 @@ public static class SkullNeelTelemetry {
           } catch {
             skippedCount++;
           } finally {
-            CloseHandle(hProc);
+            CloseHandle(hTrim);
           }
         } while (Process32NextW(snap, ref pe));
       }

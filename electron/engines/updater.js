@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const appPaths = require('./app-paths');
 const { suiteLogger } = require('./engine-utils');
+const { escapePsSingle } = require('./system-info');
 const {
   ALLOWED_RELEASE_HOSTS,
   parseSemver,
@@ -1842,7 +1843,7 @@ function clearLastInstallHandoff(userDataPath) {
 }
 
 function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = {}) {
-  const escapedPath = String(verifiedPath || '').replace(/'/g, "''");
+  const escapedPath = escapePsSingle(verifiedPath || '');
   const numericPid = Number(pid);
   const safePid = Number.isInteger(numericPid) && numericPid > 0 ? numericPid : process.pid;
   const mode = options.mode === 'interactive' ? 'interactive' : 'silent';
@@ -1850,12 +1851,12 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
     ? options.relaunchExePath.trim()
     : '';
   const isRealSuiteExe = rawRelaunch && !/[\\/]electron\.exe$/i.test(rawRelaunch);
-  const escapedRelaunch = isRealSuiteExe ? rawRelaunch.replace(/'/g, "''") : '';
+  const escapedRelaunch = isRealSuiteExe ? escapePsSingle(rawRelaunch) : '';
   const defaultLogPath = verifiedPath ? path.join(path.dirname(String(verifiedPath)), 'last_install_handoff.json') : '';
   const handoffLogPath = typeof options.handoffLogPath === 'string' && options.handoffLogPath.trim()
     ? options.handoffLogPath.trim()
     : defaultLogPath;
-  const escapedLogPath = String(handoffLogPath || '').replace(/'/g, "''");
+  const escapedLogPath = escapePsSingle(handoffLogPath || '');
 
   const candidateExprs = [
     ...(escapedRelaunch ? [`'${escapedRelaunch}'`] : []),

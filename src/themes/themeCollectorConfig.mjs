@@ -21,43 +21,45 @@ export function resolveEffectiveThemeMotion(preferredMode, options = {}) {
   return normalized;
 }
 
-// Native pre-rendered bespoke collector art plates (zero CSS hue-rotate filter cost)
-const ART_FORGED_CARBON = 'theme_art_forged_carbon_1797248475488.jpg';
-const ART_WHITE_RUBY = 'theme_art_white_ruby_1797251724839.jpg';
-const ART_GOLDBRONZE = 'preview_theme_goldbronze_static_1797245635412.jpg';
-const ART_GOLD_SOVEREIGN = 'theme_art_gold_sovereign_1797248478470.jpg';
-const ART_GLASS_FROSTED = 'theme_art_glass_frosted_prism_1797251725967.jpg';
-const ART_GLASS_SMOKED = 'theme_art_glass_smoked_satin_1797251726265.jpg';
-const ART_DOOM = 'preview_theme_doom_static_1797245635993.jpg';
-const ART_DOOM_VOLCANIC = 'theme_art_doomsday_volcanic_1797248476951.jpg';
-const ART_DOOM_BUNKER = 'theme_art_doomsday_bunker_1797251723742.jpg';
-const ART_MATRIX = 'preview_theme_matrix_animated_1797245636414.jpg';
-const ART_CYBERPUNK = 'theme_art_cyberpunk_1797248474540.jpg';
-const ART_SPIDER_CLASSIC = 'theme_art_spiderman_classic_1797248476575.jpg';
-const ART_SPIDER_SYMBIOTE = 'theme_art_spiderman_symbiote_1797248477696.jpg';
-const ART_SPIDERVERSE = 'preview_theme_spiderverse_animated_1797245633410.jpg';
-const ART_IRONMAN = 'preview_theme_ironman_static_1797245632098.jpg';
-const ART_IRONMAN_JARVIS = 'theme_art_ironman_jarvis_1797251722172.jpg';
-const ART_IRONMAN_STARK = 'theme_art_ironman_stark_1797251723922.jpg';
+// Native pre-rendered bespoke collector art plates (AVIF — zero CSS hue-rotate filter cost)
+const ART_FORGED_CARBON = 'theme_art_forged_carbon_1797248475488.avif';
+const ART_WHITE_RUBY = 'theme_art_white_ruby_1797251724839.avif';
+const ART_GOLDBRONZE = 'preview_theme_goldbronze_static_1797245635412.avif';
+const ART_GOLD_SOVEREIGN = 'theme_art_gold_sovereign_1797248478470.avif';
+const ART_GLASS_FROSTED = 'theme_art_glass_frosted_prism_1797251725967.avif';
+const ART_GLASS_SMOKED = 'theme_art_glass_smoked_satin_1797251726265.avif';
+const ART_GLASS_MICA_MILK = 'glass_mica_milk_plate_1798150531449.avif';
+const ART_DOOM = 'preview_theme_doom_static_1797245635993.avif';
+const ART_DOOM_VOLCANIC = 'theme_art_doomsday_volcanic_1797248476951.avif';
+const ART_DOOM_BUNKER = 'theme_art_doomsday_bunker_1797251723742.avif';
+const ART_MATRIX = 'preview_theme_matrix_animated_1797245636414.avif';
+const ART_CYBERPUNK = 'theme_art_cyberpunk_1797248474540.avif';
+const ART_SPIDER_CLASSIC = 'theme_art_spiderman_classic_1797248476575.avif';
+const ART_SPIDER_SYMBIOTE = 'theme_art_spiderman_symbiote_1797248477696.avif';
+const ART_SPIDERVERSE = 'preview_theme_spiderverse_animated_1797245633410.avif';
+const ART_IRONMAN = 'preview_theme_ironman_static_1797245632098.avif';
+const ART_IRONMAN_JARVIS = 'theme_art_ironman_jarvis_1797251722172.avif';
+const ART_IRONMAN_STARK = 'theme_art_ironman_stark_1797251723922.avif';
 
-// Pixel-exact pre-baked emissive bloom maps extracted 1:1 from each collector plate
-const EMIT_FORGED_CARBON = 'emit/emit_forged_carbon.jpg';
-const EMIT_WHITE_RUBY = 'emit/emit_white_ruby.jpg';
-const EMIT_GOLDBRONZE = 'emit/emit_gold_bronze.jpg';
-const EMIT_GOLD_SOVEREIGN = 'emit/emit_gold_sovereign.jpg';
-const EMIT_GLASS_FROSTED = 'emit/emit_glass_frosted_prism.jpg';
-const EMIT_GLASS_SMOKED = 'emit/emit_glass_smoked_satin.jpg';
-const EMIT_DOOM = 'emit/emit_doomsday_latveria.jpg';
-const EMIT_DOOM_VOLCANIC = 'emit/emit_doomsday_volcanic.jpg';
-const EMIT_DOOM_BUNKER = 'emit/emit_doomsday_bunker.jpg';
-const EMIT_MATRIX = 'emit/emit_matrix.jpg';
-const EMIT_CYBERPUNK = 'emit/emit_cyberpunk.jpg';
-const EMIT_SPIDER_CLASSIC = 'emit/emit_spiderman_classic.jpg';
-const EMIT_SPIDER_SYMBIOTE = 'emit/emit_spiderman_symbiote.jpg';
-const EMIT_SPIDERVERSE = 'emit/emit_spiderverse.jpg';
-const EMIT_IRONMAN = 'emit/emit_ironman_mark85.jpg';
-const EMIT_IRONMAN_JARVIS = 'emit/emit_ironman_jarvis.jpg';
-const EMIT_IRONMAN_STARK = 'emit/emit_ironman_stark.jpg';
+// Pixel-exact pre-baked emissive bloom maps extracted 1:1 from each collector plate (AVIF)
+const EMIT_FORGED_CARBON = 'emit/emit_forged_carbon.avif';
+const EMIT_WHITE_RUBY = 'emit/emit_white_ruby.avif';
+const EMIT_GOLDBRONZE = 'emit/emit_gold_bronze.avif';
+const EMIT_GOLD_SOVEREIGN = 'emit/emit_gold_sovereign.avif';
+const EMIT_GLASS_FROSTED = 'emit/emit_glass_frosted_prism.avif';
+const EMIT_GLASS_SMOKED = 'emit/emit_glass_smoked_satin.avif';
+const EMIT_GLASS_MICA_MILK = 'emit/emit_glass_mica_milk.avif';
+const EMIT_DOOM = 'emit/emit_doomsday_latveria.avif';
+const EMIT_DOOM_VOLCANIC = 'emit/emit_doomsday_volcanic.avif';
+const EMIT_DOOM_BUNKER = 'emit/emit_doomsday_bunker.avif';
+const EMIT_MATRIX = 'emit/emit_matrix.avif';
+const EMIT_CYBERPUNK = 'emit/emit_cyberpunk.avif';
+const EMIT_SPIDER_CLASSIC = 'emit/emit_spiderman_classic.avif';
+const EMIT_SPIDER_SYMBIOTE = 'emit/emit_spiderman_symbiote.avif';
+const EMIT_SPIDERVERSE = 'emit/emit_spiderverse.avif';
+const EMIT_IRONMAN = 'emit/emit_ironman_mark85.avif';
+const EMIT_IRONMAN_JARVIS = 'emit/emit_ironman_jarvis.avif';
+const EMIT_IRONMAN_STARK = 'emit/emit_ironman_stark.avif';
 
 /**
  * Complete 18-Theme Collector Configuration (S1 Pixel-Exact Emission + A1 Kinetic Canvas + Bespoke Gauges).
@@ -167,8 +169,8 @@ export const THEME_COLLECTOR_CONFIG = {
     isLight: false
   },
   'glass-mica-milk': {
-    artFile: ART_GLASS_FROSTED,
-    emitFile: EMIT_GLASS_FROSTED,
+    artFile: ART_GLASS_MICA_MILK,
+    emitFile: EMIT_GLASS_MICA_MILK,
     emitSurgeMode: 'crystal-shimmer',
     artFilter: 'none',
     artOpacityStatic: 0.66,

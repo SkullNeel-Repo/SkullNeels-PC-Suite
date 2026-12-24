@@ -3,6 +3,7 @@ import ForgedIcon from './ForgedIcon';
 import { useTheme } from '../context/ThemeContext';
 import { getTheme3DProfile } from '../themes/theme3dProfiles.mjs';
 import { computeDynamicThemeIconColors } from '../utils/icon3dPalettes.mjs';
+import { ICON_3D_ASSETS_128 } from '../assets/icons3d128';
 
 import iconOverviewChassis from '../assets/icons-3d/overview-chassis.avif';
 import iconOverviewCore from '../assets/icons-3d/overview-core.avif';
@@ -213,10 +214,14 @@ export default React.memo(function Icon3D({
   const wrapRef = useRef(null);
   const [imgFailed, setImgFailed] = useState(false);
 
-  const resolvedKey = resolveIcon3DKey(name);
-  const srcPair = resolvedKey ? ICON_3D_ASSETS[resolvedKey] : null;
-
   const numericSize = Number(size) || 24;
+  const useCompactTier = numericSize <= 32;
+  const tierRes = useCompactTier ? 128 : 512;
+  const resolvedKey = resolveIcon3DKey(name);
+  const srcPair = resolvedKey
+    ? (useCompactTier && ICON_3D_ASSETS_128[resolvedKey] ? ICON_3D_ASSETS_128[resolvedKey] : ICON_3D_ASSETS[resolvedKey])
+    : null;
+
   // Slight optical boost on compact icons (14–22px) so 3D metallic forms & luminous cores stay crystal clear
   const opticalScale = numericSize <= 18 ? 1.44 : numericSize <= 22 ? 1.36 : 1.28;
   const remSize = (numericSize * opticalScale) / 16;
@@ -341,6 +346,7 @@ export default React.memo(function Icon3D({
       data-active={active ? 'true' : 'false'}
       data-icon3d={resolvedKey}
       data-icon-render="studio-3d-avif"
+      data-icon-tier={tierRes}
       data-icon-theme={profile.id}
       data-icon-color={palette.contrastPop}
       className={`icon3d-stage relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
@@ -356,8 +362,8 @@ export default React.memo(function Icon3D({
           <img
             src={srcPair.chassis}
             alt={alt}
-            width={512}
-            height={512}
+            width={tierRes}
+            height={tierRes}
             loading="eager"
             decoding="async"
             draggable={false}
@@ -410,8 +416,8 @@ export default React.memo(function Icon3D({
           <img
             src={srcPair.core}
             alt=""
-            width={512}
-            height={512}
+            width={tierRes}
+            height={tierRes}
             loading="eager"
             decoding="async"
             draggable={false}

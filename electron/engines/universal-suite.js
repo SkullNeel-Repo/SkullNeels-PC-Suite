@@ -6,6 +6,7 @@ const dns = require('dns').promises;
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { getCanonicalUserDataDir } = require('./app-paths');
+const anticheatGuard = require('./anticheat-guard');
 
 const execFileAsync = promisify(execFile);
 
@@ -698,9 +699,28 @@ function getAllowedCaptureRoots() {
     'C:\\Program Files (x86)\\Steam\\userdata',
     'C:\\Program Files\\Steam\\userdata'
   ];
-  return roots.filter((r) => {
-    try { return fs.existsSync(r) && fs.statSync(r).isDirectory(); } catch { return false; }
-  });
+  const valid = [];
+  for (const r of roots) {
+    try {
+      const lst = fs.lstatSync(r);
+      if (lst.isSymbolicLink() || !lst.isDirectory()) continue;
+      valid.push(fs.realpathSync(r));
+    } catch {}
+  }
+  return valid;
+}
+
+function isSteamUserdataPath(targetPath) {
+  const norm = String(targetPath || '').replace(/\//g, '\\').toLowerCase();
+  return norm.includes('\\steam\\userdata\\') || norm.endsWith('\\steam\\userdata');
+}
+
+function isAllowedSteamCaptureSubpath(targetPath) {
+  const norm = String(targetPath || '').replace(/\//g, '\\').toLowerCase();
+  const idx = norm.indexOf('\\steam\\userdata\\');
+  if (idx === -1) return true;
+  const rel = norm.slice(idx + '\\steam\\userdata\\'.length);
+  return /^\d+\\(?:760\\remote\\(?:\d+\\)?screenshots|gamerecordings)(?:\\|$)/.test(rel);
 }
 
 function isPathInsideAllowedCaptureRoots(targetPath, allowedRoots) {
@@ -711,31 +731,44 @@ function isPathInsideAllowedCaptureRoots(targetPath, allowedRoots) {
   });
 }
 
-function scanGameCaptures({ maxFiles = 250 } = {}) {
+async function scanGameCaptures({ maxFiles = 250, maxEntries = 20000, maxDepth = 4, timeoutMs = 8000 } = {}) {
   const startedAt = Date.now();
   const roots = getAllowedCaptureRoots();
   const clips = [];
   const seen = new Set();
+  let scannedEntries = 0;
+  let truncated = false;
 
-  const walk = (dir, depth) => {
-    if (depth > 4 || clips.length >= maxFiles * 2) return;
+  const isTimedOut = () => (Date.now() - startedAt) >= timeoutMs;
+
+  const walk = async (dir, depth) => {
+    if (depth > maxDepth || clips.length >= maxFiles * 2 || scannedEntries >= maxEntries || isTimedOut()) {
+      if (scannedEntries >= maxEntries || isTimedOut()) truncated = true;
+      return;
+    }
     let entries;
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const ent of entries) {
+      if (scannedEntries >= maxEntries || isTimedOut() || clips.length >= maxFiles * 2) {
+        if (scannedEntries >= maxEntries || isTimedOut()) truncated = true;
+        return;
+      }
+      scannedEntries++;
       const fullPath = path.join(dir, ent.name);
       if (ent.isSymbolicLink()) continue;
       if (ent.isDirectory()) {
-        // Keep Steam scan focused on screenshots/recordings folders
-        if (dir.toLowerCase().includes('steam\\userdata') && depth >= 2) {
+        // Keep Steam scan strictly focused on screenshots/recordings folders
+        if (isSteamUserdataPath(dir)) {
           const ln = ent.name.toLowerCase();
-          if (!['760', 'remote', 'screenshots', 'gamerecordings'].includes(ln) && !/^\d+$/.test(ln)) continue;
+          if (depth >= 1 && !['760', 'remote', 'screenshots', 'gamerecordings'].includes(ln) && !/^\d+$/.test(ln)) continue;
         }
-        walk(fullPath, depth + 1);
+        await walk(fullPath, depth + 1);
       } else if (ent.isFile()) {
+        if (isSteamUserdataPath(fullPath) && !isAllowedSteamCaptureSubpath(fullPath)) continue;
         const ext = path.extname(ent.name).toLowerCase();
         const isVideo = VIDEO_EXTS.has(ext);
         const isImage = IMAGE_EXTS.has(ext);
@@ -743,7 +776,8 @@ function scanGameCaptures({ maxFiles = 250 } = {}) {
         const normKey = fullPath.toLowerCase();
         if (seen.has(normKey)) continue;
         try {
-          const st = fs.statSync(fullPath);
+          const st = await fs.promises.lstat(fullPath);
+          if (st.isSymbolicLink() || !st.isFile()) continue;
           // Skip tiny thumbnails; keep real clips (>= 1 MB) or high-res screenshots (>= 256 KB)
           if (isVideo && st.size < 1024 * 1024) continue;
           if (isImage && st.size < 256 * 1024) continue;
@@ -765,7 +799,11 @@ function scanGameCaptures({ maxFiles = 250 } = {}) {
   };
 
   for (const root of roots) {
-    walk(root, 0);
+    if (scannedEntries >= maxEntries || isTimedOut()) {
+      truncated = true;
+      break;
+    }
+    await walk(root, 0);
   }
 
   clips.sort((a, b) => b.sizeBytes - a.sizeBytes);
@@ -781,6 +819,8 @@ function scanGameCaptures({ maxFiles = 250 } = {}) {
     scannedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
     scannedRoots: roots,
+    scannedEntries,
+    truncated,
     totalCount: trimmed.length,
     totalBytes,
     bySource,
@@ -803,15 +843,36 @@ async function deleteGameCaptures(filePaths = [], { permanent = false } = {}) {
       failed.push({ path: fp, error: 'Refused: file is outside user capture directories.' });
       continue;
     }
+    if (!isAllowedSteamCaptureSubpath(fp)) {
+      failed.push({ path: fp, error: 'Refused: Steam path is outside screenshots or recordings.' });
+      continue;
+    }
+    if (!isSteamUserdataPath(fp) && anticheatGuard.isProtectedPath(fp)) {
+      failed.push({ path: fp, error: 'Refused: path is protected by anti-cheat/game safety guard.' });
+      continue;
+    }
     try {
-      const st = fs.statSync(fp);
+      const lst = fs.lstatSync(fp);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        failed.push({ path: fp, error: 'Refused: target is a symlink or non-file.' });
+        continue;
+      }
+      const realFp = fs.realpathSync(fp);
+      if (!isPathInsideAllowedCaptureRoots(realFp, roots)) {
+        failed.push({ path: fp, error: 'Refused: resolved target is outside user capture directories.' });
+        continue;
+      }
+      if (!isAllowedSteamCaptureSubpath(realFp) || (!isSteamUserdataPath(realFp) && anticheatGuard.isProtectedPath(realFp))) {
+        failed.push({ path: fp, error: 'Refused: resolved target is protected.' });
+        continue;
+      }
       if (!permanent && shell && typeof shell.trashItem === 'function') {
-        await shell.trashItem(fp);
+        await shell.trashItem(realFp);
       } else {
-        fs.unlinkSync(fp);
+        fs.unlinkSync(realFp);
       }
       deleted.push(fp);
-      reclaimedBytes += st.size;
+      reclaimedBytes += lst.size;
     } catch (err) {
       failed.push({ path: fp, error: err?.message || 'Unable to delete file.' });
     }
