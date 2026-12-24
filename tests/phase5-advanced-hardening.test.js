@@ -38,6 +38,7 @@ test('Live Game Profile Watcher applies matched profile, debounces exit, reverts
 
     const watcher = gameProfiles.createGameProfileWatcher({
       userDataPath: tmpDir,
+      enableBackgroundPolling: false,
       exitDebounceTicks: 2,
       minDigestSamples: 2,
       onApplyProfile: async (profile) => {
@@ -80,6 +81,7 @@ test('Live Game Profile Watcher applies matched profile, debounces exit, reverts
     watcher.clearSessionDigests();
     assert.equal(watcher.getSessionDigests().length, 0);
   } finally {
+    watcher.destroy();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
