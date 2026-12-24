@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.3.1",
+      "date": "2026-12-24",
+      "title": "SkullNeel's PC Suite v2.3.1 — Maintenance & Feature Release",
+      "changes": [
+        "Fixed HUD right-edge cropping caused by CSS zoom double-scaling and added ResizeObserver + fonts-ready re-measurement",
+        "fixed TC/BC horizontal centering and edge alignment inside the transparent overlay window",
+        "removed the 650px simulated game frame preview stage from HudStyleGallery (-575 lines)",
+        "filled verified v2.3.0 WinGet InstallerSha256 and updated package.json author",
+        "added SmartScreen/SHA-256 verification docs",
+        "extracted pure updater helpers into updater-utils.js."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.3.0",
       "date": "2026-12-24",
       "title": "SkullNeel's PC Suite v2.3.0 — Maintenance & Feature Release",
