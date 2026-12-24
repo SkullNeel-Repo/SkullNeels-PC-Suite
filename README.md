@@ -68,6 +68,10 @@ npm test
 ## Windows Code Signing, Advisories & Packaging
 
 - **Authenticode Signing & WDSI:** See [`SIGNING.md`](SIGNING.md) for configuring Certum (`WIN_CERT_SHA1`), PFX (`CSC_LINK` / `CSC_KEY_PASSWORD`), or SignPath CI signing, post-sign `sn_telemetry.sha256` synchronization (`scripts/sign-windows.js`), signature verification (`scripts/verify-signatures.ps1`), and Microsoft WDSI submission guidance.
+- **Verifying Downloads & Windows SmartScreen:** Every GitHub Release publishes `SHA256SUMS.txt` and `sbom.cdx.json` with GitHub build provenance attestation. Before running an unsigned community build if SmartScreen prompts **"Windows protected your PC"**, verify the installer checksum matches `SHA256SUMS.txt`:
+  ```powershell
+  Get-FileHash .\SkullNeels-PC-Suite-Setup-2.3.0-x64.exe -Algorithm SHA256
+  ```
 - **Update Advisories Feed:** [`advisories/update-advisories.json`](advisories/update-advisories.json) ships bundled `hold_off` and `caution` package rules (schema v1) alongside remote advisory checks.
 
 ### Running & Building

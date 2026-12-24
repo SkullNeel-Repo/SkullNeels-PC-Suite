@@ -96,7 +96,7 @@
     "nextdns",
     "cloudflare"
   ],
-  "author": "Antigravity",
+  "author": "SkullNeel",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
