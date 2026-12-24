@@ -2186,38 +2186,50 @@ async function getGamingUltraModeStatus(options = {}) {
     $wsStatus = if ($wsSvc) { [string]$wsSvc.Status } else { 'NotInstalled' }
     $wsPaused = [bool]($wsStatus -ne 'Running')
 
+    $priSepLabel = switch ($priSepVal) {
+      38 { 'High Foreground' }
+      40 { 'High (Fixed)' }
+      36 { 'High (Variable)' }
+      24 { 'Long Fixed' }
+      26 { 'Background Favored' }
+      2  { 'Balanced' }
+      0  { 'Balanced' }
+      default { if ($priSepVal -lt 0) { 'Balanced' } else { 'Custom' } }
+    }
+    $netThrottleLabel = if ($isNetThrottled) { 'Off (Low Latency)' } else { 'Standard' }
+
     $checks = @(
       [PSCustomObject]@{
         id = 'power_plan'
         label = 'Windows Power Plan & CPU Min State'
         verified = $powerVerified
-        current = if ($isHighOrUltPlan) { "$schemeName ($schemeGuid)" } elseif ($acMinCpu -ge 0) { "$schemeName · AC Min CPU $acMinCpu%" } else { $schemeName }
+        current = if ($isHighOrUltPlan) { $schemeName } elseif ($acMinCpu -ge 0) { "$schemeName · AC Min CPU $acMinCpu%" } else { $schemeName }
         target = 'Ultimate / High Performance (or AC Min CPU 100%)'
-        location = 'powercfg /getactivescheme'
+        location = 'Windows Power Plan'
       },
       [PSCustomObject]@{
         id = 'priority_control'
         label = 'Foreground Process Scheduler Priority'
         verified = $priSepVerified
-        current = "Win32PrioritySeparation=$priSepHex ($priSepVal)"
-        target = '0x26 (Short, Fixed, High Foreground Boost)'
-        location = 'HKLM\\...\\Control\\PriorityControl'
+        current = $priSepLabel
+        target = 'High Foreground (Short, Fixed)'
+        location = 'Windows Priority Control'
       },
       [PSCustomObject]@{
         id = 'mmcss_network'
         label = 'MMCSS Network Throttling & Responsiveness'
         verified = [bool]($isNetThrottled -and $isSysRespOpt)
-        current = "Throttle=$netThrottleVal · Resp=$sysRespVal%"
-        target = 'NetworkThrottlingIndex=0xFFFFFFFF · SystemResponsiveness=0'
-        location = 'HKLM\\...\\Multimedia\\SystemProfile'
+        current = "Throttling: $netThrottleLabel · Responsiveness: $sysRespVal%"
+        target = 'Throttling Off · Responsiveness 0%'
+        location = 'Windows Multimedia Profile'
       },
       [PSCustomObject]@{
         id = 'mmcss_games'
         label = 'MMCSS Games GPU & Thread Priority'
         verified = $mmcssGamesVerified
-        current = "GPU=$gpuPri · Priority=$cpuPri · Sched=$schedCat"
-        target = 'GPU Priority=8 · Priority=6 · Scheduling=High'
-        location = 'HKLM\\...\\Tasks\\Games'
+        current = "GPU Priority $gpuPri · Priority $cpuPri · $schedCat"
+        target = 'GPU Priority 8 · Priority 6 · High'
+        location = 'Windows Game Scheduling'
       },
       [PSCustomObject]@{
         id = 'game_dvr'

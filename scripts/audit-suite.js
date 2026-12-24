@@ -198,13 +198,32 @@ function checkPowerShellAst(rootDir = REPO_ROOT) {
     '$results | ConvertTo-Json -Depth 4 -Compress'
   ].join('\n');
 
-  const raw = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000 }
-  );
+  const candidates = process.platform === 'win32' ? ['powershell.exe', 'pwsh'] : ['pwsh', 'powershell.exe'];
+  let raw = null;
+  let lastErr = null;
+  for (const bin of candidates) {
+    try {
+      raw = execFileSync(
+        bin,
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000 }
+      );
+      lastErr = null;
+      break;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  let parsed = JSON.parse(raw.trim() || '[]');
+  if (raw === null && lastErr) {
+    return { ok: true, checkedCount: 0, skipped: true, skipReason: 'PowerShell not available on this host', failures: [] };
+  }
+
+  let parsed = JSON.parse((raw || '').trim() || '[]');
   if (!Array.isArray(parsed)) parsed = [parsed];
 
   const failures = [];

@@ -55,14 +55,19 @@ function registerExtendedIpcRoutes({
 
       // Fast path: update & show the unified Telemetry Deck HUD immediately (zero PowerShell wait)
       const applyHudTask = async () => {
-        const wantsHudAction = (profile.hudCorner && profile.hudCorner !== 'unchanged') || profile.autoShowHud !== false;
+        const prefMode = ['compact', 'important', 'detailed', 'off'].includes(profile.hudMode)
+          ? profile.hudMode
+          : 'default';
+        const wantsHudAction = prefMode !== 'default'
+          || (profile.hudCorner && profile.hudCorner !== 'unchanged')
+          || profile.autoShowHud !== false;
         if (!wantsHudAction) return;
         const curSettings = trayModule.loadSettings();
         baseline.statsHudCorner = curSettings.statsHudCorner || 'top-left';
         baseline.statsHudMode = curSettings.statsHudMode || (curSettings.showStatsOverlay ? 'compact' : 'off');
         baseline.showStatsOverlay = Boolean(curSettings.showStatsOverlay || baseline.statsHudMode !== 'off');
 
-        if (profile.hudCorner === 'hidden') {
+        if (prefMode === 'off' || profile.hudCorner === 'hidden') {
           const nextSettings = trayModule.saveSettings({ statsHudMode: 'off', showStatsOverlay: false, _skipStartupSync: true });
           hardware.setOverlayActive?.(false);
           overlay.destroyOverlay?.();
@@ -71,14 +76,14 @@ function registerExtendedIpcRoutes({
             getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
           } catch {}
           getTrayManager?.()?.rebuildMenu?.();
-          applied.push('HUD: Hidden');
+          applied.push('HUD: Off during game');
         } else {
           const targetCorner = (profile.hudCorner && profile.hudCorner !== 'unchanged')
             ? profile.hudCorner
             : (curSettings.statsHudCorner || 'top-left');
           const curMode = (curSettings.statsHudMode && curSettings.statsHudMode !== 'off') ? curSettings.statsHudMode : 'compact';
-          const shouldShow = Boolean(profile.autoShowHud !== false || baseline.showStatsOverlay);
-          const nextMode = shouldShow ? curMode : 'off';
+          const shouldShow = Boolean(prefMode !== 'default' || profile.autoShowHud !== false || baseline.showStatsOverlay);
+          const nextMode = !shouldShow ? 'off' : (prefMode !== 'default' ? prefMode : curMode);
           const nextSettings = trayModule.saveSettings({
             statsHudCorner: targetCorner,
             statsHudMode: nextMode,
@@ -115,7 +120,8 @@ function registerExtendedIpcRoutes({
             getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
           } catch {}
           getTrayManager?.()?.rebuildMenu?.();
-          applied.push(shouldShow ? `HUD: ${targetCorner} (${nextMode})` : `HUD: ${targetCorner}`);
+          const modeLabel = nextMode.charAt(0).toUpperCase() + nextMode.slice(1);
+          applied.push(shouldShow ? `HUD: ${modeLabel} · ${targetCorner}` : `HUD: ${targetCorner}`);
         }
       };
 

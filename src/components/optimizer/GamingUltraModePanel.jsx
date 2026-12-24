@@ -15,8 +15,8 @@ const GAMING_CHECK_TOOLTIPS = {
   },
   mmcss_network: {
     tier: 'safe_recommended',
-    recommendation: 'Recommended for online competitive gaming. Fully reversible to Windows defaults (Throttling=10, Responsiveness=20).',
-    osImpact: 'Removes Windows multimedia packet throttling (0xFFFFFFFF) and minimizes background CPU reservation for lower packet jitter.'
+    recommendation: 'Recommended for online competitive gaming. Fully reversible to Windows defaults.',
+    osImpact: 'Removes Windows multimedia packet throttling and minimizes background CPU reservation for lower packet jitter.'
   },
   mmcss_games: {
     tier: 'safe_recommended',
@@ -26,7 +26,7 @@ const GAMING_CHECK_TOOLTIPS = {
   priority_control: {
     tier: 'safe_recommended',
     recommendation: 'Safe OS-wide foreground boost. Ideal for competitive low-latency input; reverts automatically on Restore Balanced.',
-    osImpact: 'Sets Win32PrioritySeparation=0x26 (short fixed quantums, high foreground boost) to sharpen mouse/keyboard input consistency.'
+    osImpact: 'Uses short, fixed CPU time slices with high foreground boost to sharpen mouse and keyboard input consistency.'
   },
   game_dvr: {
     tier: 'safe_recommended',
@@ -44,6 +44,24 @@ const safeText = (v, fallback = '') => {
   if (v === null || v === undefined || typeof v === 'object') return fallback;
   const s = String(v).trim();
   return s === '[object Object]' ? fallback : s;
+};
+
+const plainSystemText = (v, fallback = '') => {
+  const s = safeText(v, fallback);
+  if (!s) return fallback;
+  return s
+    .replace(/Win32PrioritySeparation\s*=\s*0x26\s*\(\s*38[^)]*\)/gi, 'High Foreground (Short Quantum)')
+    .replace(/Win32PrioritySeparation\s*=\s*0x26/gi, 'High Foreground')
+    .replace(/Win32PrioritySeparation\s*=\s*0x0?2\s*\(\s*2[^)]*\)/gi, 'Balanced (Windows Default)')
+    .replace(/Win32PrioritySeparation\s*=\s*0x0?2/gi, 'Balanced')
+    .replace(/Win32PrioritySeparation\s*=\s*0x[0-9a-f]+(?:\s*\([^)]*\))?/gi, 'Custom Foreground Priority')
+    .replace(/NetworkThrottlingIndex\s*=\s*0xFFFFFFFF/gi, 'Packet Throttling Off')
+    .replace(/\(?\b0x26\b\)?/gi, 'High Foreground')
+    .replace(/\(?\b0x0?2\b\)?/gi, 'Balanced')
+    .replace(/\(?\b0xFFFFFFFF\b\)?/gi, 'Disabled')
+    .replace(/\s*\([0-9a-fA-F-]{36}\)\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 };
 
 export default function GamingUltraModePanel({ onLog, isAdmin }) {
@@ -95,7 +113,7 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
       title: `${targetState ? 'Engaging' : 'Restoring'} Gaming Ultra Mode`,
       type: 'info',
       message: targetState
-        ? 'Applying Windows Power Plan, Foreground Scheduler Priority (0x26), MMCSS Network & Games GPU Priority, disabling Game DVR, enabling Game Mode, and pausing WSearch...'
+        ? 'Applying Windows Power Plan, Foreground Scheduler Priority, MMCSS Network & Games GPU Priority, disabling Game DVR, enabling Game Mode, and pausing WSearch...'
         : 'Restoring prior Windows Power Plan, Foreground Scheduler Priority, MMCSS defaults, Game DVR state, and WSearch service...'
     });
 
@@ -206,13 +224,13 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
                 </span>
                 {gamingMode.powerScheme && (
                   <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/50 border border-cyan-500/35 px-2 py-0.5 rounded-full">
-                    Active OS Plan: {safeText(gamingMode.powerScheme)}
+                    Active OS Plan: {plainSystemText(gamingMode.powerScheme)}
                   </span>
                 )}
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed font-sans max-w-2xl">
-                Applies and reads back real Windows settings: activates Ultimate/High Performance (or verified 100% AC CPU state on Modern Standby), boosts Foreground Process Scheduler Priority (Win32PrioritySeparation=0x26), tunes MMCSS Network &amp; Games GPU/Thread priority, disables Game DVR capture, enables Game Mode, and pauses WSearch — 100% user-mode and anti-cheat safe.
+                Applies and reads back real Windows settings: activates Ultimate/High Performance (or verified 100% AC CPU state on Modern Standby), boosts Foreground Process Scheduler Priority (High Foreground), tunes MMCSS Network &amp; Games GPU/Thread priority, disables Game DVR capture, enables Game Mode, and pauses WSearch — 100% user-mode and anti-cheat safe.
               </p>
 
               {!isAdmin && (
@@ -257,7 +275,7 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
               recommendation={onBattery
                 ? 'On battery now — plug into AC power before engaging to prevent rapid battery drain and high fan noise.'
                 : 'Safe on AC desktops & plugged-in laptops. Restores your exact prior Windows power plan, registry keys, and WSearch service in one click.'}
-              osImpact="Simultaneously applies & verifies 6 real Windows subsystems: Power Plan (0% core parking), Win32PrioritySeparation=0x26, MMCSS Network & Games GPU Priority, Game DVR off / Game Mode on, and temporary WSearch pause."
+              osImpact="Simultaneously applies & verifies 6 real Windows subsystems: Power Plan (0% core parking), High Foreground Scheduler Priority, MMCSS Network & Games GPU Priority, Game DVR off / Game Mode on, and temporary WSearch pause."
               subsystem="powercfg + HKLM PriorityControl + MMCSS + GameConfigStore + WSearch"
               compact={false}
             />
@@ -317,11 +335,11 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-2.5 font-mono">
           {(checks.length > 0 ? checks : [
             { id: 'power_plan', label: 'Windows Power Plan & CPU Min State', verified: false, current: gamingMode.powerScheme || 'Not queried', target: 'Ultimate / High Performance (or AC Min CPU 100%)', location: 'powercfg /getactivescheme' },
-            { id: 'priority_control', label: 'Foreground Process Scheduler Priority', verified: false, current: 'Standard Windows default', target: '0x26 (Short, Fixed, High Foreground Boost)', location: 'HKLM\\...\\Control\\PriorityControl' },
-            { id: 'mmcss_network', label: 'MMCSS Network Throttling & Responsiveness', verified: false, current: 'Standard Windows default', target: 'NetworkThrottlingIndex=0xFFFFFFFF · SystemResponsiveness=0', location: 'HKLM\\...\\Multimedia\\SystemProfile' },
-            { id: 'mmcss_games', label: 'MMCSS Games GPU & Thread Priority', verified: false, current: 'Standard Windows default', target: 'GPU Priority=8 · Priority=6 · Scheduling=High', location: 'HKLM\\...\\Tasks\\Games' },
-            { id: 'game_dvr', label: 'Background Game DVR Capture & Game Mode', verified: false, current: 'Click VERIFY OS to inspect', target: 'GameDVR=0 · AppCapture=0 · GameMode=1', location: 'HKCU\\System\\GameConfigStore' },
-            { id: 'wsearch', label: 'Windows Search Disk Indexer (WSearch)', verified: false, current: 'Click VERIFY OS to inspect', target: 'Stopped while gaming', location: 'Service: WSearch' }
+            { id: 'priority_control', label: 'Foreground Process Scheduler Priority', verified: false, current: 'Balanced (Windows Default)', target: 'High Foreground (Short, Fixed)', location: 'Windows Priority Control' },
+            { id: 'mmcss_network', label: 'MMCSS Network Throttling & Responsiveness', verified: false, current: 'Windows Default', target: 'Packet Throttling Off · Responsiveness 0%', location: 'Windows Multimedia Profile' },
+            { id: 'mmcss_games', label: 'MMCSS Games GPU & Thread Priority', verified: false, current: 'Windows Default', target: 'GPU Priority 8 · Priority 6 · High Scheduling', location: 'Windows Game Scheduling' },
+            { id: 'game_dvr', label: 'Background Game DVR Capture & Game Mode', verified: false, current: 'Click VERIFY OS to inspect', target: 'Game DVR Off · Game Mode On', location: 'Windows Game Config' },
+            { id: 'wsearch', label: 'Windows Search Disk Indexer (WSearch)', verified: false, current: 'Click VERIFY OS to inspect', target: 'Paused while gaming', location: 'Service: WSearch' }
           ]).map((chk) => (
             <div
               key={chk.id}
@@ -351,11 +369,11 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
                   </span>
                 </div>
               </div>
-              <div className="text-[10px] text-cyan-300 truncate" title={chk.current}>
-                OS Now: {safeText(chk.current, 'Unknown')}
+              <div className="text-[10px] text-cyan-300 truncate" title={plainSystemText(chk.current, 'Unknown')}>
+                OS Now: {plainSystemText(chk.current, 'Unknown')}
               </div>
-              <div className="text-[9.5px] text-slate-400 truncate" title={chk.target}>
-                Target: {safeText(chk.target)}
+              <div className="text-[9.5px] text-slate-400 truncate" title={plainSystemText(chk.target)}>
+                Target: {plainSystemText(chk.target)}
               </div>
               <div className="text-[9px] text-slate-500 truncate">{safeText(chk.location)}</div>
             </div>

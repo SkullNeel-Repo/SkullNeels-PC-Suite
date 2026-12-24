@@ -104,7 +104,7 @@ test('Stage 14: Option C Side-Edge HUD layout, alignment, empty-capacity % micro
 
   const overlayHtml = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
   assert.ok(overlayHtml.includes('.compact-bar') && overlayHtml.includes('.imp-card') && overlayHtml.includes('.det-card'), 'overlay.html must style unified 3-variant Telemetry Deck');
-  assert.ok(!/backdrop-filter/i.test(overlayHtml), 'overlay.html must have zero DWM backdrop-filter blur');
+  assert.ok(/backdrop-filter:\s*blur\(/i.test(overlayHtml), 'overlay.html must use frosted glass backdrop-filter blur');
   assert.ok(overlayHtml.includes('fg-badge'), 'overlay.html must style auto-detected FG badge');
 
   const overlayRenderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');

@@ -301,17 +301,17 @@ export function createWebElectronAPI() {
         id: 'priority_control',
         label: 'Foreground Process Scheduler Priority',
         verified: isOn,
-        current: isOn ? 'Win32PrioritySeparation=0x26 (38 · Short Quantum, High Foreground Boost)' : 'Win32PrioritySeparation=0x02 (2 · Windows Default)',
-        target: 'Win32PrioritySeparation=0x26 (38 · Low-Latency Foreground Gaming)',
-        location: 'HKLM\\...\\Control\\PriorityControl'
+        current: isOn ? 'High Foreground (Short Quantum)' : 'Balanced (Windows Default)',
+        target: 'High Foreground (Short, Fixed)',
+        location: 'Windows Priority Control'
       },
       {
         id: 'game_dvr',
         label: 'Background Game DVR Capture & Game Mode',
         verified: isOn,
-        current: isOn ? 'GameDVR=0 · AppCapture=0 · GameMode=1' : 'GameDVR=1 · AppCapture=1',
-        target: 'GameDVR=0 · AppCapture=0 · GameMode=1',
-        location: 'HKCU\\System\\GameConfigStore'
+        current: isOn ? 'Game DVR Off · Game Mode On' : 'Game DVR On',
+        target: 'Game DVR Off · Game Mode On',
+        location: 'Windows Game Config'
       },
       {
         id: 'wsearch',
@@ -1704,22 +1704,26 @@ export function createWebElectronAPI() {
     getGameProfiles: async () => {
       if (!window.__snGameProfiles) {
         window.__snGameProfiles = [
-          { id: 'gp-cs2', name: 'Counter-Strike 2', processName: 'cs2.exe', enabled: true, powerPlan: 'ultimate_performance', priorityMode: 'high_foreground', gamingUltraMode: true, hudCorner: 'top-left', dnsPresetId: 'cloudflare', autoShowHud: true, notes: 'Low-latency esports setup' },
-          { id: 'gp-cp2077', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', enabled: true, powerPlan: 'high_performance', priorityMode: 'high_foreground', gamingUltraMode: false, hudCorner: 'top-right', dnsPresetId: 'unchanged', autoShowHud: true, notes: 'Frame-time HUD monitoring' }
+          { id: 'gp-cs2', name: 'Counter-Strike 2', processName: 'cs2.exe', enabled: true, powerPlan: 'ultimate_performance', priorityMode: 'high_foreground', gamingUltraMode: true, hudCorner: 'top-left', hudMode: 'compact', dnsPresetId: 'cloudflare', autoShowHud: true, notes: 'Low-latency esports setup' },
+          { id: 'gp-cp2077', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', enabled: true, powerPlan: 'high_performance', priorityMode: 'high_foreground', gamingUltraMode: false, hudCorner: 'top-right', hudMode: 'detailed', dnsPresetId: 'unchanged', autoShowHud: true, notes: 'Frame-time HUD monitoring' }
         ];
       }
+      const validModes = ['default', 'compact', 'important', 'detailed', 'off'];
       return window.__snGameProfiles.map((p) => ({
         priorityMode: 'high_foreground',
         gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
-        ...p
+        ...p,
+        hudMode: validModes.includes(p.hudMode) ? p.hudMode : 'default'
       }));
     },
     saveGameProfiles: async (profiles) => {
+      const validModes = ['default', 'compact', 'important', 'detailed', 'off'];
       window.__snGameProfiles = Array.isArray(profiles)
         ? profiles.map((p) => ({
             priorityMode: 'high_foreground',
             gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
-            ...p
+            ...p,
+            hudMode: validModes.includes(p.hudMode) ? p.hudMode : 'default'
           }))
         : [];
       return {
@@ -2185,6 +2189,7 @@ export function createWebElectronAPI() {
       if (!previousHudSnapshot) {
         previousHudSnapshot = {
           showStatsOverlay: overlayEnabled,
+          statsHudMode: traySettings.statsHudMode || 'compact',
           statsHudCorner: traySettings.statsHudCorner,
           gamingUltraActive: Boolean(gamingStatus?.active)
         };
@@ -2201,24 +2206,28 @@ export function createWebElectronAPI() {
         appliedActions.push('Power: Balanced');
       }
       if (priorityMode !== 'unchanged') {
-        appliedActions.push('Priority: High Foreground (0x26) + MMCSS Games');
+        appliedActions.push('Priority: High Foreground + Game Scheduling');
       }
-      const wantsHud = found.hudCorner !== 'hidden' && found.autoShowHud !== false;
-      if (found.hudCorner === 'hidden') {
+      const prefHudMode = ['compact', 'important', 'detailed', 'off'].includes(found.hudMode) ? found.hudMode : 'default';
+      const wantsHud = prefHudMode !== 'off' && found.hudCorner !== 'hidden' && found.autoShowHud !== false;
+      if (prefHudMode === 'off' || found.hudCorner === 'hidden') {
         overlayEnabled = false;
-        traySettings = { ...traySettings, showStatsOverlay: false };
+        traySettings = { ...traySettings, statsHudMode: 'off', showStatsOverlay: false };
         overlayEmitter.emit(false);
         traySettingsEmitter.emit({ ...traySettings });
-        appliedActions.push('HUD: Hidden during game');
+        appliedActions.push('HUD: Off during game');
       } else if (wantsHud) {
         const nextCorner = (found.hudCorner && found.hudCorner !== 'unchanged')
           ? found.hudCorner
           : traySettings.statsHudCorner;
+        const nextMode = prefHudMode !== 'default'
+          ? prefHudMode
+          : ((traySettings.statsHudMode && traySettings.statsHudMode !== 'off') ? traySettings.statsHudMode : 'compact');
         overlayEnabled = true;
-        traySettings = { ...traySettings, showStatsOverlay: true, statsHudCorner: nextCorner };
+        traySettings = { ...traySettings, statsHudMode: nextMode, showStatsOverlay: true, statsHudCorner: nextCorner };
         overlayEmitter.emit(true);
         traySettingsEmitter.emit({ ...traySettings });
-        appliedActions.push(`HUD: ${nextCorner} (Auto-Shown)`);
+        appliedActions.push(`HUD: ${nextMode.charAt(0).toUpperCase() + nextMode.slice(1)} · ${nextCorner}`);
       } else if (found.hudCorner && found.hudCorner !== 'unchanged') {
         traySettings = { ...traySettings, statsHudCorner: found.hudCorner };
         traySettingsEmitter.emit({ ...traySettings });
@@ -2236,6 +2245,7 @@ export function createWebElectronAPI() {
           priorityMode,
           gamingUltraMode: wantsUltra,
           hudCorner: found.hudCorner,
+          hudMode: prefHudMode,
           autoShowHud: found.autoShowHud !== false,
           detectionSource: 'manual',
           appliedActions,
@@ -2253,9 +2263,11 @@ export function createWebElectronAPI() {
         gamingStatus = buildGamingUltraSnapshot(false);
       }
       if (previousHudSnapshot) {
-        overlayEnabled = Boolean(previousHudSnapshot.showStatsOverlay);
+        const restoredMode = previousHudSnapshot.statsHudMode || (previousHudSnapshot.showStatsOverlay ? 'compact' : 'off');
+        overlayEnabled = restoredMode !== 'off' && Boolean(previousHudSnapshot.showStatsOverlay);
         traySettings = {
           ...traySettings,
+          statsHudMode: restoredMode,
           showStatsOverlay: overlayEnabled,
           statsHudCorner: previousHudSnapshot.statsHudCorner || traySettings.statsHudCorner
         };

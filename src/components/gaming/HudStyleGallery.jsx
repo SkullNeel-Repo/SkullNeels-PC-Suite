@@ -349,9 +349,12 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
       <div
         data-testid="hud-deck-preview"
         data-hud-preview-mode="compact"
-        className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-white/20 whitespace-nowrap font-mono shadow-lg"
+        className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-white/25 whitespace-nowrap font-mono"
         style={{
-          background: 'linear-gradient(90deg, rgba(8,11,16,0.72) 0%, rgba(12,16,23,0.64) 100%)',
+          background: 'linear-gradient(90deg, rgba(8,12,19,0.76) 0%, rgba(12,17,26,0.70) 100%)',
+          backdropFilter: 'blur(14px) saturate(140%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(140%)',
+          boxShadow: '0 6px 20px rgba(0,0,0,0.50), inset 0 1px 0 rgba(255,255,255,0.14)',
           borderLeft: `2.5px solid ${rail}`,
           textShadow: '0 1px 2px rgba(0,0,0,0.85)',
           opacity,
@@ -399,9 +402,12 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
       <div
         data-testid="hud-deck-preview"
         data-hud-preview-mode="important"
-        className="relative w-[274px] rounded-[10px] border border-white/20 overflow-hidden shadow-xl"
+        className="relative w-[274px] rounded-[10px] border border-white/25 overflow-hidden"
         style={{
-          background: 'linear-gradient(165deg, rgba(10,14,21,0.74) 0%, rgba(7,10,15,0.66) 100%)',
+          background: 'linear-gradient(165deg, rgba(8,12,19,0.78) 0%, rgba(10,15,24,0.70) 100%)',
+          backdropFilter: 'blur(14px) saturate(140%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(140%)',
+          boxShadow: '0 10px 30px rgba(0,0,0,0.54), inset 0 1px 0 rgba(255,255,255,0.14)',
           borderTop: `2px solid ${rail}`,
           textShadow: '0 1px 2px rgba(0,0,0,0.85)',
           opacity,
@@ -463,9 +469,12 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
     <div
       data-testid="hud-deck-preview"
       data-hud-preview-mode="detailed"
-      className="relative w-[300px] rounded-[11px] border border-white/20 p-2.5 overflow-hidden shadow-2xl"
+      className="relative w-[300px] rounded-[11px] border border-white/25 p-2.5 overflow-hidden"
       style={{
-        background: 'linear-gradient(175deg, rgba(10,13,19,0.75) 0%, rgba(7,9,14,0.68) 100%)',
+        background: 'linear-gradient(175deg, rgba(8,12,19,0.80) 0%, rgba(10,14,22,0.72) 100%)',
+        backdropFilter: 'blur(14px) saturate(140%)',
+        WebkitBackdropFilter: 'blur(14px) saturate(140%)',
+        boxShadow: '0 14px 36px rgba(0,0,0,0.58), inset 0 1px 0 rgba(255,255,255,0.14)',
         borderTop: `2px solid ${rail}`,
         textShadow: '0 1px 2px rgba(0,0,0,0.85)',
         opacity,
@@ -811,13 +820,15 @@ export default function HudStyleGallery({
           className="relative min-h-[650px] rounded-2xl border border-white/10 overflow-hidden flex items-center justify-center"
           style={{
             background:
-              'radial-gradient(ellipse at 65% 25%, rgba(255,148,77,0.32), transparent 45%), ' +
-              'radial-gradient(ellipse at 25% 75%, rgba(34,211,238,0.22), transparent 45%), ' +
-              'linear-gradient(155deg, #1b2434 0%, #2a222b 42%, #131823 75%, #0b0e14 100%)'
+              'radial-gradient(ellipse at 18% 18%, rgba(255,214,153,0.28), transparent 38%), ' +
+              'radial-gradient(ellipse at 68% 26%, rgba(255,148,77,0.34), transparent 44%), ' +
+              'radial-gradient(ellipse at 25% 75%, rgba(34,211,238,0.24), transparent 44%), ' +
+              'repeating-linear-gradient(135deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 2px, transparent 2px, transparent 28px), ' +
+              'linear-gradient(155deg, #27344a 0%, #3a2d38 42%, #172030 75%, #0b0e14 100%)'
           }}
         >
-          <div className="pointer-events-none text-center text-white/15 font-mono text-[11px] uppercase tracking-[0.18em]">
-            Simulated Game Frame · Translucent Glass · 0% Hook
+          <div className="pointer-events-none text-center text-white/20 font-mono text-[11px] uppercase tracking-[0.18em]">
+            Simulated Game Frame · Frosted Glass Pane
           </div>
           <div className={`absolute z-10 transition-all duration-150 ${anchorPosClass}`}>
             <DeckCardPreview
@@ -1058,9 +1069,9 @@ export default function HudStyleGallery({
             </div>
 
             <div className="pt-2 border-t border-white/[0.06] flex flex-wrap gap-2 text-[10px] font-mono text-slate-400">
-              <span>• Logo watermark across all 3 variants</span>
+              <span>• Frosted glass pane for crisp visibility</span>
               <span>• Blank game title when idle</span>
-              <span>• Online-only contextual ping (0-hook)</span>
+              <span>• Online-only contextual ping</span>
             </div>
           </div>
 

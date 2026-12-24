@@ -30,6 +30,7 @@ const EMPTY_FORM = {
   priorityMode: 'high_foreground',
   gamingUltraMode: true,
   hudCorner: 'middle-left',
+  hudMode: 'compact',
   dnsPresetId: 'unchanged',
   autoShowHud: true,
   notes: ''
@@ -39,14 +40,30 @@ const HUD_POSITION_OPTIONS = [
   { value: 'top-left', label: 'Top Left' },
   { value: 'top-center', label: 'Top Center' },
   { value: 'top-right', label: 'Top Right' },
-  { value: 'middle-left', label: 'Middle Left (Avoids Corners)' },
-  { value: 'middle-right', label: 'Middle Right (Avoids Corners)' },
+  { value: 'middle-left', label: 'Middle Left' },
+  { value: 'middle-right', label: 'Middle Right' },
   { value: 'bottom-left', label: 'Bottom Left' },
   { value: 'bottom-center', label: 'Bottom Center' },
   { value: 'bottom-right', label: 'Bottom Right' },
   { value: 'hidden', label: 'Hide HUD During Game' },
   { value: 'unchanged', label: 'Keep Current HUD' }
 ];
+
+const HUD_MODE_OPTIONS = [
+  { value: 'default', label: 'Keep Current Mode' },
+  { value: 'compact', label: 'Compact' },
+  { value: 'important', label: 'Important' },
+  { value: 'detailed', label: 'Detailed' },
+  { value: 'off', label: 'Off (Hidden)' }
+];
+
+const HUD_MODE_LABELS = {
+  default: 'Current',
+  compact: 'Compact',
+  important: 'Important',
+  detailed: 'Detailed',
+  off: 'Off'
+};
 
 const POWER_PLAN_LABELS = {
   ultimate_performance: 'Ultimate Performance',
@@ -56,7 +73,7 @@ const POWER_PLAN_LABELS = {
 };
 
 const PRIORITY_MODE_LABELS = {
-  high_foreground: 'High Foreground (0x26)',
+  high_foreground: 'High Foreground',
   unchanged: 'Unchanged'
 };
 
@@ -324,8 +341,9 @@ export default function GameProfilesPanel({ onLog }) {
       priorityMode: form.priorityMode,
       gamingUltraMode: Boolean(form.gamingUltraMode),
       hudCorner: form.hudCorner,
+      hudMode: form.hudCorner === 'hidden' ? 'off' : form.hudMode,
       dnsPresetId: form.dnsPresetId,
-      autoShowHud: Boolean(form.autoShowHud),
+      autoShowHud: Boolean(form.autoShowHud && form.hudMode !== 'off'),
       notes: form.notes.trim()
     };
     const ok = await persistProfiles([...profiles, newProfile], 'Game Profile Added');
@@ -447,7 +465,7 @@ export default function GameProfilesPanel({ onLog }) {
                 safetyTier="safe_recommended"
                 recommendation="Keep ON for automatic zero-touch power plan, foreground scheduler priority, and HUD positioning when a configured game starts."
                 osImpact="Uses <0.1% idle CPU via ETW + native tasklist (5s cadence, skipped automatically when ETW is active). Restores your baseline automatically on game exit."
-                subsystem="Read-only process list + powercfg + Win32PrioritySeparation + Boxless Halo HUD"
+                subsystem="Read-only process list + Windows Power Plan + Foreground Priority + Frosted Glass HUD"
               />
             </div>
             <div className="inline-flex items-center gap-1">
@@ -521,7 +539,7 @@ export default function GameProfilesPanel({ onLog }) {
         safety={{
           tier: 'safe_recommended',
           plainSummary: 'Uses read-only ETW telemetry & native tasklist.exe process queries (zero PowerShell spikes, zero DLL injection, zero hooks) — safe to apply while a game is already open.',
-          nativeMethod: 'User-mode ETW + tasklist.exe polling with verified powercfg, foreground priority (0x26), and Auto-HUD revert on exit.'
+          nativeMethod: 'Read-only process polling with verified Power Plan, High Foreground priority, and automatic HUD mode/position restore on exit.'
         }}
       />
 
@@ -730,11 +748,11 @@ export default function GameProfilesPanel({ onLog }) {
             <div className="flex items-center justify-between gap-1">
               <label htmlFor="gp-priority-mode" className="text-[10px] text-slate-400 uppercase block whitespace-nowrap">Priority</label>
               <OptimizerInfoTooltip
-                title="Foreground Process Scheduler Priority (0x26)"
+                title="Foreground Process Scheduler Priority"
                 safetyTier="safe_recommended"
                 recommendation="Recommended ON for competitive shooters and frame-paced titles. 100% OS-level — never touches game memory or anti-cheat."
-                osImpact="Shortens thread quantum & boosts foreground window priority via Win32PrioritySeparation=0x26 + MMCSS Games (GPU Priority 8), lowering input jitter."
-                subsystem="HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl & MMCSS\\Tasks\\Games"
+                osImpact="Prioritizes the active game window with short, responsive CPU time slices and high GPU scheduling priority to reduce input jitter."
+                subsystem="Windows Priority Control & Game Scheduling"
               />
             </div>
             <select
@@ -743,7 +761,7 @@ export default function GameProfilesPanel({ onLog }) {
               onChange={(e) => setForm((f) => ({ ...f, priorityMode: e.target.value }))}
               className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
             >
-              <option value="high_foreground">High (0x26)</option>
+              <option value="high_foreground">High Foreground</option>
               <option value="unchanged">Unchanged</option>
             </select>
           </div>
@@ -751,11 +769,11 @@ export default function GameProfilesPanel({ onLog }) {
             <div className="flex items-center justify-between gap-1">
               <label htmlFor="gp-hud-corner" className="text-[10px] text-slate-400 uppercase block">HUD Zone</label>
               <OptimizerInfoTooltip
-                title="Per-Game HUD Zone & Auto-Show Overlay"
+                title="Per-Game HUD Zone & Preferred Mode"
                 safetyTier="safe_recommended"
                 recommendation="Pick Middle Left or Middle Right to avoid blocking in-game minimaps, kill feeds, and health bars at screen corners."
-                osImpact="Automatically switches ON and anchors the transparent Boxless Halo FPS HUD above borderless/windowed games, then restores your prior HUD state on exit."
-                subsystem="Click-through Always-On-Top Electron OSD (zero DLL/DirectX hooks)"
+                osImpact="Automatically switches to your preferred HUD mode and zone when this game launches, then restores your previous HUD state on exit."
+                subsystem="Always-On-Top Frosted Glass Overlay (zero hooks)"
               />
             </div>
             <select
@@ -764,6 +782,7 @@ export default function GameProfilesPanel({ onLog }) {
               onChange={(e) => setForm((f) => ({
                 ...f,
                 hudCorner: e.target.value,
+                hudMode: e.target.value === 'hidden' ? 'off' : (f.hudMode === 'off' ? 'compact' : f.hudMode),
                 autoShowHud: e.target.value === 'hidden' ? false : f.autoShowHud
               }))}
               className="w-full sn-select rounded-lg px-2 py-1.5 text-xs"
@@ -810,18 +829,33 @@ export default function GameProfilesPanel({ onLog }) {
             <label className="inline-flex items-center gap-2 text-[11px] font-sans text-slate-200 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={form.hudCorner !== 'hidden' && Boolean(form.autoShowHud)}
-                disabled={form.hudCorner === 'hidden'}
+                checked={form.hudCorner !== 'hidden' && form.hudMode !== 'off' && Boolean(form.autoShowHud)}
+                disabled={form.hudCorner === 'hidden' || form.hudMode === 'off'}
                 onChange={(e) => setForm((f) => ({ ...f, autoShowHud: e.target.checked }))}
                 className="accent-[#ff5500] w-3.5 h-3.5 rounded cursor-pointer"
               />
               <span>
-                <strong className="text-white">Auto-Turn On &amp; Show Performance HUD</strong> when this game launches (restores prior HUD state on exit)
+                <strong className="text-white">Preferred HUD Mode</strong> when this game launches (auto-restores previous HUD on exit)
               </span>
             </label>
-            <span className="text-[10px] font-mono text-cyan-300/90">
-              {form.hudCorner === 'hidden' ? 'HUD hidden during match' : form.autoShowHud ? 'Auto-HUD armed' : 'Keeps HUD manual'}
-            </span>
+            <div className="flex items-center gap-2">
+              <select
+                id="gp-hud-mode"
+                aria-label="Preferred HUD mode for this game"
+                value={form.hudCorner === 'hidden' ? 'off' : form.hudMode}
+                disabled={form.hudCorner === 'hidden'}
+                onChange={(e) => setForm((f) => ({
+                  ...f,
+                  hudMode: e.target.value,
+                  autoShowHud: e.target.value === 'off' ? false : true
+                }))}
+                className="sn-select rounded-lg px-2 py-1 text-[10.5px]"
+              >
+                {HUD_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
       </form>
@@ -838,7 +872,7 @@ export default function GameProfilesPanel({ onLog }) {
             return (
               <div
                 key={prof.id}
-                className={`chrono-well rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border transition ${
+                className={`chrono-well rounded-xl p-3.5 flex flex-col justify-between gap-2.5 border transition ${
                   isEngaged
                     ? 'border-emerald-400/60 bg-emerald-950/20'
                     : prof.enabled
@@ -846,9 +880,9 @@ export default function GameProfilesPanel({ onLog }) {
                       : 'border-white/5 opacity-70'
                 }`}
               >
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-white truncate">{prof.name}</span>
+                    <span className="text-xs font-bold text-white">{prof.name}</span>
                     <code className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/50 text-cyan-300 border border-white/10">
                       {prof.processName}
                     </code>
@@ -858,16 +892,16 @@ export default function GameProfilesPanel({ onLog }) {
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-mono text-slate-400">
                     <span>Ultra Mode: <strong className={(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance') ? 'text-[#ff7029]' : 'text-slate-400'}>{(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance') ? 'ON (Auto-Revert)' : 'OFF'}</strong></span>
                     <span>• Plan: <strong className="text-slate-200">{POWER_PLAN_LABELS[prof.powerPlan] || prof.powerPlan}</strong></span>
                     <span>• Priority: <strong className="text-cyan-300">{PRIORITY_MODE_LABELS[prof.priorityMode || (prof.powerPlan !== 'unchanged' ? 'high_foreground' : 'unchanged')]}</strong></span>
-                    <span>• HUD: <strong className="text-slate-200">{prof.hudCorner}</strong></span>
-                    <span>• Auto-HUD: <strong className={prof.hudCorner !== 'hidden' && prof.autoShowHud !== false ? 'text-emerald-300' : 'text-slate-400'}>{prof.hudCorner === 'hidden' ? 'Hidden' : prof.autoShowHud !== false ? 'Auto-Show ON' : 'Manual'}</strong></span>
+                    <span>• HUD Mode: <strong className="text-emerald-300">{prof.hudCorner === 'hidden' ? 'Off' : (HUD_MODE_LABELS[prof.hudMode] || 'Current')}</strong></span>
+                    <span>• Zone: <strong className="text-slate-200">{prof.hudCorner}</strong></span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-white/[0.06]">
                   <button
                     type="button"
                     onClick={() => handleToggleGamingUltraMode(prof.id)}

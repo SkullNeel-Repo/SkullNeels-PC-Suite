@@ -10,6 +10,7 @@ const WATCHER_SETTINGS_FILE_NAME = 'game_watcher_settings.json';
 const ACTIVE_BASELINE_FILE_NAME = 'active_game_baseline.json';
 const VALID_POWER_PLANS = new Set(['unchanged', 'balanced', 'high_performance', 'ultimate_performance']);
 const VALID_PRIORITY_MODES = new Set(['unchanged', 'high_foreground']);
+const VALID_HUD_MODES = new Set(['default', 'compact', 'important', 'detailed', 'off']);
 const VALID_HUD_CORNERS = new Set([
   'unchanged',
   'top-left',
@@ -176,6 +177,12 @@ function normalizeGameProfile(raw, idx = 0) {
     ? Boolean(raw.gamingUltraMode)
     : powerPlan === 'ultimate_performance';
 
+  const hudMode = VALID_HUD_MODES.has(raw.hudMode) ? raw.hudMode : 'default';
+  const hudExplicitlyHidden = hudCorner === 'hidden' || hudMode === 'off';
+  const autoShowHud = hudExplicitlyHidden
+    ? false
+    : (raw.autoShowHud !== undefined ? Boolean(raw.autoShowHud) : true);
+
   return {
     id: String(raw.id || `gp-${baseProc.toLowerCase()}-${idx}`).slice(0, 64),
     name: String(raw.name || baseProc).trim().slice(0, 80),
@@ -185,8 +192,9 @@ function normalizeGameProfile(raw, idx = 0) {
     priorityMode,
     gamingUltraMode,
     hudCorner,
+    hudMode,
     dnsPresetId: String(raw.dnsPresetId || 'unchanged').trim().slice(0, 64),
-    autoShowHud: raw.autoShowHud !== undefined ? Boolean(raw.autoShowHud) : (hudCorner !== 'hidden'),
+    autoShowHud,
     notes: String(raw.notes || '').trim().slice(0, 180)
   };
 }
@@ -537,6 +545,7 @@ function createGameProfileWatcher(options = {}) {
         priorityMode: activeSession.profile.priorityMode || 'unchanged',
         gamingUltraMode: Boolean(activeSession.profile.gamingUltraMode),
         hudCorner: activeSession.profile.hudCorner,
+        hudMode: activeSession.profile.hudMode || 'default',
         dnsPresetId: activeSession.profile.dnsPresetId || 'unchanged',
         startedAt: new Date(activeSession.startedAt).toISOString(),
         sampleCount: activeSession.samples.length,
@@ -613,6 +622,7 @@ function createGameProfileWatcher(options = {}) {
         powerPlan: profile.powerPlan,
         gamingUltraMode: Boolean(profile.gamingUltraMode),
         hudCorner: profile.hudCorner,
+        hudMode: profile.hudMode || 'default',
         appliedActions
       });
       transitionState = 'idle';

@@ -119,10 +119,11 @@ test('Unified HUD: IPC validator & tray settings persist mode, scale, customizab
   }
 });
 
-test('Unified HUD: overlay.html strict CSP, logo watermark, zero backdrop-filter, and redundant draft files removed', () => {
+test('Unified HUD: overlay.html strict CSP, logo watermark, frosted glass blur, and redundant draft files removed', () => {
   const html = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
   assert.ok(html.includes('Content-Security-Policy'), 'overlay.html must keep strict CSP');
-  assert.ok(!/backdrop-filter/i.test(html), 'overlay.html must have zero DWM backdrop-filter blur');
+  assert.ok(/backdrop-filter:\s*blur\(/i.test(html), 'overlay.html must use frosted glass backdrop-filter blur');
+  assert.ok(/-webkit-backdrop-filter:\s*blur\(/i.test(html), 'overlay.html must include -webkit-backdrop-filter blur');
   assert.ok(html.includes('../public/logo.png'), 'overlay.html must use real app logo watermark');
   assert.ok(html.includes('./overlay-renderer.js'), 'overlay.html must load external renderer script');
   assert.ok(!html.includes('id="dVer"') && !/v2\.2\.3/.test(html), 'overlay.html must not display app version');
@@ -364,6 +365,30 @@ test('Unified HUD: Detailed system status formatters output plain English withou
   assert.ok(detHtml.includes('id="dPowerPlan"') && detHtml.includes('id="dPriority"') && detHtml.includes('id="dUltraStatus"'));
   const compactHtml = html.match(/id="compactView"[\s\S]*?<\/div>/)[0];
   assert.ok(!compactHtml.includes('dPowerPlan') && !compactHtml.includes('Power Plan'));
+});
+
+test('Game Profiles & Ultra Mode: hudMode normalization and zero raw hex/registry codewords in UI', () => {
+  const gameProfiles = require('../electron/engines/game-profiles');
+  for (const mode of ['default', 'compact', 'important', 'detailed', 'off']) {
+    const norm = gameProfiles.normalizeGameProfile({ id: `p-${mode}`, name: 'Test Game', processName: 'test.exe', hudMode: mode });
+    assert.equal(norm.hudMode, mode);
+  }
+  const normInvalid = gameProfiles.normalizeGameProfile({ id: 'p-bad', name: 'Bad', processName: 'bad.exe', hudMode: 'ultra-mega' });
+  assert.equal(normInvalid.hudMode, 'default');
+  const normOff = gameProfiles.normalizeGameProfile({ id: 'p-off', name: 'Off', processName: 'off.exe', hudMode: 'off', autoShowHud: true });
+  assert.equal(normOff.autoShowHud, false);
+
+  const profilesUi = fs.readFileSync(path.join(ROOT, 'src', 'components', 'optimizer', 'GameProfilesPanel.jsx'), 'utf8');
+  assert.ok(!/0x26/i.test(profilesUi), 'GameProfilesPanel must not display raw 0x26 hex');
+  assert.ok(!/Win32PrioritySeparation/i.test(profilesUi), 'GameProfilesPanel must not display Win32PrioritySeparation');
+  assert.ok(profilesUi.includes('gp-hud-mode'), 'GameProfilesPanel must include HUD Mode selector');
+
+  const ultraUi = fs.readFileSync(path.join(ROOT, 'src', 'components', 'optimizer', 'GamingUltraModePanel.jsx'), 'utf8');
+  const ultraWithoutSanitizer = ultraUi.replace(/const plainSystemText\s*=[\s\S]*?\n\};/, '');
+  assert.ok(!/0x26/i.test(ultraWithoutSanitizer), 'GamingUltraModePanel UI must not display raw 0x26 hex');
+  assert.ok(!/0x02/i.test(ultraWithoutSanitizer), 'GamingUltraModePanel UI must not display raw 0x02 hex');
+  assert.ok(!/0xFFFFFFFF/i.test(ultraWithoutSanitizer), 'GamingUltraModePanel UI must not display raw 0xFFFFFFFF hex');
+  assert.ok(!/Win32PrioritySeparation/i.test(ultraWithoutSanitizer), 'GamingUltraModePanel UI must not display Win32PrioritySeparation');
 });
 
 

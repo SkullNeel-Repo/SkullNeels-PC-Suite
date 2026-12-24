@@ -444,14 +444,16 @@ test('HUD Upgrade: unified overlay mode controller, net opt-in ping probe lifecy
   assert.equal(netHud.isPingActive(), false);
   netHud.destroy();
 
-  // 3. Strict CSP & zero DWM backdrop-filter invariant check on both HTML files
+  // 3. Strict CSP check on both HTML files; frosted glass blur on overlay.html, pure Boxless Halo OSD on tray-widget.html
   for (const rel of ['electron/overlay.html', 'electron/tray-widget.html']) {
     const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.match(html, /connect-src 'none'/);
     assert.match(html, /background:\s*transparent/);
     assert.match(html, /tabular-nums/);
-    assert.equal(/backdrop-filter/i.test(html), false, `${rel} must have zero DWM backdrop-filter blur`);
   }
+  const ovHtml = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  assert.equal(/backdrop-filter:\s*blur\(/i.test(ovHtml), true, 'overlay.html must use frosted glass backdrop-filter blur');
   const netHtml = fs.readFileSync(path.join(ROOT, 'electron', 'tray-widget.html'), 'utf8');
+  assert.equal(/backdrop-filter/i.test(netHtml), false, 'tray-widget.html must have zero DWM backdrop-filter blur');
   assert.match(netHtml, /border:\s*none/, 'tray-widget.html must remain pure Boxless Halo OSD');
 });
