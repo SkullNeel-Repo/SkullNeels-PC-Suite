@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import {
   Loader2,
   FileDown,
@@ -20,6 +20,11 @@ import SemanticMatchPanel from '../components/overview/SemanticMatchPanel';
 import PowerWakeInspectorPanel from '../components/checkpoints/PowerWakeInspectorPanel';
 import UpdateDriverAdvisorPanel from '../components/checkpoints/UpdateDriverAdvisorPanel';
 import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
+
+const MaintenanceAlertsBar = lazy(() => import('../components/overview/MaintenanceAlertsBar'));
+const BottleneckAuditPanel = lazy(() => import('../components/overview/BottleneckAuditPanel'));
+const SystemHealthConfidenceCard = lazy(() => import('../components/overview/SystemHealthConfidenceCard'));
+const LiveCulpritPanel = lazy(() => import('../components/overview/LiveCulpritPanel'));
 
 const OVERVIEW_SUBTABS = [
   { id: 'cockpit', label: 'Cockpit & Health', icon: 'overview' },
@@ -422,6 +427,9 @@ export default function SystemOverviewTab({
       {/* SUB-TAB 1: EXECUTIVE COCKPIT & HEALTH */}
       {subTab === 'cockpit' && (
         <div className="space-y-6">
+          <Suspense fallback={null}>
+            <MaintenanceAlertsBar onSelectTab={onSelectTab} />
+          </Suspense>
           {/* Primary Trio of Circular Chronograph Telemetry Pods */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 pt-1">
             <ChronoGaugeCard
@@ -882,12 +890,19 @@ export default function SystemOverviewTab({
           {/* Sleep / Wake Drain Inspector & Windows Driver Age Advisor */}
           <PowerWakeInspectorPanel onLog={onLog} />
           <UpdateDriverAdvisorPanel onLog={onLog} />
+          <Suspense fallback={null}>
+            <BottleneckAuditPanel onSelectTab={onSelectTab} onLog={onLog} />
+            <SystemHealthConfidenceCard onLog={onLog} />
+          </Suspense>
         </div>
       )}
 
       {/* SUB-TAB 3: DIAGNOSTICS, AI TRIAGE & CRASH DOCTOR */}
       {subTab === 'triage' && (
         <div className="space-y-5">
+          <Suspense fallback={null}>
+            <LiveCulpritPanel onLog={onLog} />
+          </Suspense>
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
             <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
             <SemanticMatchPanel

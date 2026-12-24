@@ -16,7 +16,7 @@ const VALID_TABS_AND_SUBTABS = {
   storage: new Set(['visualizer', 'largefiles', 'duplicates', 'shortcuts', 'captures', null]),
   smart: new Set([null]),
   optimizer: new Set(['memory', 'startup', 'services', 'debloaters', null]),
-  gaming: new Set(['ultra', 'hudstyles', 'profiles', 'framepacing', 'benchmark', null]),
+  gaming: new Set(['ultra', 'hudstyles', 'profiles', 'framepacing', 'benchmark', 'latency', 'history', 'workprofiles', null]),
   appstore: new Set(['browse', 'updates', 'uninstall', null]),
   apps: new Set(['extensions', 'scheduler', null]),
   network: new Set(['sockets', 'dns', 'lan', 'route', 'repair', 'wifi', null]),

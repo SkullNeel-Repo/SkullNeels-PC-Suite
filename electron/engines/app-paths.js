@@ -132,7 +132,7 @@ function migrateLegacyUserData(options = {}) {
             throw linkErr;
           }
           if (fs.existsSync(destPath)) {
-            const existsErr = new Error('Destination already exists');
+            const existsErr = /** @type {NodeJS.ErrnoException} */ (new Error('Destination already exists'));
             existsErr.code = 'EEXIST';
             throw existsErr;
           }

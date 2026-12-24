@@ -330,6 +330,10 @@ function buildSessionDigest(session) {
   const peakGpuTemp = gpuTemps.length > 0 ? Math.round(Math.max(...gpuTemps)) : null;
   const avgCpuUsage = cpuLoads.length > 0 ? Math.round(cpuLoads.reduce((a, b) => a + b, 0) / cpuLoads.length) : null;
   const avgGpuUsage = gpuLoads.length > 0 ? Math.round(gpuLoads.reduce((a, b) => a + b, 0) / gpuLoads.length) : null;
+  const vramMbs = samples.map(s => Number(s.vramUsedMB)).filter(v => Number.isFinite(v) && v > 0);
+  const vramPcts = samples.map(s => Number(s.vramPercent)).filter(v => Number.isFinite(v) && v >= 0);
+  const peakVramMB = vramMbs.length > 0 ? Math.round(Math.max(...vramMbs)) : null;
+  const peakVramPercent = vramPcts.length > 0 ? Math.round(Math.max(...vramPcts)) : null;
   const throttleEvents = samples.filter(s => Boolean(s.throttled) || Number(s.cpuTemp) >= 92 || Number(s.gpuTemp) >= 85).length;
 
   const endedAt = Date.now();
@@ -337,6 +341,8 @@ function buildSessionDigest(session) {
   const durationSec = Math.max(1, Math.round((endedAt - startedAt) / 1000));
   const appliedActions = Array.isArray(session?.appliedActions) ? session.appliedActions : [];
   const detectionSource = String(session?.detectionSource || 'etw-fps');
+  const revertedCleanly = typeof session?.revertedCleanly === 'boolean' ? session.revertedCleanly : true;
+  const revertError = session?.revertError ? String(session.revertError).slice(0, 240) : '';
 
   const smoothnessGrade = count === 0
     ? (samples.length > 0 ? 'Thermal & Load Logged' : 'Session Verified')
@@ -363,12 +369,16 @@ function buildSessionDigest(session) {
     stutterRatePct,
     peakCpuTemp,
     peakGpuTemp,
+    peakVramMB,
+    peakVramPercent,
     avgCpuUsage,
     avgGpuUsage,
     throttleEvents,
     smoothnessGrade,
     appliedActions,
-    detectionSource
+    detectionSource,
+    revertedCleanly,
+    revertError
   };
 }
 
@@ -479,7 +489,7 @@ function createGameProfileWatcher(options = {}) {
     : 1;
 
   let settings = loadWatcherSettings(userDataPath);
-  /** @type {{ profile: any, startedAt: number, baseline: any, samples: any[], missCount: number, appliedActions: string[], detectionSource: string, manual: boolean } | null} */
+  /** @type {{ profile: any, startedAt: number, baseline: any, samples: any[], missCount: number, appliedActions: string[], detectionSource: string, manual: boolean, failedDigestLogged?: boolean } | null} */
   let activeSession = null;
   let lastTransitionAt = '';
   let lastError = '';
@@ -541,7 +551,13 @@ function createGameProfileWatcher(options = {}) {
     const gpuTemp = Number.isFinite(Number(stats.gpuTemp)) && Number(stats.gpuTemp) > 0 ? Number(stats.gpuTemp) : null;
     const cpuUsage = Number.isFinite(Number(stats.cpuUsage)) ? Number(stats.cpuUsage) : null;
     const gpuUsage = Number.isFinite(Number(stats.gpuUsage)) ? Number(stats.gpuUsage) : null;
-    if (ft > 0 || cpuTemp !== null || gpuTemp !== null || cpuUsage !== null || gpuUsage !== null) {
+    const vramUsedMB = Number.isFinite(Number(stats.vramUsedMB)) && Number(stats.vramUsedMB) > 0
+      ? Number(stats.vramUsedMB)
+      : (Number.isFinite(Number(stats.gpuVramUsedMB)) && Number(stats.gpuVramUsedMB) > 0 ? Number(stats.gpuVramUsedMB) : null);
+    const vramPercent = Number.isFinite(Number(stats.vramPercent)) && Number(stats.vramPercent) >= 0
+      ? Number(stats.vramPercent)
+      : (Number.isFinite(Number(stats.gpuVramPercent)) && Number(stats.gpuVramPercent) >= 0 ? Number(stats.gpuVramPercent) : null);
+    if (ft > 0 || cpuTemp !== null || gpuTemp !== null || cpuUsage !== null || gpuUsage !== null || vramUsedMB !== null || vramPercent !== null) {
       activeSession.samples.push({
         ts: Date.now(),
         fps: fps > 0 ? fps : 0,
@@ -550,6 +566,8 @@ function createGameProfileWatcher(options = {}) {
         gpuTemp,
         cpuUsage,
         gpuUsage,
+        vramUsedMB,
+        vramPercent,
         throttled: (cpuTemp !== null && cpuTemp >= 92) || (gpuTemp !== null && gpuTemp >= 85)
       });
       if (activeSession.samples.length > 600) {
@@ -668,7 +686,8 @@ function createGameProfileWatcher(options = {}) {
         detectionSource,
         manual: Boolean(manual),
         samples: [],
-        missCount: 0
+        missCount: 0,
+        failedDigestLogged: false
       };
       if (baseline) persistActiveBaseline(profile, baseline);
       const latestHw = getLatestTelemetry();
@@ -722,6 +741,22 @@ function createGameProfileWatcher(options = {}) {
         // Keep activeSession & baseline intact so recovery or retry can restore the user's baseline
         activeSession = ended;
         suiteLogger.warn('game-watcher', `Revert returned error for "${ended.profile.name}": ${lastError}`);
+        if (settings.postGameDigestEnabled && !ended.failedDigestLogged) {
+          ended.failedDigestLogged = true;
+          const failDigest = buildSessionDigest({
+            gameName: ended.profile.name,
+            processName: ended.profile.processName,
+            profileId: ended.profile.id,
+            startedAt: ended.startedAt,
+            samples: ended.samples,
+            appliedActions: ended.appliedActions,
+            detectionSource: ended.detectionSource,
+            revertedCleanly: false,
+            revertError: lastError
+          });
+          appendSessionDigest(failDigest, userDataPath);
+          try { onSessionDigest(failDigest); } catch {}
+        }
         return null;
       }
       clearActiveBaseline();
@@ -738,7 +773,9 @@ function createGameProfileWatcher(options = {}) {
           startedAt: ended.startedAt,
           samples: ended.samples,
           appliedActions: ended.appliedActions,
-          detectionSource: ended.detectionSource
+          detectionSource: ended.detectionSource,
+          revertedCleanly: true,
+          revertError: ''
         });
         appendSessionDigest(digest, userDataPath);
         try { onSessionDigest(digest); } catch {}
@@ -748,6 +785,22 @@ function createGameProfileWatcher(options = {}) {
       lastError = err?.message || String(err);
       activeSession = ended;
       suiteLogger.warn('game-watcher', `Failed to revert profile "${ended.profile.name}": ${lastError}`);
+      if (settings.postGameDigestEnabled && !ended.failedDigestLogged) {
+        ended.failedDigestLogged = true;
+        const failDigest = buildSessionDigest({
+          gameName: ended.profile.name,
+          processName: ended.profile.processName,
+          profileId: ended.profile.id,
+          startedAt: ended.startedAt,
+          samples: ended.samples,
+          appliedActions: ended.appliedActions,
+          detectionSource: ended.detectionSource,
+          revertedCleanly: false,
+          revertError: lastError
+        });
+        appendSessionDigest(failDigest, userDataPath);
+        try { onSessionDigest(failDigest); } catch {}
+      }
     } finally {
       transitionInFlight = false;
       transitionState = 'idle';

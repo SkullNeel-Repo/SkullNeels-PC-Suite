@@ -1,5 +1,11 @@
-const { clipboard } = require('electron');
+const { clipboard, shell } = require('electron');
 const { suiteLogger } = require('./engines/engine-utils');
+const bottleneckAudit = require('./engines/bottleneck-audit');
+const rigTrends = require('./engines/rig-trends');
+const workProfiles = require('./engines/work-profiles');
+const culpritTriage = require('./engines/culprit-triage');
+const displayLatencyAudit = require('./engines/display-latency-audit');
+const systemHealthChecks = require('./engines/system-health-checks');
 
 /**
  * Modular registration for Hardware Health, Disk Visualizer, Crash Doctor,
@@ -553,11 +559,110 @@ function registerExtendedIpcRoutes({
     return linkedIpRefresher.configure(mins);
   }));
 
+  // Milestone 3.5: Rig Bottleneck Audit, Live Culprit Triage, Maintenance Alerts,
+  // Health Confidence, Display Latency Stack, Work Profiles, Trends & Opt-In Scans
+  ipcMain.handle('system:runBottleneckAudit', ipcValidator.guard('system:runBottleneckAudit', async () => {
+    return await bottleneckAudit.runBottleneckAudit();
+  }));
+  ipcMain.handle('system:getLiveCulpritSnapshot', ipcValidator.guard('system:getLiveCulpritSnapshot', async () => {
+    return await culpritTriage.getLiveCulpritSnapshot();
+  }));
+  ipcMain.handle('system:stopCulpritTriage', ipcValidator.guard('system:stopCulpritTriage', () => {
+    return culpritTriage.stopCulpritTriage();
+  }));
+  ipcMain.handle('system:openCulpritFileLocation', ipcValidator.guard('system:openCulpritFileLocation', async (_e, targetPath) => {
+    return await culpritTriage.openCulpritFileLocation(targetPath);
+  }));
+  ipcMain.handle('system:restartUserProcess', ipcValidator.guard('system:restartUserProcess', async (_e, payload) => {
+    return await culpritTriage.restartUserProcess(payload);
+  }));
+  ipcMain.handle('system:getMaintenanceAlerts', ipcValidator.guard('system:getMaintenanceAlerts', async () => {
+    try {
+      const [drives, rp, trends] = await Promise.all([
+        optimizer.getDriveSpace?.().catch(() => []) || [],
+        restorePoint.getRestorePoints?.().catch(() => ({ points: [] })) || { points: [] },
+        Promise.resolve(rigTrends.getRigTrends(userDataPath)).catch(() => ({ startupTimeline: [] }))
+      ]);
+      let lastRestorePointDaysAgo = null;
+      const pts = Array.isArray(rp?.points) ? rp.points : [];
+      if (pts.length > 0) {
+        const newestMs = Math.max(...pts.map((p) => Date.parse(p?.creationTime || p?.date || p?.createdAt || '') || 0));
+        if (newestMs > 0) {
+          lastRestorePointDaysAgo = Math.max(0, Math.floor((Date.now() - newestMs) / 86400000));
+        }
+      }
+      const mappedDrives = (Array.isArray(drives) ? drives : []).map((d) => {
+        const total = Number(d?.totalBytes || d?.total || 0);
+        const free = Number(d?.freeBytes || d?.free || 0);
+        const freePct = typeof d?.freePct === 'number'
+          ? d.freePct
+          : (total > 0 ? Math.round((free / total) * 100) : null);
+        return { letter: d?.letter || d?.drive || d?.mount || '', freePct };
+      });
+      const weekAgoMs = Date.now() - (7 * 86400000);
+      const recentAddedStartups = (Array.isArray(trends?.startupTimeline) ? trends.startupTimeline : [])
+        .filter((ev) => ev?.eventType === 'added' && (Date.parse(ev.ts || '') || 0) >= weekAgoMs).length;
+      const alerts = systemHealthChecks.generateMaintenanceAlerts({
+        lastRestorePointDaysAgo,
+        drives: mappedDrives,
+        newStartupAppsCount: recentAddedStartups
+      });
+      return { ok: true, alerts };
+    } catch (err) {
+      return { ok: false, alerts: [], error: err?.message || 'Unable to compute maintenance alerts.' };
+    }
+  }));
+  ipcMain.handle('system:runBackupAndDriverConfidenceCheck', ipcValidator.guard('system:runBackupAndDriverConfidenceCheck', async () => {
+    return await systemHealthChecks.runBackupAndDriverConfidenceCheck({ userDataPath });
+  }));
+  ipcMain.handle('system:runReadOnlyComponentHealthCheck', ipcValidator.guard('system:runReadOnlyComponentHealthCheck', async () => {
+    return await systemHealthChecks.runReadOnlyComponentHealthCheck();
+  }));
+  ipcMain.handle('gaming:runDisplayLatencyAudit', ipcValidator.guard('gaming:runDisplayLatencyAudit', async () => {
+    return await displayLatencyAudit.runDisplayLatencyAudit();
+  }));
+  ipcMain.handle('system:openWindowsSettings', ipcValidator.guard('system:openWindowsSettings', async (_e, uri) => {
+    if (!displayLatencyAudit.isAllowedMsSettingsUri(uri)) {
+      return { ok: false, error: 'Disallowed Windows Settings URI.' };
+    }
+    try {
+      await shell.openExternal(uri);
+      return { ok: true, uri };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to open Windows Settings.' };
+    }
+  }));
+  ipcMain.handle('profiles:loadWorkProfiles', ipcValidator.guard('profiles:loadWorkProfiles', () => {
+    return workProfiles.loadWorkProfiles(userDataPath);
+  }));
+  ipcMain.handle('profiles:saveWorkProfiles', ipcValidator.guard('profiles:saveWorkProfiles', (_e, profiles) => {
+    return workProfiles.saveWorkProfiles(profiles, userDataPath);
+  }));
+  ipcMain.handle('profiles:applyWorkProfile', ipcValidator.guard('profiles:applyWorkProfile', async (_e, profileId) => {
+    return await workProfiles.applyWorkProfile(profileId, { userDataPath });
+  }));
+  ipcMain.handle('profiles:revertWorkProfile', ipcValidator.guard('profiles:revertWorkProfile', async () => {
+    return await workProfiles.revertWorkProfile({ userDataPath });
+  }));
+  ipcMain.handle('system:getRigTrends', ipcValidator.guard('system:getRigTrends', () => {
+    return rigTrends.getRigTrends(userDataPath);
+  }));
+  ipcMain.handle('system:clearRigTrends', ipcValidator.guard('system:clearRigTrends', (_e, section) => {
+    return rigTrends.clearRigTrends(section || 'all', userDataPath);
+  }));
+  ipcMain.handle('cleaner:scanOldInstallersInDownloads', ipcValidator.guard('cleaner:scanOldInstallersInDownloads', async (_e, options) => {
+    return await cleaner.scanOldInstallersInDownloads(options || {});
+  }));
+  ipcMain.handle('cleaner:scanDevCachesAndGuides', ipcValidator.guard('cleaner:scanDevCachesAndGuides', async () => {
+    return await cleaner.scanDevCachesAndGuides();
+  }));
+
   return {
     linkedIpRefresher,
     gameProfileWatcher,
     destroy: () => {
       clearPendingTimers();
+      try { culpritTriage.stopCulpritTriage?.(); } catch {}
       try { gameProfileWatcher?.destroy?.(); } catch {}
       try { linkedIpRefresher?.destroy?.(); } catch {}
     }

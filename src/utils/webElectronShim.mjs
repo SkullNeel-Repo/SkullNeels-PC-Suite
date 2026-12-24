@@ -2500,7 +2500,177 @@ export function createWebElectronAPI() {
       }
       window.__snMockCaptures = kept;
       return { ok: true, deletedCount: deleted.length, reclaimedBytes, deleted, failed: [] };
-    }
+    },
+
+    // Milestone 3.5: Rig Bottlenecks, Live Culprit Triage, Latency Stack, Health Confidence, Work Profiles, Trends & Opt-In Scans
+    runBottleneckAudit: async () => ({
+      ok: true,
+      auditedAt: new Date().toISOString(),
+      source: 'web-preview',
+      summary: { totalFindings: 1, criticalCount: 0, warningCount: 1, infoCount: 0, healthLabel: '1 Advisory' },
+      ram: { channelHint: 'Dual-Channel (2×16 GB)', configuredClockMHz: 6000 },
+      pcie: { available: false, label: 'Unavailable (browser preview)' },
+      pagefile: { available: true, automaticManaged: true, label: 'System Managed' },
+      thermal: { available: false, label: 'Unavailable (user-mode preview)' },
+      findings: [
+        {
+          id: 'display-refresh-mismatch',
+          severity: 'warning',
+          category: 'Display',
+          title: 'Monitor running below maximum refresh rate',
+          detail: 'Primary display is set to 120 Hz while 165 Hz is supported.',
+          actionLabel: 'Open Display Settings',
+          fixTarget: { msSettingsUri: 'ms-settings:display-advanced' }
+        }
+      ]
+    }),
+    getLiveCulpritSnapshot: async () => ({
+      ok: true,
+      capturedAt: new Date().toISOString(),
+      demandOnly: true,
+      totalSampled: 3,
+      source: 'web-preview',
+      networkMetricAvailable: false,
+      browsers: [{ browser: 'Microsoft Edge', processCount: 6, totalRamMB: 1120.4 }],
+      conflicts: [],
+      topCpu: [
+        { pid: 4120, name: 'chrome.exe', friendlyName: 'Google Chrome', cpuPercent: 8.4, ramMB: 940.2, diskMBps: 0.4, netMBps: null, path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', canOpenLocation: true, canRestart: true },
+        { pid: 8820, name: 'Code.exe', friendlyName: 'Visual Studio Code', cpuPercent: 4.1, ramMB: 680.5, diskMBps: 0.1, netMBps: null, path: 'C:\\Users\\<user>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe', canOpenLocation: true, canRestart: true }
+      ],
+      topRam: [
+        { pid: 4120, name: 'chrome.exe', friendlyName: 'Google Chrome', cpuPercent: 8.4, ramMB: 940.2, diskMBps: 0.4, netMBps: null, path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', canOpenLocation: true, canRestart: true },
+        { pid: 8820, name: 'Code.exe', friendlyName: 'Visual Studio Code', cpuPercent: 4.1, ramMB: 680.5, diskMBps: 0.1, netMBps: null, path: 'C:\\Users\\<user>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe', canOpenLocation: true, canRestart: true }
+      ],
+      topDisk: [
+        { pid: 4120, name: 'chrome.exe', friendlyName: 'Google Chrome', cpuPercent: 8.4, ramMB: 940.2, diskMBps: 0.4, netMBps: null, path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', canOpenLocation: true, canRestart: true }
+      ],
+      topNet: []
+    }),
+    stopCulpritTriage: async () => ({ ok: true, active: false }),
+    openCulpritFileLocation: async (targetPath) => ({ ok: true, path: String(targetPath || ''), preview: true }),
+    restartUserProcess: async (payload) => ({
+      ok: true,
+      restartedPid: payload?.pid || 0,
+      name: payload?.name || '',
+      note: 'Preview mode: close request simulated safely.'
+    }),
+    getMaintenanceAlerts: async () => ({
+      ok: true,
+      alerts: [
+        {
+          id: 'restore-point-stale',
+          severity: 'warning',
+          title: 'Last System Restore Point is 19 days old',
+          detail: 'Creating a fresh restore checkpoint before updates keeps rollbacks safe.',
+          actionLabel: 'Checkpoints',
+          target: { tab: 'checkpoints' }
+        }
+      ]
+    }),
+    runBackupAndDriverConfidenceCheck: async () => ({
+      ok: true,
+      backup: { score: 85, label: 'Good', lastRestorePointDaysAgo: 4, ledgerHealthy: true },
+      drivers: {
+        gpuDriverAgeMonths: 2,
+        gpuDriverOld: false,
+        biosAgeMonths: 11,
+        biosOld: true,
+        portals: [
+          { vendor: 'NVIDIA', url: 'https://www.nvidia.com/Download/index.aspx' },
+          { vendor: 'AMD', url: 'https://www.amd.com/en/support' },
+          { vendor: 'Intel', url: 'https://www.intel.com/content/www/us/en/download-center/home.html' }
+        ]
+      }
+    }),
+    runReadOnlyComponentHealthCheck: async () => ({
+      ok: true,
+      dismStatus: 'Healthy',
+      sfcStatus: 'No integrity violations',
+      verdict: 'Preview: Windows component store and system files report healthy (read-only).'
+    }),
+    runDisplayLatencyAudit: async () => ({
+      ok: true,
+      auditedAt: new Date().toISOString(),
+      items: [
+        { id: 'display-refresh-rate', category: 'Display', title: 'Monitor Refresh Rate', status: 'optimal', valueLabel: '165 Hz / 165 Hz max', guidance: 'Confirm your display runs at its highest supported refresh rate.', msSettingsUri: 'ms-settings:display-advanced' },
+        { id: 'windows-game-mode', category: 'Gaming', title: 'Windows Game Mode', status: 'optimal', valueLabel: 'On', guidance: 'Game Mode prioritizes active game threads and defers restarts.', msSettingsUri: 'ms-settings:gaming-gamemode' },
+        { id: 'vrr-gsync-freesync', category: 'Display', title: 'VRR / G-Sync / FreeSync', status: 'unavailable', valueLabel: 'Unavailable', guidance: 'Check Variable Refresh Rate in Windows Graphics Settings.', msSettingsUri: 'ms-settings:display-advancedgraphics' }
+      ]
+    }),
+    openWindowsSettings: async (uri) => ({ ok: typeof uri === 'string' && uri.startsWith('ms-settings:'), uri, preview: true }),
+    loadWorkProfiles: async () => {
+      if (!window.__snWorkProfiles) {
+        window.__snWorkProfiles = {
+          profiles: [
+            { id: 'work-focus-ac', name: 'Focus Work (AC)', triggerType: 'manual', powerPlan: 'balanced', triggerApps: ['Code.exe'], focusAssistHint: true },
+            { id: 'work-meeting-calls', name: 'Meetings & Calls', triggerType: 'app', powerPlan: 'balanced', triggerApps: ['Teams.exe', 'Zoom.exe'], pauseSyncAdvisory: true },
+            { id: 'work-battery-saver', name: 'Mobile Battery Saver', triggerType: 'battery', powerPlan: 'power_saver', triggerApps: [], pauseSyncAdvisory: true }
+          ],
+          activeProfile: null
+        };
+      }
+      return { ok: true, ...window.__snWorkProfiles };
+    },
+    saveWorkProfiles: async (profiles = []) => {
+      const state = window.__snWorkProfiles || { profiles: [], activeProfile: null };
+      state.profiles = Array.isArray(profiles) ? profiles : state.profiles;
+      window.__snWorkProfiles = state;
+      return { ok: true, profiles: state.profiles };
+    },
+    applyWorkProfile: async (profileId) => {
+      const cur = await window.electronAPI.loadWorkProfiles();
+      const profile = (cur.profiles || []).find((p) => p.id === profileId) || cur.profiles?.[0];
+      if (!profile) return { ok: false, error: 'Profile not found.' };
+      const activeProfile = { profile, baseline: { powerPlanGuid: 'balanced', powerPlanName: 'Balanced' }, activatedAt: new Date().toISOString() };
+      window.__snWorkProfiles = { profiles: cur.profiles, activeProfile };
+      return { ok: true, activeProfile, appliedActions: [`Power plan set to ${profile.powerPlan}`], advisories: ['Preview mode: power switch simulated.'] };
+    },
+    revertWorkProfile: async () => {
+      if (window.__snWorkProfiles) window.__snWorkProfiles.activeProfile = null;
+      return { ok: true, revertedCleanly: true, restoredPowerPlan: 'Balanced' };
+    },
+    getRigTrends: async () => ({
+      ok: true,
+      smart: [{ ts: new Date().toISOString(), wearPercent: 4 }, { ts: new Date(Date.now() - 86400000 * 14).toISOString(), wearPercent: 3 }],
+      battery: [{ ts: new Date().toISOString(), wearPercent: 9 }, { ts: new Date(Date.now() - 86400000 * 14).toISOString(), wearPercent: 8 }],
+      benchmarks: [{ ts: new Date().toISOString(), overallScore: 5420 }, { ts: new Date(Date.now() - 86400000 * 10).toISOString(), overallScore: 5360 }],
+      networkScorecards: [],
+      startupTimeline: [
+        { id: 'st-1', name: 'Discord', location: 'HKCU Run', eventType: 'added', command: 'Discord.exe --start-minimized', ts: new Date(Date.now() - 86400000 * 2).toISOString() }
+      ]
+    }),
+    clearRigTrends: async (section = 'all') => ({ ok: true, cleared: section }),
+    scanOldInstallersInDownloads: async (options = {}) => {
+      const minAgeDays = Math.max(1, Math.min(365, Number(options.minAgeDays) || 30));
+      return {
+        ok: true,
+        minAgeDays,
+        totalCount: 2,
+        totalBytes: 412 * 1024 * 1024,
+        totalFormatted: '412.0 MB',
+        items: [
+          { name: 'OBS-Studio-30.1-Full-Installer-x64.exe', path: 'C:\\Users\\<user>\\Downloads\\OBS-Studio-30.1-Full-Installer-x64.exe', sizeBytes: 164 * 1024 * 1024, sizeFormatted: '164.0 MB', ageDays: minAgeDays + 14 },
+          { name: 'blender-4.1.0-windows-x64.msi', path: 'C:\\Users\\<user>\\Downloads\\blender-4.1.0-windows-x64.msi', sizeBytes: 248 * 1024 * 1024, sizeFormatted: '248.0 MB', ageDays: minAgeDays + 42 }
+        ]
+      };
+    },
+    scanDevCachesAndGuides: async () => ({
+      ok: true,
+      totalBytes: 1.4 * 1024 ** 3,
+      totalFormatted: '1.40 GB',
+      caches: [
+        { id: 'npm', label: 'npm Cache', exists: true, sizeBytes: 620 * 1024 * 1024, sizeFormatted: '620.0 MB' },
+        { id: 'pip', label: 'pip Cache', exists: true, sizeBytes: 480 * 1024 * 1024, sizeFormatted: '480.0 MB' },
+        { id: 'vscode', label: 'VS Code Cached Data', exists: true, sizeBytes: 340 * 1024 * 1024, sizeFormatted: '340.0 MB' }
+      ],
+      wslDockerGuide: {
+        title: 'WSL / Docker Virtual Disk Compaction (Read-Only Guide)',
+        steps: ['Run wsl --shutdown in an elevated terminal.', 'Use diskpart -> compact vdisk (read-only guidance only; never automated).']
+      },
+      shaderRebuildInfo: {
+        note: 'Rebuilding shader caches is opt-in and games will briefly recompile shaders on next launch.'
+      }
+    })
   };
 }
 

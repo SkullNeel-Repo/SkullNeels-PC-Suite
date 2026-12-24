@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import GamingUltraModePanel from '../components/optimizer/GamingUltraModePanel';
@@ -7,11 +7,18 @@ import FrameTimeAnalyticsCard from '../components/optimizer/FrameTimeAnalyticsCa
 import HudStyleGallery from '../components/gaming/HudStyleGallery';
 import RigBenchmarkPanel from '../components/gaming/RigBenchmarkPanel';
 
+const LatencyStackChecklist = lazy(() => import('../components/gaming/LatencyStackChecklist'));
+const SessionHistoryCard = lazy(() => import('../components/gaming/SessionHistoryCard'));
+const WorkProfilesPanel = lazy(() => import('../components/profiles/WorkProfilesPanel'));
+
 const GAMING_SUBTABS = [
   { id: 'ultra', label: 'Gaming Ultra Mode', icon: 'gaming', badge: 'BOOST' },
   { id: 'hudstyles', label: 'In-Game HUD & Overlay', icon: 'overview', badge: 'STUDIO' },
   { id: 'framepacing', label: 'Frame Pacing & Lows', icon: 'speedtest', badge: '1% LOW' },
   { id: 'profiles', label: 'Game Profiles & Auto-Switch', icon: 'apps', badge: 'EXE' },
+  { id: 'latency', label: 'Latency Checklist', icon: 'overview', badge: 'READ-ONLY' },
+  { id: 'history', label: 'Session History', icon: 'speedtest', badge: 'DIGESTS' },
+  { id: 'workprofiles', label: 'Work Profiles', icon: 'apps', badge: 'FOCUS' },
   { id: 'benchmark', label: 'Rig Benchmark', icon: 'overview', badge: 'BEFORE/AFTER' }
 ];
 
@@ -27,7 +34,7 @@ export default function GamingHubTab({
   isNetOverlayEnabled = true,
   onToggleNetOverlay
 }) {
-  const validSubTabs = ['ultra', 'hudstyles', 'framepacing', 'profiles', 'benchmark'];
+  const validSubTabs = ['ultra', 'hudstyles', 'framepacing', 'profiles', 'latency', 'history', 'workprofiles', 'benchmark'];
   const [subTab, setSubTab] = useState(validSubTabs.includes(initialSubTab) ? initialSubTab : 'ultra');
 
   useEffect(() => {
@@ -79,6 +86,21 @@ export default function GamingHubTab({
       )}
       {subTab === 'profiles' && <GameProfilesPanel onLog={onLog} />}
       {subTab === 'framepacing' && <FrameTimeAnalyticsCard onLog={onLog} />}
+      {subTab === 'latency' && (
+        <Suspense fallback={null}>
+          <LatencyStackChecklist />
+        </Suspense>
+      )}
+      {subTab === 'history' && (
+        <Suspense fallback={null}>
+          <SessionHistoryCard onLog={onLog} />
+        </Suspense>
+      )}
+      {subTab === 'workprofiles' && (
+        <Suspense fallback={null}>
+          <WorkProfilesPanel onLog={onLog} />
+        </Suspense>
+      )}
       {subTab === 'benchmark' && <RigBenchmarkPanel onLog={onLog} />}
     </div>
   );

@@ -296,5 +296,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveRigBenchmarkBaseline: (run) => ipcRenderer.invoke('benchmark:saveBaseline', run),
   clearRigBenchmarkHistory: () => ipcRenderer.invoke('benchmark:clearHistory'),
   scanGameCaptures: () => ipcRenderer.invoke('storage:scanGameCaptures'),
-  deleteGameCaptures: (paths, options) => ipcRenderer.invoke('storage:deleteGameCaptures', paths, options)
+  deleteGameCaptures: (paths, options) => ipcRenderer.invoke('storage:deleteGameCaptures', paths, options),
+
+  // Milestone 3.5: Rig Bottlenecks, Culprit Triage, Latency Stack, Health Confidence, Work Profiles, Trends & Opt-In Scans
+  runBottleneckAudit: () => ipcRenderer.invoke('system:runBottleneckAudit'),
+  getLiveCulpritSnapshot: () => ipcRenderer.invoke('system:getLiveCulpritSnapshot'),
+  stopCulpritTriage: () => ipcRenderer.invoke('system:stopCulpritTriage'),
+  openCulpritFileLocation: (targetPath) => ipcRenderer.invoke('system:openCulpritFileLocation', targetPath),
+  restartUserProcess: (payload) => ipcRenderer.invoke('system:restartUserProcess', payload),
+  getMaintenanceAlerts: () => ipcRenderer.invoke('system:getMaintenanceAlerts'),
+  runBackupAndDriverConfidenceCheck: () => ipcRenderer.invoke('system:runBackupAndDriverConfidenceCheck'),
+  runReadOnlyComponentHealthCheck: () => ipcRenderer.invoke('system:runReadOnlyComponentHealthCheck'),
+  runDisplayLatencyAudit: () => ipcRenderer.invoke('gaming:runDisplayLatencyAudit'),
+  openWindowsSettings: (uri) => ipcRenderer.invoke('system:openWindowsSettings', uri),
+  loadWorkProfiles: () => ipcRenderer.invoke('profiles:loadWorkProfiles'),
+  saveWorkProfiles: (profiles) => ipcRenderer.invoke('profiles:saveWorkProfiles', profiles),
+  applyWorkProfile: (profileId) => ipcRenderer.invoke('profiles:applyWorkProfile', profileId),
+  revertWorkProfile: () => ipcRenderer.invoke('profiles:revertWorkProfile'),
+  getRigTrends: () => ipcRenderer.invoke('system:getRigTrends'),
+  clearRigTrends: (section = 'all') => ipcRenderer.invoke('system:clearRigTrends', section),
+  scanOldInstallersInDownloads: (options = {}) => ipcRenderer.invoke('cleaner:scanOldInstallersInDownloads', options),
+  scanDevCachesAndGuides: () => ipcRenderer.invoke('cleaner:scanDevCachesAndGuides')
 });

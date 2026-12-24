@@ -459,6 +459,45 @@ function getStartupWatchdogStatus(currentItems = []) {
   };
 }
 
+function recordStartupWatchdogTimeline(diffResult, userDataPath) {
+  if (!diffResult || typeof diffResult !== 'object') return 0;
+  const rigTrends = require('./rig-trends');
+  let recorded = 0;
+  for (const item of (Array.isArray(diffResult.newEntries) ? diffResult.newEntries : [])) {
+    rigTrends.recordStartupTimelineEvent({
+      eventType: 'added',
+      name: item?.name,
+      location: item?.location,
+      command: item?.command,
+      enabled: item?.enabled !== false
+    }, userDataPath);
+    recorded++;
+  }
+  for (const item of (Array.isArray(diffResult.removedEntries) ? diffResult.removedEntries : [])) {
+    rigTrends.recordStartupTimelineEvent({
+      eventType: 'removed',
+      name: item?.name,
+      location: item?.location,
+      command: item?.command,
+      enabled: item?.enabled !== false
+    }, userDataPath);
+    recorded++;
+  }
+  for (const item of (Array.isArray(diffResult.changedEntries) ? diffResult.changedEntries : [])) {
+    rigTrends.recordStartupTimelineEvent({
+      eventType: item?.changeType || 'command_changed',
+      name: item?.name,
+      location: item?.location,
+      command: item?.command,
+      previousCommand: item?.previousCommand,
+      enabled: item?.enabled !== false,
+      previousEnabled: item?.previousEnabled
+    }, userDataPath);
+    recorded++;
+  }
+  return recorded;
+}
+
 function saveStartupWatchdogBaseline(currentItems = []) {
   const curList = Array.isArray(currentItems) ? currentItems.filter(Boolean) : [];
   const snapshot = {
@@ -747,7 +786,7 @@ function runBenchmarkInWorker() {
   });
 }
 
-async function runQuickRigBenchmark() {
+async function runQuickRigBenchmark(options = {}) {
   const startedAt = Date.now();
   let metrics;
   try {
@@ -757,6 +796,25 @@ async function runQuickRigBenchmark() {
       ok: false,
       error: err?.message || 'Quick rig benchmark worker failed.'
     };
+  }
+
+  let ioMode = 'buffered_os_cache';
+  let pageCacheNote = 'Cached OS read timing may reflect RAM page cache on a 64 MB sample.';
+  if (typeof options.unbufferedBenchFn === 'function') {
+    try {
+      const directRes = await options.unbufferedBenchFn();
+      if (directRes && Number.isFinite(Number(directRes.seqReadMBs)) && Number(directRes.seqReadMBs) > 0) {
+        metrics.seqReadMBs = Math.round(Number(directRes.seqReadMBs));
+        if (Number.isFinite(Number(directRes.seqWriteMBs)) && Number(directRes.seqWriteMBs) > 0) {
+          metrics.seqWriteMBs = Math.round(Number(directRes.seqWriteMBs));
+        }
+        if (Number.isFinite(Number(directRes.random4kIops)) && Number(directRes.random4kIops) > 0) {
+          metrics.random4kIops = Math.round(Number(directRes.random4kIops));
+        }
+        ioMode = 'unbuffered_direct';
+        pageCacheNote = 'Measured with unbuffered direct I/O bypassing OS page cache.';
+      }
+    } catch {}
   }
 
   const { cpuScore, cpuOpsPerSec, ramScore, ramBandwidthMBs, seqWriteMBs, seqReadMBs, random4kIops } = metrics;
@@ -785,8 +843,8 @@ async function runQuickRigBenchmark() {
       seqReadMBs,
       seqWriteMBs,
       random4kIops,
-      ioMode: 'buffered_os_cache',
-      pageCacheNote: 'Cached OS read timing may reflect RAM page cache on a 64 MB sample.'
+      ioMode,
+      pageCacheNote
     }
   };
 
@@ -797,6 +855,9 @@ async function runQuickRigBenchmark() {
     saved.baseline = { ...run, savedAsBaselineAt: run.timestamp };
   }
   try { writeJsonAtomic(filePath, saved); } catch {}
+  try {
+    require('./rig-trends').recordBenchmarkTrend(run, options.userDataPath);
+  } catch {}
 
   return {
     ok: true,
@@ -1028,6 +1089,7 @@ module.exports = {
   diffStartupSnapshot,
   getStartupWatchdogStatus,
   saveStartupWatchdogBaseline,
+  recordStartupWatchdogTimeline,
   parsePowerPlans,
   listPowerPlans,
   setActivePowerPlan,

@@ -1,4 +1,5 @@
 const net = require('net');
+const { isAllowedMsSettingsUri, MS_SETTINGS_ALLOWLIST } = require('./engines/display-latency-audit');
 
 const MAX_PID = 4194304;
 const CLEAN_TARGET_CATEGORIES = new Set(['general', 'system', 'browser']);
@@ -1644,6 +1645,113 @@ const CHANNEL_VALIDATORS = {
       return fail(`Unsupported runtime pack "${packRes.value}".`);
     }
     return ok(args);
+  },
+
+  // Milestone 3.5: Rig Bottleneck, Live Culprit Triage, Latency Stack, Health Confidence, Work Profiles, Trends & Opt-In Scans
+  'system:runBottleneckAudit': () => ok([]),
+  'system:getLiveCulpritSnapshot': () => ok([]),
+  'system:stopCulpritTriage': () => ok([]),
+  'system:getMaintenanceAlerts': () => ok([]),
+  'system:runBackupAndDriverConfidenceCheck': () => ok([]),
+  'system:runReadOnlyComponentHealthCheck': () => ok([]),
+  'gaming:runDisplayLatencyAudit': () => ok([]),
+  'profiles:loadWorkProfiles': () => ok([]),
+  'profiles:revertWorkProfile': () => ok([]),
+  'system:getRigTrends': () => ok([]),
+  'cleaner:scanDevCachesAndGuides': () => ok([]),
+
+  'system:openWindowsSettings': (args) => {
+    const uriRes = validateString(args[0], { maxLength: 128, label: 'settingsUri' });
+    if (!uriRes.valid) return uriRes;
+    const normalized = uriRes.value.toLowerCase();
+    if (!isAllowedMsSettingsUri(normalized)) {
+      return fail(`Disallowed Windows Settings URI "${uriRes.value}".`);
+    }
+    return ok([normalized]);
+  },
+
+  'system:openCulpritFileLocation': (args) => {
+    const pathRes = validateWindowsPath(args[0], { allowUnc: false, label: 'targetPath' });
+    if (!pathRes.valid) return pathRes;
+    return ok([pathRes.value]);
+  },
+
+  'system:restartUserProcess': (args) => {
+    const payload = args[0];
+    if (!isPlainObject(payload)) {
+      return fail('restartUserProcess payload must be a plain object.');
+    }
+    const pidRes = validatePid(payload.pid);
+    if (!pidRes.valid) return pidRes;
+    const nameRes = validateString(payload.name, { maxLength: 160, label: 'name' });
+    if (!nameRes.valid) return nameRes;
+    let executablePath = '';
+    if (payload.executablePath !== undefined && payload.executablePath !== null && payload.executablePath !== '') {
+      const pathRes = validateWindowsPath(payload.executablePath, { allowUnc: false, label: 'executablePath' });
+      if (!pathRes.valid) return pathRes;
+      executablePath = pathRes.value;
+    }
+    return ok([{ pid: pidRes.value, name: nameRes.value, executablePath }]);
+  },
+
+  'profiles:saveWorkProfiles': (args) => {
+    const list = args[0];
+    const arrRes = validateArray(list, { maxLength: 20, label: 'profiles' });
+    if (!arrRes.valid) return arrRes;
+    const normalized = [];
+    for (let i = 0; i < arrRes.value.length; i++) {
+      const p = arrRes.value[i];
+      if (!isPlainObject(p)) {
+        return fail(`profiles[${i}] must be a plain object.`);
+      }
+      const idRes = validateString(p.id, { maxLength: 64, pattern: TWEAK_ID_RE, label: `profiles[${i}].id` });
+      if (!idRes.valid) return idRes;
+      const nameRes = validateString(p.name, { maxLength: 80, label: `profiles[${i}].name` });
+      if (!nameRes.valid) return nameRes;
+      normalized.push(p);
+    }
+    return ok([normalized]);
+  },
+
+  'profiles:applyWorkProfile': (args) => {
+    const idRes = validateString(args[0], { maxLength: 64, pattern: TWEAK_ID_RE, label: 'profileId' });
+    if (!idRes.valid) return idRes;
+    return ok([idRes.value]);
+  },
+
+  'system:clearRigTrends': (args) => {
+    const allowed = new Set(['all', 'smart', 'battery', 'benchmarks', 'networkScorecards', 'startupTimeline']);
+    const section = args[0] === undefined || args[0] === null || args[0] === '' ? 'all' : args[0];
+    const secRes = validateString(section, { maxLength: 32, label: 'section' });
+    if (!secRes.valid) return secRes;
+    if (!allowed.has(secRes.value)) {
+      return fail(`Unsupported trends section "${secRes.value}".`);
+    }
+    return ok([secRes.value]);
+  },
+
+  'cleaner:scanOldInstallersInDownloads': (args) => {
+    const raw = args[0];
+    if (raw === undefined || raw === null) {
+      return ok([{}]);
+    }
+    if (!isPlainObject(raw)) {
+      return fail('scanOldInstallersInDownloads options must be a plain object.');
+    }
+    const clean = {};
+    if (raw.minAgeDays !== undefined && raw.minAgeDays !== null) {
+      const age = Number(raw.minAgeDays);
+      if (!Number.isInteger(age) || age < 1 || age > 365) {
+        return fail('minAgeDays must be an integer between 1 and 365.');
+      }
+      clean.minAgeDays = age;
+    }
+    if (raw.downloadsDir !== undefined && raw.downloadsDir !== null && raw.downloadsDir !== '') {
+      const dirRes = validateWindowsPath(raw.downloadsDir, { allowUnc: false, label: 'downloadsDir' });
+      if (!dirRes.valid) return dirRes;
+      clean.downloadsDir = dirRes.value;
+    }
+    return ok([clean]);
   }
 };
 
@@ -1687,6 +1795,7 @@ function guard(channel, handler) {
 
 module.exports = {
   MAX_PID,
+  MS_SETTINGS_ALLOWLIST,
   CHANNEL_VALIDATORS,
   setSenderVerifier,
   isPlainObject,

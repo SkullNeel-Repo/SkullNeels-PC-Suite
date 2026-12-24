@@ -1099,6 +1099,138 @@ const RAW_ENTRIES = [
     sideEffects: 'Non-reversible items (such as deleted Startup .lnk files) are skipped and listed transparently.',
     nativeMethod: 'config-ledger dryRun preview + batch revert handlers',
     chips: [ADVISORY_CHIPS.REBOOT_MAY_BE_REQUIRED]
+  }),
+
+  // ── Milestone 3.5 Feature Expansion Entries (all non-safe defaultSelected: false) ──
+  entry({
+    id: 'old_installers_downloads',
+    category: 'storage',
+    subcategory: 'old_installers',
+    title: 'Old Installers & Archives in Downloads',
+    tier: 'caution',
+    defaultSelected: false,
+    plainSummary: 'Lists .exe, .msi, .iso, and archive files in Downloads older than 30 or 90 days for manual review.',
+    expectedImpact: 'Reclaims forgotten multi-gigabyte setup files without touching active documents.',
+    sideEffects: 'Always review selected files before deleting; Recycle-first deletion is recommended.',
+    nativeMethod: 'Read-only Downloads scan with age filter & manual review',
+    chips: [ADVISORY_CHIPS.IRREVERSIBLE]
+  }),
+  entry({
+    id: 'dev_caches_npm_pip',
+    category: 'general',
+    subcategory: 'dev_caches',
+    title: 'Developer Caches (npm, pip, Cargo, NuGet, IDE)',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Inspects package manager and editor caches alongside a read-only Docker/WSL2 .vhdx compaction guide.',
+    expectedImpact: 'Reclaims gigabytes of stale downloaded build packages safely.',
+    sideEffects: 'Package managers will re-download packages next time you install dependencies.',
+    nativeMethod: 'Read-only directory inspection + user-selected cleanup',
+    chips: []
+  }),
+  entry({
+    id: 'shader_cache_rebuild',
+    category: 'general',
+    subcategory: 'directx_shader_cache',
+    title: 'Shader Cache Rebuild Helper',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Refreshes DirectX, NVIDIA, and AMD compiled shader caches after driver updates.',
+    expectedImpact: 'Can resolve stale shader hitching following major GPU driver upgrades.',
+    sideEffects: 'First launch of games will briefly compile shaders again.',
+    nativeMethod: 'Optional user-mode shader cache folder cleanup',
+    chips: []
+  }),
+  entry({
+    id: 'icon_thumb_rebuild',
+    category: 'general',
+    subcategory: 'thumbnails',
+    title: 'Icon & Thumbnail Cache Rebuild Helper',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Clears stale Windows icon and thumbnail cache databases to repair blank or outdated icons.',
+    expectedImpact: 'Refreshes broken file icons and Explorer previews cleanly.',
+    sideEffects: 'File Explorer may briefly regenerate previews when folders reopen.',
+    nativeMethod: 'Pattern-matched Explorer cache database cleanup',
+    chips: []
+  }),
+  entry({
+    id: 'bottleneck_audit',
+    category: 'optimizer',
+    subcategory: 'diagnostics',
+    title: 'Rig Bottleneck Audit (Read-Only)',
+    tier: 'safe_recommended',
+    defaultSelected: false,
+    plainSummary: 'Checks monitor Hz vs max Hz, single-channel RAM, XMP/EXPO clues, PCIe link info, SSD headroom, and pagefile.',
+    expectedImpact: 'Read-only diagnostic — makes zero changes to Windows.',
+    sideEffects: 'None (unavailable hardware metrics are labeled Unavailable honestly).',
+    nativeMethod: 'Demand-only WMI/CIM & PnP read-only queries',
+    chips: []
+  }),
+  entry({
+    id: 'live_culprit_triage',
+    category: 'optimizer',
+    subcategory: 'diagnostics',
+    title: 'Live Culprit Triage ("Why Is My PC Slow?")',
+    tier: 'safe_recommended',
+    defaultSelected: false,
+    plainSummary: 'On-demand snapshot of top CPU, RAM, Disk, and Network processes plus browser memory and conflict warnings.',
+    expectedImpact: 'Zero idle load when collapsed or closed; warn-only for updaters and launchers.',
+    sideEffects: 'None during inspection. OS core and anti-cheat processes cannot be restarted.',
+    nativeMethod: 'Demand-only Win32_PerfFormattedData_PerfProc_Process sampling',
+    chips: []
+  }),
+  entry({
+    id: 'display_latency_audit',
+    category: 'optimizer',
+    subcategory: 'diagnostics',
+    title: 'Display, Input & Latency Stack Checklist',
+    tier: 'safe_recommended',
+    defaultSelected: false,
+    plainSummary: 'Read-only checklist for refresh rate, VRR, Game Mode, HAGS, FSO, mouse acceleration, and privacy permissions.',
+    expectedImpact: 'Provides safe deep-links into native Windows Settings without auto-editing registry keys.',
+    sideEffects: 'None (100% read-only audit with allowlisted ms-settings:* links).',
+    nativeMethod: 'Read-only registry/CIM inspection + allowlisted ms-settings:* URIs',
+    chips: []
+  }),
+  entry({
+    id: 'component_health_check',
+    category: 'system',
+    subcategory: 'health_check',
+    title: 'DISM & SFC Read-Only Health Check',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Runs DISM /CheckHealth, /ScanHealth, and sfc /verifyonly in strict read-only mode.',
+    expectedImpact: 'Reports Windows file integrity in plain English before any repair is considered.',
+    sideEffects: 'Read-only (never alters Windows files automatically); requires Administrator.',
+    nativeMethod: 'dism.exe /CheckHealth + /ScanHealth & sfc.exe /verifyonly',
+    chips: []
+  }),
+  entry({
+    id: 'backup_confidence_check',
+    category: 'security',
+    subcategory: 'checkpoints_restore_point',
+    title: 'Backup & Restore Confidence Check',
+    tier: 'safe_recommended',
+    defaultSelected: false,
+    plainSummary: 'Verifies System Protection status, restore point age, OneDrive/File History, and Config Ledger integrity.',
+    expectedImpact: 'Confirms recovery readiness in one glance without changing settings.',
+    sideEffects: 'None (read-only verification).',
+    nativeMethod: 'Get-ComputerRestorePoint + Config Ledger integrity audit',
+    chips: []
+  }),
+  entry({
+    id: 'work_profiles',
+    category: 'optimizer',
+    subcategory: 'profiles',
+    title: 'Daily Work & Battery Profiles',
+    tier: 'optional',
+    defaultSelected: false,
+    plainSummary: 'Optional reversible profiles for Focus Work, Meetings, and Battery Endurance using Windows power plans.',
+    expectedImpact: 'Switches safely and records every reversible change in the Suite Config Ledger.',
+    sideEffects: 'Protected OS and anti-cheat executables are strictly ignored.',
+    nativeMethod: 'powercfg /setactive + Config Ledger rollback',
+    chips: []
   })
 ];
 

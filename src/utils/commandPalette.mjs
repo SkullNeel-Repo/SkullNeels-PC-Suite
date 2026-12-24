@@ -478,6 +478,61 @@ export const PALETTE_STATIC_ENTRIES = [
     subtitle: 'Windows System Restore points, Action Timeline & Atomic Suite Config Ledger',
     priority: 40,
     keywords: ['checkpoints', 'restore point', 'rollback', 'config ledger', 'recovery', 'timeline']
+  },
+  {
+    id: 'nav:bottleneck-audit',
+    kind: 'navigate',
+    tab: 'overview',
+    subTab: 'hardware',
+    category: 'Overview',
+    title: 'Rig Bottleneck Audit (Read-Only)',
+    subtitle: 'Check display Hz, single-channel RAM, XMP hints, PCIe, SSD headroom & pagefile',
+    priority: 52,
+    keywords: ['bottleneck', 'hz', 'ram channel', 'xmp', 'pcie', 'pagefile']
+  },
+  {
+    id: 'nav:culprit-triage',
+    kind: 'navigate',
+    tab: 'overview',
+    subTab: 'triage',
+    category: 'Overview',
+    title: 'Why Is My PC Slow? (Live Culprit Triage)',
+    subtitle: 'Demand-only top CPU/RAM/Disk/Net processes & warn-only background conflicts',
+    priority: 53,
+    keywords: ['slow pc', 'culprit', 'top cpu', 'top ram', 'conflicts']
+  },
+  {
+    id: 'nav:gaming-latency',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'latency',
+    category: 'Gaming Hub',
+    title: 'Display, Input & Latency Stack Checklist',
+    subtitle: 'Read-only Hz, VRR, Game Mode, HAGS, FSO & mouse accel checks',
+    priority: 52,
+    keywords: ['latency', 'vrr', 'hags', 'fso', 'mouse acceleration', 'game mode']
+  },
+  {
+    id: 'nav:gaming-history',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'history',
+    category: 'Gaming Hub',
+    title: 'Game Session History & Revert Verification',
+    subtitle: 'FPS, 1%/0.1% lows, peak temps, peak VRAM & clean revert badge',
+    priority: 51,
+    keywords: ['session history', 'digests', 'vram', 'reverted cleanly']
+  },
+  {
+    id: 'nav:gaming-workprofiles',
+    kind: 'navigate',
+    tab: 'gaming',
+    subTab: 'workprofiles',
+    category: 'Gaming Hub',
+    title: 'Daily Work & Battery Profiles',
+    subtitle: 'Reversible Focus, Calls & Battery power plan profiles',
+    priority: 50,
+    keywords: ['work profile', 'focus', 'battery', 'meetings']
   }
 ];
 

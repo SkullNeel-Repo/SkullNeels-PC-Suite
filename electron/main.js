@@ -107,6 +107,7 @@ let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
 let activeLinkedIpRefresher = null;
+let activeExtendedDestroy = null;
 let isSystemSuspended = false;
 let isSystemLocked = false;
 const isSystemIdle = () => isSystemSuspended || isSystemLocked;
@@ -517,6 +518,9 @@ function shutdownApp({ releaseLock = false } = {}) {
   } catch {}
   try {
     activeLinkedIpRefresher?.destroy?.();
+  } catch {}
+  try {
+    activeExtendedDestroy?.();
   } catch {}
   overlay.destroyOverlay();
   trayManager?.destroy();
@@ -1592,6 +1596,7 @@ function setupIpc() {
   });
   activeGameProfileWatcher = extendedRuntime.gameProfileWatcher;
   activeLinkedIpRefresher = extendedRuntime.linkedIpRefresher;
+  activeExtendedDestroy = extendedRuntime.destroy;
 
   // Sanitized Diagnostic Export (Clipboard & Save Dialog)
   ipcMain.handle('diagnostics:buildReport', ipcValidator.guard('diagnostics:buildReport', async (_e, options) => {

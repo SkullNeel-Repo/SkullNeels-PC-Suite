@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
 import { useActionModal } from '../context/ActionModalContext';
@@ -14,6 +14,9 @@ import MaintenanceSchedulerPanel from '../components/tools/MaintenanceSchedulerP
 import DiskVisualizerPanel from '../components/tools/DiskVisualizerPanel';
 import BrowserExtensionsPanel from '../components/tools/BrowserExtensionsPanel';
 import GameCapturesPanel from '../components/tools/GameCapturesPanel';
+
+const DevCacheAndInstallersPanel = lazy(() => import('../components/tools/DevCacheAndInstallersPanel'));
+const StartupTimelineCard = lazy(() => import('../components/tools/StartupTimelineCard'));
 
 const SECTION_DEFAULT_SUBTAB = {
   storage: 'visualizer',
@@ -318,7 +321,12 @@ export default function AdvancedToolsTab({
       )}
 
       {activeSubTab === 'captures' && (
-        <GameCapturesPanel onLog={onLog} />
+        <div className="space-y-4">
+          <GameCapturesPanel onLog={onLog} />
+          <Suspense fallback={null}>
+            <DevCacheAndInstallersPanel onLog={onLog} />
+          </Suspense>
+        </div>
       )}
 
       {activeSubTab === 'largefiles' && (
@@ -385,6 +393,13 @@ export default function AdvancedToolsTab({
         />
       )}
 
+      {sectionMode === 'apps' && (
+        <div className="mt-4">
+          <Suspense fallback={null}>
+            <StartupTimelineCard />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

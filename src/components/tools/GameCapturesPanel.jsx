@@ -104,6 +104,30 @@ export default function GameCapturesPanel({ onLog }) {
   return (
     <section aria-label="Game Clips and Captures Manager" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
+        {(() => {
+          const oldClips = clips.filter((c) => c.modifiedAt && (Date.now() - Date.parse(c.modifiedAt)) > 30 * 24 * 60 * 60 * 1000);
+          const totalBytes = clips.reduce((a, c) => a + (c.sizeBytes || 0), 0);
+          if (oldClips.length === 0 && totalBytes < 10 * 1024 ** 3) return null;
+          return (
+            <div className="chrono-well rounded-xl px-3.5 py-2.5 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-amber-300 font-semibold">
+                {oldClips.length > 0
+                  ? `${oldClips.length} capture(s) are older than 30 days`
+                  : `Captures folder uses ${formatBytes(totalBytes)}`}
+                {' — review before moving to Recycle Bin.'}
+              </span>
+              {oldClips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaths(new Set(oldClips.map((c) => c.path)))}
+                  className="chrono-btn-subtle px-2.5 py-1 rounded-lg text-[10.5px] font-mono font-bold cursor-pointer"
+                >
+                  Select Older Than 30d
+                </button>
+              )}
+            </div>
+          );
+        })()}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <Icon3D name="largefiles" size={26} active className="shrink-0 mt-0.5" />

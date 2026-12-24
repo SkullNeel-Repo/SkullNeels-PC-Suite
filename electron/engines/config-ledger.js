@@ -11,7 +11,8 @@ const VALID_KINDS = new Set([
   'dns_adapter',
   'startup_item',
   'startup_delay',
-  'startup_toggle'
+  'startup_toggle',
+  'work_profile'
 ]);
 
 const writeQueues = new Map();
@@ -436,6 +437,11 @@ function getDefaultHandlers(userDataPath) {
         skipLedger: true,
         userDataPath
       });
+    },
+    async work_profile() {
+      const workProfiles = require('./work-profiles');
+      const res = await workProfiles.revertWorkProfile({ userDataPath });
+      return { success: Boolean(res?.ok), error: res?.revertError || '', result: res };
     }
   };
 }

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+const TrendHistoryCharts = lazy(() => import('../components/tools/TrendHistoryCharts'));
 import {
   Thermometer,
   RefreshCw,
@@ -619,6 +620,9 @@ export default function SmartHealthTab({ onLog }) {
           })}
         </div>
       )}
+      <Suspense fallback={null}>
+        <TrendHistoryCharts />
+      </Suspense>
     </div>
   );
 }

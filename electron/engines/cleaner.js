@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info');
@@ -2195,6 +2196,164 @@ async function quickCleanCache(options = {}) {
   }
 }
 
+/**
+ * Milestone 3.5 Opt-In Analyzers & Dry-Run Previews (defaultSelected: false; NEVER deletes silently).
+ */
+const INSTALLER_EXTS = new Set(['.exe', '.msi', '.iso', '.zip', '.7z', '.rar']);
+
+async function scanOldInstallersInDownloads(options = {}) {
+  const minAgeDays = Math.max(1, Math.min(365, Number(options.minAgeDays) || 30));
+  const downloadsDir = typeof options.downloadsDir === 'string' && options.downloadsDir.trim()
+    ? options.downloadsDir.trim()
+    : path.join(os.homedir(), 'Downloads');
+  const maxItems = Math.max(10, Math.min(500, Number(options.maxItems) || 200));
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const cutoffMs = nowMs - (minAgeDays * 24 * 60 * 60 * 1000);
+  const items = [];
+  let totalBytes = 0;
+
+  try {
+    const entries = await fs.promises.readdir(downloadsDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (items.length >= maxItems) break;
+      if (ent.isSymbolicLink() || !ent.isFile()) continue;
+      const ext = path.extname(ent.name).toLowerCase();
+      if (!INSTALLER_EXTS.has(ext)) continue;
+      const fullPath = path.join(downloadsDir, ent.name);
+      if (isProtectedCleanPath(fullPath)) continue;
+      try {
+        const st = await fs.promises.lstat(fullPath);
+        if (st.isSymbolicLink() || !st.isFile()) continue;
+        if (st.mtimeMs > cutoffMs) continue;
+        totalBytes += st.size;
+        items.push({
+          name: ent.name,
+          path: fullPath,
+          ext: ext.replace('.', '').toUpperCase(),
+          sizeBytes: st.size,
+          sizeFormatted: formatBytes(st.size),
+          ageDays: Math.floor((nowMs - st.mtimeMs) / (24 * 60 * 60 * 1000)),
+          modifiedAt: st.mtime.toISOString(),
+          defaultSelected: false
+        });
+      } catch {}
+    }
+  } catch {}
+
+  items.sort((a, b) => b.sizeBytes - a.sizeBytes);
+  return {
+    ok: true,
+    id: 'old_installers_downloads',
+    defaultSelected: false,
+    tier: 'caution',
+    recycleFirstRecommended: true,
+    minAgeDays,
+    downloadsDir,
+    totalCount: items.length,
+    totalBytes,
+    totalFormatted: formatBytes(totalBytes),
+    items
+  };
+}
+
+async function scanDevCachesAndGuides(options = {}) {
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+
+  const candidates = options.candidates || [
+    { id: 'npm', label: 'npm Cache', path: path.join(localAppData, 'npm-cache') },
+    { id: 'pip', label: 'pip Cache', path: path.join(localAppData, 'pip', 'Cache') },
+    { id: 'cargo', label: 'Cargo Registry Cache', path: path.join(home, '.cargo', 'registry', 'cache') },
+    { id: 'nuget', label: 'NuGet HTTP Cache', path: path.join(localAppData, 'NuGet', 'v3-cache') },
+    { id: 'vscode', label: 'VS Code Cached Data', path: path.join(appData, 'Code', 'CachedData') }
+  ];
+
+  const caches = [];
+  let totalBytes = 0;
+  for (const c of candidates) {
+    if (!c?.path) continue;
+    const exists = fs.existsSync(c.path);
+    if (!exists) {
+      caches.push({ ...c, exists: false, sizeBytes: 0, sizeFormatted: '0 B', count: 0, defaultSelected: false });
+      continue;
+    }
+    const info = await getDirSizeAsync(c.path);
+    totalBytes += info.size || 0;
+    caches.push({
+      ...c,
+      exists: true,
+      sizeBytes: info.size || 0,
+      sizeFormatted: formatBytes(info.size || 0),
+      count: info.count || 0,
+      defaultSelected: false
+    });
+  }
+
+  return {
+    ok: true,
+    id: 'dev_caches_npm_pip',
+    defaultSelected: false,
+    tier: 'optional',
+    totalBytes,
+    totalFormatted: formatBytes(totalBytes),
+    caches,
+    wslDockerGuide: {
+      readOnly: true,
+      title: 'Docker / WSL2 Virtual Disk (.vhdx) Compaction Guide',
+      steps: [
+        'Close Docker Desktop and run: wsl --shutdown',
+        'Run diskpart in an elevated prompt: select vdisk file="<path-to-ext4.vhdx>"',
+        'Run: compact vdisk  (then exit)',
+        'This suite never compacts or modifies .vhdx disks automatically.'
+      ]
+    },
+    shaderRebuildInfo: {
+      id: 'shader_cache_rebuild',
+      defaultSelected: false,
+      note: 'Clearing DirectX, NVIDIA, or AMD shader caches is safe, but games will briefly compile shaders again on first launch.'
+    },
+    iconThumbRebuildInfo: {
+      id: 'icon_thumb_rebuild',
+      defaultSelected: false,
+      note: 'Rebuilding Windows icon and thumbnail caches refreshes corrupted previews; File Explorer may briefly blink.'
+    }
+  };
+}
+
+function buildDryRunPreview(files = [], registryKeys = [], options = {}) {
+  const largeThresholdBytes = Number(options.largeThresholdBytes) || (50 * 1024 * 1024);
+  const safeFiles = Array.isArray(files) ? files : [];
+  const safeReg = Array.isArray(registryKeys) ? registryKeys : [];
+  const largeFiles = safeFiles.filter((f) => (Number(f?.sizeBytes) || 0) >= largeThresholdBytes);
+  return {
+    ok: true,
+    dryRun: true,
+    totalFiles: safeFiles.length,
+    totalBytes: safeFiles.reduce((acc, f) => acc + (Number(f?.sizeBytes) || 0), 0),
+    largeThresholdBytes,
+    largeFiles,
+    registryKeysPreview: safeReg.slice(0, 100)
+  };
+}
+
+function buildUninstallerLeftoverReport({ appName = 'Application', files = [], registryKeys = [] } = {}) {
+  const lines = [
+    `SkullNeel's PC Suite — Uninstaller Leftover Report`,
+    `App: ${String(appName || 'Application')}`,
+    `Generated: ${new Date().toISOString()}`,
+    `--- Files (${Array.isArray(files) ? files.length : 0}) ---`
+  ];
+  for (const f of (Array.isArray(files) ? files : []).slice(0, 200)) {
+    lines.push(`- ${typeof f === 'string' ? f : (f?.path || '')}`);
+  }
+  lines.push(`--- Registry Keys (${Array.isArray(registryKeys) ? registryKeys.length : 0}) ---`);
+  for (const k of (Array.isArray(registryKeys) ? registryKeys : []).slice(0, 200)) {
+    lines.push(`- ${typeof k === 'string' ? k : (k?.path || '')}`);
+  }
+  return lines.join('\n');
+}
+
 module.exports = {
   getGeneralTargets,
   getSystemTargets,
@@ -2213,5 +2372,9 @@ module.exports = {
   isProcessRunning,
   getRunningConflictingApps,
   closeConflictingApps,
-  quickCleanCache
+  quickCleanCache,
+  scanOldInstallersInDownloads,
+  scanDevCachesAndGuides,
+  buildDryRunPreview,
+  buildUninstallerLeftoverReport
 };
