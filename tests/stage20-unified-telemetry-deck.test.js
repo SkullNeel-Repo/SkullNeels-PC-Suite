@@ -406,4 +406,12 @@ test('HUD Alignment & Anti-Crop: corner payload, flex anchoring, no zoom double-
   assert.ok(rendererJs.includes('ResizeObserver'), 'overlay-renderer.js must observe #deckRoot size changes to prevent cropping');
 });
 
+test('Global HUD Cycle Hotkey: preserves previous hotkey on conflict, logs transitions, and re-verifies on wake', () => {
+  const mainJs = fs.readFileSync(path.join(ROOT, 'electron', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes('const previousHotkey = registeredHudHotkey;'), 'registerHudToggleHotkey must preserve previous hotkey before rebinding');
+  assert.ok(mainJs.includes('if (previousHotkey && previousHotkey !== validation.hotkey)'), 'registerHudToggleHotkey must restore previous hotkey if new registration fails');
+  assert.ok(mainJs.includes("suiteLogger.info('hud-hotkey', `Cycled HUD mode:"), 'cycleStatsOverlayMode must log mode transitions');
+  assert.ok(mainJs.includes('!globalShortcut.isRegistered(targetKey)'), 'handlePowerWake must re-register global hotkey if dropped on sleep/lock');
+});
+
 

@@ -666,35 +666,65 @@ function cycleStatsOverlayMode() {
   const current = trayModule.loadSettings();
   const curMode = normalizeTelemetryDeckMode(current.statsHudMode, current.showStatsOverlay ? 'compact' : 'off');
   const nextMode = getNextTelemetryDeckMode(curMode);
-  return setStatsOverlayMode(nextMode);
+  const applied = setStatsOverlayMode(nextMode);
+  suiteLogger.info('hud-hotkey', `Cycled HUD mode: ${curMode} -> ${applied}`);
+  return applied;
 }
 
 function registerHudToggleHotkey(hotkey) {
-  if (registeredHudHotkey) {
-    try { globalShortcut.unregister(registeredHudHotkey); } catch {}
-    registeredHudHotkey = '';
-  }
   const validation = validateHudHotkey(hotkey);
   if (!validation.valid) {
-    return { registered: false, error: validation.error, hotkey: '' };
+    return { registered: false, error: validation.error, hotkey: registeredHudHotkey };
   }
+  const previousHotkey = registeredHudHotkey;
   if (!validation.hotkey) {
+    if (previousHotkey) {
+      try { globalShortcut.unregister(previousHotkey); } catch {}
+      registeredHudHotkey = '';
+    }
     return { registered: false, disabled: true, hotkey: '' };
+  }
+  if (previousHotkey && previousHotkey === validation.hotkey && globalShortcut.isRegistered(previousHotkey)) {
+    return { registered: true, hotkey: previousHotkey };
+  }
+  if (previousHotkey) {
+    try { globalShortcut.unregister(previousHotkey); } catch {}
+    registeredHudHotkey = '';
   }
   try {
     const ok = globalShortcut.register(validation.hotkey, () => {
-      cycleStatsOverlayMode();
+      try {
+        cycleStatsOverlayMode();
+      } catch (err) {
+        suiteLogger.warn('hud-hotkey', `Cycle callback error: ${err?.message || err}`);
+      }
     });
     if (!ok) {
+      suiteLogger.warn('hud-hotkey', `Global hotkey "${validation.hotkey}" could not be registered (already in use or blocked by OS/app).`);
+      if (previousHotkey && previousHotkey !== validation.hotkey) {
+        try {
+          if (globalShortcut.register(previousHotkey, () => {
+            try {
+              cycleStatsOverlayMode();
+            } catch (err) {
+              suiteLogger.warn('hud-hotkey', `Cycle callback error: ${err?.message || err}`);
+            }
+          })) {
+            registeredHudHotkey = previousHotkey;
+          }
+        } catch {}
+      }
       return {
         registered: false,
         error: `Global hotkey "${validation.hotkey}" could not be registered (already in use).`,
-        hotkey: validation.hotkey
+        hotkey: registeredHudHotkey || validation.hotkey
       };
     }
     registeredHudHotkey = validation.hotkey;
+    suiteLogger.info('hud-hotkey', `Registered global HUD cycle hotkey: ${validation.hotkey}`);
     return { registered: true, hotkey: validation.hotkey };
   } catch (err) {
+    suiteLogger.warn('hud-hotkey', `Failed to register "${validation.hotkey}": ${err?.message || err}`);
     return { registered: false, error: err?.message || 'Failed to register global hotkey.', hotkey: validation.hotkey };
   }
 }
@@ -824,6 +854,12 @@ app.whenReady().then(() => {
     const handlePowerWake = () => {
       isSystemSuspendedOrLocked = false;
       syncBackgroundMonitors();
+      try {
+        const targetKey = trayModule.loadSettings().hudToggleHotkey;
+        if (targetKey && !globalShortcut.isRegistered(targetKey)) {
+          registerHudToggleHotkey(targetKey);
+        }
+      } catch {}
     };
     powerMonitor?.on?.('suspend', handlePowerSleep);
     powerMonitor?.on?.('lock-screen', handlePowerSleep);
