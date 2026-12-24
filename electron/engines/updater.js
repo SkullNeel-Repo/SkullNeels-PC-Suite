@@ -7,6 +7,7 @@ const appPaths = require('./app-paths');
 const { suiteLogger } = require('./engine-utils');
 const { escapePsSingle } = require('./system-info');
 const {
+  REPO_SLUG,
   ALLOWED_RELEASE_HOSTS,
   parseSemver,
   normalizeVersionString,
@@ -19,13 +20,13 @@ const {
   parseReleaseNotes
 } = require('./updater-utils');
 
-const REPO_SLUG = 'SkullNeel-Repo/SkullNeels-PC-Suite';
 const RELEASES_LATEST_URL = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
 const RELEASES_WEB_LATEST_URL = `https://github.com/${REPO_SLUG}/releases/latest`;
 
 const REQUEST_TIMEOUT_MS = 20000;
 const DOWNLOAD_TIMEOUT_MS = 30000;
 const DOWNLOAD_INACTIVITY_TIMEOUT_MS = DOWNLOAD_TIMEOUT_MS;
+const MAX_INSTALLER_BYTES = 512 * 1024 * 1024;
 const RETRY_BACKOFF_MS = 500;
 const METADATA_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEEKLY_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -62,6 +63,7 @@ let updaterState = {
   verifiedSha256: '',
   verifiedVersion: '',
   lastCheckedAt: '',
+  lastSuccessCheckedAt: '',
   lastEtag: '',
   lastRawPayload: null,
   error: '',
@@ -494,8 +496,28 @@ function performAllowlistedHttpsRequest(initialUrl, options = {}) {
   });
 }
 
+function isTlsCertError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  if ([
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'SELF_SIGNED_CERT_IN_CHAIN',
+    'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'CERT_UNTRUSTED',
+    'CERT_HAS_EXPIRED',
+    'CERT_NOT_YET_VALID',
+    'CERT_REVOKED',
+    'ERR_TLS_CERT_ALTNAME_INVALID'
+  ].includes(code)) {
+    return true;
+  }
+  const msg = String(err.message || '');
+  return /ERR_CERT_|unable to verify.*certificate|self[- ]signed certificate|certificate.*(?:expired|revoked|untrusted|invalid)/i.test(msg);
+}
+
 function isTransientNetworkError(err) {
   if (!err) return false;
+  if (isTlsCertError(err)) return false;
   const statusCode = Number(err.statusCode);
   if (statusCode >= 500 && statusCode < 600) return true;
   if (statusCode >= 400) return false;
@@ -511,16 +533,13 @@ function isTransientNetworkError(err) {
     'EAI_AGAIN',
     'ESOCKETTIMEDOUT',
     'EPIPE',
-    'ERR_SSL_WRONG_VERSION_NUMBER',
-    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-    'SELF_SIGNED_CERT_IN_CHAIN',
-    'CERT_UNTRUSTED'
+    'ERR_SSL_WRONG_VERSION_NUMBER'
   ].includes(code)) {
     return true;
   }
   const msg = String(err.message || '');
   if (/aborted|allowlist|blocked|exceeded safety size/i.test(msg)) return false;
-  return /timed out|ETIMEDOUT|ECONNRESET|ECONNABORTED|ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|socket hang up|net::ERR_|TLS|SSL|certificate/i.test(msg);
+  return /timed out|ETIMEDOUT|ECONNRESET|ECONNABORTED|ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|socket hang up|net::ERR_/i.test(msg);
 }
 
 function classifyUpdaterError(err, phase = 'check') {
@@ -771,12 +790,13 @@ function validateStableReleasePayload(releaseData, currentVersion, options = {})
   }
 
   const tagName = String(releaseData.tag_name || '').trim();
+  const releaseTitle = String(releaseData.name || '').trim();
   const parsed = parseSemver(tagName);
-  if (!parsed || parsed.isPrerelease || UNSTABLE_TAG_REGEX.test(tagName) || UNSTABLE_TAG_REGEX.test(String(releaseData.name || ''))) {
+  if (!parsed || parsed.isPrerelease || UNSTABLE_TAG_REGEX.test(tagName) || (releaseTitle && (UNSTABLE_TAG_REGEX.test(releaseTitle) || UNSTABLE_TITLE_REGEX.test(releaseTitle)))) {
     return {
       valid: false,
       reason: 'rejected_unstable',
-      error: `Release "${tagName || releaseData.name || 'unknown'}" is not a valid stable release tag.`
+      error: `Release "${tagName || releaseTitle || 'unknown'}" is not a valid stable release tag.`
     };
   }
 
@@ -1035,6 +1055,8 @@ async function resolveLatestReleaseViaWebRedirect(options = {}) {
     retries: options.retries,
     retryDelayMs: options.retryDelayMs,
     requestImpl: options.requestImpl,
+    electronNetImpl: options.electronNetImpl,
+    useElectronNet: options.useElectronNet,
     stopOnRedirect: true,
     headers: {
       Accept: 'text/html'
@@ -1267,9 +1289,7 @@ async function checkForStableUpdate(options = {}) {
         const respEtag = res.headers?.etag || res.headers?.ETag || '';
         if (endpointUrl === RELEASES_LATEST_URL) {
           updaterState.lastRawPayload = parsedJson;
-          if (typeof respEtag === 'string' && respEtag.trim()) {
-            updaterState.lastEtag = respEtag.trim();
-          }
+          updaterState.lastEtag = (typeof respEtag === 'string' && respEtag.trim()) ? respEtag.trim() : '';
           if (options.userDataPath) {
             writeCachedReleaseMetadata(parsedJson, updaterState.lastEtag, options.userDataPath);
           }
@@ -1286,7 +1306,8 @@ async function checkForStableUpdate(options = {}) {
           statusCode === 403 ||
           statusCode === 429 ||
           statusCode >= 500 ||
-          isTransientNetworkError(apiErr)
+          isTransientNetworkError(apiErr) ||
+          isTlsCertError(apiErr)
         )
       );
       if (canFallbackToWeb) {
@@ -1316,6 +1337,7 @@ async function checkForStableUpdate(options = {}) {
 
     const checked = validateStableReleasePayload(parsedJson, currentVersion, { arch: options.arch });
     updaterState.lastCheckedAt = checkedAt;
+    updaterState.lastSuccessCheckedAt = checkedAt;
 
     if (!checked.valid) {
       updaterState.availableUpdate = null;
@@ -1445,29 +1467,6 @@ async function retryFsOperation(fn, options = {}) {
   throw lastErr;
 }
 
-function verifyFileSha256TimingSafe(filePath, expectedSha256Hex) {
-  if (typeof expectedSha256Hex !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256Hex.trim())) {
-    return { valid: false, actualHex: '', expectedHex: '' };
-  }
-  const normalizedExpected = expectedSha256Hex.trim().toLowerCase();
-  if (!filePath || !fs.existsSync(filePath)) {
-    return { valid: false, actualHex: '', expectedHex: normalizedExpected };
-  }
-  const stat = fs.lstatSync(filePath);
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    return { valid: false, actualHex: '', expectedHex: normalizedExpected };
-  }
-
-  const actualBuf = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest();
-  const expectedBuf = Buffer.from(normalizedExpected, 'hex');
-  const valid = actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
-  return {
-    valid,
-    actualHex: actualBuf.toString('hex'),
-    expectedHex: normalizedExpected
-  };
-}
-
 async function verifyFileSha256StreamTimingSafe(filePath, expectedSha256Hex, options = {}) {
   if (typeof expectedSha256Hex !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256Hex.trim())) {
     return { valid: false, actualHex: '', expectedHex: '' };
@@ -1501,20 +1500,76 @@ async function verifyFileSha256StreamTimingSafe(filePath, expectedSha256Hex, opt
 async function safeMoveFileWithRetry(srcPath, destPath, options = {}) {
   const renameFn = typeof options.renameFn === 'function' ? options.renameFn : fs.renameSync;
   const copyFn = typeof options.copyFn === 'function' ? options.copyFn : fs.copyFileSync;
-  try {
-    await retryFsOperation(() => {
-      safeUnlinkIfExists(destPath);
+  const backupPath = `${destPath}.bak`;
+
+  const renamePreservingExisting = () => {
+    try {
       renameFn(srcPath, destPath);
-    }, options);
+      safeUnlinkIfExists(backupPath);
+      return;
+    } catch (directErr) {
+      if (!fs.existsSync(destPath)) throw directErr;
+      safeUnlinkIfExists(backupPath);
+      try {
+        renameFn(destPath, backupPath);
+      } catch {
+        throw directErr;
+      }
+      try {
+        renameFn(srcPath, destPath);
+        safeUnlinkIfExists(backupPath);
+      } catch (swapErr) {
+        try { renameFn(backupPath, destPath); } catch {}
+        throw swapErr;
+      }
+    }
+  };
+
+  try {
+    await retryFsOperation(renamePreservingExisting, options);
     return { moved: true, method: 'rename' };
   } catch (renameErr) {
     if (!isRetryableFsLockError(renameErr) && renameErr?.code !== 'EXDEV') {
       throw renameErr;
     }
+    const tmpCopyPath = `${destPath}.copytmp`;
     await retryFsOperation(() => {
-      safeUnlinkIfExists(destPath);
-      copyFn(srcPath, destPath);
+      safeUnlinkIfExists(tmpCopyPath);
+      copyFn(srcPath, tmpCopyPath);
     }, options);
+    try {
+      await retryFsOperation(() => {
+        try {
+          renameFn(tmpCopyPath, destPath);
+          safeUnlinkIfExists(backupPath);
+        } catch (directErr) {
+          if (!fs.existsSync(destPath)) throw directErr;
+          safeUnlinkIfExists(backupPath);
+          try {
+            renameFn(destPath, backupPath);
+          } catch {
+            throw directErr;
+          }
+          try {
+            renameFn(tmpCopyPath, destPath);
+            safeUnlinkIfExists(backupPath);
+          } catch (swapErr) {
+            try { renameFn(backupPath, destPath); } catch {}
+            throw swapErr;
+          }
+        }
+      }, options);
+    } catch (swapRenameErr) {
+      if (!isRetryableFsLockError(swapRenameErr) && swapRenameErr?.code !== 'EXDEV') {
+        safeUnlinkIfExists(tmpCopyPath);
+        throw swapRenameErr;
+      }
+      await retryFsOperation(() => {
+        copyFn(tmpCopyPath, destPath);
+      }, options);
+    } finally {
+      safeUnlinkIfExists(tmpCopyPath);
+    }
     safeUnlinkIfExists(srcPath);
     return { moved: true, method: 'copy' };
   }
@@ -1573,11 +1628,22 @@ function cleanupStaleUpdateInstallers({
  * and immediately deletes the downloaded file on missing checksums or mismatch.
  */
 async function downloadAndVerifyUpdate(options = {}) {
+  if (updaterState.downloading) {
+    return { success: false, busy: true, error: 'An update download is already in progress.' };
+  }
   const release = options.release || updaterState.availableUpdate;
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
+  const currentVersion = options.currentVersion || getCurrentAppVersion();
 
   if (!release || release.draft === true || release.prerelease === true) {
     return { success: false, error: 'No verified stable release selected for download.' };
+  }
+  const parsedVer = parseSemver(String(release.version || ''));
+  if (!parsedVer || parsedVer.isPrerelease) {
+    return { success: false, error: 'Release version is not a valid stable semver.' };
+  }
+  if (compareSemver(parsedVer.canonical, currentVersion) <= 0) {
+    return { success: false, error: `Refused: release v${parsedVer.canonical} is not newer than installed v${currentVersion}.` };
   }
   if (!release.installerAsset || !ANY_SETUP_ASSET_REGEX.test(release.installerAsset.name || '')) {
     return { success: false, error: 'Release is missing a valid *Setup*x64*.exe installer asset.' };
@@ -1590,14 +1656,26 @@ async function downloadAndVerifyUpdate(options = {}) {
   }
 
   const fileName = path.basename(String(release.installerAsset.name));
-  if (!ANY_SETUP_ASSET_REGEX.test(fileName) || fileName.includes('..')) {
-    return { success: false, error: 'Invalid installer asset filename.' };
+  const expectedX64Name = `SkullNeels-PC-Suite-Setup-${parsedVer.canonical}-x64.exe`;
+  const expectedArm64Name = `SkullNeels-PC-Suite-Setup-${parsedVer.canonical}-arm64.exe`;
+  if (!ANY_SETUP_ASSET_REGEX.test(fileName) || fileName.includes('..') || (fileName !== expectedX64Name && fileName !== expectedArm64Name)) {
+    return { success: false, error: `Invalid installer asset filename "${fileName}" for release v${parsedVer.canonical}.` };
   }
 
-  const destDir = options.destDir ? path.resolve(options.destDir) : getUpdatesStagingDir(options.userDataPath);
+  const canonicalStagingDir = getUpdatesStagingDir(options.userDataPath);
+  let destDir = canonicalStagingDir;
+  if (options.destDir) {
+    const requested = path.resolve(options.destDir);
+    const rel = path.relative(canonicalStagingDir, requested);
+    if (rel && (rel.startsWith('..') || path.isAbsolute(rel))) {
+      return { success: false, error: 'Refused: download destination must be inside the canonical updates staging directory.' };
+    }
+    destDir = requested;
+  }
   if (!fs.existsSync(destDir)) {
     fs.mkdirSync(destDir, { recursive: true });
   }
+  const maxDownloadBytes = Number(options.maxDownloadBytes) > 0 ? Number(options.maxDownloadBytes) : MAX_INSTALLER_BYTES;
   const finalPath = path.join(destDir, fileName);
   const partPath = `${finalPath}.part`;
 
@@ -1714,9 +1792,13 @@ async function downloadAndVerifyUpdate(options = {}) {
       useElectronNet: options.useElectronNet,
       onResponseStream: (res) => new Promise((resolve, reject) => {
         const headerTotal = Number(res.headers?.['content-length']) || Number(release.installerAsset.size) || 0;
+        if (headerTotal > maxDownloadBytes) {
+          return reject(new Error(`Installer exceeded safety size limit (${Math.round(maxDownloadBytes / (1024 * 1024))} MB).`));
+        }
         let receivedBytes = 0;
         let lastEmitAt = 0;
-        const ws = fs.createWriteStream(partPath, { flags: 'w', mode: 0o600 });
+        safeUnlinkIfExists(partPath);
+        const ws = fs.createWriteStream(partPath, { flags: 'wx', mode: 0o600 });
 
         const cleanupAndReject = (err) => {
           try { ws.destroy(); } catch {}
@@ -1727,6 +1809,11 @@ async function downloadAndVerifyUpdate(options = {}) {
         res.on('data', (chunk) => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           receivedBytes += buf.length;
+          if (receivedBytes > maxDownloadBytes) {
+            try { res.destroy?.(); } catch {}
+            cleanupAndReject(new Error(`Installer exceeded safety size limit (${Math.round(maxDownloadBytes / (1024 * 1024))} MB).`));
+            return;
+          }
           if (!ws.write(buf)) {
             res.pause();
             ws.once('drain', () => res.resume());
@@ -1857,6 +1944,8 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
     ? options.handoffLogPath.trim()
     : defaultLogPath;
   const escapedLogPath = escapePsSingle(handoffLogPath || '');
+  const rawExpectedSha = typeof options.expectedSha256 === 'string' ? options.expectedSha256.trim().toLowerCase() : '';
+  const safeExpectedSha = /^[0-9a-f]{64}$/.test(rawExpectedSha) ? rawExpectedSha : '';
 
   const candidateExprs = [
     ...(escapedRelaunch ? [`'${escapedRelaunch}'`] : []),
@@ -1868,21 +1957,38 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   ];
 
   // Wait for primary PID AND all lingering Electron child/helper processes so NSIS never hits a file lock,
+  // re-verify ReparsePoint absence and full 64-char SHA-256 immediately before Start-Process (TOCTOU fix),
   // avoid redundant -Verb RunAs when already Administrator (prevents hidden-session ShellExecute failures),
   // automatically fall back to visible interactive NSIS if silent /S fails (unless user cancelled UAC),
   // write diagnostic JSON to updates/last_install_handoff.json, and always relaunch visibly with --show-window.
-  const launchSnippet = mode === 'interactive'
+  const toctouCheckSnippet = safeExpectedSha
     ? [
-        "$p = $null; $errMsg = ''; $fallbackUsed = $false",
-        `if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } }`
+        "$toctouOk = $false; $errMsg = ''; $errHResult = 0; $errNative = 0",
+        `try { $it = Get-Item -LiteralPath '${escapedPath}' -Force -ErrorAction Stop; if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $errMsg = 'Refused: installer is a reparse point.'; } else { $h = (Get-FileHash -LiteralPath '${escapedPath}' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant(); if ($h -ne '${safeExpectedSha}') { $errMsg = 'Refused: installer SHA-256 mismatch before launch.'; try { Remove-Item -LiteralPath '${escapedPath}' -Force -ErrorAction SilentlyContinue } catch {} } else { $toctouOk = $true } } } catch { $errMsg = $_.Exception.Message }`
       ]
     : [
-        "$p = $null; $errMsg = ''; $fallbackUsed = $false",
-        `if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -Verb RunAs -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } }`,
-        "$uacCancelled = ($errMsg -match 'canceled by the user|cancelled by the user|1223')",
-        "if ((-not $p -or $p.ExitCode -ne 0) -and -not $uacCancelled) {",
-        "  $fallbackUsed = $true",
-        `  if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $p = $null } }`,
+        "$toctouOk = $true; $errMsg = ''; $errHResult = 0; $errNative = 0",
+        `try { $it = Get-Item -LiteralPath '${escapedPath}' -Force -ErrorAction Stop; if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $errMsg = 'Refused: installer is a reparse point.'; $toctouOk = $false } } catch { $errMsg = $_.Exception.Message; $toctouOk = $false }`
+      ];
+
+  const launchSnippet = mode === 'interactive'
+    ? [
+        "$p = $null; $fallbackUsed = $false",
+        ...toctouCheckSnippet,
+        "if ($toctouOk) {",
+        `  if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
+        "}"
+      ]
+    : [
+        "$p = $null; $fallbackUsed = $false",
+        ...toctouCheckSnippet,
+        "if ($toctouOk) {",
+        `  if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -Verb RunAs -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
+        "  $uacCancelled = ($errNative -eq 1223 -or $errHResult -eq -2147023673 -or $errMsg -match 'canceled by the user|cancelled by the user|\\b1223\\b|0x800704C7')",
+        "  if ((-not $p -or $p.ExitCode -ne 0) -and -not $uacCancelled) {",
+        "    $fallbackUsed = $true",
+        `    if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
+        "  }",
         "}"
       ];
 
@@ -1913,14 +2019,10 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
   const fullPsPath = path.join(winDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const psExecutable = fs.existsSync(fullPsPath) ? fullPsPath : 'powershell.exe';
-  const fullCmdPath = path.join(winDir, 'System32', 'cmd.exe');
-  const cmdExecutable = fs.existsSync(fullCmdPath) ? fullCmdPath : 'cmd.exe';
-  const quotedPs = /\s/.test(psExecutable) ? `"${psExecutable}"` : psExecutable;
-  const cmdLine = `${quotedPs} -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodedCommand}`;
 
   return {
-    executable: cmdExecutable,
-    args: ['/d', '/s', '/c', cmdLine],
+    executable: psExecutable,
+    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encodedCommand],
     spawnOptions: {
       detached: true,
       stdio: 'ignore',
@@ -1947,8 +2049,22 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   if (!target || !expectedPath || target.toLowerCase() !== expectedPath.toLowerCase()) {
     return { success: false, error: 'Refused: installer path does not match the verified session download.' };
   }
-  if (!ANY_SETUP_ASSET_REGEX.test(path.basename(target))) {
+  const targetBaseName = path.basename(target);
+  if (!ANY_SETUP_ASSET_REGEX.test(targetBaseName)) {
     return { success: false, error: 'Refused: invalid installer filename.' };
+  }
+  const verifiedVersion = options.expectedVersion || updaterState.verifiedVersion || '';
+  if (verifiedVersion) {
+    const parsedVer = parseSemver(String(verifiedVersion));
+    const currentVersion = options.currentVersion || getCurrentAppVersion();
+    if (!parsedVer || parsedVer.isPrerelease || compareSemver(parsedVer.canonical, currentVersion) <= 0) {
+      return { success: false, error: `Refused: installer version v${verifiedVersion} is not newer than installed v${currentVersion}.` };
+    }
+    const expectedX64Name = `SkullNeels-PC-Suite-Setup-${parsedVer.canonical}-x64.exe`;
+    const expectedArm64Name = `SkullNeels-PC-Suite-Setup-${parsedVer.canonical}-arm64.exe`;
+    if (targetBaseName !== expectedX64Name && targetBaseName !== expectedArm64Name) {
+      return { success: false, error: `Refused: installer filename "${targetBaseName}" does not match expected release v${parsedVer.canonical}.` };
+    }
   }
   if (!expectedSha256 || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
     return { success: false, error: 'Refused: missing verified 64-char SHA-256 digest.' };
@@ -1996,7 +2112,8 @@ async function launchVerifiedInstaller(filePath, options = {}) {
   const cmd = buildDecoupledLaunchCommand(target, options.pid || process.pid, {
     relaunchExePath: options.relaunchExePath,
     mode: options.mode === 'interactive' ? 'interactive' : 'silent',
-    handoffLogPath: options.handoffLogPath
+    handoffLogPath: options.handoffLogPath,
+    expectedSha256
   });
 
   return await new Promise((resolve) => {
@@ -2145,6 +2262,7 @@ async function performOneClickUpdate(options = {}) {
 
   const dlRes = await downloadAndVerifyUpdate({
     release: targetRelease,
+    currentVersion,
     userDataPath: options.userDataPath,
     destDir: options.destDir,
     timeoutMs: options.timeoutMs,
@@ -2178,6 +2296,8 @@ async function performOneClickUpdate(options = {}) {
   const launchRes = await launchVerifiedInstaller(dlRes.filePath, {
     expectedPath: dlRes.filePath,
     expectedSha256: dlRes.sha256,
+    expectedVersion: targetRelease.version,
+    currentVersion,
     pid: options.pid || process.pid,
     relaunchExePath: options.relaunchExePath,
     mode: resolvedMode,
@@ -2494,6 +2614,7 @@ function resetUpdaterStateForTests() {
     verifiedSha256: '',
     verifiedVersion: '',
     lastCheckedAt: '',
+    lastSuccessCheckedAt: '',
     lastEtag: '',
     lastRawPayload: null,
     error: '',
@@ -2511,6 +2632,7 @@ module.exports = {
   REQUEST_TIMEOUT_MS,
   DOWNLOAD_TIMEOUT_MS,
   DOWNLOAD_INACTIVITY_TIMEOUT_MS,
+  MAX_INSTALLER_BYTES,
   RETRY_BACKOFF_MS,
   METADATA_CACHE_TTL_MS,
   WEEKLY_CHECK_INTERVAL_MS,
@@ -2526,6 +2648,7 @@ module.exports = {
   normalizeVersionString,
   compareSemver,
   isAllowedReleaseUrl,
+  isTlsCertError,
   isTransientNetworkError,
   classifyUpdaterError,
   formatUserFriendlyUpdaterError,
@@ -2545,7 +2668,6 @@ module.exports = {
   writeCachedReleaseMetadata,
   tryResolveOfflineFallback,
   checkForStableUpdate,
-  verifyFileSha256TimingSafe,
   verifyFileSha256StreamTimingSafe,
   safeMoveFileWithRetry,
   getUpdatesStagingDir,
