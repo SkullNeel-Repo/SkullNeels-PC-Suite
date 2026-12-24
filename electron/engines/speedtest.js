@@ -105,7 +105,7 @@ const LIBRESPEED_FALLBACK_POOL = [
   }
 ];
 
-const { readPackageVersionSafe } = require('./engine-utils');
+const { readPackageVersionSafe, writeJsonAtomicSync, readJsonResilientSync } = require('./engine-utils');
 const DEFAULT_HEADERS = {
   'User-Agent': `SkullNeelsPCSuite/${readPackageVersionSafe()} (Windows NT 10.0; Win64; x64)`,
   'Cache-Control': 'no-store'
@@ -187,10 +187,8 @@ function resolveHistoryPath(userDataPath) {
 function getSpeedtestHistory(userDataPath) {
   try {
     const file = resolveHistoryPath(userDataPath);
-    if (fs.existsSync(file)) {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return Array.isArray(data) ? data.filter(x => x && typeof x === 'object') : [];
-    }
+    const data = readJsonResilientSync(file, []);
+    return Array.isArray(data) ? data.filter(x => x && typeof x === 'object') : [];
   } catch {}
   return [];
 }
@@ -200,7 +198,7 @@ function saveSpeedtestHistoryEntry(entry, userDataPath) {
   try {
     const list = getSpeedtestHistory(userDataPath);
     const next = [entry, ...list].slice(0, 25);
-    fs.writeFileSync(resolveHistoryPath(userDataPath), JSON.stringify(next, null, 2), 'utf8');
+    writeJsonAtomicSync(resolveHistoryPath(userDataPath), next);
     return next;
   } catch {
     return [];
@@ -209,7 +207,7 @@ function saveSpeedtestHistoryEntry(entry, userDataPath) {
 
 function clearSpeedtestHistory(userDataPath) {
   try {
-    fs.writeFileSync(resolveHistoryPath(userDataPath), '[]', 'utf8');
+    writeJsonAtomicSync(resolveHistoryPath(userDataPath), []);
     return true;
   } catch {
     return false;
@@ -264,7 +262,8 @@ function calculateJitter(values) {
   return diffs / (values.length - 1);
 }
 
-function fetchJson(url, headers = DEFAULT_HEADERS, agent, timeoutMs = 5000, extraOpts = {}, transport = https) {
+function fetchJson(url, headers = DEFAULT_HEADERS, agent, timeoutMs = 5000, extraOpts = {}, transport = https, runState = null) {
+  const MAX_JSON_BYTES = 256 * 1024;
   return new Promise((resolve, reject) => {
     let settled = false;
     const req = transport.get(url, {
@@ -276,14 +275,30 @@ function fetchJson(url, headers = DEFAULT_HEADERS, agent, timeoutMs = 5000, extr
         Accept: 'application/json'
       }
     }, (res) => {
+      const sc = res.statusCode || 0;
+      if (sc < 200 || sc >= 300) {
+        res.resume();
+        if (!settled) {
+          settled = true;
+          if (runState) runState.activeReqs.delete(req);
+          reject(Object.assign(new Error(`HTTP ${sc}`), { statusCode: sc, headers: res.headers }));
+        }
+        return;
+      }
       let body = '';
-      res.on('data', c => { body += c; });
+      let bytes = 0;
+      res.on('data', c => {
+        bytes += c.length;
+        if (bytes > MAX_JSON_BYTES) {
+          req.destroy(new Error('JSON response exceeded safety cap'));
+          return;
+        }
+        body += c;
+      });
       res.on('end', () => {
         if (settled) return;
         settled = true;
-        if (res.statusCode && res.statusCode >= 400) {
-          return reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { statusCode: res.statusCode, headers: res.headers }));
-        }
+        if (runState) runState.activeReqs.delete(req);
         try {
           resolve({ json: JSON.parse(body), headers: res.headers });
         } catch (err) {
@@ -291,9 +306,14 @@ function fetchJson(url, headers = DEFAULT_HEADERS, agent, timeoutMs = 5000, extr
         }
       });
       res.on('error', (err) => {
-        if (!settled) { settled = true; reject(err); }
+        if (!settled) {
+          settled = true;
+          if (runState) runState.activeReqs.delete(req);
+          reject(err);
+        }
       });
     });
+    if (runState) runState.activeReqs.add(req);
     req.setTimeout?.(timeoutMs, () => {
       if (!settled) {
         req.destroy(Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }));
@@ -305,7 +325,11 @@ function fetchJson(url, headers = DEFAULT_HEADERS, agent, timeoutMs = 5000, extr
       }
     });
     req.on('error', (err) => {
-      if (!settled) { settled = true; reject(err); }
+      if (!settled) {
+        settled = true;
+        if (runState) runState.activeReqs.delete(req);
+        reject(err);
+      }
     });
   });
 }
@@ -328,8 +352,9 @@ function singlePingSample(pingUrl, headers = DEFAULT_HEADERS, agent, timeoutMs =
         if (settled) return;
         settled = true;
         if (runState) runState.activeReqs.delete(req);
-        if (res.statusCode && res.statusCode >= 400) {
-          return reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { statusCode: res.statusCode, headers: res.headers }));
+        const sc = res.statusCode || 0;
+        if (sc < 200 || sc >= 300) {
+          return reject(Object.assign(new Error(`HTTP ${sc}`), { statusCode: sc, headers: res.headers }));
         }
         resolve({ rttMs: Math.max(0.5, performance.now() - t0), headers: res.headers });
       });
@@ -500,14 +525,19 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
     try { onProgress(payload); } catch {}
   };
 
+  const clamp = (val, min, max, fallback) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
   const providerPref = String(options.providerId || options.providerPreference || 'auto').toLowerCase();
   const customEndpointUrl = String(options.customEndpoint || '').trim();
   const allowLocalLan = Boolean(options.allowLocalLan);
-  const probeTimeoutMs = Math.min(3000, Math.max(300, Number(options.probeTimeoutMs) || 3000));
-  const dlDurationMs = Number(options.dlDurationMs) > 0 ? Number(options.dlDurationMs) : 8000;
-  const ulDurationMs = Number(options.ulDurationMs) > 0 ? Number(options.ulDurationMs) : 8000;
-  const ulHardStopGraceMs = Number(options.ulHardStopGraceMs) >= 0 ? Number(options.ulHardStopGraceMs) : 2500;
-  const pingCount = Number(options.pingCount) > 0 ? Number(options.pingCount) : 10;
+  const probeTimeoutMs = clamp(options.probeTimeoutMs, 300, 3000, 3000);
+  const dlDurationMs = clamp(options.dlDurationMs, 200, 30000, 8000);
+  const ulDurationMs = clamp(options.ulDurationMs, 200, 30000, 8000);
+  const ulHardStopGraceMs = options.ulHardStopGraceMs !== undefined ? clamp(options.ulHardStopGraceMs, 0, 10000, 2500) : 2500;
+  const pingCount = Math.round(clamp(options.pingCount, 1, 30, 10));
 
   // Validate custom endpoint early if explicitly selected
   if (providerPref === 'custom') {
@@ -606,14 +636,14 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
       let metaErr = null;
       if (endpoint.metaUrl) {
         try {
-          const mRes = await fetchJson(endpoint.metaUrl, epHeaders, agent, 5000, {}, transport);
+          const mRes = await fetchJson(endpoint.metaUrl, epHeaders, agent, 5000, {}, transport, runState);
           meta = mRes.json || {};
           metaHeaders = mRes.headers || {};
         } catch (firstErr) {
           metaErr = firstErr;
           if (isHttpsTransport) {
             try {
-              const mRes4 = await fetchJson(endpoint.metaUrl, epHeaders, undefined, 4000, { family: 4 }, transport);
+              const mRes4 = await fetchJson(endpoint.metaUrl, epHeaders, undefined, 4000, { family: 4 }, transport, runState);
               meta = mRes4.json || {};
               metaHeaders = mRes4.headers || {};
               metaErr = null;
@@ -625,7 +655,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         }
       } else if (endpoint.getIpUrl) {
         try {
-          const ipRes = await fetchJson(endpoint.getIpUrl, epHeaders, agent, 3500, {}, transport);
+          const ipRes = await fetchJson(endpoint.getIpUrl, epHeaders, agent, 3500, {}, transport, runState);
           const d = ipRes.json || {};
           const rawIsp = d.rawIspInfo && typeof d.rawIspInfo === 'object' ? d.rawIspInfo : {};
           meta = {
@@ -748,7 +778,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
       let dlSteadyBytes = 0;
       let dlTotalBytes = 0;
       let dlFailoverErr = null;
-      const dlEvents = [];
+      const dlSnapshots = [{ t: dlStart, bytes: 0 }];
       const dlSamplesBps = [];
       const dlWaveform = [];
       const dlLoadedPings = [];
@@ -771,9 +801,11 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         const now = performance.now();
         const elapsed = now - dlStart;
         const cutoff = now - 850;
-        while (dlEvents.length && dlEvents[0].t < cutoff) dlEvents.shift();
-        const winBytes = dlEvents.reduce((s, e) => s + e.bytes, 0);
-        const winSpan = Math.max(0.25, (Math.min(now - dlStart, 850)) / 1000);
+        dlSnapshots.push({ t: now, bytes: dlTotalBytes });
+        while (dlSnapshots.length > 2 && dlSnapshots[1].t <= cutoff) dlSnapshots.shift();
+        const ref = dlSnapshots[0];
+        const winBytes = Math.max(0, dlTotalBytes - ref.bytes);
+        const winSpan = Math.max(0.25, (now - ref.t) / 1000);
         const liveBps = winBytes / winSpan;
         if (liveBps > 0) dlSamplesBps.push(liveBps);
         dlWaveform.push({ t: Math.round(elapsed), mbps: Number(((liveBps * 8) / 1e6).toFixed(2)) });
@@ -807,7 +839,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         }
       }, dlDurationMs));
 
-      const dlWorkerCount = Number(options.dlWorkerCount) > 0 ? Number(options.dlWorkerCount) : 6;
+      const dlWorkerCount = Math.round(clamp(options.dlWorkerCount, 1, 12, 6));
       const dlWorker = async () => {
         while (!dlStop && !runState.aborted) {
           await new Promise((resolve) => {
@@ -829,9 +861,10 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
                 'Cache-Control': 'no-store'
               }
             }, (res) => {
-              if (res.statusCode && res.statusCode >= 400) {
-                if (isFailoverEligible(res.statusCode)) {
-                  dlFailoverErr = Object.assign(new Error(`HTTP ${res.statusCode}`), { statusCode: res.statusCode });
+              const sc = res.statusCode || 0;
+              if (sc < 200 || sc >= 300) {
+                if (isFailoverEligible(sc)) {
+                  dlFailoverErr = Object.assign(new Error(`HTTP ${sc}`), { statusCode: sc });
                   dlStop = true;
                 }
                 res.resume();
@@ -841,7 +874,6 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
               res.on('data', (chunk) => {
                 const now = performance.now();
                 dlTotalBytes += chunk.length;
-                dlEvents.push({ t: now, bytes: chunk.length });
                 if (now - dlStart >= dlWarmupMs) {
                   if (!dlSteadyStart) dlSteadyStart = now;
                   dlSteadyBytes += chunk.length;
@@ -888,7 +920,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
       const downloadBps = dlSteadyBytes > 0 ? (dlSteadyBytes / dlSteadySec) : (dlTotalBytes / Math.max(0.1, (dlEnd - dlStart) / 1000));
       const downloadUnits = convertBpsUnits(downloadBps);
       const downloadStats = computeStreamStats(dlSamplesBps, downloadBps);
-      const downloadPingMs = dlLoadedPings.length ? Number(median(dlLoadedPings).toFixed(1)) : pingMs;
+      const downloadPingMs = dlLoadedPings.length ? Number(median(dlLoadedPings).toFixed(1)) : null;
 
       emitProgress({
         stage: 'download',
@@ -903,15 +935,15 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         message: `Download complete (${downloadUnits.mbps} Mbps). Starting upload saturation test...`
       });
 
-      const settlePauseMs = Number(options.settlePauseMs) >= 0 ? Number(options.settlePauseMs) : 350;
+      const settlePauseMs = options.settlePauseMs !== undefined ? clamp(options.settlePauseMs, 0, 5000, 350) : 350;
       if (settlePauseMs > 0) {
         await new Promise(r => trackTimer(setTimeout(r, settlePauseMs)));
       }
       if (runState.aborted) return { success: false, aborted: true, error: 'Speedtest aborted by user.' };
 
       // STAGE 4: Adaptive Multi-Stream Server-Confirmed Upload with Bounded Hard-Stop
-      let ulWorkerCount = Number(options.ulWorkerCount) > 0 ? Number(options.ulWorkerCount) : 4;
-      let initialChunkSize = Number(options.ulInitialChunkBytes) > 0 ? Number(options.ulInitialChunkBytes) : (512 * 1024);
+      let ulWorkerCount = options.ulWorkerCount !== undefined ? Math.round(clamp(options.ulWorkerCount, 1, 8, 4)) : 4;
+      let initialChunkSize = options.ulInitialChunkBytes !== undefined ? Math.round(clamp(options.ulInitialChunkBytes, 16384, 4194304, 512 * 1024)) : (512 * 1024);
       if (!options.ulWorkerCount && !options.ulInitialChunkBytes) {
         if (downloadUnits.mbps < 5) {
           ulWorkerCount = 2;
@@ -921,7 +953,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
           initialChunkSize = 256 * 1024;
         }
       }
-      const maxUlChunkSize = Number(options.ulMaxChunkBytes) > 0 ? Number(options.ulMaxChunkBytes) : (1536 * 1024);
+      const maxUlChunkSize = options.ulMaxChunkBytes !== undefined ? Math.round(clamp(options.ulMaxChunkBytes, 16384, 4194304, 1536 * 1024)) : (1536 * 1024);
       let activeChunkSize = Math.min(maxUlChunkSize, initialChunkSize);
       const uploadMasterBuffer = Buffer.alloc(maxUlChunkSize, 0x6b);
 
@@ -1091,7 +1123,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         : (ulTotalAckBytes / Math.max(0.25, (ulMaxEnd - ulStart) / 1000));
       const uploadUnits = convertBpsUnits(uploadBps);
       const uploadStats = computeStreamStats(ulSamplesBps, uploadBps);
-      const uploadPingMs = ulLoadedPings.length ? Number(median(ulLoadedPings).toFixed(1)) : pingMs;
+      const uploadPingMs = ulLoadedPings.length ? Number(median(ulLoadedPings).toFixed(1)) : null;
 
       const totalDurationSec = Number(((performance.now() - dlStart) / 1000).toFixed(1));
       const totalDataMB = Number(((dlTotalBytes + ulTotalAckBytes) / 1e6).toFixed(1));
@@ -1167,6 +1199,7 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
   } finally {
     clearAllTimers();
     runState.finished = true;
+    if (activeRunState === runState) activeRunState = null;
     try { agent?.destroy(); } catch {}
   }
 }
@@ -1176,8 +1209,21 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
  */
 function computeBufferbloatGrade(unloadedMs, dlLoadedMs, ulLoadedMs) {
   const base = Math.max(0, Number(unloadedMs) || 0);
-  const dlDelta = Math.max(0, (Number(dlLoadedMs) || base) - base);
-  const ulDelta = Math.max(0, (Number(ulLoadedMs) || base) - base);
+  const dlMissing = dlLoadedMs === null || dlLoadedMs === undefined || !Number.isFinite(Number(dlLoadedMs));
+  const ulMissing = ulLoadedMs === null || ulLoadedMs === undefined || !Number.isFinite(Number(ulLoadedMs));
+  if (dlMissing && ulMissing) {
+    return {
+      grade: 'F',
+      inconclusive: true,
+      unloadedMs: Number(base.toFixed(1)),
+      downloadDeltaMs: null,
+      uploadDeltaMs: null,
+      worstDeltaMs: null,
+      summary: 'Inconclusive — all loaded latency probes timed out under saturation (possible severe bufferbloat or packet drop).'
+    };
+  }
+  const dlDelta = dlMissing ? 0 : Math.max(0, Number(dlLoadedMs) - base);
+  const ulDelta = ulMissing ? 0 : Math.max(0, Number(ulLoadedMs) - base);
   const worstDelta = Number(Math.max(dlDelta, ulDelta).toFixed(1));
 
   let grade = 'A+';

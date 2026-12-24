@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const dns = require('dns');
 const net = require('net');
 const { runPowerShell, safeStr, safeStrArray, escapePsSingle, isPrivateOrRestrictedHost } = require('./system-info');
 const {
@@ -143,23 +144,29 @@ function loadCustomProfiles(userDataPath) {
 
 /**
  * Saves custom DNS profiles atomically, encrypting sensitive NextDNS Linked-IP URLs with DPAPI when available.
+ * Refuses silent plaintext fallback for linkIpUrl unless explicitly opted in.
  */
-function saveCustomProfiles(profiles, userDataPath) {
+function saveCustomProfiles(profiles, userDataPath, options = {}) {
   try {
     const file = getProfilesFilePath(userDataPath);
-    const list = (Array.isArray(profiles) ? profiles : [])
-      .filter(p => p && typeof p === 'object')
-      .map(p => {
-        const out = { ...p };
-        if (typeof out.linkIpUrl === 'string' && out.linkIpUrl.trim()) {
-          const enc = encryptSecretValue(out.linkIpUrl.trim());
-          if (enc.startsWith('dpapi:')) {
-            out.linkIpUrlEnc = enc;
-            delete out.linkIpUrl;
-          }
+    const list = [];
+    for (const p of (Array.isArray(profiles) ? profiles : [])) {
+      if (!p || typeof p !== 'object') continue;
+      const out = { ...p };
+      if (typeof out.linkIpUrl === 'string' && out.linkIpUrl.trim()) {
+        const enc = encryptSecretValue(out.linkIpUrl.trim());
+        if (enc.startsWith('dpapi:')) {
+          out.linkIpUrlEnc = enc;
+          delete out.linkIpUrl;
+        } else if (!options.allowPlaintextFallback) {
+          return {
+            success: false,
+            error: 'Secure OS credential storage (DPAPI) is unavailable; refusing to save Linked-IP URL in plaintext.'
+          };
         }
-        return out;
-      });
+      }
+      list.push(out);
+    }
     writeJsonAtomicSync(file, list);
     return { success: true };
   } catch (e) {
@@ -167,10 +174,26 @@ function saveCustomProfiles(profiles, userDataPath) {
   }
 }
 
+function safeDnsLookup(hostname, opts, callback) {
+  const cb = typeof opts === 'function' ? opts : callback;
+  const lookupOpts = typeof opts === 'object' && opts ? opts : {};
+  dns.lookup(hostname, lookupOpts, (err, address, family) => {
+    if (err) return cb(err);
+    const addrs = Array.isArray(address) ? address.map(a => (a && typeof a === 'object' ? a.address : a)) : [address];
+    for (const addr of addrs) {
+      if (!addr || isPrivateOrRestrictedHost(String(addr))) {
+        return cb(new Error(`Blocked DNS rebinding to restricted/private address: ${addr}`));
+      }
+    }
+    cb(null, address, family);
+  });
+}
+
 /**
  * Syncs a user-configured NextDNS / Dynamic DNS HTTPS Linked IP URL.
  */
 function syncNextDnsLinkedIp(url, options = {}) {
+  const MAX_RESPONSE_BYTES = 16 * 1024;
   return new Promise((resolve) => {
     const targetUrl = String(url ?? '').trim();
     if (!isValidDohUrl(targetUrl)) {
@@ -187,9 +210,17 @@ function syncNextDnsLinkedIp(url, options = {}) {
         resolve(payload);
       }
     };
-    const req = https.get(targetUrl, { timeout: timeoutMs }, (res) => {
+    const req = https.get(targetUrl, { timeout: timeoutMs, lookup: safeDnsLookup }, (res) => {
       let data = '';
-      res.on('data', chunk => { data += chunk; });
+      let bytes = 0;
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > MAX_RESPONSE_BYTES) {
+          req.destroy(new Error('Response body exceeded safety cap'));
+          return done({ success: false, error: 'Response body exceeded safety cap (16 KB)' });
+        }
+        data += chunk;
+      });
       res.on('end', () => {
         const text = data.trim();
         done({
@@ -285,8 +316,10 @@ function buildSetDnsScript(adapterName, validIpv4 = [], validIpv6 = [], dohTempl
 
           try {
             $regKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters\\DohWellKnownServers\\$srv"
-            if (!(Test-Path -LiteralPath $regKey)) {
+            $dwkExisted = Test-Path -LiteralPath $regKey
+            if (-not $dwkExisted) {
               New-Item -Path $regKey -Force | Out-Null
+              Write-Output "DWK_CREATED:$srv"
             }
             Set-ItemProperty -LiteralPath $regKey -Name "Template" -Value $dohTemplate -Force -ErrorAction SilentlyContinue
             Set-ItemProperty -LiteralPath $regKey -Name "Flags" -Value 12 -Type DWord -Force -ErrorAction SilentlyContinue
@@ -398,7 +431,16 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
   const script = buildSetDnsScript(adapterName, validIpv4, validIpv6, dohTemplate);
 
   const result = await runPs(script);
-  const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
+  const stdoutText = typeof result?.stdout === 'string' ? result.stdout : '';
+  const success = Boolean(result && stdoutText.includes('SUCCESS'));
+  const createdWellKnownServers = [];
+  for (const m of stdoutText.matchAll(/^DWK_CREATED:([^\r\n]+)$/gm)) {
+    const srvIp = m[1].trim();
+    if (net.isIP(srvIp)) createdWellKnownServers.push(srvIp);
+  }
+  const ipv6DhcpWarning = (validIpv4.length > 0 && validIpv6.length === 0)
+    ? 'IPv4-only DNS applied; IPv6 DNS servers were left unchanged and DHCPv6/router IPv6 DNS may still handle IPv6 queries.'
+    : null;
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
 
   if (success && !options.skipLedger) {
@@ -409,13 +451,16 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
       label: `DNS Profile (${adapterName})`,
       category: 'Network & DNS',
       originalState: normalizeDnsLedgerState(preState),
-      currentState: normalizeDnsLedgerState({
-        isDhcp: false,
-        ipv4: validIpv4,
-        ipv6: validIpv6,
-        dohActive: Boolean(dohTemplate),
-        dohTemplate: dohTemplate || null
-      }),
+      currentState: {
+        ...normalizeDnsLedgerState({
+          isDhcp: false,
+          ipv4: validIpv4,
+          ipv6: validIpv6,
+          dohActive: Boolean(dohTemplate),
+          dohTemplate: dohTemplate || null
+        }),
+        createdWellKnownServers
+      },
       reversible: true
     }, options.userDataPath).catch(() => {});
   }
@@ -423,18 +468,33 @@ async function setDnsServers(adapterName, ipv4Servers = [], ipv6Servers = [], op
   return {
     success,
     command: `Set-DnsClientServerAddress on "${adapterName}" with DoH`,
-    stdout: result?.stdout || '',
+    stdout: stdoutText,
     stderr: result?.stderr || '',
     dohConfigured: Boolean(dohTemplate && success),
     dohTemplate: dohTemplate || null,
+    createdWellKnownServers,
+    warning: ipv6DhcpWarning,
     error: success ? null : (result?.stderr || 'Failed to set DNS. Please run as Administrator.')
   };
 }
 
-function buildRevertDnsScript(adapterName, family = 'all', interfaceGuid = '') {
+function buildRevertDnsScript(adapterName, family = 'all', interfaceGuid = '', createdWellKnownServers = []) {
   const safeAdapter = escapePsSingle(adapterName);
   const safeGuid = escapePsSingle(interfaceGuid || '');
   const targetFamily = family === 'ipv4' || family === 'ipv6' ? family : 'all';
+  const safeWellKnown = (Array.isArray(createdWellKnownServers) ? createdWellKnownServers : [])
+    .map(s => String(s || '').trim())
+    .filter(s => net.isIP(s) > 0);
+  const wellKnownCleanup = (targetFamily === 'all' && safeWellKnown.length > 0)
+    ? safeWellKnown.map(ip => `
+        try {
+          Remove-DnsClientDohServerAddress -ServerAddress '${ip}' -ErrorAction SilentlyContinue
+        } catch {}
+        try {
+          $dwkKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters\\DohWellKnownServers\\${ip}"
+          if (Test-Path -LiteralPath $dwkKey) { Remove-Item -LiteralPath $dwkKey -Recurse -Force -ErrorAction SilentlyContinue }
+        } catch {}`).join('\n')
+    : '';
 
   const resetCommands = targetFamily === 'ipv4'
     ? `& netsh.exe interface ip set dns ("name=" + $adapterName) dhcp 2>$null | Out-Null`
@@ -478,6 +538,7 @@ function buildRevertDnsScript(adapterName, family = 'all', interfaceGuid = '') {
           ${dohCleanup}
         } catch {}
       }
+      ${wellKnownCleanup}
 
       Clear-DnsClientCache -ErrorAction SilentlyContinue
       & ipconfig.exe /flushdns | Out-Null
@@ -508,7 +569,18 @@ async function revertToDefaultDns(adapterName, options = {}) {
     } catch {}
   }
 
-  const script = buildRevertDnsScript(adapterName, family, options.interfaceGuid || preState?.interfaceGuid || '');
+  let createdWellKnownServers = Array.isArray(options.createdWellKnownServers) ? options.createdWellKnownServers : [];
+  if (createdWellKnownServers.length === 0 && typeof configLedger.getSuiteConfigLedger === 'function') {
+    try {
+      const ledger = configLedger.getSuiteConfigLedger(options.userDataPath);
+      const entry = (ledger?.entries || []).find(e => e && e.id === ledgerId);
+      if (Array.isArray(entry?.currentState?.createdWellKnownServers)) {
+        createdWellKnownServers = entry.currentState.createdWellKnownServers;
+      }
+    } catch {}
+  }
+
+  const script = buildRevertDnsScript(adapterName, family, options.interfaceGuid || preState?.interfaceGuid || '', createdWellKnownServers);
   const result = await runPs(script);
   const success = Boolean(result && typeof result.stdout === 'string' && result.stdout.includes('SUCCESS'));
   try { require('./network').invalidateAdaptersCache?.(); } catch {}
@@ -657,7 +729,7 @@ async function getCurrentDns(adapterName, userDataPath) {
     const doh4Active = Boolean(data.Doh4Active);
     const doh6Active = Boolean(data.Doh6Active);
 
-    const isNextDns4 = ipv4.some(ip => ip.startsWith('45.90.'));
+    const isNextDns4 = ipv4.some(ip => ip.startsWith('45.90.28.') || ip.startsWith('45.90.30.'));
     const isNextDns6 = ipv6.some(ip => ip.toLowerCase().startsWith('2a07:a8c'));
     const isNextDns = isNextDns4 || isNextDns6;
 
@@ -796,25 +868,34 @@ function createLinkedIpAutoRefresher({ userDataPath = undefined, syncFn = syncNe
   let intervalMinutes = 0;
   let lastSyncAt = null;
   let lastResult = null;
+  let inFlight = false;
 
   async function runNow() {
-    const profiles = loadCustomProfiles(userDataPath);
-    const urls = [...new Set(profiles.map(p => String(p?.linkIpUrl || '').trim()).filter(u => isValidDohUrl(u)))];
-    if (urls.length === 0) {
-      lastResult = { syncedCount: 0, totalUrls: 0, skipped: true };
+    if (inFlight) {
+      return { skipped: true, reason: 'in_flight', lastSyncAt, lastResult };
+    }
+    inFlight = true;
+    try {
+      const profiles = loadCustomProfiles(userDataPath);
+      const urls = [...new Set(profiles.map(p => String(p?.linkIpUrl || '').trim()).filter(u => isValidDohUrl(u)))];
+      if (urls.length === 0) {
+        lastResult = { syncedCount: 0, totalUrls: 0, skipped: true };
+        return lastResult;
+      }
+      let syncedCount = 0;
+      for (const url of urls) {
+        const res = await syncFn(url).catch(() => ({ success: false }));
+        if (res && res.success) syncedCount++;
+      }
+      lastSyncAt = new Date().toISOString();
+      lastResult = { syncedCount, totalUrls: urls.length, lastSyncAt };
+      if (typeof onSyncResult === 'function') {
+        try { onSyncResult(lastResult); } catch {}
+      }
       return lastResult;
+    } finally {
+      inFlight = false;
     }
-    let syncedCount = 0;
-    for (const url of urls) {
-      const res = await syncFn(url).catch(() => ({ success: false }));
-      if (res && res.success) syncedCount++;
-    }
-    lastSyncAt = new Date().toISOString();
-    lastResult = { syncedCount, totalUrls: urls.length, lastSyncAt };
-    if (typeof onSyncResult === 'function') {
-      try { onSyncResult(lastResult); } catch {}
-    }
-    return lastResult;
   }
 
   function configure(minutes) {
