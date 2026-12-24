@@ -203,6 +203,80 @@ function resolveGamePingForHud(stats = {}, activeGameName = '') {
   return Math.round(ping);
 }
 
+/**
+ * Pure zero-hook ETW Frame Gen resolver:
+ * Compares displayed flip cadence vs. rendered Present cadence with a conservative
+ * ratio (>= 1.30x) + delta (>= 8 FPS) guard so low-FPS jitter never triggers false badges.
+ * Snaps clean ratios (within ±12%) to integer multipliers (2x, 3x, 4x, 5x, 6x);
+ * shows plain 'FG' for dynamic/fractional ratios without guessing vendor branding.
+ */
+function resolveFrameGenInfo(stats = {}) {
+  const empty = {
+    displayedFps: null,
+    renderedFps: null,
+    isFrameGenActive: false,
+    ratio: null,
+    multiplier: null,
+    multiplierLabel: '',
+    badgeText: ''
+  };
+  if (!stats || typeof stats !== 'object') return empty;
+
+  const disp = Number(stats.fps);
+  const displayedFps = (Number.isFinite(disp) && disp > 0) ? Math.round(disp) : null;
+  if (displayedFps === null) return empty;
+
+  const rend = Number(stats.renderedFps);
+  const renderedFps = (Number.isFinite(rend) && rend > 0) ? Math.round(rend) : displayedFps;
+  const rawRatio = renderedFps > 0 ? displayedFps / renderedFps : 1;
+  const ratio = Number(rawRatio.toFixed(2));
+  const deltaFps = displayedFps - renderedFps;
+
+  const isFrameGenActive = Boolean(
+    stats.frameGenActive === true || (renderedFps > 0 && rawRatio >= 1.30 && deltaFps >= 8)
+  );
+  if (!isFrameGenActive) {
+    return {
+      displayedFps,
+      renderedFps,
+      isFrameGenActive: false,
+      ratio: 1,
+      multiplier: null,
+      multiplierLabel: '',
+      badgeText: ''
+    };
+  }
+
+  let multiplier = null;
+  if (renderedFps > 0 && rawRatio >= 1.30) {
+    const candidates = [2, 3, 4, 5, 6];
+    let best = null;
+    let bestRelErr = Infinity;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const n = candidates[i];
+      const relErr = Math.abs(rawRatio - n) / n;
+      if (relErr <= 0.12 && relErr < bestRelErr) {
+        best = n;
+        bestRelErr = relErr;
+      }
+    }
+    multiplier = best;
+  }
+
+  const multiplierLabel = multiplier !== null ? `${multiplier}x` : '';
+  const badgeText = multiplierLabel ? `FG ${multiplierLabel}` : 'FG';
+
+  return {
+    displayedFps,
+    renderedFps,
+    isFrameGenActive: true,
+    ratio,
+    multiplier,
+    multiplierLabel,
+    badgeText
+  };
+}
+
 function computeRollingLongestFrameMs(history, windowMs = 60000, nowMs = Date.now()) {
   if (!Array.isArray(history) || history.length === 0) return null;
   const cutoff = nowMs - Math.max(1000, Number(windowMs) || 60000);
@@ -363,6 +437,55 @@ const TONE_HEX = {
   neutral: '#cbd5e1'
 };
 
+function formatPowerPlanLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s || /^unchanged$/i.test(s)) return '';
+  if (/ultimate[_\s-]*performance/i.test(s)) return 'Ultimate Performance';
+  if (/high[_\s-]*performance/i.test(s)) return 'High Performance';
+  if (/power[_\s-]*saver/i.test(s)) return 'Power Saver';
+  if (/balanced/i.test(s)) return 'Balanced';
+  // Strip trailing GUIDs or parenthesized scheme IDs if present
+  return s.replace(/\s*\([0-9a-fA-F-]{36}\)\s*/g, '').replace(/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}/g, '').trim() || 'Unknown';
+}
+
+function formatPriorityLabel(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.trunc(raw);
+    if (n === 38) return 'High Foreground';
+    if (n === 40) return 'High (Fixed)';
+    if (n === 36) return 'High (Variable)';
+    if (n === 24) return 'Long Fixed';
+    if (n === 26) return 'Background Favored';
+    if (n === 2 || n === 0) return 'Balanced';
+    return 'Custom';
+  }
+  const s = String(raw).trim();
+  if (!s || /^unchanged$/i.test(s)) return '';
+  if (/^0x26$/i.test(s) || /^38$/i.test(s) || /high[_\s-]*foreground/i.test(s)) return 'High Foreground';
+  if (/^0x28$/i.test(s) || /^40$/i.test(s)) return 'High (Fixed)';
+  if (/^0x24$/i.test(s) || /^36$/i.test(s)) return 'High (Variable)';
+  if (/^0x18$/i.test(s) || /^24$/i.test(s)) return 'Long Fixed';
+  if (/^0x1a$/i.test(s) || /^26$/i.test(s)) return 'Background Favored';
+  if (/^0x0?2$/i.test(s) || /^2$/i.test(s) || /^balanced$/i.test(s) || /^normal$/i.test(s)) return 'Balanced';
+  if (/high/i.test(s)) return 'High';
+  if (/normal|default/i.test(s)) return 'Balanced';
+  return 'Custom';
+}
+
+function formatGamingUltraLabel(status) {
+  if (status === true || /^active$|^on$|^enabled$/i.test(String(status || '').trim())) return 'Active';
+  if (/^partial$/i.test(String(status || '').trim())) return 'Partial';
+  if (status && typeof status === 'object') {
+    if (status.active === true) return 'Active';
+    if (Number(status.verifiedCount) > 0 && Number(status.totalChecks) > 0 && Number(status.verifiedCount) < Number(status.totalChecks)) {
+      return 'Partial';
+    }
+    return 'Off';
+  }
+  return 'Off';
+}
+
 module.exports = {
   TELEMETRY_DECK_MODES,
   TELEMETRY_DECK_CYCLE,
@@ -380,6 +503,10 @@ module.exports = {
   resolveActiveGameName,
   isRelevantOnlineGame,
   resolveGamePingForHud,
+  resolveFrameGenInfo,
+  formatPowerPlanLabel,
+  formatPriorityLabel,
+  formatGamingUltraLabel,
   computeRollingLongestFrameMs,
   analyzeHudBottleneck,
   getTelemetryDeckWindowSize,

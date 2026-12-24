@@ -103,13 +103,12 @@ test('Stage 14: Option C Side-Edge HUD layout, alignment, empty-capacity % micro
   assert.ok(hudThemeSrc.includes('middle-right'), 'hud-theme.js must align middle-right zone');
 
   const overlayHtml = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
-  assert.ok(overlayHtml.includes('[data-layout="side-stack"]'), 'overlay.html must style side-stack layout');
+  assert.ok(overlayHtml.includes('.compact-bar') && overlayHtml.includes('.imp-card') && overlayHtml.includes('.det-card'), 'overlay.html must style unified 3-variant Telemetry Deck');
   assert.ok(!/backdrop-filter/i.test(overlayHtml), 'overlay.html must have zero DWM backdrop-filter blur');
-  assert.ok(overlayHtml.includes('contain: strict'), 'overlay.html must isolate micro-bar layout via contain: strict');
-  assert.ok(overlayHtml.includes('repeating-linear-gradient'), 'overlay.html micro-bars must visibly render available empty capacity slots');
+  assert.ok(overlayHtml.includes('fg-badge'), 'overlay.html must style auto-detected FG badge');
 
   const overlayRenderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
-  assert.ok(overlayRenderer.includes('freePct') && overlayRenderer.includes('% available'), 'overlay-renderer.js must expose filled % vs available empty %');
+  assert.ok(overlayRenderer.includes('isFgActive') && overlayRenderer.includes('rendered FPS'), 'overlay-renderer.js must drive FG badge and honest rendered FPS label');
 
   const gamingTabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'GamingHubTab.jsx'), 'utf8');
   assert.ok(!gamingTabSrc.includes('Preview Zero-Drop FPS HUDs'), 'GamingHubTab must remove Preview Zero-Drop FPS HUDs button');

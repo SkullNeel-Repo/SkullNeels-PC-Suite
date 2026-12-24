@@ -126,9 +126,8 @@ test('Stage 9: HudStyleGallery.jsx and App.jsx guard rapid HUD metric toggles ag
   const hudGalleryJsx = readText('src/components/gaming/HudStyleGallery.jsx');
   const appJsx = readText('src/App.jsx');
 
-  assert.match(hudGalleryJsx, /statsMetricsRef\s*=\s*useRef\(/);
+  assert.match(hudGalleryJsx, /statsHudMode/);
   assert.match(hudGalleryJsx, /netMetricsRef\s*=\s*useRef\(/);
-  assert.match(hudGalleryJsx, /const nextStats\s*=\s*\{\s*\.\.\.statsMetricsRef\.current/);
   assert.match(hudGalleryJsx, /const nextNet\s*=\s*\{\s*\.\.\.netMetricsRef\.current/);
 
   assert.match(appJsx, /inFlightTrayUpdatesRef\s*=\s*useRef\(0\)/);

@@ -7,6 +7,7 @@ const { writeJsonAtomicSync, readJsonResilientSync, suiteLogger } = require('./e
 const PROFILE_FILE_NAME = 'game_profiles.json';
 const DIGEST_FILE_NAME = 'game_session_digests.json';
 const WATCHER_SETTINGS_FILE_NAME = 'game_watcher_settings.json';
+const ACTIVE_BASELINE_FILE_NAME = 'active_game_baseline.json';
 const VALID_POWER_PLANS = new Set(['unchanged', 'balanced', 'high_performance', 'ultimate_performance']);
 const VALID_PRIORITY_MODES = new Set(['unchanged', 'high_foreground']);
 const VALID_HUD_CORNERS = new Set([
@@ -414,6 +415,17 @@ function createGameProfileWatcher(options = {}) {
   const userDataPath = options.userDataPath;
   const onApplyProfile = typeof options.onApplyProfile === 'function' ? options.onApplyProfile : async () => ({ applied: [] });
   const onRevertProfile = typeof options.onRevertProfile === 'function' ? options.onRevertProfile : async () => ({ reverted: true });
+  const transitionTimeoutMs = Number(options.transitionTimeoutMs) > 0 ? Number(options.transitionTimeoutMs) : 25000;
+  const runWithTimeout = (promise, label) => {
+    let timer = null;
+    const timeout = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(transitionTimeoutMs / 1000)}s`)), transitionTimeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+    });
+    return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
   const onSessionDigest = typeof options.onSessionDigest === 'function' ? options.onSessionDigest : () => {};
   const getLatestTelemetry = typeof options.getLatestTelemetry === 'function' ? options.getLatestTelemetry : () => null;
@@ -438,9 +450,50 @@ function createGameProfileWatcher(options = {}) {
   let lastError = '';
   let transitionInFlight = false;
   let transitionState = 'idle'; // 'idle' | 'engaging' | 'reverting'
+  let pendingRevert = null; // { reason: string } | null
+  let pendingEngage = null; // { profile: any, detectionSource: string, manual: boolean } | null
   let pollInFlight = false;
   let backgroundActive = true;
   let pollTimer = null;
+
+  const getBaselinePath = () => {
+    const dir = userDataPath || appPaths.getUserDataDir();
+    return path.join(dir, ACTIVE_BASELINE_FILE_NAME);
+  };
+  const persistActiveBaseline = (profile, baseline) => {
+    if (!userDataPath || !baseline || typeof baseline !== 'object') return;
+    try {
+      writeJsonAtomicSync(getBaselinePath(), {
+        profile: { id: profile?.id || '', name: profile?.name || 'Game', processName: profile?.processName || '' },
+        baseline,
+        savedAt: new Date().toISOString()
+      });
+    } catch (err) {
+      suiteLogger.warn('game-watcher', `Could not persist active baseline: ${err?.message || err}`);
+    }
+  };
+  const clearActiveBaseline = () => {
+    if (!userDataPath) return;
+    try {
+      const p = getBaselinePath();
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {}
+  };
+  const drainPendingTransitions = () => {
+    if (transitionInFlight) return;
+    if (pendingRevert && activeSession) {
+      const rev = pendingRevert;
+      pendingRevert = null;
+      void revertActiveSession(rev.reason);
+      return;
+    }
+    pendingRevert = null;
+    if (pendingEngage) {
+      const next = pendingEngage;
+      pendingEngage = null;
+      void engageProfile(next.profile, next.detectionSource, { manual: next.manual });
+    }
+  };
 
   function recordTelemetrySample(stats) {
     if (!activeSession || !stats || typeof stats !== 'object') return;
@@ -513,36 +566,46 @@ function createGameProfileWatcher(options = {}) {
   }
 
   async function engageProfile(profile, detectionSource = 'etw-fps', { manual = false } = {}) {
-    if (!profile || transitionInFlight) return { success: false, error: 'Profile transition already in flight.' };
+    if (!profile) return { success: false, error: 'Missing profile.' };
+    if (transitionInFlight) {
+      // Queue instead of dropping rapid game launches or switches while a previous revert/apply settles.
+      pendingRevert = null;
+      pendingEngage = { profile, detectionSource, manual: Boolean(manual) };
+      return { success: true, queued: true, status: getStatus() };
+    }
     if (activeSession && activeSession.profile.id === profile.id) {
       activeSession.missCount = 0;
       return { success: true, status: getStatus() };
     }
     if (activeSession) {
+      // Immediately clear previous session baseline asynchronously before applying the next profile.
       await revertActiveSession('switched-game');
     }
     transitionInFlight = true;
     transitionState = 'engaging';
+    pendingRevert = null;
     lastError = '';
     try { onStateChange(getStatus()); } catch {}
     try {
-      const applyRes = await onApplyProfile(profile);
+      const applyRes = await runWithTimeout(onApplyProfile(profile), 'Profile apply');
       const appliedActions = Array.isArray(applyRes?.applied)
         ? applyRes.applied
         : (Array.isArray(applyRes?.appliedActions) ? applyRes.appliedActions : []);
       if (applyRes?.error) {
         lastError = String(applyRes.error);
       }
+      const baseline = applyRes?.baseline || null;
       activeSession = {
         profile,
         startedAt: Date.now(),
-        baseline: applyRes?.baseline || null,
+        baseline,
         appliedActions,
         detectionSource,
         manual: Boolean(manual),
         samples: [],
         missCount: 0
       };
+      if (baseline) persistActiveBaseline(profile, baseline);
       const latestHw = getLatestTelemetry();
       if (latestHw) recordTelemetrySample(latestHw);
       lastTransitionAt = new Date().toISOString();
@@ -563,11 +626,20 @@ function createGameProfileWatcher(options = {}) {
       transitionInFlight = false;
       transitionState = 'idle';
       try { onStateChange(getStatus()); } catch {}
+      drainPendingTransitions();
     }
   }
 
   async function revertActiveSession(reason = 'game-exited') {
-    if (!activeSession || transitionInFlight) return null;
+    if (transitionInFlight) {
+      // Never drop a game-exit revert triggered while PowerShell apply is still completing.
+      if (transitionState === 'engaging' || activeSession) {
+        pendingEngage = null;
+        pendingRevert = { reason };
+      }
+      return null;
+    }
+    if (!activeSession) return null;
     transitionInFlight = true;
     transitionState = 'reverting';
     const ended = activeSession;
@@ -575,7 +647,12 @@ function createGameProfileWatcher(options = {}) {
     let digest = null;
     try { onStateChange(getStatus()); } catch {}
     try {
-      await onRevertProfile(ended.profile, ended.baseline, reason);
+      const revertRes = await runWithTimeout(onRevertProfile(ended.profile, ended.baseline, reason), 'Profile revert');
+      if (revertRes && revertRes.error) {
+        lastError = String(revertRes.error);
+      } else {
+        clearActiveBaseline();
+      }
       lastTransitionAt = new Date().toISOString();
       suiteLogger.info('game-watcher', `Reverted profile "${ended.profile.name}" (${reason}).`);
 
@@ -601,8 +678,32 @@ function createGameProfileWatcher(options = {}) {
       transitionInFlight = false;
       transitionState = 'idle';
       try { onStateChange(getStatus()); } catch {}
+      drainPendingTransitions();
     }
     return digest;
+  }
+
+  async function recoverOrphanedSession() {
+    if (!userDataPath || activeSession || transitionInFlight) return { recovered: false };
+    const p = getBaselinePath();
+    if (!fs.existsSync(p)) return { recovered: false };
+    try {
+      const saved = readJsonResilientSync(p, null);
+      if (!saved || !saved.baseline || typeof saved.baseline !== 'object') {
+        clearActiveBaseline();
+        return { recovered: false };
+      }
+      const res = await runWithTimeout(onRevertProfile(saved.profile || { name: 'Previous Game' }, saved.baseline, 'crash-recovery'), 'Orphaned profile recovery');
+      clearActiveBaseline();
+      if (res && res.error) {
+        lastError = String(res.error);
+      }
+      suiteLogger.info('game-watcher', `Recovered and reverted orphaned profile "${saved.profile?.name || 'Previous Game'}" after unexpected exit.`);
+      return { recovered: true, error: res?.error || '' };
+    } catch (err) {
+      suiteLogger.warn('game-watcher', `Orphaned profile recovery failed: ${err?.message || err}`);
+      return { recovered: false, error: err?.message || String(err) };
+    }
   }
 
   let lastEtwMatchAt = 0;
@@ -725,10 +826,10 @@ function createGameProfileWatcher(options = {}) {
       return getStatus();
     }
 
-    // If ETW reports no fpsApp while background polling is running, let background polling
-    // decide whether the process actually exited (prevents false reverts during Alt-Tab/menus)
+    // If background polling is running, let pollTimer confirm the process actually exited
+    // (prevents false reverts during Alt-Tab/loading screens when ETW fpsApp goes blank).
     if (activeSession) {
-      if (enableBackgroundPolling && pollTimer && activeSession.detectionSource !== 'etw-fps') {
+      if (enableBackgroundPolling && pollTimer) {
         recordTelemetrySample(stats);
         return getStatus();
       }
@@ -757,6 +858,7 @@ function createGameProfileWatcher(options = {}) {
     engageProfileManually,
     disengageActiveProfile,
     revertActiveSession,
+    recoverOrphanedSession,
     setBackgroundActive,
     notifyProfilesChanged,
     destroy,

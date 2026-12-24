@@ -15,6 +15,7 @@ const {
   normalizeHudScale,
   resolveActiveGameName,
   resolveGamePingForHud,
+  resolveFrameGenInfo,
   computeRollingLongestFrameMs,
   analyzeHudBottleneck,
   getTelemetryDeckWindowSize
@@ -27,6 +28,10 @@ function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gam
   return [
     base,
     stats.fps ?? '',
+    stats.renderedFps ?? '',
+    stats.frameGenActive ? '1' : '0',
+    stats.fgBadgeText ?? '',
+    stats.fgMultiplier ?? '',
     stats.avgFrameTimeMs ?? '',
     stats.fps1Low ?? '',
     stats.fps01Low ?? '',
@@ -39,7 +44,10 @@ function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gam
     stats.usedMemGB ?? '',
     stats.busiestThreadPct ?? '',
     stats.vramUsedGB ?? '',
-    stats.vramTotalGB ?? ''
+    stats.vramTotalGB ?? '',
+    stats.activePowerPlan ?? '',
+    stats.activePriority ?? '',
+    stats.gamingUltraStatus ?? ''
   ].join('|');
 }
 
@@ -83,14 +91,15 @@ function createOverlayController(deps = {}) {
   const buildFullPayload = () => {
     const activeGameName = resolveActiveGameName(latestStats || {});
     const gamePingMs = resolveGamePingForHud(latestStats || {}, activeGameName);
+    const frameGen = resolveFrameGenInfo(latestStats || {});
     return {
       mode: activeMode,
       scale: normalizeHudScale(activeScale, DEFAULT_HUD_SCALE),
       opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
       hotkey: activeHotkey,
-      appVersion,
       activeGameName,
       gamePingMs,
+      frameGen,
       longestFrameMs: computeRollingLongestFrameMs(ftHistory, 60000),
       bottleneck: analyzeHudBottleneck(latestStats || {}),
       stats: latestStats || {}

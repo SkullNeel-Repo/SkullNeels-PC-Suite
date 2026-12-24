@@ -165,7 +165,7 @@ test('Stage 9.1: Live HUD coordinator dynamically stacks, updates on resize/metr
   });
 
   // 1. Show both HUDs on different corners initially
-  const statsWin = ov.createOrShowOverlay({ corner: 'top-right', fontSize: 'medium' });
+  let statsWin = ov.createOrShowOverlay({ corner: 'top-right', fontSize: 'medium' });
   statsWin.webContents.emit('did-finish-load');
   netHud.applySettings({
     showTraySpeedWidget: true,
@@ -199,8 +199,8 @@ test('Stage 9.1: Live HUD coordinator dynamically stacks, updates on resize/metr
   assert.equal(nb.y, sb.y + sb.height + 8);
   assert.equal(rectsOverlap(sb, nb), false);
 
-  // 3. Font size grows to xlarge -> stats height grows, net shifts downward preserving 8px gap & zero overlap
-  ov.updateOverlayFontSize('xlarge');
+  // 3. Resize scale grows -> stats height grows, net shifts downward preserving 8px gap & zero overlap
+  ov.updateOverlayScale(1.35);
   netHud.updateFontSize('xlarge');
   mockEnv.ipcMain.emitResize(statsWin.webContents, { width: 470, height: 42, force: true });
   mockEnv.ipcMain.emitResize(netWin.webContents, { width: 340, height: 42, force: true });
@@ -210,17 +210,15 @@ test('Stage 9.1: Live HUD coordinator dynamically stacks, updates on resize/metr
   assert.equal(nb.y, sb.y + sb.height + 8);
   assert.equal(rectsOverlap(sb, nb), false);
 
-  // 4. Untick all Stats HUD primary metrics (auto-hide) -> Net HUD snaps back cleanly to top-right marginY (4)
-  ov.updateOverlayMetrics({
-    fps: false, fps1Low: false, fps01Low: false, frameTimeMs: false,
-    cpuUsage: false, cpuTemp: false, gpuUsage: false, gpuTemp: false,
-    ram: false, gameProfile: false
-  });
+  // 4. Turn Stats HUD mode off -> Net HUD snaps back cleanly to top-right marginY (4)
+  ov.updateOverlayMode('off');
   assert.equal(ov.isOverlayVisible(), false);
   assert.equal(netWin.getBounds().y, 4, 'Net HUD must snap back to clean top-right marginY when Stats HUD hides');
 
-  // 5. Re-tick Stats metric -> re-stacks smoothly with 8px gap
-  ov.updateOverlayMetrics({ fps: true });
+  // 5. Re-enable Stats HUD to compact -> re-stacks smoothly with 8px gap
+  statsWin = ov.updateOverlayMode('compact');
+  statsWin.webContents.emit('did-finish-load');
+  mockEnv.ipcMain.emitResize(statsWin.webContents, { width: 470, height: 42, force: true });
   assert.equal(ov.isOverlayVisible(), true);
   sb = statsWin.getBounds();
   nb = netWin.getBounds();

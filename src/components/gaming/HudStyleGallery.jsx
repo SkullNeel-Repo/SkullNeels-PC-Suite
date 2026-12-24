@@ -76,6 +76,9 @@ const PREVIEW_SCENARIOS = {
     cpuTemp: 62,
     gpuTemp: 61,
     pingMs: 14,
+    powerPlan: 'Ultimate Performance',
+    priority: 'High Foreground',
+    ultraMode: 'Active',
     source: 'ETW',
     advTone: 'good',
     advTitle: 'Balanced frame pacing',
@@ -102,6 +105,9 @@ const PREVIEW_SCENARIOS = {
     cpuTemp: 68,
     gpuTemp: 79,
     pingMs: null,
+    powerPlan: 'High Performance',
+    priority: 'High Foreground',
+    ultraMode: 'Partial',
     source: 'ETW',
     advTone: 'amber',
     advTitle: 'GPU is the limit',
@@ -128,6 +134,9 @@ const PREVIEW_SCENARIOS = {
     cpuTemp: 87,
     gpuTemp: 88,
     pingMs: null,
+    powerPlan: 'Ultimate Performance',
+    priority: 'High Foreground',
+    ultraMode: 'Active',
     source: 'ETW',
     advTone: 'danger',
     advTitle: 'High system pressure',
@@ -154,11 +163,45 @@ const PREVIEW_SCENARIOS = {
     cpuTemp: 41,
     gpuTemp: 38,
     pingMs: null,
+    powerPlan: 'Balanced',
+    priority: 'Balanced',
+    ultraMode: 'Off',
     source: 'ETW',
     advTone: 'neutral',
     advTitle: 'System telemetry ready',
     advHint: 'Launch a game to capture live frame pacing',
     spark: [0, 0, 0, 0, 0, 0, 0, 0]
+  },
+  framegen: {
+    label: 'Frame Gen (FG)',
+    gameName: 'Cyberpunk 2077',
+    fps: 120,
+    renderedFps: 60,
+    frameGenActive: true,
+    ft: 16.6,
+    low1: 52,
+    low01: 44,
+    longest: 24.8,
+    gpu: 88,
+    cpu: 49,
+    whole: 69,
+    busiest: 72,
+    ramPct: 48,
+    ramGb: 15.4,
+    ramTotalGb: 32,
+    vramUsed: 10.6,
+    vramTotal: 12,
+    cpuTemp: 66,
+    gpuTemp: 69,
+    pingMs: null,
+    powerPlan: 'Ultimate Performance',
+    priority: 'High Foreground',
+    ultraMode: 'Active',
+    source: 'ETW Flip',
+    advTone: 'good',
+    advTitle: 'Frame Generation detected',
+    advHint: 'Displayed cadence exceeds rendered Present frames (zero-hook ETW)',
+    spark: [16.4, 16.8, 16.5, 16.9, 16.3, 17.1, 16.5, 16.6]
   }
 };
 
@@ -254,9 +297,41 @@ function SparkArea({ samples, w, h, ft }) {
   );
 }
 
+function computeFrameGenPreview(fps, renderedFpsRaw, flag) {
+  const hasFps = Number(fps) > 0;
+  if (!hasFps) return { renderedFps: null, isFgActive: false, ratio: null, badgeText: '', tooltip: '' };
+  const displayed = Math.round(Number(fps));
+  const rendered = Number(renderedFpsRaw) > 0 ? Math.round(Number(renderedFpsRaw)) : displayed;
+  const rawRatio = rendered > 0 ? displayed / rendered : 1;
+  const isFgActive = Boolean(flag || (rendered > 0 && rawRatio >= 1.30 && (displayed - rendered) >= 8));
+  if (!isFgActive) return { renderedFps: rendered, isFgActive: false, ratio: 1, badgeText: '', tooltip: '' };
+  let mult = null;
+  if (rendered > 0 && rawRatio >= 1.30) {
+    let bestErr = Infinity;
+    for (const cand of [2, 3, 4, 5, 6]) {
+      const relErr = Math.abs(rawRatio - cand) / cand;
+      if (relErr <= 0.12 && relErr < bestErr) {
+        mult = cand;
+        bestErr = relErr;
+      }
+    }
+  }
+  const ratio = Number(rawRatio.toFixed(2));
+  return {
+    renderedFps: rendered,
+    isFgActive: true,
+    ratio,
+    badgeText: mult ? `FG ${mult}x` : 'FG',
+    tooltip: `Displayed ${displayed} / Rendered ${rendered} FPS (~${ratio.toFixed(2)}x)`
+  };
+}
+
 function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
   const s = PREVIEW_SCENARIOS[scenario] || PREVIEW_SCENARIOS.online;
   const hasFps = s.fps > 0;
+  const fg = computeFrameGenPreview(s.fps, s.renderedFps, s.frameGenActive);
+  const renderedFps = fg.renderedFps ?? s.fps;
+  const isFgActive = fg.isFgActive;
   const hasGame = Boolean(s.gameName);
   const rail = getRailColor(s.advTone, s.ft);
   const hasVram = s.vramTotal > 0;
@@ -291,29 +366,34 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
         <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 shrink-0 ring-1 ring-white/20" />
         {hasGame && <span className="font-sans font-extrabold text-[11.5px] text-slate-50 tracking-wide">{s.gameName}</span>}
         {hasGame && <span className="w-px h-3.5 bg-white/20" />}
-        <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 inline-block shrink-0" />
         <span className="inline-flex items-baseline gap-1">
           <span className="italic font-black text-[14px]" style={{ color: getFpsColor(s.fps) }}>{hasFps ? s.fps : '--'}</span>
           <span className="text-[9.5px] text-slate-300/80">FPS</span>
         </span>
-        <span className="text-[11px] font-bold">
-          <span style={{ color: getFtColor(s.ft) }}>{hasFps ? s.ft.toFixed(1) : '--'}</span>
-          <span className="text-[9.5px] text-slate-300/75 ml-0.5">ms</span>
-        </span>
-        <span className="text-[11px] font-bold">
-          <span className="text-[9.5px] text-slate-300/75 mr-0.5">1%</span>
-          <span style={{ color: getFpsColor(s.low1) }}>{hasFps ? s.low1 : '--'}</span>
-        </span>
+        {isFgActive && (
+          <span title={fg.tooltip} className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-extrabold tracking-wider leading-none text-amber-200 bg-amber-500/20 border border-amber-400/50">
+            {fg.badgeText}
+          </span>
+        )}
         <span className="w-px h-3.5 bg-white/20" />
-        <span className="text-[11px] font-bold">
-          <span className="text-[9.5px] text-slate-300/75 mr-0.5">GPU</span>
+        <span className="inline-flex items-baseline gap-1 text-[11px] font-bold">
+          <span className="text-[9.5px] text-slate-300/75">CPU</span>
+          <span style={{ color: getLoadColor(s.cpu) }}>{s.cpu}%</span>
+          {s.cpuTemp > 0 && <span className="text-[10px]" style={{ color: getTempColor(s.cpuTemp) }}>{s.cpuTemp}°C</span>}
+        </span>
+        <span className="inline-flex items-baseline gap-1 text-[11px] font-bold">
+          <span className="text-[9.5px] text-slate-300/75">GPU</span>
           <span style={{ color: getLoadColor(s.gpu) }}>{s.gpu}%</span>
+          {s.gpuTemp > 0 && <span className="text-[10px]" style={{ color: getTempColor(s.gpuTemp) }}>{s.gpuTemp}°C</span>}
         </span>
         {s.pingMs !== null && (
-          <span className="text-[11px] font-bold">
-            <span className="text-[9.5px] text-slate-300/75 mr-0.5">PING</span>
-            <span style={{ color: getPingColor(s.pingMs) }}>{s.pingMs}ms</span>
-          </span>
+          <>
+            <span className="w-px h-3.5 bg-white/20" />
+            <span className="inline-flex items-baseline gap-1 text-[11px] font-bold">
+              <span className="text-[9.5px] text-slate-300/75">PING</span>
+              <span style={{ color: getPingColor(s.pingMs) }}>{s.pingMs}ms</span>
+            </span>
+          </>
         )}
       </div>
     );
@@ -342,11 +422,16 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
             <span className="ml-auto text-[10px] font-mono text-slate-300/70">{s.source}</span>
           </div>
           <div className="flex items-end justify-between px-3 pb-2 gap-2">
-            <div className="flex items-baseline gap-1">
+            <div className="flex items-baseline gap-1.5">
               <span className="text-[36px] font-black italic leading-none tracking-tight" style={{ color: getFpsColor(s.fps) }}>
                 {hasFps ? s.fps : '--'}
               </span>
               <span className="text-[11.5px] font-extrabold italic text-slate-300">FPS</span>
+              {isFgActive && (
+                <span title={fg.tooltip} className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold tracking-wider leading-none text-amber-200 bg-amber-500/20 border border-amber-400/50 self-center">
+                  {fg.badgeText}
+                </span>
+              )}
             </div>
             <div className="flex gap-1.5 font-mono">
               <div className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 leading-tight">
@@ -400,16 +485,21 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
           {hasGame && <span className="text-[12px] font-extrabold text-white truncate">{s.gameName}</span>}
           <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 shrink-0" />
         </div>
-        <div className="flex items-end justify-between">
+        <div className="flex items-end justify-between py-0.5">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[38px] font-black italic leading-none tracking-tight" style={{ color: getFpsColor(s.fps) }}>
               {hasFps ? s.fps : '--'}
             </span>
             <span className="text-[12px] font-extrabold italic text-slate-300">FPS</span>
+            {isFgActive && (
+              <span title={fg.tooltip} className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold tracking-wider leading-none text-amber-200 bg-amber-500/20 border border-amber-400/50 self-center">
+                {fg.badgeText}
+              </span>
+            )}
           </div>
-          <div className="text-right font-mono leading-tight">
+          <div className="text-right font-mono leading-tight space-y-0.5 pb-0.5">
             <div className="text-[9.5px] font-bold text-cyan-300">{s.source} · 0-HOOK</div>
-            <div className="text-[10.5px] text-slate-200">{hasFps ? `${s.fps} real FPS` : '-- real FPS'}</div>
+            <div className="text-[10.5px] text-slate-200">{hasFps ? `${renderedFps} rendered FPS` : '-- rendered FPS'}</div>
           </div>
         </div>
         <div className="h-px bg-white/10" />
@@ -487,6 +577,34 @@ function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
             <span className="font-mono font-bold" style={{ color: getPingColor(s.pingMs) }}>{s.pingMs} ms</span>
           </div>
         )}
+        <div className="h-px bg-white/10" />
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">Power Plan</span>
+          <span
+            className="font-mono font-bold"
+            style={{ color: /ultimate/i.test(s.powerPlan) ? '#4ade80' : /high/i.test(s.powerPlan) ? '#fde68a' : '#e2e8f0' }}
+          >
+            {s.powerPlan}
+          </span>
+        </div>
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">Priority</span>
+          <span
+            className="font-mono font-bold"
+            style={{ color: /high/i.test(s.priority) ? '#4ade80' : '#e2e8f0' }}
+          >
+            {s.priority}
+          </span>
+        </div>
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">Gaming Ultra Mode</span>
+          <span
+            className="font-mono font-bold"
+            style={{ color: s.ultraMode === 'Active' ? '#4ade80' : s.ultraMode === 'Partial' ? '#fbbf24' : '#94a3b8' }}
+          >
+            {s.ultraMode}
+          </span>
+        </div>
         <div className="h-px bg-white/10" />
         <div className="flex justify-between text-[9.5px] font-mono text-slate-400">
           <span>{hasFps ? 'ETW Live · 0-Hook' : 'Standby · 0-Hook'}</span>
@@ -697,7 +815,7 @@ export default function HudStyleGallery({
 
         {/* Live Glass Viewport Stage */}
         <div
-          className="relative min-h-[590px] rounded-2xl border border-white/10 overflow-hidden flex items-center justify-center"
+          className="relative min-h-[650px] rounded-2xl border border-white/10 overflow-hidden flex items-center justify-center"
           style={{
             background:
               'radial-gradient(ellipse at 65% 25%, rgba(255,148,77,0.32), transparent 45%), ' +

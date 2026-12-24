@@ -29,7 +29,7 @@ test('hud-preload.js contains zero non-Electron require() calls for strict sandb
 
 test('overlay.html and tray-widget.html have zero inline <script> tags under strict script-src CSP', () => {
   for (const [htmlFile, expectedScripts] of [
-    ['overlay.html', ['./hud-theme.js', './overlay-renderer.js']],
+    ['overlay.html', ['./overlay-renderer.js']],
     ['tray-widget.html', ['./hud-theme.js', './tray-widget-renderer.js']]
   ]) {
     const htmlPath = path.join(REPO_ROOT, 'electron', htmlFile);
@@ -187,7 +187,7 @@ test('legacy/corrupted tray_settings.json recovers to visible HUD defaults', () 
     const loaded = trayModule.loadSettings(true, { settingsPath: settingsFile });
     assert.ok(loaded.hudOpacity >= 0.4 && loaded.hudOpacity <= 1.0, `Expected clamped opacity >= 0.4, got ${loaded.hudOpacity}`);
     assert.equal(loaded.hudFontSize, 'medium');
-    assert.equal(loaded.statsHudCorner, 'top-right');
+    assert.equal(loaded.statsHudCorner, 'top-left');
     assert.equal(loaded.netHudCorner, 'bottom-left');
     assert.deepEqual(loaded.statsHudMetrics, DEFAULT_STATS_HUD_METRICS);
     assert.deepEqual(loaded.netHudMetrics, DEFAULT_NET_HUD_METRICS);
@@ -231,7 +231,7 @@ test('HUD controllers never call native win.setOpacity() and use Windows-safe Br
 
   const ovRendererSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'overlay-renderer.js'), 'utf8');
   const netRendererSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'tray-widget-renderer.js'), 'utf8');
-  assert.match(ovRendererSrc, /hudRootEl\.style\.opacity/);
+  assert.match(ovRendererSrc, /root\.style\.opacity/);
   assert.match(netRendererSrc, /hudRootEl\.style\.opacity/);
 });
 

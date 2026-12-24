@@ -19,8 +19,17 @@ function makeEl(id, tag = 'div') {
     tagName: tag.toUpperCase(),
     textContent: '',
     title: '',
-    style: {},
+    style: {
+      setProperty(k, v) { this[k] = String(v); },
+      getPropertyValue(k) { return this[k] || ''; }
+    },
     dataset: {},
+    classList: {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      remove(c) { this._set.delete(c); },
+      contains(c) { return this._set.has(c); }
+    },
     children,
     get firstChild() { return children[0] || null; },
     appendChild(child) { children.push(child); return child; },
@@ -193,14 +202,14 @@ test('HUD Upgrade: hud-theme.js covers all 18 themes, ping tones, and layout swi
   assert.equal(sb.map.get('hudRoot').dataset.align, 'left');
 });
 
-test('HUD Upgrade: overlay-renderer.js sparkline, CPU/GPU/RAM micro-bars, Game Profile badge, and vertical stack', () => {
+test('HUD Upgrade: overlay-renderer.js unified deck modes, FG badge, rendered FPS, sparkline, and blank idle name', () => {
   const ids = [
-    'hudRoot', 'grpProfile', 'profileNameVal', 'divProfileFps',
-    'grpFps', 'partFps', 'fpsVal', 'fpsWarn', 'partSparkline', 'fpsSparkSvg', 'fpsSparkHalo', 'fpsSparkLine', 'fpsSparkSpike',
-    'partFrameTime', 'frameTimeVal', 'partFps1Low', 'fps1LowVal', 'partFps01Low', 'fps01LowVal',
-    'divFpsCpu', 'grpCpu', 'cpuUsageVal', 'cpuTempVal', 'cpuBarTrack', 'cpuBarFill',
-    'divCpuGpu', 'grpGpu', 'gpuUsageVal', 'gpuTempVal', 'gpuBarTrack', 'gpuBarFill',
-    'divGpuRam', 'grpRam', 'ramUsageVal', 'ramGbVal', 'ramBarTrack', 'ramBarFill'
+    'deckRoot', 'cGameName', 'cGameSep', 'cFps', 'cFgBadge', 'cCpu', 'cCpuTemp', 'cGpu', 'cGpuTemp', 'cPingWrap', 'cPing',
+    'iGameName', 'iSrcTag', 'iFps', 'iFgBadge', 'i1Low', 'iFt', 'iGpu', 'iGpuBar', 'iCpu', 'iCpuBar', 'iRam', 'iRamBar', 'impSparkArea', 'impSparkLine',
+    'dGameName', 'dFps', 'dFgBadge', 'dSrc', 'dRealSub', 'dFt', 'dYMax', 'dYMid', 'detSparkArea', 'detSparkLine', 'd1Low', 'd01Low', 'dLongest',
+    'dAdvWrap', 'dAdvTitle', 'dAdvHint', 'dGpuBar', 'dGpuVal', 'dCpuBar', 'dCpuVal', 'dWholeBar', 'dWholeVal',
+    'dBusiestRow', 'dBusiestBar', 'dBusiestVal', 'dRamBar', 'dRamVal', 'dVramText', 'dVramSeg', 'dVramUsed', 'dVramOther',
+    'dCpuTemp', 'dGpuTemp', 'dRamPool', 'dPingRow', 'dPing', 'dPowerPlan', 'dPriority', 'dUltraStatus', 'dPipe', 'dHotkeyHint'
   ];
   const sb = createHudSandbox(ids);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8'), sb.ctx);
@@ -209,49 +218,67 @@ test('HUD Upgrade: overlay-renderer.js sparkline, CPU/GPU/RAM micro-bars, Game P
   const onPayload = sb.getOverlayCb();
   assert.equal(typeof onPayload, 'function');
 
-  // Push steady samples + 1 stutter spike + active Game Profile + vertical layout
-  const frameTimes = [6.8, 7.0, 6.9, 7.1, 24.5, 7.0];
+  // Push Frame Gen samples in detailed mode
+  const frameTimes = [8.2, 8.4, 8.3, 8.5, 22.0, 8.3];
   for (const ft of frameTimes) {
     onPayload({
-      themeId: 'ironman-mark85',
-      corner: 'top-right',
-      layout: 'vertical',
+      mode: 'detailed',
+      scale: 1.15,
       opacity: 0.9,
-      metrics: hudLayout.DEFAULT_STATS_HUD_METRICS,
+      hotkey: 'Alt+Shift+P',
+      activeGameName: 'Cyberpunk 2077',
+      gamePingMs: null,
+      frameGen: { displayedFps: 120, renderedFps: 60, isFrameGenActive: true },
+      bottleneck: { headline: 'GPU is the limit', hint: 'Lower upscaling, shadows, or ray tracing', tone: 'amber' },
       stats: {
-        fps: Math.round(1000 / ft),
+        fps: 120,
+        renderedFps: 60,
+        frameGenActive: true,
         avgFrameTimeMs: ft,
-        fps1Low: 118,
+        fps1Low: 98,
+        fps01Low: 82,
         cpuUsage: 42,
-        cpuTemp: 84, // high temp overrides moderate/normal usage tone on micro-bar
-        gpuUsage: 88,
-        gpuTemp: 69,
+        cpuTemp: 68,
+        gpuUsage: 96,
+        gpuTemp: 72,
         ramUsage: 56,
         usedMemGB: 17.9,
-        activeGameProfile: 'Valorant'
+        totalMemGB: 32.0,
+        fpsSource: 'ETW Flip',
+        activePowerPlan: 'ultimate_performance',
+        activePriority: '0x26',
+        gamingUltraStatus: 'Active'
       }
     });
   }
 
-  assert.equal(sb.map.get('hudRoot').dataset.layout, 'vertical');
-  assert.equal(sb.map.get('grpProfile').style.display, 'inline-flex');
-  assert.equal(sb.map.get('profileNameVal').textContent, 'Valorant');
-  assert.equal(sb.map.get('ramUsageVal').textContent, '56%');
-  assert.equal(sb.map.get('ramGbVal').textContent, '17.9G');
+  assert.equal(sb.map.get('deckRoot').dataset.mode, 'detailed');
+  assert.equal(sb.map.get('dPowerPlan').textContent, 'Ultimate Performance');
+  assert.equal(sb.map.get('dPriority').textContent, 'High Foreground');
+  assert.equal(sb.map.get('dUltraStatus').textContent, 'Active');
+  assert.equal(sb.map.get('deckRoot').style.zoom, '1.15');
+  assert.equal(sb.map.get('dGameName').textContent, 'Cyberpunk 2077');
+  assert.equal(sb.map.get('dFps').textContent, '120');
+  assert.equal(sb.map.get('dFgBadge').classList.contains('is-hidden'), false);
+  assert.equal(sb.map.get('dFgBadge').textContent, 'FG 2x');
+  assert.match(sb.map.get('dFgBadge').title, /Displayed 120 \/ Rendered 60/);
+  assert.equal(sb.map.get('cFgBadge').classList.contains('is-hidden'), false);
+  assert.equal(sb.map.get('cFgBadge').textContent, 'FG 2x');
+  assert.equal(sb.map.get('iFgBadge').classList.contains('is-hidden'), false);
+  assert.equal(sb.map.get('iFgBadge').textContent, 'FG 2x');
+  assert.equal(sb.map.get('dRealSub').textContent, '60 rendered FPS');
+  assert.equal(sb.map.get('dPingRow').classList.contains('is-hidden'), true);
+  assert.equal(sb.map.get('cPingWrap').classList.contains('is-hidden'), true);
 
-  // Sparkline rendered multi-point polyline and marked spike dot
-  const linePts = sb.map.get('fpsSparkLine').getAttribute('points') || '';
-  assert.ok(linePts.split(' ').length === frameTimes.length, `Expected ${frameTimes.length} sparkline points, got "${linePts}"`);
-  assert.equal(sb.map.get('fpsSparkSpike').style.display, 'inline');
+  const linePts = sb.map.get('detSparkLine').getAttribute('points') || '';
+  assert.equal(linePts.split(' ').length, frameTimes.length, `Expected ${frameTimes.length} sparkline points, got "${linePts}"`);
 
-  // CPU micro-bar should reflect 'high' severity due to 84°C temp even at 42% usage
-  assert.equal(sb.map.get('cpuBarFill').dataset.tier, 'high');
-  assert.equal(sb.map.get('cpuBarFill').style.width, '42%');
-  assert.equal(sb.map.get('gpuBarFill').dataset.tier, 'high');
-  assert.equal(sb.map.get('ramBarFill').style.width, '56%');
-
-  // Clearing activeGameProfile hides the badge without hiding the HUD
+  // Idle / no Frame Gen hides game title separator and FG badges without hiding the HUD
   onPayload({
+    mode: 'compact',
+    activeGameName: '',
+    gamePingMs: null,
+    frameGen: { displayedFps: 144, renderedFps: 144, isFrameGenActive: false },
     stats: {
       fps: 144,
       avgFrameTimeMs: 6.9,
@@ -260,12 +287,20 @@ test('HUD Upgrade: overlay-renderer.js sparkline, CPU/GPU/RAM micro-bars, Game P
       gpuUsage: 15,
       gpuTemp: 40,
       ramUsage: 44,
-      usedMemGB: 14.2,
-      activeGameProfile: ''
+      usedMemGB: 14.2
     }
   });
-  assert.equal(sb.map.get('grpProfile').style.display, 'none');
-  assert.equal(sb.map.get('hudRoot').style.display, 'inline-flex');
+  assert.equal(sb.map.get('deckRoot').dataset.mode, 'compact');
+  assert.equal(sb.map.get('cGameName').textContent, '');
+  assert.equal(sb.map.get('cGameSep').classList.contains('is-hidden'), true);
+  assert.equal(sb.map.get('cFgBadge').classList.contains('is-hidden'), true);
+  assert.equal(sb.map.get('cCpu').textContent, '20%');
+  assert.equal(sb.map.get('cCpuTemp').textContent, '48°C');
+  assert.equal(sb.map.get('cCpuTemp').classList.contains('is-hidden'), false);
+  assert.equal(sb.map.get('cGpu').textContent, '15%');
+  assert.equal(sb.map.get('cGpuTemp').textContent, '40°C');
+  assert.equal(sb.map.get('cGpuTemp').classList.contains('is-hidden'), false);
+  assert.equal(sb.map.get('dFgBadge').classList.contains('is-hidden'), true);
 });
 
 test('HUD Upgrade: tray-widget-renderer.js dual sparkline bars, idle auto-dim, and color-coded live ping', () => {
@@ -324,20 +359,20 @@ test('HUD Upgrade: tray-widget-renderer.js dual sparkline bars, idle auto-dim, a
   assert.equal(sb.map.get('pingVal').dataset.tier, 'moderate');
 });
 
-test('HUD Upgrade: overlay layout controller, net opt-in ping probe lifecycle, and Boxless Halo CSP purity', async () => {
-  // 1. Overlay controller layout updates + signature differentiation
-  const sigH = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { fps: 144, ramUsage: 44 }, hudLayout.DEFAULT_STATS_HUD_METRICS, 'horizontal');
-  const sigV = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { fps: 144, ramUsage: 44 }, hudLayout.DEFAULT_STATS_HUD_METRICS, 'vertical');
-  assert.notEqual(sigH, sigV);
+test('HUD Upgrade: unified overlay mode controller, net opt-in ping probe lifecycle, and strict CSP purity', async () => {
+  // 1. Overlay controller mode/scale updates + signature differentiation
+  const sigC = overlayMod.buildStatsSig('compact', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'CS2', 14, { fps: 144, ramUsage: 44 });
+  const sigD = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'CS2', 14, { fps: 144, ramUsage: 44 });
+  assert.notEqual(sigC, sigD);
 
   const ovEnv = createMockElectronEnv();
   const ov = overlayMod.createOverlayController({ ...ovEnv, telemetryService: { setHudHwnd() {} } });
-  const ovWin = ov.createOrShowOverlay({ layout: 'horizontal' });
+  const ovWin = ov.createOrShowOverlay({ mode: 'compact', scale: 1.0 });
   ovWin.webContents.emit('did-finish-load');
   ovWin.sentMessages.length = 0;
-  ov.updateOverlayLayout('vertical');
-  assert.equal(ov.getState().activeLayout, 'vertical');
-  assert.equal(ovWin.sentMessages.some((m) => m.payload?.layout === 'vertical' && m.payload?.remeasure === true), true);
+  ov.updateOverlayMode('detailed');
+  assert.equal(ov.getState().activeMode, 'detailed');
+  assert.equal(ovWin.sentMessages.some((m) => m.payload?.mode === 'detailed'), true);
   ov.destroyOverlay();
 
   // 2. Net HUD opt-in ping probe runs ONLY when ping: true AND HUD visible
@@ -371,13 +406,14 @@ test('HUD Upgrade: overlay layout controller, net opt-in ping probe lifecycle, a
   assert.equal(netHud.isPingActive(), false);
   netHud.destroy();
 
-  // 3. Boxless Halo OSD & strict CSP invariant check on both HTML files
+  // 3. Strict CSP & zero DWM backdrop-filter invariant check on both HTML files
   for (const rel of ['electron/overlay.html', 'electron/tray-widget.html']) {
     const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.match(html, /connect-src 'none'/);
     assert.match(html, /background:\s*transparent/);
-    assert.match(html, /border:\s*none/);
     assert.match(html, /tabular-nums/);
-    assert.equal(/backdrop-filter/i.test(html), false, `${rel} must stay pure Boxless Halo OSD (no frosted card backdrop)`);
+    assert.equal(/backdrop-filter/i.test(html), false, `${rel} must have zero DWM backdrop-filter blur`);
   }
+  const netHtml = fs.readFileSync(path.join(ROOT, 'electron', 'tray-widget.html'), 'utf8');
+  assert.match(netHtml, /border:\s*none/, 'tray-widget.html must remain pure Boxless Halo OSD');
 });

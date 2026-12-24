@@ -1,6 +1,7 @@
 const { EventEmitter } = require('events');
 const os = require('os');
 const telemetryService = require('./telemetry-service');
+const { resolveFrameGenInfo } = require('../hud-telemetry-deck');
 
 const FRAMETIME_BUFFER_CAP = 1500;
 const FRAMETIME_MIN_LOW_SAMPLES = 100;
@@ -118,6 +119,11 @@ class LiveHardwareMonitor extends EventEmitter {
       gpuTemp: null,
       gpuName: '',
       fps: null,
+      renderedFps: null,
+      frameGenActive: false,
+      fgMultiplier: null,
+      fgRatio: null,
+      fgBadgeText: '',
       avgFrameTimeMs: null,
       fps1Low: null,
       fps01Low: null,
@@ -150,7 +156,7 @@ class LiveHardwareMonitor extends EventEmitter {
     if (!line || !line.startsWith('HW|')) return;
 
     const parts = line.split('|');
-    // Format: HW|hasMahm|cpuUsage|cpuTemp|gpuUsage|gpuTemp|fps|fpsSrc|fpsApp|gpuName|etwStatus|driverFlag|d3dFs|avgFrameTimeMs|fps1Low|fps01Low
+    // Format: HW|hasMahm|cpuUsage|cpuTemp|gpuUsage|gpuTemp|fps|fpsSrc|fpsApp|gpuName|etwStatus|driverFlag|d3dFs|avgFrameTimeMs|fps1Low|fps01Low[|renderedFps|frameGenActive]
     if (parts.length < 8) return;
 
     const hasMahm = parts[1] === '1';
@@ -167,6 +173,8 @@ class LiveHardwareMonitor extends EventEmitter {
     const rawAvgFrameTimeMs = parts.length >= 14 ? parseFloat(parts[13]) : NaN;
     const rawFps1Low = parts.length >= 15 ? parseFloat(parts[14]) : NaN;
     const rawFps01Low = parts.length >= 16 ? parseFloat(parts[15]) : NaN;
+    const rawRenderedFps = parts.length >= 17 ? parseFloat(parts[16]) : NaN;
+    const rawFgFlag = parts.length >= 18 ? parts[17] === '1' : false;
 
     const cpuUsage = (Number.isFinite(rawCpuUsage) && rawCpuUsage >= 0)
       ? Math.round(rawCpuUsage)
@@ -191,6 +199,11 @@ class LiveHardwareMonitor extends EventEmitter {
     const fps01Low = (fps !== null && Number.isFinite(rawFps01Low) && rawFps01Low > 0)
       ? Math.round(rawFps01Low)
       : null;
+    const renderedFps = (fps !== null && Number.isFinite(rawRenderedFps) && rawRenderedFps > 0)
+      ? Math.round(rawRenderedFps)
+      : null;
+    const fgInfo = resolveFrameGenInfo({ fps, renderedFps, frameGenActive: rawFgFlag });
+    const frameGenActive = fgInfo.isFrameGenActive;
 
     const fpsAdvisory = (this.overlayActive && fps === null && etwStatus === 5) ? 'needs-admin' : '';
     const cpuTempAdvisory = (cpuTemp === null) ? 'acpi-unavailable' : '';
@@ -208,6 +221,11 @@ class LiveHardwareMonitor extends EventEmitter {
       gpuTemp: validGpuTemp !== null ? validGpuTemp : this.current.gpuTemp,
       gpuName: parsedGpuName || this.current.gpuName || 'System GPU',
       fps,
+      renderedFps,
+      frameGenActive,
+      fgMultiplier: fgInfo.multiplier,
+      fgRatio: fgInfo.ratio,
+      fgBadgeText: fgInfo.badgeText,
       avgFrameTimeMs,
       fps1Low,
       fps01Low,

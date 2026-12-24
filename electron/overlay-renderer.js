@@ -163,6 +163,43 @@
 
     var hasFps = stats.fps !== null && stats.fps !== undefined && Number(stats.fps) > 0;
     var fpsVal = hasFps ? Math.round(Number(stats.fps)) : null;
+    var fgInfo = payload.frameGen || {};
+    var renderedVal = (hasFps && Number.isFinite(Number(fgInfo.renderedFps)) && Number(fgInfo.renderedFps) > 0)
+      ? Math.round(Number(fgInfo.renderedFps))
+      : ((hasFps && Number.isFinite(Number(stats.renderedFps)) && Number(stats.renderedFps) > 0) ? Math.round(Number(stats.renderedFps)) : fpsVal);
+    var rawRatio = (hasFps && renderedVal !== null && renderedVal > 0) ? (fpsVal / renderedVal) : 1;
+    var isFgActive = Boolean(hasFps && (fgInfo.isFrameGenActive === true || stats.frameGenActive === true || (renderedVal !== null && renderedVal > 0 && rawRatio >= 1.30 && (fpsVal - renderedVal) >= 8)));
+    var fgMult = null;
+    if (isFgActive) {
+      if (Number.isFinite(Number(fgInfo.multiplier)) && Number(fgInfo.multiplier) >= 2) {
+        fgMult = Math.round(Number(fgInfo.multiplier));
+      } else if (renderedVal !== null && renderedVal > 0 && rawRatio >= 1.30) {
+        var multCandidates = [2, 3, 4, 5, 6];
+        var bestErr = Infinity;
+        for (var mIdx = 0; mIdx < multCandidates.length; mIdx++) {
+          var cand = multCandidates[mIdx];
+          var relErr = Math.abs(rawRatio - cand) / cand;
+          if (relErr <= 0.12 && relErr < bestErr) {
+            fgMult = cand;
+            bestErr = relErr;
+          }
+        }
+      }
+    }
+    var fgBadgeText = isFgActive ? (fgInfo.badgeText || (fgMult !== null ? ('FG ' + fgMult + 'x') : 'FG')) : '';
+    var fgRatioText = (isFgActive && renderedVal > 0) ? (Number.isFinite(Number(fgInfo.ratio)) ? Number(fgInfo.ratio).toFixed(2) : rawRatio.toFixed(2)) : '';
+    var fgTooltip = isFgActive ? ('Displayed ' + fpsVal + ' / Rendered ' + renderedVal + ' FPS' + (fgRatioText ? (' (~' + fgRatioText + 'x)') : '')) : '';
+    function setFgBadge(id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (isFgActive) {
+        el.classList.remove('is-hidden');
+        if (el.textContent !== fgBadgeText) el.textContent = fgBadgeText;
+        if (el.title !== fgTooltip) el.title = fgTooltip;
+      } else {
+        el.classList.add('is-hidden');
+      }
+    }
     var ftVal = (hasFps && Number.isFinite(Number(stats.avgFrameTimeMs)) && Number(stats.avgFrameTimeMs) > 0)
       ? Number(stats.avgFrameTimeMs)
       : (hasFps ? (1000 / Math.max(1, fpsVal)) : null);
@@ -217,12 +254,21 @@
     // 1) Compact view (Enigma × Vodka)
     setText('cFps', fpsVal !== null ? fpsVal : '--');
     setColor('cFps', fpsColor(fpsVal));
-    setText('cFt', ftVal !== null ? ftVal.toFixed(1) : '--');
-    setColor('cFt', ftColor(ftVal));
-    setText('c1Low', low1 !== null ? low1 : '--');
-    setColor('c1Low', fpsColor(low1));
+    setFgBadge('cFgBadge');
+    setText('cCpu', cpu !== null ? (cpu + '%') : '--%');
+    setColor('cCpu', cpu !== null ? loadColor(cpu) : '#cbd5e1');
+    setHidden('cCpuTemp', cpuTempNum === null);
+    if (cpuTempNum !== null) {
+      setText('cCpuTemp', cpuTempNum + '°C');
+      setColor('cCpuTemp', tempColor(cpuTempNum));
+    }
     setText('cGpu', gpu !== null ? (gpu + '%') : '--%');
     setColor('cGpu', gpu !== null ? loadColor(gpu) : '#cbd5e1');
+    setHidden('cGpuTemp', gpuTempNum === null);
+    if (gpuTempNum !== null) {
+      setText('cGpuTemp', gpuTempNum + '°C');
+      setColor('cGpuTemp', tempColor(gpuTempNum));
+    }
     setText('cPing', pingVal !== null ? (pingVal + 'ms') : '--ms');
     setColor('cPing', pingColor(pingVal));
     setHidden('cPingWrap', pingVal === null);
@@ -230,6 +276,7 @@
     // 2) Important view (LMB × Vodka)
     setText('iFps', fpsVal !== null ? fpsVal : '--');
     setColor('iFps', fpsColor(fpsVal));
+    setFgBadge('iFgBadge');
     setText('iSrcTag', srcName);
     setText('iFt', ftVal !== null ? (ftVal.toFixed(1) + ' ms') : '-- ms');
     setColor('iFt', ftColor(ftVal));
@@ -259,8 +306,9 @@
     // 3) Detailed view (Vodka × LMB × Enigma)
     setText('dFps', fpsVal !== null ? fpsVal : '--');
     setColor('dFps', fpsColor(fpsVal));
+    setFgBadge('dFgBadge');
     setText('dSrc', srcName + ' · 0-HOOK');
-    setText('dRealSub', (fpsVal !== null ? fpsVal : '--') + ' real FPS');
+    setText('dRealSub', (renderedVal !== null ? renderedVal : '--') + ' rendered FPS');
     setText('dFt', ftVal !== null ? (ftVal.toFixed(1) + ' ms') : '-- ms');
     setColor('dFt', ftColor(ftVal));
     setText('d1Low', low1 !== null ? low1 : '--');
@@ -336,6 +384,40 @@
       setText('dPing', pingVal + ' ms');
       setColor('dPing', pingColor(pingVal));
     }
+
+    function plainPowerPlan(v) {
+      var s = String(v || '').trim();
+      if (!s) return '--';
+      if (/ultimate/i.test(s)) return 'Ultimate Performance';
+      if (/high/i.test(s) && /perf/i.test(s)) return 'High Performance';
+      if (/power\s*saver/i.test(s)) return 'Power Saver';
+      if (/balanced/i.test(s)) return 'Balanced';
+      return s.replace(/\s*\([0-9a-fA-F-]{36}\)\s*/g, '').trim() || '--';
+    }
+    function plainPriority(v) {
+      var s = String(v ?? '').trim();
+      if (!s) return '--';
+      if (/^0x26$/i.test(s) || s === '38' || /high[_\s-]*foreground/i.test(s)) return 'High Foreground';
+      if (/^0x28$/i.test(s) || s === '40') return 'High (Fixed)';
+      if (/^0x24$/i.test(s) || s === '36') return 'High (Variable)';
+      if (/^0x18$/i.test(s) || s === '24') return 'Long Fixed';
+      if (/^0x1a$/i.test(s) || s === '26') return 'Background Favored';
+      if (/^0x0?2$/i.test(s) || s === '2' || /^balanced$/i.test(s) || /^normal$/i.test(s)) return 'Balanced';
+      return s;
+    }
+    var planText = plainPowerPlan(stats.activePowerPlan);
+    var priText = plainPriority(stats.activePriority);
+    var ultraRaw = String(stats.gamingUltraStatus || '').trim();
+    var ultraText = /^active$|^on$|^true$/i.test(ultraRaw)
+      ? 'Active'
+      : (/^partial$/i.test(ultraRaw) ? 'Partial' : (/^off$|^false$/i.test(ultraRaw) ? 'Off' : '--'));
+    setText('dPowerPlan', planText);
+    setColor('dPowerPlan', /ultimate/i.test(planText) ? '#4ade80' : (/high/i.test(planText) ? '#fde68a' : '#e2e8f0'));
+    setText('dPriority', priText);
+    setColor('dPriority', /high/i.test(priText) ? '#4ade80' : '#e2e8f0');
+    setText('dUltraStatus', ultraText);
+    setColor('dUltraStatus', ultraText === 'Active' ? '#4ade80' : (ultraText === 'Partial' ? '#fbbf24' : '#94a3b8'));
+
     setText('dPipe', hasFps ? 'ETW Live · 0-Hook' : 'Standby · 0-Hook');
 
     scheduleMeasure();

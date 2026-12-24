@@ -49,12 +49,79 @@ function registerExtendedIpcRoutes({
       const applied = [];
       const baseline = {};
       const errors = [];
-      let gamingUltraHandledPowerAndPriority = false;
       const wantsGamingUltra = profile.gamingUltraMode !== undefined
         ? Boolean(profile.gamingUltraMode)
         : profile.powerPlan === 'ultimate_performance';
-      try {
-        // 1. Explicit Gaming Ultra Mode switch (single PS call captures beforeState & verifies after)
+
+      // Fast path: update & show the unified Telemetry Deck HUD immediately (zero PowerShell wait)
+      const applyHudTask = async () => {
+        const wantsHudAction = (profile.hudCorner && profile.hudCorner !== 'unchanged') || profile.autoShowHud !== false;
+        if (!wantsHudAction) return;
+        const curSettings = trayModule.loadSettings();
+        baseline.statsHudCorner = curSettings.statsHudCorner || 'top-left';
+        baseline.statsHudMode = curSettings.statsHudMode || (curSettings.showStatsOverlay ? 'compact' : 'off');
+        baseline.showStatsOverlay = Boolean(curSettings.showStatsOverlay || baseline.statsHudMode !== 'off');
+
+        if (profile.hudCorner === 'hidden') {
+          const nextSettings = trayModule.saveSettings({ statsHudMode: 'off', showStatsOverlay: false, _skipStartupSync: true });
+          hardware.setOverlayActive?.(false);
+          overlay.destroyOverlay?.();
+          try {
+            getMainWindow()?.webContents?.send('overlay:stateChanged', false);
+            getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+          } catch {}
+          getTrayManager?.()?.rebuildMenu?.();
+          applied.push('HUD: Hidden');
+        } else {
+          const targetCorner = (profile.hudCorner && profile.hudCorner !== 'unchanged')
+            ? profile.hudCorner
+            : (curSettings.statsHudCorner || 'top-left');
+          const curMode = (curSettings.statsHudMode && curSettings.statsHudMode !== 'off') ? curSettings.statsHudMode : 'compact';
+          const shouldShow = Boolean(profile.autoShowHud !== false || baseline.showStatsOverlay);
+          const nextMode = shouldShow ? curMode : 'off';
+          const nextSettings = trayModule.saveSettings({
+            statsHudCorner: targetCorner,
+            statsHudMode: nextMode,
+            showStatsOverlay: shouldShow,
+            _skipStartupSync: true
+          });
+          if (shouldShow) {
+            hardware.setOverlayActive?.(true);
+            hardware.setDemand?.(true);
+            const statsPayload = typeof enrichStatsForOverlay === 'function'
+              ? enrichStatsForOverlay(hardware.getLatest?.())
+              : (hardware.getLatest?.() || {});
+            overlay.createOrShowOverlay?.({
+              mode: nextMode,
+              scale: nextSettings.statsHudScale ?? 1.0,
+              corner: targetCorner,
+              opacity: nextSettings.hudOpacity ?? 0.85,
+              offsetX: nextSettings.statsHudOffsetX ?? 0,
+              offsetY: nextSettings.statsHudOffsetY ?? 0,
+              hotkey: nextSettings.hudToggleHotkey,
+              stats: { ...statsPayload, activeGameProfile: profile.name }
+            });
+            overlay.updateOverlayCorner?.(targetCorner);
+            overlay.bumpTopmostIfVisible?.();
+            const t1 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 380);
+            const t2 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 1250);
+            t1.unref?.();
+            t2.unref?.();
+          } else {
+            overlay.updateOverlayCorner?.(targetCorner);
+          }
+          try {
+            getMainWindow()?.webContents?.send('overlay:stateChanged', shouldShow);
+            getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+          } catch {}
+          getTrayManager?.()?.rebuildMenu?.();
+          applied.push(shouldShow ? `HUD: ${targetCorner} (${nextMode})` : `HUD: ${targetCorner}`);
+        }
+      };
+
+      // System tuning path: runs concurrently with HUD activation so the overlay appears immediately
+      const applySystemTask = async () => {
+        let gamingUltraHandledPowerAndPriority = false;
         if (wantsGamingUltra) {
           const ultraRes = await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
           const beforeState = ultraRes?.beforeState && typeof ultraRes.beforeState === 'object' ? ultraRes.beforeState : null;
@@ -78,7 +145,6 @@ function registerExtendedIpcRoutes({
             applied.push('Priority: High Foreground (0x26) + MMCSS');
           } else {
             if (ultraRes?.error) errors.push(ultraRes.error);
-            // Fall back gracefully to power plan only when requested & not already handled
             if (profile.powerPlan && profile.powerPlan !== 'unchanged' && typeof optimizer.applyPowerPlanByKind === 'function') {
               const planRes = await optimizer.applyPowerPlanByKind(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
               if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
@@ -93,7 +159,6 @@ function registerExtendedIpcRoutes({
             }
           }
         } else if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
-          // 1b. Standalone Windows Power Plan switch (without full Gaming Ultra Mode)
           const planRes = await optimizer.applyPowerPlanByKind?.(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
           if (planRes?.previousGuid) baseline.previousSchemeGuid = planRes.previousGuid;
           if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined) {
@@ -106,7 +171,6 @@ function registerExtendedIpcRoutes({
           }
         }
 
-        // 2. Real verified Windows Foreground Scheduler Priority & MMCSS Games Priority (100% user-mode, zero handle injection)
         if (profile.priorityMode === 'high_foreground' && !gamingUltraHandledPowerAndPriority && typeof optimizer.applyGamingSchedulerPriority === 'function') {
           const priRes = await optimizer.applyGamingSchedulerPriority('high_foreground', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
           if (priRes?.success) {
@@ -116,148 +180,95 @@ function registerExtendedIpcRoutes({
             errors.push(priRes.error);
           }
         }
+      };
 
-        // 3. Real Stats HUD placement & visibility (using canonical statsHudCorner & overlay APIs)
-        const wantsHudAction = (profile.hudCorner && profile.hudCorner !== 'unchanged') || profile.autoShowHud !== false;
-        if (wantsHudAction) {
-          const curSettings = trayModule.loadSettings();
-          baseline.statsHudCorner = curSettings.statsHudCorner || 'top-right';
-          baseline.showStatsOverlay = Boolean(curSettings.showStatsOverlay);
-
-          if (profile.hudCorner === 'hidden') {
-            const nextSettings = trayModule.saveSettings({ showStatsOverlay: false, _skipStartupSync: true });
-            hardware.setOverlayActive?.(false);
-            overlay.destroyOverlay?.();
-            try {
-              getMainWindow()?.webContents?.send('overlay:stateChanged', false);
-              getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
-            } catch {}
-            getTrayManager?.()?.rebuildMenu?.();
-            applied.push('HUD: Hidden');
-          } else {
-            const targetCorner = (profile.hudCorner && profile.hudCorner !== 'unchanged')
-              ? profile.hudCorner
-              : (curSettings.statsHudCorner || 'top-right');
-            const shouldShow = Boolean(profile.autoShowHud !== false || curSettings.showStatsOverlay);
-            const resolvedMetrics = (curSettings.statsHudMetrics && Object.values(curSettings.statsHudMetrics).some(Boolean))
-              ? curSettings.statsHudMetrics
-              : { fps: true, fps1Low: true, frameTimeMs: true, cpuUsage: true, cpuTemp: true, gpuUsage: true, gpuTemp: true, ram: true, gameProfile: true, sparkline: true, microBars: true };
-            const nextSettings = trayModule.saveSettings({
-              statsHudCorner: targetCorner,
-              showStatsOverlay: shouldShow,
-              statsHudMetrics: resolvedMetrics,
-              _skipStartupSync: true
-            });
-            if (shouldShow) {
-              hardware.setOverlayActive?.(true);
-              hardware.setDemand?.(true);
-              const statsPayload = typeof enrichStatsForOverlay === 'function'
-                ? enrichStatsForOverlay(hardware.getLatest?.())
-                : (hardware.getLatest?.() || {});
-              overlay.createOrShowOverlay?.({
-                themeId: nextSettings.theme || 'forged-carbon',
-                fontSize: nextSettings.hudFontSize || 'medium',
-                corner: targetCorner,
-                layout: nextSettings.statsHudLayout || 'horizontal',
-                opacity: nextSettings.hudOpacity ?? 1.0,
-                offsetX: nextSettings.statsHudOffsetX ?? 0,
-                offsetY: nextSettings.statsHudOffsetY ?? 0,
-                metrics: nextSettings.statsHudMetrics,
-                stats: { ...statsPayload, activeGameProfile: profile.name }
-              });
-              overlay.updateOverlayCorner?.(targetCorner);
-              overlay.bumpTopmostIfVisible?.();
-              // Re-bump topmost once overlay HTML finishes measuring so HUD sits cleanly over borderless games
-              const t1 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 380);
-              const t2 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 1250);
-              t1.unref?.();
-              t2.unref?.();
-            } else {
-              overlay.updateOverlayCorner?.(targetCorner);
-            }
-            try {
-              getMainWindow()?.webContents?.send('overlay:stateChanged', shouldShow);
-              getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
-            } catch {}
-            getTrayManager?.()?.rebuildMenu?.();
-            applied.push(shouldShow ? `HUD: ${targetCorner} (Auto-Shown)` : `HUD: ${targetCorner}`);
-          }
+      const results = await Promise.allSettled([applyHudTask(), applySystemTask()]);
+      for (const r of results) {
+        if (r.status === 'rejected') {
+          const msg = r.reason?.message || String(r.reason);
+          errors.push(msg);
+          suiteLogger.warn('game-watcher', `Partial profile apply error: ${msg}`);
         }
-      } catch (err) {
-        errors.push(err?.message || String(err));
-        suiteLogger.warn('game-watcher', `Partial profile apply error: ${err?.message || err}`);
       }
       return { applied, baseline, error: errors.filter(Boolean).join('; ') };
     },
     onRevertProfile: async (_profile, baseline) => {
-      try {
+      // Restore unified HUD instantaneously in parallel with system settings revert
+      const revertHudTask = async () => {
+        if (!baseline || !baseline.statsHudCorner) return;
+        const restoredMode = baseline.statsHudMode || (baseline.showStatsOverlay ? 'compact' : 'off');
+        const restoredShow = restoredMode !== 'off';
+        const nextSettings = trayModule.saveSettings({
+          statsHudCorner: baseline.statsHudCorner,
+          statsHudMode: restoredMode,
+          showStatsOverlay: restoredShow,
+          _skipStartupSync: true
+        });
+        overlay.updateOverlayCorner?.(baseline.statsHudCorner);
+        if (!restoredShow) {
+          hardware.setOverlayActive?.(false);
+          overlay.destroyOverlay?.();
+        } else {
+          const statsPayload = typeof enrichStatsForOverlay === 'function'
+            ? enrichStatsForOverlay(hardware.getLatest?.())
+            : (hardware.getLatest?.() || {});
+          overlay.createOrShowOverlay?.({
+            mode: restoredMode,
+            scale: nextSettings.statsHudScale ?? 1.0,
+            corner: baseline.statsHudCorner,
+            opacity: nextSettings.hudOpacity ?? 0.85,
+            offsetX: nextSettings.statsHudOffsetX ?? 0,
+            offsetY: nextSettings.statsHudOffsetY ?? 0,
+            hotkey: nextSettings.hudToggleHotkey,
+            stats: statsPayload
+          });
+        }
+        try {
+          getMainWindow()?.webContents?.send('overlay:stateChanged', restoredShow);
+          getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
+        } catch {}
+        getTrayManager?.()?.rebuildMenu?.();
+      };
+
+      const revertErrors = [];
+      const revertSystemTask = async () => {
         let restoredByUltra = false;
         if (baseline && typeof baseline.gamingUltraActive === 'boolean' && !baseline.gamingUltraActive) {
-          if (baseline.ultraRestoreValues) {
-            // Single atomic PowerShell call restores power plan, AC min CPU, PriorityControl, MMCSS, GameDVR & WSearch
-            await optimizer.setGamingUltraMode(false, {
-              userDataPath,
-              skipLedger: true,
-              restoreValues: baseline.ultraRestoreValues
-            }).catch(() => {});
-            restoredByUltra = true;
-          } else {
-            const curGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false }));
-            if (curGaming?.active) {
-              await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch(() => {});
-              restoredByUltra = true;
-            }
-          }
+          const ultraOff = baseline.ultraRestoreValues
+            ? await optimizer.setGamingUltraMode(false, {
+                userDataPath,
+                skipLedger: true,
+                restoreValues: baseline.ultraRestoreValues
+              }).catch((e) => ({ success: false, error: e?.message }))
+            : await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
+          if (ultraOff?.error) revertErrors.push(ultraOff.error);
+          restoredByUltra = Boolean(ultraOff?.success !== false);
         }
         if (!restoredByUltra && baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
-          await optimizer.applyGamingSchedulerPriority('restore', {
+          const priOff = await optimizer.applyGamingSchedulerPriority('restore', {
             userDataPath,
             baseline: baseline.priorityBaseline
-          }).catch(() => {});
+          }).catch((e) => ({ success: false, error: e?.message }));
+          if (priOff?.error) revertErrors.push(priOff.error);
         }
         if (!restoredByUltra && baseline && baseline.previousSchemeGuid) {
-          await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
+          const planOff = await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
             userDataPath,
             restoreAcMinCpu: baseline.previousAcMinCpu
-          }).catch(() => {});
+          }).catch((e) => ({ success: false, error: e?.message }));
+          if (planOff?.error) revertErrors.push(planOff.error);
         }
-        if (baseline && baseline.statsHudCorner) {
-          const restoredShow = Boolean(baseline.showStatsOverlay);
-          const nextSettings = trayModule.saveSettings({
-            statsHudCorner: baseline.statsHudCorner,
-            showStatsOverlay: restoredShow,
-            _skipStartupSync: true
-          });
-          overlay.updateOverlayCorner?.(baseline.statsHudCorner);
-          if (!restoredShow) {
-            hardware.setOverlayActive?.(false);
-            overlay.destroyOverlay?.();
-          } else {
-            const statsPayload = typeof enrichStatsForOverlay === 'function'
-              ? enrichStatsForOverlay(hardware.getLatest?.())
-              : (hardware.getLatest?.() || {});
-            overlay.createOrShowOverlay?.({
-              themeId: nextSettings.theme || 'forged-carbon',
-              fontSize: nextSettings.hudFontSize || 'medium',
-              corner: baseline.statsHudCorner,
-              layout: nextSettings.statsHudLayout || 'horizontal',
-              opacity: nextSettings.hudOpacity ?? 1.0,
-              offsetX: nextSettings.statsHudOffsetX ?? 0,
-              offsetY: nextSettings.statsHudOffsetY ?? 0,
-              metrics: nextSettings.statsHudMetrics,
-              stats: statsPayload
-            });
-          }
-          try {
-            getMainWindow()?.webContents?.send('overlay:stateChanged', restoredShow);
-            getMainWindow()?.webContents?.send('app:traySettingsChanged', nextSettings);
-          } catch {}
-          getTrayManager?.()?.rebuildMenu?.();
+      };
+
+      const results = await Promise.allSettled([revertHudTask(), revertSystemTask()]);
+      for (const r of results) {
+        if (r.status === 'rejected') {
+          const msg = r.reason?.message || String(r.reason);
+          revertErrors.push(msg);
+          suiteLogger.warn('game-watcher', `Profile revert error: ${msg}`);
         }
-      } catch (err) {
-        suiteLogger.warn('game-watcher', `Profile revert error: ${err?.message || err}`);
       }
-      return { reverted: true };
+      return { reverted: revertErrors.length === 0, error: revertErrors.filter(Boolean).join('; ') };
     },
     onStateChange: (status) => {
       try {
@@ -271,6 +282,12 @@ function registerExtendedIpcRoutes({
       } catch {}
     }
   });
+
+  // Non-blocking startup recovery: if a previous run crashed mid-game while Auto-Switch tuned Windows, restore it cleanly.
+  const recoveryTimer = setTimeout(() => {
+    void gameProfileWatcher.recoverOrphanedSession?.();
+  }, 1500);
+  recoveryTimer.unref?.();
 
   ipcMain.handle('system:getDiskSmartHealth', ipcValidator.guard('system:getDiskSmartHealth', async (_e, forceRefresh) => {
     return await diskHealth.getDiskSmartHealth({ forceRefresh: Boolean(forceRefresh) });

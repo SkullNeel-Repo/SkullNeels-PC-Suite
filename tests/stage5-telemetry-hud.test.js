@@ -195,17 +195,26 @@ test('Stage 5: hardware.js parses both legacy 13-field and extended 16-field HW|
   assert.equal(emitted[2].fps1Low, null);
   assert.equal(emitted[2].fps01Low, null);
 
-  // overlay.js buildStatsSig detects changes in avgFrameTimeMs, fps1Low, fps01Low, corner, and metrics
-  const baseStats = { fps: 144, avgFrameTimeMs: 6.94, fps1Low: 118, fps01Low: 96, cpuUsage: 30, cpuTemp: 60, gpuUsage: 80, gpuTemp: 70 };
-  const sigA = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', baseStats, hudLayout.DEFAULT_STATS_HUD_METRICS);
-  const sigB = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { ...baseStats, fps1Low: 110 }, hudLayout.DEFAULT_STATS_HUD_METRICS);
-  const sigC = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { ...baseStats, fps01Low: 88 }, hudLayout.DEFAULT_STATS_HUD_METRICS);
-  const sigD = overlayMod.buildStatsSig('forged-carbon', 'medium', 'top-right', { ...baseStats, avgFrameTimeMs: 7.5 }, hudLayout.DEFAULT_STATS_HUD_METRICS);
-  const sigE = overlayMod.buildStatsSig('forged-carbon', 'medium', 'bottom-left', baseStats, hudLayout.DEFAULT_STATS_HUD_METRICS);
+  // Optional 18-field HW| line with zero-hook Frame Gen rendered FPS and active flag
+  mon.handleHwLine('HW|0|35.0|64.0|92.0|72.0|120.0|ETW Flip|Cyberpunk2077|RTX 5080|0|0|1|8.33|98.0|84.0|60.0|1');
+  assert.equal(emitted.length, 4);
+  assert.equal(emitted[3].fps, 120);
+  assert.equal(emitted[3].renderedFps, 60);
+  assert.equal(emitted[3].frameGenActive, true);
+
+  // overlay.js buildStatsSig detects changes in avgFrameTimeMs, fps1Low, fps01Low, renderedFps, frameGenActive, and corner
+  const baseStats = { fps: 144, renderedFps: 144, frameGenActive: false, avgFrameTimeMs: 6.94, fps1Low: 118, fps01Low: 96, cpuUsage: 30, cpuTemp: 60, gpuUsage: 80, gpuTemp: 70 };
+  const sigA = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'Counter-Strike 2', 14, baseStats);
+  const sigB = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'Counter-Strike 2', 14, { ...baseStats, fps1Low: 110 });
+  const sigC = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'Counter-Strike 2', 14, { ...baseStats, fps01Low: 88 });
+  const sigD = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'Counter-Strike 2', 14, { ...baseStats, avgFrameTimeMs: 7.5 });
+  const sigE = overlayMod.buildStatsSig('detailed', 1.0, 'bottom-left', 0.85, 'Alt+Shift+P', 'Counter-Strike 2', 14, baseStats);
+  const sigF = overlayMod.buildStatsSig('detailed', 1.0, 'top-left', 0.85, 'Alt+Shift+P', 'Cyberpunk 2077', null, { ...baseStats, renderedFps: 72, frameGenActive: true });
   assert.notEqual(sigA, sigB);
   assert.notEqual(sigA, sigC);
   assert.notEqual(sigA, sigD);
   assert.notEqual(sigA, sigE);
+  assert.notEqual(sigA, sigF);
 });
 
 test('Stage 5: APPBW| parser, protected anti-cheat flags, etwStatus === 5 advisory, and MODE wantAppBw demand gating', () => {
@@ -283,10 +292,10 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
     // 1. Fresh defaults
     const d = trayMod.loadSettings(true, { settingsPath: settingsFile });
     assert.equal(d.enablePerAppBandwidth, false);
-    assert.equal(d.statsHudCorner, 'top-right');
+    assert.equal(d.statsHudCorner, 'top-left');
     assert.equal(d.netHudCorner, 'bottom-left');
-    assert.equal(d.hudOpacity, 1.0);
-    assert.equal(d.hudToggleHotkey, 'Alt+Shift+O');
+    assert.equal(d.hudOpacity, 0.85);
+    assert.equal(d.hudToggleHotkey, 'Alt+Shift+P');
     assert.equal(d.statsHudLayout, 'horizontal');
     assert.deepEqual(d.statsHudMetrics, {
       fps: true,
@@ -329,14 +338,14 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
     assert.equal(updated.statsHudCorner, 'bottom-right');
     assert.equal(updated.netHudCorner, 'bottom-left');
     assert.equal(updated.hudOpacity, 0.4);
-    assert.equal(updated.hudToggleHotkey, 'Alt+Shift+O');
+    assert.equal(updated.hudToggleHotkey, 'Alt+Shift+P');
     assert.equal(updated.enablePerAppBandwidth, true);
 
     // Reloading from disk matches byte-for-byte
     const reloaded = trayMod.loadSettings(true, { settingsPath: settingsFile });
     assert.deepEqual(reloaded, updated);
 
-    // 3. Stats HUD auto-hides when all 8 statsHudMetrics are unticked, and re-shows + remeasure on re-tick
+    // 3. Unified Stats HUD mode toggle (compact -> off -> detailed) with zero native setOpacity
     const mockEnv = createMockElectronEnv();
     const hwndCalls = [];
     const ov = overlayMod.createOverlayController({
@@ -344,7 +353,7 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
       telemetryService: { setHudHwnd: (k, h) => hwndCalls.push([k, h]) }
     });
 
-    const ovWin = ov.createOrShowOverlay({ themeId: 'forged-carbon', fontSize: 'xlarge', opacity: 0.85 });
+    const ovWin = ov.createOrShowOverlay({ mode: 'compact', scale: 1.25, opacity: 0.85 });
     assert.ok(ovWin);
     assert.equal(ovWin.opacity, 1.0, 'Native win.setOpacity must NOT be called on transparent Windows HUDs');
     assert.equal(ovWin.opts.webPreferences.sandbox, true);
@@ -353,31 +362,16 @@ test('Stage 5: Granular HUD metric normalization, settings persistence, and all-
 
     ovWin.webContents.emit('did-finish-load');
     assert.equal(ov.isOverlayVisible(), true);
-    assert.equal(ovWin.sentMessages.some((m) => m.payload?.opacity === 0.85), true);
+    assert.equal(ovWin.sentMessages.some((m) => m.payload?.opacity === 0.85 && m.payload?.scale === 1.25), true);
 
-    // Untick all primary stats metrics (even while visual-only sparkline/microBars stay true) -> auto-hide cleanly
-    ov.updateOverlayMetrics({
-      fps: false,
-      fps1Low: false,
-      fps01Low: false,
-      frameTimeMs: false,
-      cpuUsage: false,
-      cpuTemp: false,
-      gpuUsage: false,
-      gpuTemp: false,
-      ram: false,
-      gameProfile: false,
-      sparkline: true,
-      microBars: true
-    });
-    assert.equal(ov.isOverlayVisible(), false, 'Stats HUD must auto-hide when all primary metrics are unticked');
+    ov.updateOverlayMode('off');
+    assert.equal(ov.isOverlayVisible(), false, 'Stats HUD must hide when mode is off');
     assert.deepEqual(hwndCalls[hwndCalls.length - 1], ['stats', '0']);
 
-    // Re-tick 1 metric -> re-shows with remeasure: true
-    ovWin.sentMessages.length = 0;
-    ov.updateOverlayMetrics({ fps: true });
-    assert.equal(ov.isOverlayVisible(), true, 'Stats HUD must show again when a metric is ticked');
-    assert.equal(ovWin.sentMessages.some((m) => m.payload?.remeasure === true), true);
+    const ovWin2 = ov.updateOverlayMode('detailed');
+    ovWin2.webContents.emit('did-finish-load');
+    assert.equal(ov.isOverlayVisible(), true, 'Stats HUD must show again when mode is switched to detailed');
+    assert.equal(ovWin2.sentMessages.some((m) => m.payload?.mode === 'detailed'), true);
 
     // 4. Net HUD auto-hides when all 3 netHudMetrics are unticked, and re-shows + remeasure on re-tick
     const netEnv = createMockElectronEnv();
@@ -480,17 +474,16 @@ test('Stage 5: Opacity/hotkey validation, xlarge->medium shrink fix (remeasure: 
   assert.equal(fakeWin.getBounds().width, 288, 'force: true must shrink window immediately without 56px hysteresis delay');
   assert.equal(fakeWin.getBounds().height, 34);
 
-  // 4. overlay.js and tray.js both send { remeasure: true } on font-size AND metric updates
+  // 4. Unified overlay.js updates vector scale while tray.js sends { remeasure: true } on font-size updates
   const ov = overlayMod.createOverlayController({
     ...mockEnv,
     telemetryService: { setHudHwnd: () => {} }
   });
-  const ovWin = ov.createOrShowOverlay({ fontSize: 'xlarge' });
-  ovWin.sentMessages.length = 0;
+  const ovWin = ov.createOrShowOverlay({ mode: 'compact', scale: 1.35 });
   ovWin.webContents.emit('did-finish-load');
   ovWin.sentMessages.length = 0;
-  ov.updateOverlayFontSize('medium');
-  assert.equal(ovWin.sentMessages.some((m) => m.payload?.fontSize === 'medium' && m.payload?.remeasure === true), true);
+  ov.updateOverlayScale(1.0);
+  assert.equal(ovWin.sentMessages.some((m) => m.payload?.scale === 1.0), true);
   ov.destroyOverlay();
 
   const netEnv = createMockElectronEnv();

@@ -73,7 +73,13 @@ const {
   hasAnyHudMetricEnabled,
   validateHudHotkey
 } = require('./hud-layout');
-const { getNextTelemetryDeckMode, normalizeTelemetryDeckMode } = require('./hud-telemetry-deck');
+const {
+  getNextTelemetryDeckMode,
+  normalizeTelemetryDeckMode,
+  formatPowerPlanLabel,
+  formatPriorityLabel,
+  formatGamingUltraLabel
+} = require('./hud-telemetry-deck');
 const { applyMainWindowBranding, ensureWindowsAppBrandingAndShortcuts, cleanupDevElectronShortcut } = require('./win-branding');
 
 const TRAY_HIBERNATE_DELAY_MS = 60000;
@@ -95,6 +101,31 @@ let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
 let activeLinkedIpRefresher = null;
 let isSystemSuspendedOrLocked = false;
+let cachedSystemTuneState = {
+  activePowerPlan: '',
+  activePriority: '',
+  gamingUltraStatus: '',
+  updatedAt: 0,
+  inFlight: false
+};
+function refreshSystemTuneStateAsync(force = false) {
+  if (cachedSystemTuneState.inFlight || isQuitting || isSystemSuspendedOrLocked) return;
+  const now = Date.now();
+  if (!force && (now - cachedSystemTuneState.updatedAt) < 15000) return;
+  cachedSystemTuneState.inFlight = true;
+  Promise.resolve(optimizer.getGamingUltraModeStatus?.(force ? { forceRefresh: true } : undefined))
+    .then((st) => {
+      if (!st || typeof st !== 'object') return;
+      cachedSystemTuneState.activePowerPlan = formatPowerPlanLabel(st.powerScheme || '');
+      cachedSystemTuneState.activePriority = formatPriorityLabel(st.prioritySeparation);
+      cachedSystemTuneState.gamingUltraStatus = formatGamingUltraLabel(st);
+      cachedSystemTuneState.updatedAt = Date.now();
+    })
+    .catch(() => {})
+    .finally(() => {
+      cachedSystemTuneState.inFlight = false;
+    });
+}
 
 function isMainWindowVisible() {
   return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
@@ -529,18 +560,32 @@ function enrichStatsForOverlay(hw) {
     }
   } catch {}
   let activeGameProfile = '';
+  let activeProfileObj = null;
   try {
     const status = activeGameProfileWatcher?.getStatus?.();
     if (status?.activeProfile?.name) {
       activeGameProfile = String(status.activeProfile.name).trim();
+      activeProfileObj = status.activeProfile;
     }
   } catch {}
+  try {
+    const ovState = overlay.getState?.();
+    if (ovState?.activeMode === 'detailed') {
+      refreshSystemTuneStateAsync(false);
+    }
+  } catch {}
+  const activePowerPlan = cachedSystemTuneState.activePowerPlan || formatPowerPlanLabel(activeProfileObj?.powerPlan || '');
+  const activePriority = cachedSystemTuneState.activePriority || formatPriorityLabel(activeProfileObj?.priorityMode || '');
+  const gamingUltraStatus = cachedSystemTuneState.gamingUltraStatus || (activeProfileObj?.gamingUltraMode ? 'Active' : '');
   return {
     ...base,
     ramUsage,
     usedMemGB,
     totalMemGB,
-    activeGameProfile
+    activeGameProfile,
+    activePowerPlan,
+    activePriority,
+    gamingUltraStatus
   };
 }
 
@@ -1247,7 +1292,11 @@ function setupIpc() {
   ipcMain.handle('optimizer:getDebloaterTweaks', async () => await optimizer.getDebloaterTweaks());
   ipcMain.handle('optimizer:setDebloaterTweak', ipcValidator.guard('optimizer:setDebloaterTweak', async (e, id, enable) => await optimizer.setDebloaterTweak(id, enable, { userDataPath: app.getPath('userData') })));
   ipcMain.handle('optimizer:getGamingUltraModeStatus', async () => await optimizer.getGamingUltraModeStatus());
-  ipcMain.handle('optimizer:setGamingUltraMode', ipcValidator.guard('optimizer:setGamingUltraMode', async (e, enable) => await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('optimizer:setGamingUltraMode', ipcValidator.guard('optimizer:setGamingUltraMode', async (e, enable) => {
+    const res = await optimizer.setGamingUltraMode(enable, { userDataPath: app.getPath('userData') });
+    refreshSystemTuneStateAsync(true);
+    return res;
+  }));
 
   // Scheduler (Automated Silent Maintenance Task)
   ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') }));

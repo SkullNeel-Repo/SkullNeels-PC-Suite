@@ -2442,9 +2442,9 @@ async function setGamingUltraMode(enable = true, options = {}) {
         Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -Value 1 -Type DWord -Force -ErrorAction Stop
       } catch {}
 
-      # 5. Temporarily stop disk-heavy indexing service
+      # 5. Temporarily stop disk-heavy indexing service without blocking game launch
       try {
-        Stop-Service -Name "WSearch" -Force -ErrorAction SilentlyContinue
+        Stop-Service -Name "WSearch" -Force -NoWait -ErrorAction SilentlyContinue
       } catch {}
 
       [PSCustomObject]@{
@@ -2542,7 +2542,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
       ` : ''}
 
       if (${restore && typeof restore.wsearchRunning === 'boolean' ? (restore.wsearchRunning ? '$true' : '$false') : '(-not $marker -or $marker.PrevWSearchRunning -eq 1)'}) {
-        Start-Service -Name "WSearch" -ErrorAction SilentlyContinue
+        sc.exe start WSearch 2>&1 | Out-Null
       }
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "RESTORED" } else { "FAILED" }

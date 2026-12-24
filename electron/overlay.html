@@ -87,6 +87,21 @@
   .is-hidden {
     display: none !important;
   }
+  .fg-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    line-height: 1.3;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.18);
+    border: 1px solid rgba(245, 158, 11, 0.48);
+    flex-shrink: 0;
+  }
 
   /* ── 1) COMPACT — Enigma CS2 Stealth Pill × Vodka Slanted FPS ── */
   .compact-bar {
@@ -279,13 +294,14 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 10px;
+    padding: 2px 0 3px;
   }
   .det-real-col {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 1px;
-    padding-bottom: 3px;
+    gap: 3px;
+    padding-bottom: 2px;
     font-family: 'JetBrains Mono', ui-monospace, monospace;
   }
   .det-src-tag {
@@ -452,13 +468,12 @@
       <img class="app-logo-mark" src="../public/logo.png" alt="" />
       <span class="game-title" id="cGameName"></span>
       <span class="c-sep" id="cGameSep"></span>
-      <span class="enigma-dot" id="cLiveDot"></span>
       <span class="c-item"><span class="c-fps" id="cFps">--</span><span class="c-lbl">FPS</span></span>
-      <span class="c-item"><span id="cFt">--</span><span class="c-lbl">ms</span></span>
-      <span class="c-item"><span class="c-lbl">1%</span><span class="c-accent" id="c1Low">--</span></span>
+      <span class="fg-badge is-hidden" id="cFgBadge">FG</span>
       <span class="c-sep"></span>
-      <span class="c-item"><span class="c-lbl">GPU</span><span id="cGpu">--%</span></span>
-      <span class="c-item is-hidden" id="cPingWrap"><span class="c-lbl">PING</span><span class="c-ping" id="cPing">--ms</span></span>
+      <span class="c-item"><span class="c-lbl">CPU</span><span id="cCpu">--%</span><span class="is-hidden" id="cCpuTemp">--°C</span></span>
+      <span class="c-item"><span class="c-lbl">GPU</span><span id="cGpu">--%</span><span class="is-hidden" id="cGpuTemp">--°C</span></span>
+      <span class="c-item is-hidden" id="cPingWrap"><span class="c-sep"></span><span class="c-lbl">PING</span><span class="c-ping" id="cPing">--ms</span></span>
     </div>
 
     <!-- 2) IMPORTANT: LMB Tactical Carbon × Vodka Clean Glass -->
@@ -475,6 +490,7 @@
           <div class="hero-fps-wrap">
             <span class="hero-fps" id="iFps">--</span>
             <span class="hero-unit">FPS</span>
+            <span class="fg-badge is-hidden" id="iFgBadge">FG</span>
           </div>
           <div class="lmb-chips">
             <div class="lmb-chip"><span class="lmb-chip-lbl">1% LOW</span><span class="lmb-chip-val" id="i1Low" style="color:#fde68a;">--</span></div>
@@ -515,10 +531,11 @@
           <div class="hero-fps-wrap">
             <span class="hero-fps" id="dFps">--</span>
             <span class="hero-unit">FPS</span>
+            <span class="fg-badge is-hidden" id="dFgBadge">FG</span>
           </div>
           <div class="det-real-col">
             <span class="det-src-tag" id="dSrc">ETW · 0-HOOK</span>
-            <span class="det-real-val" id="dRealSub">-- real FPS</span>
+            <span class="det-real-val" id="dRealSub">-- rendered FPS</span>
           </div>
         </div>
         <div class="det-divider"></div>
@@ -593,6 +610,19 @@
         <div class="det-kv is-hidden" id="dPingRow">
           <span class="det-kv-lbl">Game Server Ping</span>
           <span class="det-kv-val" id="dPing" style="color:#86efac;">-- ms</span>
+        </div>
+        <div class="det-divider"></div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">Power Plan</span>
+          <span class="det-kv-val" id="dPowerPlan">--</span>
+        </div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">Priority</span>
+          <span class="det-kv-val" id="dPriority">--</span>
+        </div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">Gaming Ultra Mode</span>
+          <span class="det-kv-val" id="dUltraStatus">--</span>
         </div>
         <div class="det-divider"></div>
         <div class="det-foot">

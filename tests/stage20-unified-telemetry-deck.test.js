@@ -142,8 +142,208 @@ test('Unified HUD: overlay.html strict CSP, logo watermark, zero backdrop-filter
   assert.ok(rendererSrc.includes('--hud-rail'), 'renderer must update dynamic health accent rail');
   assert.ok(rendererSrc.includes('cPingWrap') && rendererSrc.includes('dPingRow'), 'renderer must gate ping rows');
 
+  // Compact-only refinement: Logo + game name + FPS + FG + CPU/GPU usage & temps + ping; no green dot, ms, or 1%
+  const compactMatch = html.match(/id="compactView"[\s\S]*?<\/div>/);
+  assert.ok(compactMatch, 'overlay.html must define compactView');
+  const compactHtml = compactMatch[0];
+  assert.ok(!compactHtml.includes('cLiveDot') && !compactHtml.includes('enigma-dot'), 'Compact must not include green dot');
+  assert.ok(!compactHtml.includes('cFt') && !compactHtml.includes('c1Low'), 'Compact must not include ms or 1% low');
+  assert.ok(compactHtml.includes('cCpu') && compactHtml.includes('cCpuTemp') && compactHtml.includes('cGpu') && compactHtml.includes('cGpuTemp'), 'Compact must show CPU/GPU usage and temps');
+  assert.ok(compactHtml.includes('cFgBadge') && compactHtml.includes('cPingWrap'), 'Compact must keep conditional FG badge and game ping');
+  // Important & Detailed must still retain their green dot / ms / 1%
+  assert.ok(html.includes('id="i1Low"') && html.includes('id="d1Low"') && html.includes('enigma-dot'));
+
   assert.equal(typeof overlayMod.createOverlayController, 'function');
   assert.equal(typeof overlayMod.updateOverlayMode, 'function');
   assert.equal(typeof overlayMod.updateOverlayScale, 'function');
   assert.equal(typeof overlayMod.updateOverlayHotkey, 'function');
 });
+
+test('Unified HUD: refined zero-hook resolveFrameGenInfo handles delta guard, integer multiplier snap, and dynamic FG', () => {
+  assert.deepEqual(deck.resolveFrameGenInfo({}), {
+    displayedFps: null,
+    renderedFps: null,
+    isFrameGenActive: false,
+    ratio: null,
+    multiplier: null,
+    multiplierLabel: '',
+    badgeText: ''
+  });
+  assert.deepEqual(deck.resolveFrameGenInfo({ fps: 144 }), {
+    displayedFps: 144,
+    renderedFps: 144,
+    isFrameGenActive: false,
+    ratio: 1,
+    multiplier: null,
+    multiplierLabel: '',
+    badgeText: ''
+  });
+  // Clean 2x, 3x, 4x integer snaps
+  assert.deepEqual(deck.resolveFrameGenInfo({ fps: 120, renderedFps: 60, frameGenActive: true }), {
+    displayedFps: 120,
+    renderedFps: 60,
+    isFrameGenActive: true,
+    ratio: 2,
+    multiplier: 2,
+    multiplierLabel: '2x',
+    badgeText: 'FG 2x'
+  });
+  assert.deepEqual(deck.resolveFrameGenInfo({ fps: 178, renderedFps: 60 }), {
+    displayedFps: 178,
+    renderedFps: 60,
+    isFrameGenActive: true,
+    ratio: 2.97,
+    multiplier: 3,
+    multiplierLabel: '3x',
+    badgeText: 'FG 3x'
+  });
+  assert.deepEqual(deck.resolveFrameGenInfo({ fps: 240, renderedFps: 60 }), {
+    displayedFps: 240,
+    renderedFps: 60,
+    isFrameGenActive: true,
+    ratio: 4,
+    multiplier: 4,
+    multiplierLabel: '4x',
+    badgeText: 'FG 4x'
+  });
+  // Dynamic / fractional ratio (e.g. 1.60x) triggers FG badge without misleading integer multiplier
+  assert.deepEqual(deck.resolveFrameGenInfo({ fps: 96, renderedFps: 60 }), {
+    displayedFps: 96,
+    renderedFps: 60,
+    isFrameGenActive: true,
+    ratio: 1.6,
+    multiplier: null,
+    multiplierLabel: '',
+    badgeText: 'FG'
+  });
+  // Low-FPS jitter (22 vs 16 = 1.375x but delta only 6 FPS < 8) must NOT falsely trigger FG
+  assert.equal(deck.resolveFrameGenInfo({ fps: 22, renderedFps: 16 }).isFrameGenActive, false);
+  // Minor high-FPS jitter (120 vs 100 = 1.20x < 1.30x) must NOT falsely trigger FG
+  assert.equal(deck.resolveFrameGenInfo({ fps: 120, renderedFps: 100 }).isFrameGenActive, false);
+
+  // Zero vendor branding claims (no hardcoded DLSS 4x)
+  const html = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
+  const gallery = fs.readFileSync(path.join(ROOT, 'src', 'components', 'gaming', 'HudStyleGallery.jsx'), 'utf8');
+  assert.ok(html.includes('cFgBadge') && html.includes('iFgBadge') && html.includes('dFgBadge'));
+  assert.ok(renderer.includes('fgBadgeText') && renderer.includes('rendered FPS'));
+  assert.ok(gallery.includes('framegen:') && gallery.includes('computeFrameGenPreview'));
+  assert.ok(!/DLSS\s*\dx/i.test(html) && !/DLSS\s*\dx/i.test(gallery));
+});
+
+test('Auto-Switch: non-blocking transition queue reverts on mid-apply game exit and recovers orphaned baseline', async () => {
+  const gameProfiles = require('../electron/engines/game-profiles');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-autoswitch-q-'));
+  try {
+    const profileA = gameProfiles.normalizeGameProfile({
+      id: 'p-a',
+      name: 'Cyberpunk 2077',
+      processName: 'Cyberpunk2077.exe',
+      powerPlan: 'ultimate_performance',
+      gamingUltraMode: true,
+      enabled: true
+    });
+    const profileB = gameProfiles.normalizeGameProfile({
+      id: 'p-b',
+      name: 'Counter-Strike 2',
+      processName: 'cs2.exe',
+      powerPlan: 'high_performance',
+      gamingUltraMode: true,
+      enabled: true
+    });
+    gameProfiles.saveGameProfiles([profileA, profileB], tmpDir);
+
+    let resolveApplyA = null;
+    const events = [];
+    const watcher = gameProfiles.createGameProfileWatcher({
+      userDataPath: tmpDir,
+      enableBackgroundPolling: false,
+      exitDebounceTicks: 1,
+      onApplyProfile: (p) => {
+        events.push(`apply:${p.id}`);
+        if (p.id === 'p-a' && !resolveApplyA) {
+          return new Promise((res) => {
+            resolveApplyA = () => res({ applied: ['Gaming Ultra Mode: ON'], baseline: { gamingUltraActive: false, previousSchemeGuid: '381b4222-f694-41f0-9685-ff5bb260df2e' } });
+          });
+        }
+        return Promise.resolve({ applied: ['OK'], baseline: { gamingUltraActive: false, previousSchemeGuid: '381b4222-f694-41f0-9685-ff5bb260df2e' } });
+      },
+      onRevertProfile: (p, baseline, reason) => {
+        events.push(`revert:${p.id}:${reason}`);
+        return Promise.resolve({ reverted: true });
+      }
+    });
+
+    // 1. Start applying A (slow PowerShell), immediately exit game -> revert MUST NOT be dropped
+    const applyPromise = watcher.engageProfileManually('p-a');
+    await watcher.revertActiveSession('game-exited');
+    resolveApplyA();
+    await applyPromise;
+    // Allow queued drain microtasks to complete
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(events, ['apply:p-a', 'revert:p-a:game-exited']);
+    assert.equal(watcher.getStatus().activeProfile, null);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'active_game_baseline.json')), false);
+
+    // 2. Crash recovery restores orphaned baseline and deletes active_game_baseline.json
+    const orphanPath = path.join(tmpDir, 'active_game_baseline.json');
+    fs.writeFileSync(orphanPath, JSON.stringify({
+      profile: { id: 'p-orphan', name: 'Elden Ring', processName: 'eldenring.exe' },
+      baseline: { gamingUltraActive: false, previousSchemeGuid: '381b4222-f694-41f0-9685-ff5bb260df2e' },
+      savedAt: new Date().toISOString()
+    }));
+    const rec = await watcher.recoverOrphanedSession();
+    assert.equal(rec.recovered, true);
+    assert.equal(events.includes('revert:p-orphan:crash-recovery'), true);
+    assert.equal(fs.existsSync(orphanPath), false);
+
+    watcher.destroy();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Static checks: non-blocking WSearch flags, bounded timeout, and unified statsHudMode preservation
+  const watcherSrc = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'game-profiles.js'), 'utf8');
+  assert.match(watcherSrc, /transitionTimeoutMs/);
+  assert.match(watcherSrc, /runWithTimeout\(onApplyProfile\(profile\)/);
+  assert.match(watcherSrc, /runWithTimeout\(onRevertProfile\(/);
+
+  const routesSrc = fs.readFileSync(path.join(ROOT, 'electron', 'ipc-extended-routes.js'), 'utf8');
+  assert.match(routesSrc, /Promise\.allSettled/);
+  assert.match(routesSrc, /baseline\.statsHudMode/);
+  assert.match(routesSrc, /const restoredMode = baseline\.statsHudMode/);
+  assert.match(routesSrc, /recoverOrphanedSession/);
+  assert.doesNotMatch(routesSrc, /getGamingUltraModeStatus\(\{\s*forceRefresh:\s*true\s*\}\)/);
+
+  const optSrc = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'optimizer.js'), 'utf8');
+  assert.match(optSrc, /Stop-Service -Name "WSearch" -Force -NoWait/);
+  assert.match(optSrc, /sc\.exe start WSearch/);
+});
+
+test('Unified HUD: Detailed system status formatters output plain English without hex codewords', () => {
+  assert.equal(deck.formatPowerPlanLabel('ultimate_performance'), 'Ultimate Performance');
+  assert.equal(deck.formatPowerPlanLabel('high_performance'), 'High Performance');
+  assert.equal(deck.formatPowerPlanLabel('balanced'), 'Balanced');
+  assert.equal(deck.formatPowerPlanLabel('Ultimate Performance (e9a42b02-d5df-448d-aa00-03f14749eb61)'), 'Ultimate Performance');
+
+  assert.equal(deck.formatPriorityLabel(38), 'High Foreground');
+  assert.equal(deck.formatPriorityLabel('0x26'), 'High Foreground');
+  assert.equal(deck.formatPriorityLabel('high_foreground'), 'High Foreground');
+  assert.equal(deck.formatPriorityLabel(2), 'Balanced');
+  assert.equal(deck.formatPriorityLabel('0x02'), 'Balanced');
+  assert.ok(!/0x26/i.test(deck.formatPriorityLabel('0x26')));
+
+  assert.equal(deck.formatGamingUltraLabel(true), 'Active');
+  assert.equal(deck.formatGamingUltraLabel({ active: true }), 'Active');
+  assert.equal(deck.formatGamingUltraLabel({ active: false, verifiedCount: 3, totalChecks: 6 }), 'Partial');
+  assert.equal(deck.formatGamingUltraLabel({ active: false, verifiedCount: 0, totalChecks: 6 }), 'Off');
+  assert.equal(deck.formatGamingUltraLabel(false), 'Off');
+
+  const html = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  const detHtml = html.slice(html.indexOf('id="detailedView"'));
+  assert.ok(detHtml.includes('id="dPowerPlan"') && detHtml.includes('id="dPriority"') && detHtml.includes('id="dUltraStatus"'));
+  const compactHtml = html.match(/id="compactView"[\s\S]*?<\/div>/)[0];
+  assert.ok(!compactHtml.includes('dPowerPlan') && !compactHtml.includes('Power Plan'));
+});
+
+
