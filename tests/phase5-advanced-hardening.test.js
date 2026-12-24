@@ -19,6 +19,7 @@ function createTmpDir(prefix) {
 
 test('Live Game Profile Watcher applies matched profile, debounces exit, reverts baseline, and records post-game digest', async () => {
   const tmpDir = createTmpDir('sn-watcher-');
+  let watcher = null;
   try {
     gameProfiles.saveGameProfiles([
       {
@@ -36,7 +37,7 @@ test('Live Game Profile Watcher applies matched profile, debounces exit, reverts
     const revertedEvents = [];
     const digestEvents = [];
 
-    const watcher = gameProfiles.createGameProfileWatcher({
+    watcher = gameProfiles.createGameProfileWatcher({
       userDataPath: tmpDir,
       enableBackgroundPolling: false,
       exitDebounceTicks: 2,
@@ -81,7 +82,7 @@ test('Live Game Profile Watcher applies matched profile, debounces exit, reverts
     watcher.clearSessionDigests();
     assert.equal(watcher.getSessionDigests().length, 0);
   } finally {
-    watcher.destroy();
+    if (watcher) watcher.destroy();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

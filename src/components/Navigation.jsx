@@ -14,10 +14,11 @@ import { useTheme } from '../context/ThemeContext';
 
 const NAV_SECTIONS = [
   {
-    code: 'COCKPIT',
+    code: 'COCKPIT & SAFETY',
     secIcon: 'sec_cockpit',
     items: [
-      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Cockpit, Hardware & Triage' }
+      { id: 'overview', icon: 'overview', label: 'Overview', desc: 'Cockpit, Hardware & Triage' },
+      { id: 'security', icon: 'checkpoints', label: 'Recovery & Backups', desc: 'Restore Points, Rollback & JSON' }
     ]
   },
   {
@@ -46,12 +47,11 @@ const NAV_SECTIONS = [
     ]
   },
   {
-    code: 'NETWORK & RECOVERY',
+    code: 'NETWORK & SPEED',
     secIcon: 'sec_network',
     items: [
       { id: 'network', icon: 'network', label: 'Network & DNS', desc: 'Sockets, DoH DNS, Repairs & Wi-Fi' },
-      { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Multi-Node Bench & Ping' },
-      { id: 'security', icon: 'checkpoints', label: 'Recovery & Backups', desc: 'Restore Points, Rollback & JSON' }
+      { id: 'speedtest', icon: 'speedtest', label: 'Speedtest', desc: 'Multi-Node Bench & Ping' }
     ]
   }
 ];
