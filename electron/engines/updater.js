@@ -2019,10 +2019,14 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
   const fullPsPath = path.join(winDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const psExecutable = fs.existsSync(fullPsPath) ? fullPsPath : 'powershell.exe';
+  // NOTE: On Windows, spawning powershell.exe directly with detached:true sets DETACHED_PROCESS,
+  // which causes Windows PowerShell 5.1 -EncodedCommand to exit 0 immediately without executing.
+  // Wrap via cmd.exe /d /s /c with strictly base64 [A-Za-z0-9+/=] payload so the hidden handoff survives parent exit.
+  const psCmdLine = `${psExecutable} -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodedCommand}`;
 
   return {
-    executable: psExecutable,
-    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encodedCommand],
+    executable: 'cmd.exe',
+    args: ['/d', '/s', '/c', psCmdLine],
     spawnOptions: {
       detached: true,
       stdio: 'ignore',

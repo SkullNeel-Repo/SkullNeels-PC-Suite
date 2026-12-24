@@ -260,11 +260,12 @@ test('updater.js selects arm64 setup on arm64 with x64 fallback, and reuses cach
 
   // Cached verified file reuse test
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cached-reuse-'));
+  const stagingDir = updater.getUpdatesStagingDir(tmpDir);
   try {
     const setupName = 'SkullNeels-PC-Suite-Setup-2.0.0-x64.exe';
     const exeBytes = Buffer.from('MZ-ALREADY-DOWNLOADED-VERIFIED-V200');
     const exeSha = crypto.createHash('sha256').update(exeBytes).digest('hex');
-    const existingPath = path.join(tmpDir, setupName);
+    const existingPath = path.join(stagingDir, setupName);
     fs.writeFileSync(existingPath, exeBytes);
 
     let exeDownloadHits = 0;
@@ -289,7 +290,9 @@ test('updater.js selects arm64 setup on arm64 with x64 fallback, and reuses cach
 
     const res = await updater.downloadAndVerifyUpdate({
       release,
-      destDir: tmpDir,
+      currentVersion: '1.4.4',
+      userDataPath: tmpDir,
+      destDir: stagingDir,
       requestImpl: requester
     });
     assert.equal(res.success, true);

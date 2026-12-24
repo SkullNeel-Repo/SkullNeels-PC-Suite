@@ -419,6 +419,7 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
   assert.equal(updater.parseSha256Sums(sumsText, 'Missing.exe'), null);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-stage8-upd-'));
+  const stagingDir = updater.getUpdatesStagingDir(tmpDir);
   try {
     const setupGithubUrl = 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/download/v1.3.0/SkullNeels-PC-Suite-Setup-1.3.0-x64.exe';
     const setupCdnUrl = 'https://objects.githubusercontent.com/github-production-release-asset/130/SkullNeels-PC-Suite-Setup-1.3.0-x64.exe';
@@ -443,7 +444,9 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
     // 1. Disallowed redirect host MUST fail & leave zero files
     const badRedirectRes = await updater.downloadAndVerifyUpdate({
       release: baseRelease,
-      destDir: tmpDir,
+      currentVersion: '1.2.0',
+      userDataPath: tmpDir,
+      destDir: stagingDir,
       requestImpl: createMockHttpsRequester({
         [sumsUrl]: { body: sumsText },
         [setupGithubUrl]: {
@@ -454,14 +457,16 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
     });
     assert.equal(badRedirectRes.success, false);
     assert.match(badRedirectRes.error, /allowlist/i);
-    assert.deepEqual(fs.readdirSync(tmpDir), []);
+    assert.deepEqual(fs.readdirSync(stagingDir), []);
 
     // 2. 1-byte tampered stream MUST fail SHA-256 verification and DELETE immediately
     const tamperedBytes = Buffer.from(exeBytes);
     tamperedBytes[Math.floor(tamperedBytes.length / 2)] ^= 0x01;
     const tamperRes = await updater.downloadAndVerifyUpdate({
       release: baseRelease,
-      destDir: tmpDir,
+      currentVersion: '1.2.0',
+      userDataPath: tmpDir,
+      destDir: stagingDir,
       requestImpl: createMockHttpsRequester({
         [sumsUrl]: { body: sumsText },
         [setupGithubUrl]: { statusCode: 302, headers: { location: setupCdnUrl } },
@@ -471,13 +476,15 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
     assert.equal(tamperRes.success, false);
     assert.equal(tamperRes.tampered, true);
     assert.equal(tamperRes.deleted, true);
-    assert.deepEqual(fs.readdirSync(tmpDir), [], 'Tampered download and .part file must be deleted immediately');
+    assert.deepEqual(fs.readdirSync(stagingDir), [], 'Tampered download and .part file must be deleted immediately');
 
     // 3. Valid allowlisted redirect download -> passes timingSafeEqual and permits explicit launch
     const progressEvents = [];
     const okRes = await updater.downloadAndVerifyUpdate({
       release: baseRelease,
-      destDir: tmpDir,
+      currentVersion: '1.2.0',
+      userDataPath: tmpDir,
+      destDir: stagingDir,
       onProgress: (p) => progressEvents.push(p),
       requestImpl: createMockHttpsRequester({
         [sumsUrl]: { body: sumsText },
@@ -492,6 +499,7 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
 
     let launchedPath = null;
     const launchOk = await updater.launchVerifiedInstaller(okRes.filePath, {
+      currentVersion: '1.2.0',
       openInstallerFn: async (p) => {
         launchedPath = p;
         return { success: true };
@@ -506,6 +514,7 @@ test('Stage 8: updater.js parseSha256Sums, allowlisted redirect download, 1-byte
     fs.writeFileSync(okRes.filePath, diskBuf);
     let launchedTampered = false;
     const launchBlocked = await updater.launchVerifiedInstaller(okRes.filePath, {
+      currentVersion: '1.2.0',
       expectedPath: okRes.filePath,
       expectedSha256: validSha256,
       openInstallerFn: async () => {

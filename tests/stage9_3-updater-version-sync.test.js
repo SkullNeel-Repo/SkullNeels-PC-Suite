@@ -379,11 +379,13 @@ test('updater.js uses >=20s metadata timeout, IPv4 retry fallback, data-inactivi
 
   // Now performOneClickUpdate should reuse fresh cached metadata (<10m) without hitting /releases/latest again
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-updater-cache-'));
+  const stagingDir = updater.getUpdatesStagingDir(tmpDir);
   try {
     const callsBefore = seenReqOpts.length;
     const oneClickRes = await updater.performOneClickUpdate({
       currentVersion: '1.4.1',
-      destDir: tmpDir,
+      userDataPath: tmpDir,
+      destDir: stagingDir,
       downloadTimeoutMs: 60,
       retryDelayMs: 10,
       requestImpl: retryRequester,

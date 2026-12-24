@@ -43,8 +43,10 @@ test('PersistentPsWorker recovers from worker crash while 3 jobs are queued with
       child.stdin.write = (line) => {
         const parts = String(line).trim().split('|');
         const id = parts[0];
-        const endTag = parts[1];
-        const cmd = Buffer.from(parts[2] || '', 'base64').toString('utf8');
+        const hasStartTag = parts.length >= 4;
+        const startTag = hasStartTag ? parts[1] : `__SN_S_${id}__`;
+        const endTag = hasStartTag ? parts[2] : parts[1];
+        const cmd = Buffer.from((hasStartTag ? parts[3] : parts[2]) || '', 'base64').toString('utf8');
 
         setImmediate(() => {
           if (currentSpawn === 1) {
@@ -52,7 +54,6 @@ test('PersistentPsWorker recovers from worker crash while 3 jobs are queued with
             child.emit('exit', 1);
             return;
           }
-          const startTag = `__SN_S_${id}__`;
           const outputText = `OK:${cmd}`;
           child.stdout.emit('data', Buffer.from(`${startTag}\n${outputText}\n${endTag}:0\n`, 'utf8'));
         });
