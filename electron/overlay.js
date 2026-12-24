@@ -28,10 +28,12 @@ function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gam
   return [
     base,
     stats.fps ?? '',
+    stats.fpsCap ?? '',
     stats.renderedFps ?? '',
     stats.frameGenActive ? '1' : '0',
     stats.fgBadgeText ?? '',
     stats.fgMultiplier ?? '',
+    stats.fgSource ?? '',
     stats.avgFrameTimeMs ?? '',
     stats.fps1Low ?? '',
     stats.fps01Low ?? '',
@@ -42,13 +44,17 @@ function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gam
     stats.gpuTemp ?? '',
     stats.ramUsage ?? '',
     stats.usedMemGB ?? '',
+    stats.totalMemGB ?? '',
     stats.busiestThreadPct ?? '',
     stats.vramUsedGB ?? '',
     stats.vramTotalGB ?? '',
+    stats.pingMs ?? '',
+    stats.gamePingMs ?? '',
     stats.activePowerPlan ?? '',
     stats.activePriority ?? '',
     stats.gamingUltraStatus ?? '',
-    stats.d3dFullscreen ? '1' : '0'
+    stats.d3dFullscreen ? '1' : '0',
+    stats.isOccluded ? '1' : '0'
   ].join('|');
 }
 

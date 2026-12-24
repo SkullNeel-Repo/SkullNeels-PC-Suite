@@ -6,6 +6,7 @@ const electronApi = (electronMod && typeof electronMod === 'object') ? electronM
 const { screen, nativeImage, BrowserWindow, ipcMain } = electronApi;
 const path = require('path');
 const fs = require('fs');
+const { fileURLToPath } = require('url');
 
 const VALID_HUD_CORNERS = [
   'top-left',
@@ -1102,22 +1103,24 @@ function createHudWindowController({
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     }
     if (win.webContents && typeof win.webContents.on === 'function') {
-      win.webContents.on('will-navigate', (event, targetUrl) => {
+      const guardHudNavigation = (event, targetUrl) => {
         try {
           const parsed = new URL(String(targetUrl || ''));
           if (parsed.protocol !== 'file:' || !htmlPath) {
             event.preventDefault?.();
             return;
           }
-          const expected = path.resolve(htmlPath).replace(/\\/g, '/').toLowerCase();
-          const actual = decodeURIComponent(parsed.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\\/g, '/').toLowerCase();
+          const expected = path.resolve(htmlPath).toLowerCase();
+          const actual = path.resolve(fileURLToPath(parsed)).toLowerCase();
           if (actual !== expected) {
             event.preventDefault?.();
           }
         } catch {
           event.preventDefault?.();
         }
-      });
+      };
+      win.webContents.on('will-navigate', guardHudNavigation);
+      win.webContents.on('will-redirect', guardHudNavigation);
     }
     attachListeners();
 
@@ -1175,6 +1178,7 @@ function createHudWindowController({
 
     win.on('closed', () => {
       domReady = false;
+      detachListeners();
       onHudHwndChange(hudKey, '0');
       win = null;
       coordinator?.removeHud(hudKey, ownerToken);

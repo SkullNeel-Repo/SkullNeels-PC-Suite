@@ -4,10 +4,6 @@ const fs = require('fs');
 const os = require('os');
 const { fileURLToPath } = require('url');
 
-const appPaths = require('./engines/app-paths');
-const telemetryService = require('./engines/telemetry-service');
-const ipcValidator = require('./ipc-validator');
-
 try { process.stdout?.on?.('error', () => {}); } catch {}
 try { process.stderr?.on?.('error', () => {}); } catch {}
 
@@ -19,6 +15,16 @@ let smokeController = null;
 
 app.setName("SkullNeel's PC Suite");
 app.setAppUserModelId(app.isPackaged ? 'com.skullneel.pcsuite' : 'com.skullneel.pcsuite.dev');
+
+const gotInstanceLock = app.requestSingleInstanceLock();
+if (!gotInstanceLock) {
+  app.quit();
+  return;
+}
+
+const appPaths = require('./engines/app-paths');
+const telemetryService = require('./engines/telemetry-service');
+const ipcValidator = require('./ipc-validator');
 
 // Ensure UserData is always in a single canonical user-writable directory even when launched elevated
 const userDataDir = appPaths.getCanonicalUserDataDir();
@@ -101,7 +107,9 @@ let lastVisualSleep = null;
 let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
 let activeLinkedIpRefresher = null;
-let isSystemSuspendedOrLocked = false;
+let isSystemSuspended = false;
+let isSystemLocked = false;
+const isSystemIdle = () => isSystemSuspended || isSystemLocked;
 let cachedSystemTuneState = {
   activePowerPlan: '',
   activePriority: '',
@@ -110,7 +118,7 @@ let cachedSystemTuneState = {
   inFlight: false
 };
 function refreshSystemTuneStateAsync(force = false) {
-  if (cachedSystemTuneState.inFlight || isQuitting || isSystemSuspendedOrLocked) return;
+  if (cachedSystemTuneState.inFlight || isQuitting || isSystemIdle()) return;
   const now = Date.now();
   if (!force && (now - cachedSystemTuneState.updatedAt) < 15000) return;
   cachedSystemTuneState.inFlight = true;
@@ -142,38 +150,32 @@ if (isSmokeTest) {
     smokeToken,
     getMainWindow: () => mainWindow,
     onRequestQuit: () => {
-      shutdownApp();
       app.quit();
     }
   });
 }
 
-const gotInstanceLock = app.requestSingleInstanceLock();
-if (!gotInstanceLock) {
-  app.quit();
-} else {
-  app.on('second-instance', (_event, commandLine) => {
-    if (app.isReady()) {
-      const isPostUpdateLaunch = Array.isArray(commandLine) && commandLine.includes('--post-update');
-      const isExplicitShow = Array.isArray(commandLine) && commandLine.includes('--show-window');
-      showMainWindow({ pulseTopmost: isPostUpdateLaunch || isExplicitShow });
-      if (isPostUpdateLaunch) {
-        try {
-          const s = trayModule.loadSettings();
-          const postUpd = updater.getPostUpdateChangelog({
-            currentVersion: updater.getCurrentAppVersion(),
-            lastSeenAppVersion: s.lastSeenAppVersion || '',
-            settingsExisted: settingsExistedBeforeLaunch,
-            forcePostUpdate: true
-          });
-          if (postUpd?.shouldShow) {
-            mainWindow?.webContents?.send('updater:postUpdateAvailable', postUpd);
-          }
-        } catch {}
-      }
+app.on('second-instance', (_event, commandLine) => {
+  if (app.isReady()) {
+    const isPostUpdateLaunch = Array.isArray(commandLine) && commandLine.includes('--post-update');
+    const isExplicitShow = Array.isArray(commandLine) && commandLine.includes('--show-window');
+    showMainWindow({ pulseTopmost: isPostUpdateLaunch || isExplicitShow });
+    if (isPostUpdateLaunch) {
+      try {
+        const s = trayModule.loadSettings();
+        const postUpd = updater.getPostUpdateChangelog({
+          currentVersion: updater.getCurrentAppVersion(),
+          lastSeenAppVersion: s.lastSeenAppVersion || '',
+          settingsExisted: settingsExistedBeforeLaunch,
+          forcePostUpdate: true
+        });
+        if (postUpd?.shouldShow) {
+          mainWindow?.webContents?.send('updater:postUpdateAvailable', postUpd);
+        }
+      } catch {}
     }
-  });
-}
+  }
+});
 
 function hasPendingPostUpdateChangelog() {
   try {
@@ -243,9 +245,10 @@ function syncTrayHibernation() {
 function computeVisualSleepState() {
   const winVisible = isMainWindowVisible();
   const d3dFs = Boolean(hardware.getLatest()?.d3dFullscreen === true);
+  const idle = isSystemIdle();
   return {
-    sleeping: !winVisible || d3dFs || isSystemSuspendedOrLocked,
-    reason: isSystemSuspendedOrLocked ? 'system-idle' : (!winVisible ? 'window-hidden' : (d3dFs ? 'fullscreen-game' : 'active')),
+    sleeping: !winVisible || d3dFs || idle,
+    reason: idle ? (isSystemSuspended ? 'system-suspended' : 'system-locked') : (!winVisible ? 'window-hidden' : (d3dFs ? 'fullscreen-game' : 'active')),
     d3dFullscreen: d3dFs,
     winVisible
   };
@@ -354,7 +357,7 @@ function createWindow({ forceShow = false } = {}) {
   applyMainWindowBranding(mainWindow);
 
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
-  const devServerUrl = isSmokeTest ? '' : process.env.VITE_DEV_SERVER_URL;
+  const devServerUrl = (!app.isPackaged && !isSmokeTest) ? process.env.VITE_DEV_SERVER_URL : '';
 
   const isAllowedNavigationUrl = (rawUrl) => {
     try {
@@ -365,7 +368,7 @@ function createWindow({ forceShow = false } = {}) {
       if (devServerUrl) {
         return parsed.origin === new URL(devServerUrl).origin;
       }
-      if (!isSmokeTest && !fs.existsSync(distIndex)) {
+      if (!app.isPackaged && !isSmokeTest && !fs.existsSync(distIndex)) {
         return parsed.origin === 'http://localhost:5173';
       }
       return false;
@@ -389,12 +392,15 @@ function createWindow({ forceShow = false } = {}) {
     mainWindow.loadURL(devServerUrl);
   } else if (fs.existsSync(distIndex)) {
     mainWindow.loadFile(distIndex);
-  } else {
+  } else if (!app.isPackaged && !isSmokeTest) {
     mainWindow.loadURL('http://localhost:5173').catch(() => {
       if (fs.existsSync(distIndex)) {
         mainWindow.loadFile(distIndex);
       }
     });
+  } else {
+    suiteLogger.error('main', `Packaged renderer bundle missing at ${distIndex}. Failing closed.`);
+    mainWindow.loadURL('about:blank').catch(() => {});
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -463,7 +469,16 @@ let lastInstallHandoffWarning = '';
 
 let shutdownRan = false;
 function shutdownApp({ releaseLock = false } = {}) {
-  if (shutdownRan) return;
+  const maybeReleaseLock = () => {
+    if (!releaseLock) return;
+    try {
+      app.releaseSingleInstanceLock();
+    } catch {}
+  };
+  if (shutdownRan) {
+    maybeReleaseLock();
+    return;
+  }
   shutdownRan = true;
   isQuitting = true;
   appBandwidthWatch = false;
@@ -510,11 +525,7 @@ function shutdownApp({ releaseLock = false } = {}) {
   }
   smokeController?.close?.();
   systemInfo.shutdownPowerShellWorker?.();
-  if (releaseLock) {
-    try {
-      app.releaseSingleInstanceLock();
-    } catch {}
-  }
+  maybeReleaseLock();
 }
 
 systemInfo.setPrepareElevationHandler(() => {
@@ -524,7 +535,7 @@ systemInfo.setPrepareElevationHandler(() => {
 function syncBackgroundMonitors() {
   if (isQuitting) return;
   try {
-    if (isSystemSuspendedOrLocked) {
+    if (isSystemIdle()) {
       hardware.setOverlayActive(false);
       hardware.setDemand(false);
       bandwidth.setDemand(false);
@@ -537,8 +548,14 @@ function syncBackgroundMonitors() {
     const s = trayModule.loadSettings();
     const statsHudActive = normalizeTelemetryDeckMode(s.statsHudMode, s.showStatsOverlay ? 'compact' : 'off') !== 'off';
     const netHudActive = Boolean(s.showTraySpeedWidget) && hasAnyHudMetricEnabled(s.netHudMetrics);
-    const gameSessionActive = Boolean(activeGameProfileWatcher?.getStatus?.()?.activeProfile);
-    activeGameProfileWatcher?.setBackgroundActive?.(true);
+    const watcherStatus = activeGameProfileWatcher?.getStatus?.();
+    const gameSessionActive = Boolean(watcherStatus?.activeProfile);
+    const hasConfiguredProfiles = Boolean(
+      gameSessionActive ||
+      watcherStatus?.enabledProfileCount > 0 ||
+      (Array.isArray(watcherStatus?.profiles) && watcherStatus.profiles.some((p) => p && p.enabled !== false))
+    );
+    activeGameProfileWatcher?.setBackgroundActive?.(hasConfiguredProfiles);
     hardware.setOverlayActive(statsHudActive);
     hardware.setDemand(winVisible || statsHudActive || gameSessionActive);
     bandwidth.setDemand(winVisible || netHudActive);
@@ -546,6 +563,30 @@ function syncBackgroundMonitors() {
     syncVisualSleep();
     syncTrayHibernation();
   } catch {}
+}
+
+function hasConfiguredMaintenanceTask() {
+  try {
+    const cfg = scheduler.loadSchedulerConfig?.(userDataDir);
+    return Boolean(cfg && cfg.enabled);
+  } catch {
+    return false;
+  }
+}
+
+function syncMaintenancePollTimer() {
+  if (isQuitting || isSmokeTest) return;
+  const shouldPoll = hasConfiguredMaintenanceTask();
+  if (shouldPoll && !maintenancePollTimer) {
+    maintenancePollTimer = setInterval(() => {
+      if (isQuitting || isSystemIdle()) return;
+      try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
+    }, 60 * 1000);
+    maintenancePollTimer.unref?.();
+  } else if (!shouldPoll && maintenancePollTimer) {
+    clearInterval(maintenancePollTimer);
+    maintenancePollTimer = null;
+  }
 }
 
 function enrichStatsForOverlay(hw) {
@@ -735,7 +776,7 @@ function registerHudToggleHotkey(hotkey) {
 }
 
 async function runNetworkGuardSweep() {
-  if (guardBusy || isQuitting || isSystemSuspendedOrLocked) return;
+  if (guardBusy || isQuitting || isSystemIdle()) return;
   const userData = app.getPath('userData');
   if (typeof network.hasBlockedRules === 'function' && !network.hasBlockedRules(userData)) {
     syncGuardTimer();
@@ -798,7 +839,7 @@ app.whenReady().then(() => {
           lastSeenAppVersion: initTraySettings.lastSeenAppVersion || '0.0.0'
         });
         updater.clearLastInstallHandoff(userDataDir);
-      } else if (prevHandoff && Number(prevHandoff.exitCode) !== 0) {
+      } else if (prevHandoff && (typeof prevHandoff.exitCode !== 'number' || prevHandoff.exitCode !== 0)) {
         const uacCancelled = /cancel|1223/i.test(String(prevHandoff.error || ''));
         if (!uacCancelled) {
           lastInstallHandoffWarning = `Previous update installer did not finish (exit code ${prevHandoff.exitCode}${prevHandoff.error ? `: ${prevHandoff.error}` : ''}). Open Check for Updates to retry with the visible installer wizard.`;
@@ -843,7 +884,15 @@ app.whenReady().then(() => {
     }
     syncVisualSleep();
     if (!isMainWindowVisible()) return;
-    const hwSig = `${hw?.cpuUsage}|${hw?.cpuTemp}|${hw?.gpuUsage}|${hw?.gpuTemp}|${hw?.fps}|${hw?.fpsApp}|${hw?.avgFrameTimeMs}|${hw?.ramUsage}`;
+    const hwSig = [
+      hw?.cpuUsage, hw?.cpuTemp, hw?.gpuUsage, hw?.gpuTemp,
+      hw?.fps, hw?.fpsApp, hw?.fpsCap, hw?.renderedFps,
+      hw?.avgFrameTimeMs, hw?.fps1Low, hw?.fps01Low, hw?.fpsAdvisory,
+      hw?.ramUsage, hw?.usedMemGB, hw?.totalMemGB,
+      hw?.vramUsedGB, hw?.vramTotalGB,
+      hw?.frameGenActive ? 1 : 0, hw?.fgBadgeText, hw?.fgMultiplier,
+      hw?.pingMs, hw?.gamePingMs, hw?.d3dFullscreen ? 1 : 0
+    ].join('|');
     if (hwSig === lastSentHwSig) return;
     lastSentHwSig = hwSig;
     try {
@@ -852,13 +901,15 @@ app.whenReady().then(() => {
   });
 
   try {
-    const handlePowerSleep = () => {
-      isSystemSuspendedOrLocked = true;
+    const handleSystemWakeOrUnlock = () => {
       syncBackgroundMonitors();
-    };
-    const handlePowerWake = () => {
-      isSystemSuspendedOrLocked = false;
-      syncBackgroundMonitors();
+      if (!isSystemIdle()) {
+        trayManager?.resumePing?.();
+        trayManager?.reanchorHud?.();
+        trayManager?.bumpHudTopmost?.();
+        overlay.bumpTopmostIfVisible?.();
+        refreshSystemTuneStateAsync(true);
+      }
       try {
         const targetKey = trayModule.loadSettings().hudToggleHotkey;
         if (targetKey && !globalShortcut.isRegistered(targetKey)) {
@@ -866,10 +917,24 @@ app.whenReady().then(() => {
         }
       } catch {}
     };
-    powerMonitor?.on?.('suspend', handlePowerSleep);
-    powerMonitor?.on?.('lock-screen', handlePowerSleep);
-    powerMonitor?.on?.('resume', handlePowerWake);
-    powerMonitor?.on?.('unlock-screen', handlePowerWake);
+    powerMonitor?.on?.('suspend', () => {
+      isSystemSuspended = true;
+      trayManager?.pausePing?.();
+      syncBackgroundMonitors();
+    });
+    powerMonitor?.on?.('lock-screen', () => {
+      isSystemLocked = true;
+      trayManager?.pausePing?.();
+      syncBackgroundMonitors();
+    });
+    powerMonitor?.on?.('resume', () => {
+      isSystemSuspended = false;
+      handleSystemWakeOrUnlock();
+    });
+    powerMonitor?.on?.('unlock-screen', () => {
+      isSystemLocked = false;
+      handleSystemWakeOrUnlock();
+    });
   } catch {}
   suiteLogger.info('main', `SkullNeel's PC Suite ready (elevated=${isElevatedLaunch}, packaged=${app.isPackaged}).`);
 
@@ -886,7 +951,6 @@ app.whenReady().then(() => {
     onUpdateStatsOverlay: applyStatsOverlaySettings,
     onUpdateHudHotkey: registerHudToggleHotkey,
     onRequestQuit: () => {
-      shutdownApp();
       app.quit();
     }
   });
@@ -970,17 +1034,14 @@ app.whenReady().then(() => {
               }
             );
           }
+          syncMaintenancePollTimer();
         })
         .catch(() => {});
       try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
     }, 4000);
     maintenanceStartupTimer.unref?.();
 
-    maintenancePollTimer = setInterval(() => {
-      if (isQuitting || isSystemSuspendedOrLocked) return;
-      try { maintenanceRunNotifier?.checkForNewRun?.(); } catch {}
-    }, 60 * 1000);
-    maintenancePollTimer.unref?.();
+    syncMaintenancePollTimer();
 
     // If elevated, silently ensure Performance Log Users group is active for driverless Windows ETW FPS telemetry
     // (100% user-mode, zero kernel drivers — safe with all competitive anti-cheats).
@@ -1047,6 +1108,30 @@ async function runStableUpdateCheck({ manual = false } = {}) {
 }
 
 function setupIpc() {
+  ipcValidator.setSenderVerifier((event) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (!event || event.sender !== mainWindow.webContents) return false;
+    const senderFrame = event.senderFrame;
+    if (!senderFrame) return false;
+    const frameUrl = String(senderFrame.url || '');
+    if (!frameUrl) return false;
+    try {
+      const parsed = new URL(frameUrl);
+      const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
+      if (parsed.protocol === 'file:') {
+        return path.resolve(fileURLToPath(parsed)).toLowerCase() === path.resolve(distIndex).toLowerCase();
+      }
+      if (!app.isPackaged && !isSmokeTest) {
+        const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+        if (devServerUrl && parsed.origin === new URL(devServerUrl).origin) return true;
+        if (!fs.existsSync(distIndex) && parsed.origin === 'http://localhost:5173') return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  });
+
   // Window & System Tray controls
   ipcMain.on('window:minimize', () => mainWindow?.minimize());
   ipcMain.on('window:maximize', () => {
@@ -1138,7 +1223,6 @@ function setupIpc() {
     trayManager?.notifyHideToTrayFirstTime();
   });
   ipcMain.on('tray:quitApp', () => {
-    shutdownApp();
     app.quit();
   });
 
@@ -1344,7 +1428,11 @@ function setupIpc() {
 
   // Scheduler (Automated Silent Maintenance Task)
   ipcMain.handle('scheduler:getStatus', async () => await scheduler.getScheduledTaskStatus(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') }));
-  ipcMain.handle('scheduler:create', ipcValidator.guard('scheduler:create', async (e, freq, time) => await scheduler.createScheduledTask(freq, time, scheduler.TASK_NAME, { userDataPath: app.getPath('userData') })));
+  ipcMain.handle('scheduler:create', ipcValidator.guard('scheduler:create', async (e, freq, time) => {
+    const res = await scheduler.createScheduledTask(freq, time, scheduler.TASK_NAME, { userDataPath: app.getPath('userData') });
+    syncMaintenancePollTimer();
+    return res;
+  }));
   ipcMain.handle('scheduler:runNow', async () => {
     const res = await scheduler.runScheduledTaskNow(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') });
     if (res?.success && res.lastSummary) {
@@ -1352,7 +1440,11 @@ function setupIpc() {
     }
     return res;
   });
-  ipcMain.handle('scheduler:remove', async () => await scheduler.removeScheduledTask(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') }));
+  ipcMain.handle('scheduler:remove', async () => {
+    const res = await scheduler.removeScheduledTask(scheduler.TASK_NAME, { userDataPath: app.getPath('userData') });
+    syncMaintenancePollTimer();
+    return res;
+  });
 
   // Tools & Revo-Style Uninstaller
   const sendUninstallProgress = (payload) => {
@@ -1472,6 +1564,7 @@ function setupIpc() {
     ipcMain,
     ipcValidator,
     app,
+    isSmokeTest,
     getMainWindow: () => mainWindow,
     getTrayManager: () => trayManager,
     enrichStatsForOverlay,
@@ -1559,7 +1652,7 @@ function setupIpc() {
       userDataPath: app.getPath('userData')
     });
 
-    fs.writeFileSync(saveRes.filePath, generated.content, 'utf8');
+    await fs.promises.writeFile(saveRes.filePath, generated.content, 'utf8');
     return {
       success: true,
       canceled: false,
@@ -1590,6 +1683,9 @@ function setupIpc() {
   });
 
   ipcMain.handle('updater:download', ipcValidator.guard('updater:download', async () => {
+    if (isUpdateInstallInProgress) {
+      return { success: false, error: 'An update installation is already in progress.' };
+    }
     lastInstallHandoffWarning = '';
     showMainWindow();
     const sendProgress = (payload) => {
@@ -1604,6 +1700,9 @@ function setupIpc() {
   }));
 
   ipcMain.handle('updater:launchVerifiedInstaller', ipcValidator.guard('updater:launchVerifiedInstaller', async (_e, filePath, options) => {
+    if (isUpdateInstallInProgress) {
+      return { success: false, error: 'An update installation is already in progress.' };
+    }
     lastInstallHandoffWarning = '';
     isUpdateInstallInProgress = true;
     showMainWindow({ pulseTopmost: true });
@@ -1636,6 +1735,9 @@ function setupIpc() {
   }));
 
   ipcMain.handle('updater:oneClickUpdate', ipcValidator.guard('updater:oneClickUpdate', async (_e, options) => {
+    if (isUpdateInstallInProgress) {
+      return { success: false, error: 'An update installation is already in progress.' };
+    }
     lastInstallHandoffWarning = '';
     isUpdateInstallInProgress = true;
     showMainWindow({ pulseTopmost: true });

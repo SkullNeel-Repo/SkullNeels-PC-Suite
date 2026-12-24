@@ -11,6 +11,7 @@ function registerExtendedIpcRoutes({
   ipcMain,
   ipcValidator,
   app,
+  isSmokeTest = false,
   getMainWindow,
   getTrayManager,
   enrichStatsForOverlay,
@@ -40,6 +41,29 @@ function registerExtendedIpcRoutes({
 
   const userDataPath = app.getPath('userData');
   const linkedIpRefresher = dns.createLinkedIpAutoRefresher({ userDataPath });
+  const pendingBumpTimers = new Set();
+  let recoveryTimer = null;
+
+  const scheduleOverlayBump = (delayMs) => {
+    const t = setTimeout(() => {
+      pendingBumpTimers.delete(t);
+      try { overlay.bumpTopmostIfVisible?.(); } catch {}
+    }, delayMs);
+    pendingBumpTimers.add(t);
+    t.unref?.();
+    return t;
+  };
+
+  const clearPendingTimers = () => {
+    if (recoveryTimer) {
+      clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+    }
+    for (const t of pendingBumpTimers) {
+      clearTimeout(t);
+    }
+    pendingBumpTimers.clear();
+  };
 
   // Live 100% user-mode foreground & running-process Game Profile Watcher
   const gameProfileWatcher = gameProfiles.createGameProfileWatcher({
@@ -108,10 +132,8 @@ function registerExtendedIpcRoutes({
             });
             overlay.updateOverlayCorner?.(targetCorner);
             overlay.bumpTopmostIfVisible?.();
-            const t1 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 380);
-            const t2 = setTimeout(() => { try { overlay.bumpTopmostIfVisible?.(); } catch {} }, 1250);
-            t1.unref?.();
-            t2.unref?.();
+            scheduleOverlayBump(380);
+            scheduleOverlayBump(1250);
           } else {
             overlay.updateOverlayCorner?.(targetCorner);
           }
@@ -130,21 +152,21 @@ function registerExtendedIpcRoutes({
         let gamingUltraHandledPowerAndPriority = false;
         if (wantsGamingUltra) {
           const ultraRes = await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
-          const beforeState = ultraRes?.beforeState && typeof ultraRes.beforeState === 'object' ? ultraRes.beforeState : null;
-          baseline.gamingUltraActive = Boolean(beforeState?.active);
-          baseline.previousSchemeGuid = beforeState?.powerSchemeGuid || '';
-          baseline.previousAcMinCpu = beforeState?.acMinCpu ?? null;
-          if (!baseline.gamingUltraActive && beforeState) {
-            baseline.ultraRestoreValues = {
-              powerSchemeGuid: beforeState.powerSchemeGuid || '',
-              prioritySeparation: beforeState.prioritySeparation,
-              networkThrottlingIndex: beforeState.networkThrottlingIndex,
-              systemResponsiveness: beforeState.systemResponsiveness,
-              gameDvrEnabled: beforeState.gameDvrEnabled,
-              wsearchRunning: beforeState.wsearchRunning
-            };
-          }
           if (ultraRes?.success) {
+            const beforeState = ultraRes?.beforeState && typeof ultraRes.beforeState === 'object' ? ultraRes.beforeState : null;
+            baseline.gamingUltraActive = Boolean(beforeState?.active);
+            baseline.previousSchemeGuid = beforeState?.powerSchemeGuid || '';
+            baseline.previousAcMinCpu = beforeState?.acMinCpu ?? null;
+            if (!baseline.gamingUltraActive && beforeState) {
+              baseline.ultraRestoreValues = {
+                powerSchemeGuid: beforeState.powerSchemeGuid || '',
+                prioritySeparation: beforeState.prioritySeparation,
+                networkThrottlingIndex: beforeState.networkThrottlingIndex,
+                systemResponsiveness: beforeState.systemResponsiveness,
+                gameDvrEnabled: beforeState.gameDvrEnabled,
+                wsearchRunning: beforeState.wsearchRunning
+              };
+            }
             gamingUltraHandledPowerAndPriority = true;
             applied.push(`Gaming Ultra Mode: ${ultraRes.active ? 'ON' : 'PARTIAL'}`);
             applied.push(`Power: ${ultraRes.powerScheme || 'Ultimate Performance'}`);
@@ -290,10 +312,21 @@ function registerExtendedIpcRoutes({
   });
 
   // Non-blocking startup recovery: if a previous run crashed mid-game while Auto-Switch tuned Windows, restore it cleanly.
-  const recoveryTimer = setTimeout(() => {
-    void gameProfileWatcher.recoverOrphanedSession?.();
-  }, 1500);
-  recoveryTimer.unref?.();
+  if (!isSmokeTest) {
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      void gameProfileWatcher.recoverOrphanedSession?.();
+    }, 1500);
+    recoveryTimer.unref?.();
+  }
+
+  if (typeof gameProfileWatcher.destroy === 'function') {
+    const origDestroy = gameProfileWatcher.destroy.bind(gameProfileWatcher);
+    gameProfileWatcher.destroy = () => {
+      clearPendingTimers();
+      return origDestroy();
+    };
+  }
 
   ipcMain.handle('system:getDiskSmartHealth', ipcValidator.guard('system:getDiskSmartHealth', async (_e, forceRefresh) => {
     return await diskHealth.getDiskSmartHealth({ forceRefresh: Boolean(forceRefresh) });
@@ -522,7 +555,12 @@ function registerExtendedIpcRoutes({
 
   return {
     linkedIpRefresher,
-    gameProfileWatcher
+    gameProfileWatcher,
+    destroy: () => {
+      clearPendingTimers();
+      try { gameProfileWatcher?.destroy?.(); } catch {}
+      try { linkedIpRefresher?.destroy?.(); } catch {}
+    }
   };
 }
 

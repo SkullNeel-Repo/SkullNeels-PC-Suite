@@ -422,6 +422,7 @@ function createNetHudController(deps = {}) {
   let latestPingMs = null;
   let pingTimer = null;
   let pingInFlight = false;
+  let pingPaused = false;
   let idlePushStreak = 0;
   let lastSentTheme = null;
   let lastSentFont = null;
@@ -443,20 +444,27 @@ function createNetHudController(deps = {}) {
 
   const shouldBeVisible = () => Boolean(widgetEnabled && hasAnyHudMetricEnabled(activeMetrics));
 
+  const pausePingTimer = () => {
+    pingPaused = true;
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  };
+
   const stopPingTimer = () => {
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
     }
-    pingInFlight = false;
   };
 
   const runPingSample = async () => {
-    if (pingInFlight || !shouldBeVisible() || !activeMetrics.ping) return;
+    if (pingPaused || pingInFlight || !shouldBeVisible() || !activeMetrics.ping) return;
     pingInFlight = true;
     try {
       const ms = await measurePingFn();
-      if (shouldBeVisible() && activeMetrics.ping) {
+      if (!pingPaused && shouldBeVisible() && activeMetrics.ping) {
         const nextPing = (ms !== null && ms !== undefined && Number.isFinite(Number(ms)) && Number(ms) >= 0)
           ? Math.round(Number(ms))
           : null;
@@ -471,10 +479,12 @@ function createNetHudController(deps = {}) {
   };
 
   const syncPingTimer = () => {
-    const wantPing = Boolean(shouldBeVisible() && activeMetrics.ping);
+    const wantPing = Boolean(!pingPaused && shouldBeVisible() && activeMetrics.ping);
     if (!wantPing) {
       stopPingTimer();
-      latestPingMs = null;
+      if (!shouldBeVisible() || !activeMetrics.ping) {
+        latestPingMs = null;
+      }
       return;
     }
     if (!pingTimer) {
@@ -682,6 +692,16 @@ function createNetHudController(deps = {}) {
       pushTraffic(true, { remeasure: true });
     },
     bumpTopmost: () => hudWinCtrl.bumpTopmostIfVisible(),
+    reanchor: () => {
+      if (hudWinCtrl.getWindow()) {
+        hudWinCtrl.reanchor({ remeasure: false });
+      }
+    },
+    pausePing: () => pausePingTimer(),
+    resumePing: () => {
+      pingPaused = false;
+      syncPingTimer();
+    },
     isVisible: () => hudWinCtrl.isVisible(),
     isPingActive: () => Boolean(pingTimer),
     hide: () => {
@@ -710,6 +730,9 @@ function createTrayManager({
 } = {}) {
   let trayInstance = null;
   let trafficListener = null;
+  let activeBalloonClick = null;
+  let activeBalloonClose = null;
+  let isDestroyed = false;
   let cachedGamingActive = false;
   let cachedIsAdmin = false;
   let cachedTraffic = bandwidth.getLatest();
@@ -729,7 +752,21 @@ function createTrayManager({
     trayInstance.setToolTip("SkullNeel's PC Suite • Initializing Telemetry...");
   }
 
+  const clearBalloonListeners = () => {
+    if (trayInstance && !trayInstance.isDestroyed()) {
+      if (activeBalloonClick) {
+        try { trayInstance.removeListener?.('balloon-click', activeBalloonClick); } catch {}
+      }
+      if (activeBalloonClose) {
+        try { trayInstance.removeListener?.('balloon-closed', activeBalloonClose); } catch {}
+      }
+    }
+    activeBalloonClick = null;
+    activeBalloonClose = null;
+  };
+
   const notifyUser = (title, body, onClick) => {
+    if (isDestroyed) return;
     // When running unpackaged (`electron .`), Windows Chromium NotificationPlatformBridge creates a fake `Electron.lnk`
     // in Start Menu; prefer the native tray balloon in dev so Start Menu stays clean while showing our exact title/icon.
     if (app && app.isPackaged) {
@@ -753,15 +790,17 @@ function createTrayManager({
 
     try {
       if (trayInstance && !trayInstance.isDestroyed()) {
+        clearBalloonListeners();
         if (typeof onClick === 'function') {
-          const clickHandler = () => {
+          activeBalloonClick = () => {
+            clearBalloonListeners();
             try { onClick(); } catch {}
           };
-          const cleanupHandler = () => {
-            try { trayInstance?.removeListener?.('balloon-click', clickHandler); } catch {}
+          activeBalloonClose = () => {
+            clearBalloonListeners();
           };
-          trayInstance.once('balloon-click', clickHandler);
-          trayInstance.once('balloon-closed', cleanupHandler);
+          trayInstance.once('balloon-click', activeBalloonClick);
+          trayInstance.once('balloon-closed', activeBalloonClose);
         }
         trayInstance.displayBalloon({
           iconType: 'info',
@@ -816,6 +855,7 @@ function createTrayManager({
   };
 
   const syncWidgetVisibility = () => {
+    if (isDestroyed) return;
     const settings = loadSettings();
     netHud.applySettings(settings);
     try { onSyncBackgroundMonitors?.(); } catch {}
@@ -864,9 +904,10 @@ function createTrayManager({
   };
 
   const rebuildTrayMenu = () => {
-    if (!trayInstance || trayInstance.isDestroyed() || !Menu) return;
+    if (isDestroyed || !trayInstance || trayInstance.isDestroyed() || !Menu) return;
 
     const settings = loadSettings();
+    const customProfiles = dns.loadCustomProfiles(app?.getPath?.('userData'));
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
     const usedMem = totalMem - freeMem;
@@ -929,7 +970,7 @@ function createTrayManager({
           const res = await optimizer.flushRamWorkingSet();
           const msg = res?.freedBytes > 0
             ? `Reclaimed ${res.freedFormatted} RAM (${res.newFreeGB} GB free).`
-            : `Working sets trimmed cleanly (${res?.newFreeGB || freeMem} GB free).`;
+            : `Working sets trimmed cleanly (${res?.newFreeGB ?? (freeMem / (1024 ** 3)).toFixed(1)} GB free).`;
           notifyUser('RAM Working Set Trimmed', msg);
           emitToRenderer('app:trayActionResult', {
             title: 'Tray Action: Flush RAM Working Set',
@@ -960,7 +1001,7 @@ function createTrayManager({
         checked: cachedGamingActive,
         click: async () => {
           const target = !cachedGamingActive;
-          const res = await optimizer.setGamingUltraMode(target);
+          const res = await optimizer.setGamingUltraMode(target, { userDataPath: app?.getPath?.('userData') });
           if (res?.success) {
             cachedGamingActive = target;
             const msg = target
@@ -1023,8 +1064,8 @@ function createTrayManager({
                   }
                 };
               }).filter(Boolean),
-              ...(dns.loadCustomProfiles(app?.getPath?.('userData')).length > 0 ? [{ type: 'separator' }] : []),
-              ...dns.loadCustomProfiles(app?.getPath?.('userData')).slice(0, 8).map((cp) => ({
+              ...(customProfiles.length > 0 ? [{ type: 'separator' }] : []),
+              ...customProfiles.slice(0, 8).map((cp) => ({
                 label: `Custom: ${cp.name || cp.id}`,
                 click: async () => {
                   const adapters = await network.getNetworkAdapters();
@@ -1109,7 +1150,7 @@ function createTrayManager({
                 notifyUser('DNS Revert Failed', 'No active network adapter detected.');
                 return;
               }
-              const res = await dns.revertToDefaultDns(target.Name);
+              const res = await dns.revertToDefaultDns(target.Name, { userDataPath: app?.getPath?.('userData') });
               const msg = res?.success ? `Reverted ${target.Name} back to automatic DHCP DNS.` : (res?.error || 'Requires Administrator rights.');
               notifyUser(res?.success ? 'DNS Reverted to DHCP' : 'DNS Revert Failed', msg);
               emitToRenderer('app:trayActionResult', {
@@ -1370,6 +1411,9 @@ function createTrayManager({
     },
     syncWidgetVisibility,
     bumpHudTopmost: () => netHud.bumpTopmost(),
+    reanchorHud: () => netHud.reanchor(),
+    pausePing: () => netHud.pausePing(),
+    resumePing: () => netHud.resumePing(),
     updateTheme: (themeId) => netHud.updateTheme(themeId),
     updateFontSize: (fontSize) => netHud.updateFontSize(fontSize),
     updateCorner: (corner) => netHud.updateCorner(corner),
@@ -1378,6 +1422,8 @@ function createTrayManager({
     notifyUser,
     notifyHideToTrayFirstTime,
     destroy: () => {
+      isDestroyed = true;
+      clearBalloonListeners();
       if (trafficListener) {
         bandwidth.removeListener('traffic', trafficListener);
         trafficListener = null;

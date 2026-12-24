@@ -39,11 +39,35 @@ function fail(error) {
   return { valid: false, error };
 }
 
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_CLEAN_TARGET_PATTERNS = new Set([
+  '/^thumbcache_.*\\.db$/i'
+]);
+const VALID_VISUAL_MODES = new Set(['full_3d', 'lite', 'reduced_motion']);
+const VALID_HUD_MODES = new Set(['off', 'compact', 'important', 'detailed']);
+const VALID_HUD_CORNERS = new Set([
+  'top-left', 'top-center', 'top-right',
+  'middle-left', 'middle-right',
+  'bottom-left', 'bottom-center', 'bottom-right'
+]);
+const VALID_PROFILE_POWER_PLANS = new Set(['unchanged', 'balanced', 'high_performance', 'ultimate_performance', 'power_saver']);
+const VALID_PROFILE_PRIORITY_MODES = new Set(['unchanged', 'normal', 'high_foreground']);
+
+let senderVerifier = null;
+
+function setSenderVerifier(fn) {
+  senderVerifier = typeof fn === 'function' ? fn : null;
+}
+
 function isPlainObject(val) {
   if (val === null || typeof val !== 'object' || Array.isArray(val)) return false;
   if (val instanceof RegExp || val instanceof Date) return false;
   const proto = Object.getPrototypeOf(val);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  for (const key of Object.getOwnPropertyNames(val)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) return false;
+  }
+  return true;
 }
 
 function validateString(val, opts = {}) {
@@ -257,8 +281,10 @@ function validateCleanTarget(target) {
     );
     if (!pathsRes.valid) return pathsRes;
   }
-  if (target.pattern !== undefined && !(target.pattern instanceof RegExp)) {
-    return fail('target.pattern must be a RegExp.');
+  if (target.pattern !== undefined) {
+    if (!(target.pattern instanceof RegExp) || !ALLOWED_CLEAN_TARGET_PATTERNS.has(target.pattern.toString())) {
+      return fail('target.pattern is not allowed (only built-in cleaner patterns are permitted).');
+    }
   }
   if (target.requiresAdmin !== undefined && typeof target.requiresAdmin !== 'boolean') {
     return fail('target.requiresAdmin must be a boolean.');
@@ -368,25 +394,27 @@ function validateDeleteApplicationLeftovers(payload) {
       payload.fileItems,
       (item) => {
         if (!isPlainObject(item)) return fail('file item must be an object.');
-        const pRes = validateWindowsPath(item.path, { label: 'fileItem.path' });
+        const pRes = validateWindowsPath(item.path, { allowUnc: false, label: 'fileItem.path' });
         if (!pRes.valid) return pRes;
-        return ok(item);
+        return ok({ ...item, path: pRes.value });
       },
       { maxLength: 2000, label: 'fileItems' }
     );
     if (!fileRes.valid) return fileRes;
   }
 
-  return ok(payload);
+  return ok([payload]);
 }
 
 const CHANNEL_VALIDATORS = {
   'tools:deleteFilePermanently': (args) => {
-    return validateWindowsPath(args[0], { label: 'filePath' });
+    const pRes = validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
+    return pRes.valid ? ok([pRes.value]) : pRes;
   },
 
   'cleaner:cleanTarget': (args) => {
-    return validateCleanTarget(args[0]);
+    const res = validateCleanTarget(args[0]);
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:uninstallApplication': (args) => {
@@ -394,7 +422,7 @@ const CHANNEL_VALIDATORS = {
     if (!nameRes.valid) return nameRes;
     const cmdRes = validateString(args[1], { maxLength: 2048, label: 'uninstallString' });
     if (!cmdRes.valid) return cmdRes;
-    return ok(args);
+    return ok([nameRes.value, cmdRes.value]);
   },
 
   'tools:deleteApplicationLeftovers': (args) => {
@@ -441,7 +469,8 @@ const CHANNEL_VALIDATORS = {
   },
 
   'network:killProcess': (args) => {
-    return validatePid(args[0], { allowZero: false, label: 'pid' });
+    const pidRes = validatePid(args[0], { allowZero: false, label: 'pid' });
+    return pidRes.valid ? ok([pidRes.value]) : pidRes;
   },
 
   'network:blockProcess': (args) => {
@@ -480,7 +509,7 @@ const CHANNEL_VALIDATORS = {
       const reasonRes = validateString(rawReason, { maxLength: 1024, label: 'target.reason' });
       if (!reasonRes.valid) return reasonRes;
     }
-    return ok(target);
+    return ok([target]);
   },
 
   'network:unblockProcess': (args) => {
@@ -516,7 +545,7 @@ const CHANNEL_VALIDATORS = {
     if (target.markTrusted !== undefined && typeof target.markTrusted !== 'boolean') {
       return fail('target.markTrusted must be a boolean.');
     }
-    return ok(target);
+    return ok([target]);
   },
 
   'optimizer:removeStartupProgram': (args) => {
@@ -606,7 +635,8 @@ const CHANNEL_VALIDATORS = {
   },
 
   'ledger:revertLedgerEntry': (args) => {
-    return validateString(args[0], { maxLength: 512, label: 'ledgerEntryId' });
+    const res = validateString(args[0], { maxLength: 512, label: 'ledgerEntryId' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:updateWingetPackage': (args) => {
@@ -657,16 +687,18 @@ const CHANNEL_VALIDATORS = {
   },
 
   'tools:getPackageReleaseNotesUrl': (args) => {
-    return validateString(args[0], {
+    const res = validateString(args[0], {
       maxLength: 128,
       trim: false,
       pattern: WINGET_ID_RE,
       label: 'packageId'
     });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:openExternalUrl': (args) => {
-    return validateHttpOrHttpsUrl(args[0], 'url');
+    const res = validateHttpOrHttpsUrl(args[0], 'url');
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:revealWifiKey': (args) => {
@@ -687,7 +719,7 @@ const CHANNEL_VALIDATORS = {
     if (/["`$;|<>\\/*?%]/.test(strRes.value) || strRes.value.includes('..')) {
       return fail('ssid contains disallowed characters.');
     }
-    return ok(strRes.value);
+    return ok([strRes.value]);
   },
 
   'diagnostics:buildReport': (args) => {
@@ -745,7 +777,7 @@ const CHANNEL_VALIDATORS = {
   },
 
   'updater:launchVerifiedInstaller': (args) => {
-    const pathRes = validateWindowsPath(args[0], { label: 'filePath' });
+    const pathRes = validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
     if (!pathRes.valid) return pathRes;
     const opts = args[1];
     if (opts !== undefined && opts !== null) {
@@ -754,7 +786,7 @@ const CHANNEL_VALIDATORS = {
         return fail('options.mode must be "silent" or "interactive".');
       }
     }
-    return ok(args);
+    return ok([pathRes.value, opts]);
   },
 
   'updater:oneClickUpdate': (args) => {
@@ -769,15 +801,17 @@ const CHANNEL_VALIDATORS = {
   },
 
   'cleaner:closeConflictingApps': (args) => {
-    return validateArray(
+    const res = validateArray(
       args[0],
       (name) => validateString(name, { maxLength: 128, label: 'processName' }),
       { maxLength: 64, label: 'processNames' }
     );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'network:restartAdapter': (args) => {
-    return validateString(args[0], { maxLength: 128, label: 'adapterName' });
+    const res = validateString(args[0], { maxLength: 128, label: 'adapterName' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'dns:revertToDefaultDns': (args) => {
@@ -797,20 +831,23 @@ const CHANNEL_VALIDATORS = {
 
   'system:createRestorePoint': (args) => {
     const desc = args[0];
-    if (desc === undefined || desc === null) return ok('');
-    return validateString(desc, { allowEmpty: true, maxLength: 256, label: 'description' });
+    if (desc === undefined || desc === null) return ok(['']);
+    const res = validateString(desc, { allowEmpty: true, maxLength: 256, label: 'description' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'optimizer:setGamingUltraMode': (args) => {
-    return validateBoolean(args[0], { label: 'enable' });
+    const res = validateBoolean(args[0], { label: 'enable' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:closeApplicationProcesses': (args) => {
-    return validateArray(
+    const res = validateArray(
       args[0],
       (pid) => validatePid(pid, { allowZero: false, label: 'pid' }),
       { maxLength: 128, label: 'pids' }
     );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:runNativeUninstaller': (args) => {
@@ -847,15 +884,17 @@ const CHANNEL_VALIDATORS = {
   },
 
   'tools:cleanEmptyDirsAndBrokenShortcuts': (args) => {
-    return validateArray(
+    const res = validateArray(
       args[0],
-      (p) => validateWindowsPath(p, { label: 'path' }),
+      (p) => validateWindowsPath(p, { allowUnc: false, label: 'path' }),
       { maxLength: 2000, label: 'paths' }
     );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:showItemInFolder': (args) => {
-    return validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
+    const res = validateWindowsPath(args[0], { allowUnc: false, label: 'filePath' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'overlay:toggle': (args) => {
@@ -871,24 +910,23 @@ const CHANNEL_VALIDATORS = {
     if (!isPlainObject(partial)) {
       return fail('settings partial must be a plain object.');
     }
+    if (Object.prototype.hasOwnProperty.call(partial, '_skipStartupSync')) {
+      return fail('_skipStartupSync is internal only.');
+    }
+    const normalized = { ...partial };
     const boolKeys = [
       'showStatsOverlay', 'showTraySpeedWidget', 'closeToTray', 'runAtStartup',
       'startMinimized', 'enablePerAppBandwidth', 'hibernateWindowInTray',
-      'autoCheckUpdatesWeekly', '_skipStartupSync'
+      'autoCheckUpdatesWeekly'
     ];
     for (const k of boolKeys) {
       if (partial[k] !== undefined && typeof partial[k] !== 'boolean') {
         return fail(`${k} must be a boolean.`);
       }
     }
-    const validCorners = new Set([
-      'top-left', 'top-center', 'top-right',
-      'middle-left', 'middle-right',
-      'bottom-left', 'bottom-center', 'bottom-right'
-    ]);
     for (const ck of ['statsHudCorner', 'netHudCorner']) {
       if (partial[ck] !== undefined) {
-        if (typeof partial[ck] !== 'string' || !validCorners.has(partial[ck])) {
+        if (typeof partial[ck] !== 'string' || !VALID_HUD_CORNERS.has(partial[ck])) {
           return fail(`${ck} must be a valid 8-zone HUD anchor.`);
         }
       }
@@ -899,10 +937,11 @@ const CHANNEL_VALIDATORS = {
         if (!Number.isFinite(off) || off < 0 || off > 480) {
           return fail(`${okKey} must be a finite number between 0 and 480.`);
         }
+        normalized[okKey] = Math.round(off);
       }
     }
     if (partial.statsHudMode !== undefined) {
-      if (typeof partial.statsHudMode !== 'string' || !['off', 'compact', 'important', 'detailed'].includes(partial.statsHudMode)) {
+      if (typeof partial.statsHudMode !== 'string' || !VALID_HUD_MODES.has(partial.statsHudMode)) {
         return fail('statsHudMode must be off, compact, important, or detailed.');
       }
     }
@@ -911,6 +950,7 @@ const CHANNEL_VALIDATORS = {
       if (!Number.isFinite(sc) || sc < 0.75 || sc > 1.5) {
         return fail('statsHudScale must be a finite number between 0.75 and 1.5.');
       }
+      normalized.statsHudScale = sc;
     }
     if (partial.statsHudLayout !== undefined) {
       if (typeof partial.statsHudLayout !== 'string' || !['horizontal', 'vertical', 'side-stack'].includes(partial.statsHudLayout)) {
@@ -920,6 +960,11 @@ const CHANNEL_VALIDATORS = {
     if (partial.themeMotionMode !== undefined) {
       if (typeof partial.themeMotionMode !== 'string' || !['animated', 'static'].includes(partial.themeMotionMode)) {
         return fail('themeMotionMode must be animated or static.');
+      }
+    }
+    if (partial.visualMode !== undefined) {
+      if (typeof partial.visualMode !== 'string' || !VALID_VISUAL_MODES.has(partial.visualMode)) {
+        return fail('visualMode must be full_3d, lite, or reduced_motion.');
       }
     }
     if (partial.hudFontSize !== undefined) {
@@ -932,13 +977,26 @@ const CHANNEL_VALIDATORS = {
       if (!Number.isFinite(op)) {
         return fail('hudOpacity must be a finite number.');
       }
+      normalized.hudOpacity = Math.round(Math.min(1.0, Math.max(0.4, op)) * 100) / 100;
     }
-    if (partial.hudToggleHotkey !== undefined && typeof partial.hudToggleHotkey !== 'string') {
-      return fail('hudToggleHotkey must be a string.');
+    if (partial.hudToggleHotkey !== undefined) {
+      const hkRes = validateString(partial.hudToggleHotkey, { allowEmpty: true, maxLength: 64, label: 'hudToggleHotkey' });
+      if (!hkRes.valid) return hkRes;
+      normalized.hudToggleHotkey = hkRes.value;
     }
-    for (const sk of ['theme', 'visualMode', 'themeMotionMode', 'lastUpdateCheckAt', 'lastNotifiedVersion', 'lastSeenAppVersion', 'pendingPostUpdateVersion', 'lastNotifiedMaintenanceRunAt']) {
-      if (partial[sk] !== undefined && typeof partial[sk] !== 'string') {
-        return fail(`${sk} must be a string.`);
+    const strLimits = {
+      theme: 64,
+      lastUpdateCheckAt: 64,
+      lastNotifiedVersion: 32,
+      lastSeenAppVersion: 32,
+      pendingPostUpdateVersion: 32,
+      lastNotifiedMaintenanceRunAt: 64
+    };
+    for (const [sk, maxLen] of Object.entries(strLimits)) {
+      if (partial[sk] !== undefined) {
+        const sRes = validateString(partial[sk], { allowEmpty: true, maxLength: maxLen, label: sk });
+        if (!sRes.valid) return sRes;
+        normalized[sk] = sRes.value;
       }
     }
     for (const mk of ['statsHudMetrics', 'netHudMetrics']) {
@@ -953,11 +1011,12 @@ const CHANNEL_VALIDATORS = {
         }
       }
     }
-    return ok(args);
+    return ok([normalized]);
   },
 
   'theme:set': (args) => {
-    return validateString(args[0], { maxLength: 64, pattern: /^[a-z0-9-]+$/i, label: 'themeId' });
+    const res = validateString(args[0], { maxLength: 64, pattern: /^[a-z0-9-]+$/i, label: 'themeId' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'system:getRigProfile': (args) => {
@@ -980,23 +1039,30 @@ const CHANNEL_VALIDATORS = {
   },
 
   'cleaner:analyzeTarget': (args) => {
-    return validateCleanTarget(args[0]);
+    const res = validateCleanTarget(args[0]);
+    return res.valid ? ok([res.value]) : res;
   },
 
   'cleaner:isProcessRunning': (args) => {
-    return validateString(args[0], { maxLength: 128, label: 'processName' });
+    const res = validateString(args[0], { maxLength: 128, label: 'processName' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'network:runPing': (args) => {
     const hostRes = validateString(args[0], { maxLength: 253, label: 'host' });
     if (!hostRes.valid) return hostRes;
+    if (hostRes.value.startsWith('-') || !/^[a-zA-Z0-9.:_-]{1,253}$/.test(hostRes.value)) {
+      return fail('host contains invalid characters or starts with "-".');
+    }
+    let count = args[1];
     if (args[1] !== undefined && args[1] !== null) {
       const c = Number(args[1]);
       if (!Number.isInteger(c) || c < 1 || c > 10) {
         return fail('count must be an integer between 1 and 10.');
       }
+      count = c;
     }
-    return ok(args);
+    return ok([hostRes.value, count]);
   },
 
   'network:getActiveConnections': (args) => {
@@ -1033,16 +1099,38 @@ const CHANNEL_VALIDATORS = {
   'network:revokeFalsePositive': (args) => {
     const val = args[0];
     if (typeof val === 'string') {
-      return validateString(val, { maxLength: 512, label: 'idOrTarget' });
+      const sRes = validateString(val, { maxLength: 512, label: 'idOrTarget' });
+      return sRes.valid ? ok([sRes.value]) : sRes;
     }
     if (isPlainObject(val)) {
-      return ok(val);
+      let hasIdentity = false;
+      const rawId = val.id !== undefined ? val.id : val.blockId;
+      if (rawId !== undefined && rawId !== null && rawId !== '') {
+        const idRes = validateString(rawId, { maxLength: 128, label: 'id' });
+        if (!idRes.valid) return idRes;
+        hasIdentity = true;
+      }
+      const rawName = val.processName !== undefined ? val.processName : val.ProcessName;
+      if (rawName !== undefined && rawName !== null && rawName !== '') {
+        const nRes = validateString(rawName, { maxLength: 260, label: 'processName' });
+        if (!nRes.valid) return nRes;
+        hasIdentity = true;
+      }
+      const rawPath = val.processPath !== undefined ? val.processPath : val.ProcessPath;
+      if (rawPath !== undefined && rawPath !== null && rawPath !== '') {
+        const pRes = validateWindowsPath(rawPath, { label: 'processPath' });
+        if (!pRes.valid) return pRes;
+        hasIdentity = true;
+      }
+      if (!hasIdentity) return fail('target must include id, processName, or processPath.');
+      return ok([val]);
     }
     return fail('idOrTarget must be a string or plain object.');
   },
 
   'network:setAppBandwidthWatch': (args) => {
-    return validateBoolean(args[0], { label: 'active' });
+    const res = validateBoolean(args[0], { label: 'active' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'speedtest:run': (args) => {
@@ -1069,7 +1157,7 @@ const CHANNEL_VALIDATORS = {
   },
 
   'dns:saveCustomProfiles': (args) => {
-    return validateArray(
+    const res = validateArray(
       args[0],
       (p) => {
         if (!isPlainObject(p)) return fail('profile must be a plain object.');
@@ -1095,10 +1183,12 @@ const CHANNEL_VALIDATORS = {
       },
       { maxLength: 64, label: 'profiles' }
     );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'dns:syncNextDnsLinkedIp': (args) => {
-    return validateHttpsUrl(args[0], 'linkedIpUrl');
+    const res = validateHttpsUrl(args[0], 'linkedIpUrl');
+    return res.valid ? ok([res.value]) : res;
   },
 
   'dns:getCurrentDns': (args) => {
@@ -1116,11 +1206,13 @@ const CHANNEL_VALIDATORS = {
   'system:recordActionCheckpoint': (args) => {
     const entry = args[0];
     if (!isPlainObject(entry)) return fail('entry must be a plain object.');
-    if (entry.action !== undefined) {
-      const aRes = validateString(entry.action, { maxLength: 256, label: 'entry.action' });
-      if (!aRes.valid) return aRes;
+    for (const [k, maxLen] of [['action', 256], ['category', 64], ['title', 256], ['summary', 1024], ['details', 4096], ['timestamp', 64], ['status', 32]]) {
+      if (entry[k] !== undefined && entry[k] !== null) {
+        const sRes = validateString(entry[k], { allowEmpty: true, maxLength: maxLen, label: `entry.${k}` });
+        if (!sRes.valid) return sRes;
+      }
     }
-    return ok(entry);
+    return ok([entry]);
   },
 
   'ledger:revertAllSuiteChanges': (args) => {
@@ -1142,19 +1234,28 @@ const CHANNEL_VALIDATORS = {
   },
 
   'tools:getApplicationIcons': (args) => {
-    return validateArray(
+    const res = validateArray(
       args[0],
       (item) => {
         if (!isPlainObject(item)) return fail('app item must be a plain object.');
+        for (const [k, maxLen] of [['name', 512], ['displayIcon', 1024], ['installLocation', 1024], ['uninstallString', 2048]]) {
+          if (item[k] !== undefined && item[k] !== null && item[k] !== '') {
+            const sRes = validateString(item[k], { allowEmpty: true, maxLength: maxLen, label: `app.${k}` });
+            if (!sRes.valid) return sRes;
+          }
+        }
         return ok(item);
       },
       { maxLength: 500, label: 'apps' }
     );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'tools:inspectApplicationPreUninstall': (args) => {
     if (!isPlainObject(args[0])) return fail('app must be a plain object.');
-    return validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+    const nRes = validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+    if (!nRes.valid) return nRes;
+    return ok([args[0]]);
   },
 
   'tools:scanApplicationLeftovers': (args) => {
@@ -1166,12 +1267,14 @@ const CHANNEL_VALIDATORS = {
         return fail('mode must be safe, moderate, or advanced.');
       }
     }
-    return ok(args);
+    return ok([args[0], args[1]]);
   },
 
   'tools:verifyApplicationRemoved': (args) => {
     if (!isPlainObject(args[0])) return fail('app must be a plain object.');
-    return validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+    const nRes = validateString(args[0].name, { maxLength: 512, label: 'app.name' });
+    if (!nRes.valid) return nRes;
+    return ok([args[0]]);
   },
 
   'tools:getLargeFiles': (args) => {
@@ -1275,10 +1378,38 @@ const CHANNEL_VALIDATORS = {
   },
 
   'gaming:saveGameProfiles': (args) => {
-    if (!Array.isArray(args[0]) || args[0].length > 64) {
-      return fail('profiles must be an array of at most 64 items.');
-    }
-    return ok(args);
+    const res = validateArray(
+      args[0],
+      (p) => {
+        if (!isPlainObject(p)) return fail('game profile must be a plain object.');
+        for (const [k, maxLen] of [['id', 64], ['name', 128], ['processName', 260], ['exePath', 1024]]) {
+          if (p[k] !== undefined && p[k] !== null && p[k] !== '') {
+            const sRes = validateString(p[k], { maxLength: maxLen, label: `profile.${k}` });
+            if (!sRes.valid) return sRes;
+          }
+        }
+        if (p.hudMode !== undefined && p.hudMode !== 'default' && !VALID_HUD_MODES.has(p.hudMode)) {
+          return fail('profile.hudMode is invalid.');
+        }
+        if (p.hudCorner !== undefined && p.hudCorner !== 'unchanged' && p.hudCorner !== 'hidden' && !VALID_HUD_CORNERS.has(p.hudCorner)) {
+          return fail('profile.hudCorner is invalid.');
+        }
+        if (p.powerPlan !== undefined && !VALID_PROFILE_POWER_PLANS.has(p.powerPlan)) {
+          return fail('profile.powerPlan is invalid.');
+        }
+        if (p.priorityMode !== undefined && !VALID_PROFILE_PRIORITY_MODES.has(p.priorityMode)) {
+          return fail('profile.priorityMode is invalid.');
+        }
+        for (const bk of ['enabled', 'autoShowHud', 'gamingUltraMode']) {
+          if (p[bk] !== undefined && typeof p[bk] !== 'boolean') {
+            return fail(`profile.${bk} must be a boolean.`);
+          }
+        }
+        return ok(p);
+      },
+      { maxLength: 64, label: 'profiles' }
+    );
+    return res.valid ? ok([res.value]) : res;
   },
 
   'network:runRouteDiagnostics': (args) => {
@@ -1287,28 +1418,45 @@ const CHANNEL_VALIDATORS = {
     if (!/^[a-zA-Z0-9.:_-]{1,253}$/.test(host.value) || host.value.startsWith('-')) {
       return fail('Invalid targetHost for route diagnostics.');
     }
+    let maxHops = args[1];
     if (args[1] !== undefined && args[1] !== null) {
       const hops = Number(args[1]);
       if (!Number.isInteger(hops) || hops < 3 || hops > 20) return fail('maxHops must be 3..20.');
+      maxHops = hops;
     }
-    return ok(args);
+    return ok([host.value, maxHops]);
   },
 
   'profile:exportSuiteProfile': (args) => {
-    if (args[0] !== undefined && args[0] !== null && !isPlainObject(args[0])) {
-      return fail('options must be a plain object.');
+    const opts = args[0];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) {
+        return fail('options must be a plain object.');
+      }
+      for (const bk of ['includeDns', 'includeGameProfiles', 'includeTraySettings', 'includeScheduler']) {
+        if (opts[bk] !== undefined && typeof opts[bk] !== 'boolean') {
+          return fail(`options.${bk} must be a boolean.`);
+        }
+      }
     }
-    return ok(args);
+    return ok([opts]);
   },
 
   'profile:importSuiteProfile': (args) => {
     const payload = args[0];
     if (typeof payload === 'string') {
       if (payload.length > 512 * 1024) return fail('Backup payload exceeds 512 KB limit.');
-      return ok(args);
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return fail('Backup payload is not valid JSON.');
+      }
+      if (!isPlainObject(parsed)) return fail('Backup JSON must represent a plain object.');
+      return ok([payload]);
     }
     if (!isPlainObject(payload)) return fail('Backup payload must be a JSON string or plain object.');
-    return ok(args);
+    return ok([payload]);
   },
 
   'dns:setLinkedIpAutoRefresh': (args) => {
@@ -1399,35 +1547,53 @@ const CHANNEL_VALIDATORS = {
   },
 
   'gaming:engageProfileNow': (args) => {
-    return validateString(args[0], { maxLength: 64, label: 'profileId' });
+    const res = validateString(args[0], { maxLength: 64, label: 'profileId' });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'system:setActivePowerPlan': (args) => {
-    return validateString(args[0], {
+    const res = validateString(args[0], {
       maxLength: 64,
       pattern: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
       label: 'powerPlanGuid'
     });
+    return res.valid ? ok([res.value]) : res;
   },
 
   'benchmark:saveBaseline': (args) => {
-    if (!isPlainObject(args[0]) || typeof args[0].overallScore !== 'number') {
-      return fail('benchmark run must be a plain object with numeric overallScore.');
+    const run = args[0];
+    if (!isPlainObject(run) || typeof run.overallScore !== 'number' || !Number.isFinite(run.overallScore) || run.overallScore < 0) {
+      return fail('benchmark run must be a plain object with finite non-negative numeric overallScore.');
     }
-    return ok(args);
+    for (const nk of ['cpuScore', 'memoryScore', 'diskScore', 'gpuScore']) {
+      if (run[nk] !== undefined && (typeof run[nk] !== 'number' || !Number.isFinite(run[nk]) || run[nk] < 0)) {
+        return fail(`benchmark.${nk} must be a finite non-negative number.`);
+      }
+    }
+    if (run.timestamp !== undefined) {
+      const tRes = validateString(run.timestamp, { maxLength: 64, label: 'benchmark.timestamp' });
+      if (!tRes.valid) return tRes;
+    }
+    return ok([run]);
   },
 
   'storage:deleteGameCaptures': (args) => {
     const arrRes = validateArray(
       args[0],
-      (p) => validateWindowsPath(p, { label: 'capturePath' }),
+      (p) => validateWindowsPath(p, { allowUnc: false, label: 'capturePath' }),
       { maxLength: 200, label: 'capturePaths' }
     );
     if (!arrRes.valid) return arrRes;
-    if (args[1] !== undefined && args[1] !== null && !isPlainObject(args[1])) {
-      return fail('options must be a plain object.');
+    const opts = args[1];
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) {
+        return fail('options must be a plain object.');
+      }
+      if (opts.mode !== undefined && opts.mode !== 'recycle' && opts.mode !== 'permanent') {
+        return fail('options.mode must be "recycle" or "permanent".');
+      }
     }
-    return ok(args);
+    return ok([arrRes.value, opts]);
   },
 
   'system:applyHealthFix': (args) => {
@@ -1491,6 +1657,20 @@ function validateChannelArgs(channel, args = []) {
 
 function guard(channel, handler) {
   return async (event, ...args) => {
+    if (senderVerifier) {
+      let senderOk = false;
+      try {
+        senderOk = Boolean(senderVerifier(event));
+      } catch {
+        senderOk = false;
+      }
+      if (!senderOk) {
+        return {
+          success: false,
+          error: 'Unauthorized IPC sender.'
+        };
+      }
+    }
     const validation = validateChannelArgs(channel, args);
     if (!validation.valid) {
       return {
@@ -1498,13 +1678,17 @@ function guard(channel, handler) {
         error: `Invalid IPC arguments: ${validation.error}`
       };
     }
-    return await handler(event, ...args);
+    const normalizedArgs = Array.isArray(validation.value)
+      ? validation.value
+      : (validation.value === undefined ? args : [validation.value]);
+    return await handler(event, ...normalizedArgs);
   };
 }
 
 module.exports = {
   MAX_PID,
   CHANNEL_VALIDATORS,
+  setSenderVerifier,
   isPlainObject,
   validateString,
   validateBoolean,
