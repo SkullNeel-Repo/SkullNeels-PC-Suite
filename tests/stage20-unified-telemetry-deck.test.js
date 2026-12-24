@@ -391,4 +391,22 @@ test('Game Profiles & Ultra Mode: hudMode normalization and zero raw hex/registr
   assert.ok(!/Win32PrioritySeparation/i.test(ultraWithoutSanitizer), 'GamingUltraModePanel UI must not display Win32PrioritySeparation');
 });
 
+test('HUD Alignment & Anti-Crop: corner payload, flex anchoring, no zoom double-scale, and ResizeObserver', () => {
+  const overlayJs = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.js'), 'utf8');
+  const overlayHtml = fs.readFileSync(path.join(ROOT, 'electron', 'overlay.html'), 'utf8');
+  const rendererJs = fs.readFileSync(path.join(ROOT, 'electron', 'overlay-renderer.js'), 'utf8');
+
+  assert.ok(overlayJs.includes('corner: activeCorner'), 'overlay.js must include corner in HUD payload');
+  assert.ok(overlayHtml.includes('body[data-corner$="-center"]'), 'overlay.html must center HUD horizontally on *-center anchors');
+  assert.ok(overlayHtml.includes('body[data-corner$="-right"]'), 'overlay.html must right-align HUD on *-right anchors');
+  assert.ok(overlayHtml.includes('body[data-corner^="middle-"]'), 'overlay.html must vertically center HUD on middle-* anchors');
+  assert.ok(overlayHtml.includes('body[data-corner^="bottom-"]'), 'overlay.html must bottom-align HUD on bottom-* anchors');
+  assert.ok(overlayHtml.includes('flex-shrink: 0;'), '.deck-root must not shrink inside flex body');
+
+  assert.ok(rendererJs.includes('document.body.dataset.corner = payload.corner'), 'overlay-renderer.js must mirror corner onto body dataset');
+  assert.ok(!rendererJs.includes('rect.width * _scale'), 'overlay-renderer.js must not double-multiply zoomed rect.width by _scale');
+  assert.ok(!rendererJs.includes('rect.height * _scale'), 'overlay-renderer.js must not double-multiply zoomed rect.height by _scale');
+  assert.ok(rendererJs.includes('ResizeObserver'), 'overlay-renderer.js must observe #deckRoot size changes to prevent cropping');
+});
+
 

@@ -15,8 +15,18 @@
     -webkit-font-smoothing: antialiased;
     pointer-events: none;
   }
+  body {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  body[data-corner$="-center"] { justify-content: center; }
+  body[data-corner$="-right"] { justify-content: flex-end; }
+  body[data-corner^="middle-"] { align-items: center; }
+  body[data-corner^="bottom-"] { align-items: flex-end; }
   .deck-root {
     display: inline-block;
+    flex-shrink: 0;
     width: max-content;
     color: #f8fafc;
     transform-origin: top left;

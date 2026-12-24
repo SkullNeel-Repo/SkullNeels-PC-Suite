@@ -106,6 +106,7 @@ function createOverlayController(deps = {}) {
     return {
       mode: activeMode,
       scale: normalizeHudScale(activeScale, DEFAULT_HUD_SCALE),
+      corner: activeCorner,
       opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
       hotkey: activeHotkey,
       activeGameName,

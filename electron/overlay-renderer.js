@@ -18,6 +18,7 @@
   var _lastOpacity = '';
   var _lastRail = '';
   var _lastScale = '';
+  var _lastCorner = '';
   var _lastAdvTone = '';
   var _lastHotkey = undefined;
   var _lastGameName = null;
@@ -339,6 +340,12 @@
     if (!payload || typeof payload !== 'object') return;
     var modeChanged = payload.mode ? applyMode(payload.mode) : false;
     var scaleChanged = (payload.scale !== undefined && payload.scale !== null) ? applyScale(payload.scale) : false;
+    if (typeof payload.corner === 'string' && payload.corner && payload.corner !== _lastCorner) {
+      _lastCorner = payload.corner;
+      if (document.body && document.body.dataset) {
+        document.body.dataset.corner = payload.corner;
+      }
+    }
     var root = $('deckRoot');
     if (payload.opacity !== undefined && payload.opacity !== null && root) {
       var opStr = String(Math.max(0.4, Math.min(1, Number(payload.opacity) || 1)));
@@ -614,19 +621,44 @@
       var root = $('deckRoot');
       if (!root || _mode === 'off') return;
       var rect = root.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
+      // NOTE: root.style.zoom already scales getBoundingClientRect() in Chromium.
+      // Do NOT multiply rect.width/height by _scale again (that double-scales).
+      // Use max with scrollWidth/scrollHeight * _scale to prevent right-edge crop when constrained.
+      var measuredW = Math.max(rect.width || 0, (root.scrollWidth || 0) * _scale);
+      var measuredH = Math.max(rect.height || 0, (root.scrollHeight || 0) * _scale);
+      if (measuredW > 0 && measuredH > 0) {
         window.hudBridge.notifySize({
-          width: Math.ceil(rect.width * _scale) + 4,
-          height: Math.ceil(rect.height * _scale) + 4,
+          width: Math.ceil(measuredW) + 8,
+          height: Math.ceil(measuredH) + 6,
           force: true
         });
       }
     });
   }
 
+  function installResizeWatchers() {
+    var root = $('deckRoot');
+    if (root && typeof ResizeObserver !== 'undefined') {
+      try {
+        var ro = new ResizeObserver(function () {
+          scheduleMeasure();
+        });
+        ro.observe(root);
+      } catch (e) {}
+    }
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+      document.fonts.ready.then(function () {
+        scheduleMeasure();
+      }).catch(function () {});
+    }
+  }
+
   if (window.hudBridge && window.hudBridge.onOverlayPayload) {
     window.hudBridge.onOverlayPayload(updatePayload);
   }
 
-  document.addEventListener('DOMContentLoaded', scheduleMeasure);
+  document.addEventListener('DOMContentLoaded', function () {
+    installResizeWatchers();
+    scheduleMeasure();
+  });
 })();
