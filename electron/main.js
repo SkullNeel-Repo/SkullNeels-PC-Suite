@@ -5,6 +5,7 @@ const os = require('os');
 const { fileURLToPath } = require('url');
 
 const appPaths = require('./engines/app-paths');
+const telemetryService = require('./engines/telemetry-service');
 const ipcValidator = require('./ipc-validator');
 
 try { process.stdout?.on?.('error', () => {}); } catch {}
@@ -493,6 +494,9 @@ function shutdownApp({ releaseLock = false } = {}) {
   registeredHudHotkey = '';
   bandwidth.stop();
   hardware.stop();
+  try {
+    telemetryService.stop();
+  } catch {}
   try {
     activeGameProfileWatcher?.destroy?.();
   } catch {}

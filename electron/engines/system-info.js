@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
+const { StringDecoder } = require('string_decoder');
 const { resolveSystemBinary } = require('./engine-utils');
 
 let cachedIsAdmin = null;
@@ -123,13 +124,13 @@ function classifyIpScope(ip) {
  */
 function isPrivateOrRestrictedHost(hostname, options = {}) {
   const { allowLocalLan = false } = options;
-  let host = String(hostname ?? '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  let host = String(hostname ?? '').trim().replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   if (!host || /\s|%/.test(host)) return true;
 
   // Normalize decimal/hex/octal IPv4 forms via WHATWG URL parser
   if (!net.isIP(host)) {
     try {
-      const normalized = new URL(`https://${host}`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      const normalized = new URL(`https://${host}`).hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
       if (normalized) host = normalized;
     } catch {
       return true;
@@ -240,6 +241,8 @@ class PersistentPsWorker {
     this.queue = [];
     this.idleTimer = null;
     this.buffer = '';
+    this.bufferBytes = 0;
+    this.stdoutDecoder = new StringDecoder('utf8');
     this.cmdCounter = 0;
     this.activeJob = null;
     this.disabled = false;
@@ -295,10 +298,10 @@ class PersistentPsWorker {
         '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;',
         'while ($null -ne ($__req = [Console]::In.ReadLine())) {',
         '  $__req = $__req.Trim(); if (-not $__req) { continue };',
-        '  $__parts = $__req.Split("|", 3);',
-        '  if ($__parts.Length -lt 3) { continue };',
-        '  $__id = $__parts[0]; $__endTag = $__parts[1]; $__b64 = $__parts[2];',
-        '  [Console]::Out.WriteLine("__SN_S_" + $__id + "__");',
+        '  $__parts = $__req.Split("|", 4);',
+        '  if ($__parts.Length -lt 4) { continue };',
+        '  $__id = $__parts[0]; $__startTag = $__parts[1]; $__endTag = $__parts[2]; $__b64 = $__parts[3];',
+        '  [Console]::Out.WriteLine($__startTag);',
         '  $__snCode = 0; $__snErr = "";',
         '  try {',
         '    $ErrorActionPreference = "Continue"; $LASTEXITCODE = 0;',
@@ -330,15 +333,19 @@ class PersistentPsWorker {
       });
       this.proc = child;
       this.buffer = '';
+      this.bufferBytes = 0;
+      this.stdoutDecoder = new StringDecoder('utf8');
 
       child.stdout.on('data', (chunk) => {
         if (this.proc !== child) return;
-        const text = chunk.toString('utf8');
-        if (Buffer.byteLength(this.buffer, 'utf8') + Buffer.byteLength(text, 'utf8') > this.maxBufferBytes) {
+        const text = typeof chunk === 'string' ? chunk : this.stdoutDecoder.write(chunk);
+        const chunkBytes = Buffer.byteLength(text, 'utf8');
+        if (this.bufferBytes + chunkBytes > this.maxBufferBytes) {
           this.handleBufferOverflow(`PowerShell worker stdout exceeded ${this.maxBufferBytes} bytes`);
           return;
         }
         this.buffer += text;
+        this.bufferBytes += chunkBytes;
         this.tryFinishActiveJob();
       });
 
@@ -389,6 +396,8 @@ class PersistentPsWorker {
   handleCrash(msg) {
     this.proc = null;
     this.buffer = '';
+    this.bufferBytes = 0;
+    this.stdoutDecoder = new StringDecoder('utf8');
     const now = Date.now();
     this.crashTimestamps = this.crashTimestamps.filter((ts) => (now - ts) <= PS_WORKER_CRASH_WINDOW_MS);
     this.crashTimestamps.push(now);
@@ -424,6 +433,7 @@ class PersistentPsWorker {
       body = this.buffer.slice(0, endMatch.index);
     }
     this.buffer = this.buffer.slice(endMatch.index + endMatch[0].length);
+    this.bufferBytes = Buffer.byteLength(this.buffer, 'utf8');
 
     if (job.timer) clearTimeout(job.timer);
     this.activeJob = null;
@@ -478,8 +488,9 @@ class PersistentPsWorker {
     const req = this.queue.shift();
     this.busy = true;
     const id = ++this.cmdCounter;
-    const startTag = `__SN_S_${id}__`;
-    const endTag = `__SN_E_${id}__`;
+    const nonce = crypto.randomBytes(8).toString('hex');
+    const startTag = `__SN_S_${id}_${nonce}__`;
+    const endTag = `__SN_E_${id}_${nonce}__`;
     const b64 = Buffer.from(String(req.command || ''), 'utf8').toString('base64');
 
     const job = {
@@ -506,8 +517,8 @@ class PersistentPsWorker {
     };
     this.activeJob = job;
 
-    // Single-line request framed directly for [Console]::In.ReadLine() loop
-    const wrapper = `${id}|${endTag}|${b64}\n`;
+    // Single-line request framed with per-command random nonce for [Console]::In.ReadLine() loop
+    const wrapper = `${id}|${startTag}|${endTag}|${b64}\n`;
 
     try {
       this.proc.stdin.write(wrapper);
@@ -521,7 +532,10 @@ class PersistentPsWorker {
     }
   }
 
-  destroy() {
+  destroy(options = {}) {
+    if (options && options.disable) {
+      this.disabled = true;
+    }
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
@@ -529,9 +543,25 @@ class PersistentPsWorker {
     const p = this.proc;
     this.proc = null;
     this.buffer = '';
+    this.bufferBytes = 0;
+    this.stdoutDecoder = new StringDecoder('utf8');
+
+    const pendingActive = this.activeJob;
+    this.activeJob = null;
+    this.busy = false;
+    const pendingQueue = this.queue.splice(0, this.queue.length);
+
     if (p) {
       try { if (p.stdin && !p.stdin.destroyed) p.stdin.end(); } catch {}
       try { p.kill(); } catch {}
+    }
+
+    if (pendingActive) {
+      if (pendingActive.timer) clearTimeout(pendingActive.timer);
+      try { pendingActive.resolve(null); } catch {}
+    }
+    for (const qJob of pendingQueue) {
+      try { qJob?.resolve?.(null); } catch {}
     }
   }
 }
@@ -684,7 +714,8 @@ async function runPowerShellFile(command, timeoutMs) {
 async function runPowerShell(command, options = {}) {
   const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 120000;
   const cmdStr = String(command || '');
-  const needsIsolation = Boolean(options.isolated) || /\bAdd-Type\b|\bStart-Process\b|\bexit\s+\d*/i.test(cmdStr);
+  const needsIsolation = Boolean(options.isolated) ||
+    /\bAdd-Type\b|\bStart-Process\b|(?:^|[;\s|&{}()])exit\b|\[Environment\]::Exit\b/i.test(cmdStr);
   if (!needsIsolation) {
     const pooledRes = await psWorker.run(cmdStr, timeoutMs);
     if (pooledRes !== null) return pooledRes;
@@ -693,7 +724,7 @@ async function runPowerShell(command, options = {}) {
 }
 
 function shutdownPowerShellWorker() {
-  psWorker.destroy();
+  psWorker.destroy({ disable: true });
   cleanupPrivatePsTempDir();
 }
 

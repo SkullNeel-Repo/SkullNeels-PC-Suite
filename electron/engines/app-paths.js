@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -115,12 +116,29 @@ function migrateLegacyUserData(options = {}) {
     let copied = false;
     for (const legacyDir of legacyDirs) {
       const srcPath = path.join(legacyDir, fileName);
+      let tmpPath = null;
       try {
         if (!fs.existsSync(srcPath)) continue;
         const stat = fs.lstatSync(srcPath);
         if (stat.isSymbolicLink() || !stat.isFile()) continue;
 
-        fs.copyFileSync(srcPath, destPath, fs.constants.COPYFILE_EXCL);
+        const data = fs.readFileSync(srcPath);
+        tmpPath = path.join(canonicalDir, `.${fileName}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`);
+        fs.writeFileSync(tmpPath, data, { flag: 'wx', mode: 0o600 });
+        try {
+          fs.linkSync(tmpPath, destPath);
+        } catch (linkErr) {
+          if (linkErr && (linkErr.code === 'EEXIST')) {
+            throw linkErr;
+          }
+          if (fs.existsSync(destPath)) {
+            const existsErr = new Error('Destination already exists');
+            existsErr.code = 'EEXIST';
+            throw existsErr;
+          }
+          fs.renameSync(tmpPath, destPath);
+          tmpPath = null;
+        }
         migrated.push({ file: fileName, from: srcPath, to: destPath });
         copied = true;
         break;
@@ -131,6 +149,10 @@ function migrateLegacyUserData(options = {}) {
           break;
         }
         errors.push({ file: fileName, from: srcPath, error: err?.message || String(err) });
+      } finally {
+        if (tmpPath) {
+          try { fs.unlinkSync(tmpPath); } catch {}
+        }
       }
     }
 

@@ -128,7 +128,7 @@ const IGNORED_SYSTEM_PROCESSES = new Set([
 
 // Strict non-game executable denylist — blocks crash handlers, launchers, redists, web helpers,
 // mod tools, dedicated servers, editors, benchmarks, SDK utilities, and anti-cheat agents.
-const SKIP_EXE_RE = /(unins|setup|install|redist|vcredist|dxsetup|crash|crashpad|unitycrashhandler|reporter|bugreport|senddmp|updater|patcher|launcher|bootstrap|anticheat|easyanticheat|eac_|battleye|beclient|beservice|vgc|vgtray|punkbuster|pbsvc|helper|overlay|cefsubprocess|qtwebengine|webhelper|webview|browser|ueprereq|prereq|dotnet|python|node\.exe|java\.exe|javaw\.exe|ffmpeg|ffprobe|7z|7za|winrar|curl|wget|git\.exe|perl|ruby|modmanager|modloader|editor|sdk|dedicated|server|benchmark|configtool|settings|setupwizard|tool|daemon|service|agent|diag|telemetry|uploader|downloader|repair|verify|cleanup|activation|drm|steamerrorreporter|epicwebhelper|riotclient|uplay|ubisoftconnect|eaapp|eadesktop|origin|battle\.net|gogalaxy|galaxyclient|xboxapp|gamingservices|nvidia|geforce|amd|radeon|icue|razer|logi|discord|obs64|obs32|blizzarderror|blizzardbrowser|systemsurvey|eac_launcher|start_protected_game)/i;
+const SKIP_EXE_RE = /(unins|setup|install|redist|vcredist|dxsetup|crash|crashpad|unitycrashhandler|reporter|bugreport|senddmp|updater|patcher|launcher|bootstrap|anticheat|easyanticheat|eac_|battleye|beclient|beservice|vgc|vgtray|punkbuster|pbsvc|helper|overlay|cefsubprocess|qtwebengine|webhelper|webview|browser|ueprereq|prereq|dotnet|python|node\.exe|java\.exe|ffmpeg|ffprobe|7z|7za|winrar|curl|wget|git\.exe|perl|ruby|modmanager|modloader|editor|sdk|dedicated[-_]?server|(?:^|[._-])server(?:$|[._-])|benchmark|configtool|settings|setupwizard|tool|daemon|service|(?:^|[._-])agent(?:$|[._-]|svc|service|helper)|diag|telemetry|uploader|downloader|repair|verify|cleanup|activation|drm|steamerrorreporter|epicwebhelper|riotclient|uplay|ubisoftconnect|eaapp|eadesktop|(?:^|[._-])origin(?:$|[._-]|web|client|crash|helper|installer)|battle\.net|gogalaxy|galaxyclient|xboxapp|gamingservices|nvidia|geforce|amd|radeon|icue|razer|logitech|lghub|logioptions|logi_|discord|obs64|obs32|blizzarderror|blizzardbrowser|systemsurvey|eac_launcher|start_protected_game)/i;
 
 // Non-game Steam app manifests (runtimes, soundtracks, tools, wallpaper utilities, dedicated servers)
 const SKIP_STEAM_APP_RE = /(Steamworks Common Redistributables|Proton |Steam Linux Runtime|SteamVR|Soundtrack|Original Score|Artbook|Dedicated Server|SDK|Authoring Tools|Modding Tools|Wallpaper Engine|Lossless Scaling|3DMark|PCMark|Blender|Aseprite|OBS Studio|VTube Studio|Borderless Gaming|Controller Companion|CrossOver)/i;
@@ -208,11 +208,28 @@ function normalizeGameProfile(raw, idx = 0) {
   };
 }
 
+const profilesMemoryCache = new Map();
+
 function loadGameProfiles(userDataPath) {
   const file = getProfilesPath(userDataPath);
-  const raw = readJsonResilientSync(file, []);
-  if (!Array.isArray(raw)) return [];
-  return raw.map((item, idx) => normalizeGameProfile(item, idx)).filter(Boolean);
+  try {
+    const stat = fs.statSync(file);
+    const hit = profilesMemoryCache.get(file);
+    if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+      return hit.profiles.map((p) => ({ ...p }));
+    }
+    const raw = readJsonResilientSync(file, []);
+    const parsed = Array.isArray(raw)
+      ? raw.map((item, idx) => normalizeGameProfile(item, idx)).filter(Boolean)
+      : [];
+    profilesMemoryCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, profiles: parsed });
+    return parsed.map((p) => ({ ...p }));
+  } catch {
+    profilesMemoryCache.delete(file);
+    const raw = readJsonResilientSync(file, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.map((item, idx) => normalizeGameProfile(item, idx)).filter(Boolean);
+  }
 }
 
 function saveGameProfiles(profiles, userDataPath) {
@@ -222,6 +239,7 @@ function saveGameProfiles(profiles, userDataPath) {
     .map((item, idx) => normalizeGameProfile(item, idx))
     .filter(Boolean);
   writeJsonAtomicSync(file, clean);
+  profilesMemoryCache.delete(file);
   suiteLogger.info('game-profiles', `Saved ${clean.length} per-game profile(s).`);
   return { success: true, profiles: clean };
 }
@@ -473,8 +491,11 @@ function createGameProfileWatcher(options = {}) {
   let backgroundActive = true;
   let pollTimer = null;
 
+  let lastRevertFailed = false;
+  let applyAttemptSeq = 0;
+
   const getBaselinePath = () => {
-    const dir = userDataPath || appPaths.getUserDataDir();
+    const dir = userDataPath || appPaths.getCanonicalUserDataDir();
     return path.join(dir, ACTIVE_BASELINE_FILE_NAME);
   };
   const persistActiveBaseline = (profile, baseline) => {
@@ -596,16 +617,42 @@ function createGameProfileWatcher(options = {}) {
       return { success: true, status: getStatus() };
     }
     if (activeSession) {
-      // Immediately clear previous session baseline asynchronously before applying the next profile.
+      // Revert previous session baseline first; abort switching if revert fails so baselines never leak
       await revertActiveSession('switched-game');
+      if (lastRevertFailed) {
+        return {
+          success: false,
+          error: lastError || 'Failed to revert previous game profile.',
+          status: getStatus()
+        };
+      }
     }
     transitionInFlight = true;
     transitionState = 'engaging';
     pendingRevert = null;
     lastError = '';
+    const attemptToken = ++applyAttemptSeq;
+    let attemptTimedOut = false;
     try { onStateChange(getStatus()); } catch {}
     try {
-      const applyRes = await runWithTimeout(onApplyProfile(profile), 'Profile apply');
+      const guardedApply = Promise.resolve(onApplyProfile(profile)).then((res) => {
+        if (attemptTimedOut || attemptToken !== applyAttemptSeq) {
+          // Late apply finished after timeout/cancellation: ignore and attempt clean rollback if baseline returned
+          suiteLogger.warn('game-watcher', `Ignoring late apply completion for "${profile.name}".`);
+          if (res && res.baseline) {
+            try { Promise.resolve(onRevertProfile(profile, res.baseline, 'late-apply-rollback')).catch(() => {}); } catch {}
+          }
+          return null;
+        }
+        return res;
+      });
+      const applyRes = await runWithTimeout(guardedApply, 'Profile apply').catch((err) => {
+        attemptTimedOut = true;
+        throw err;
+      });
+      if (!applyRes && attemptTimedOut) {
+        throw new Error('Profile apply timed out');
+      }
       const appliedActions = Array.isArray(applyRes?.applied)
         ? applyRes.applied
         : (Array.isArray(applyRes?.appliedActions) ? applyRes.appliedActions : []);
@@ -637,6 +684,7 @@ function createGameProfileWatcher(options = {}) {
       transitionState = 'idle';
       return { success: true, appliedActions, status: getStatus() };
     } catch (err) {
+      attemptTimedOut = true;
       lastError = err?.message || String(err);
       suiteLogger.warn('game-watcher', `Failed to apply profile "${profile.name}": ${lastError}`);
       transitionState = 'idle';
@@ -661,6 +709,7 @@ function createGameProfileWatcher(options = {}) {
     if (!activeSession) return null;
     transitionInFlight = true;
     transitionState = 'reverting';
+    lastRevertFailed = false;
     const ended = activeSession;
     activeSession = null;
     let digest = null;
@@ -668,10 +717,14 @@ function createGameProfileWatcher(options = {}) {
     try {
       const revertRes = await runWithTimeout(onRevertProfile(ended.profile, ended.baseline, reason), 'Profile revert');
       if (revertRes && revertRes.error) {
+        lastRevertFailed = true;
         lastError = String(revertRes.error);
-      } else {
-        clearActiveBaseline();
+        // Keep activeSession & baseline intact so recovery or retry can restore the user's baseline
+        activeSession = ended;
+        suiteLogger.warn('game-watcher', `Revert returned error for "${ended.profile.name}": ${lastError}`);
+        return null;
       }
+      clearActiveBaseline();
       lastTransitionAt = new Date().toISOString();
       suiteLogger.info('game-watcher', `Reverted profile "${ended.profile.name}" (${reason}).`);
 
@@ -691,7 +744,9 @@ function createGameProfileWatcher(options = {}) {
         try { onSessionDigest(digest); } catch {}
       }
     } catch (err) {
+      lastRevertFailed = true;
       lastError = err?.message || String(err);
+      activeSession = ended;
       suiteLogger.warn('game-watcher', `Failed to revert profile "${ended.profile.name}": ${lastError}`);
     } finally {
       transitionInFlight = false;
@@ -713,15 +768,18 @@ function createGameProfileWatcher(options = {}) {
         return { recovered: false };
       }
       const res = await runWithTimeout(onRevertProfile(saved.profile || { name: 'Previous Game' }, saved.baseline, 'crash-recovery'), 'Orphaned profile recovery');
-      clearActiveBaseline();
       if (res && res.error) {
         lastError = String(res.error);
+        suiteLogger.warn('game-watcher', `Orphaned profile recovery returned error; keeping baseline file: ${lastError}`);
+        return { recovered: false, error: lastError };
       }
+      clearActiveBaseline();
       suiteLogger.info('game-watcher', `Recovered and reverted orphaned profile "${saved.profile?.name || 'Previous Game'}" after unexpected exit.`);
-      return { recovered: true, error: res?.error || '' };
+      return { recovered: true, error: '' };
     } catch (err) {
-      suiteLogger.warn('game-watcher', `Orphaned profile recovery failed: ${err?.message || err}`);
-      return { recovered: false, error: err?.message || String(err) };
+      lastError = err?.message || String(err);
+      suiteLogger.warn('game-watcher', `Orphaned profile recovery failed; keeping baseline file: ${lastError}`);
+      return { recovered: false, error: lastError };
     }
   }
 
@@ -746,12 +804,25 @@ function createGameProfileWatcher(options = {}) {
       let source = 'foreground-window';
 
       if (!matchedProfile && Array.isArray(probe?.runningMatched) && probe.runningMatched.length > 0) {
-        for (const proc of probe.runningMatched) {
-          const hit = evaluateActiveGameProfile(proc, profiles);
-          if (hit.matched && hit.profile) {
-            matchedProfile = hit.profile;
-            source = 'running-process';
-            break;
+        // Keep activeSession sticky while its process is still running among multiple matched games
+        if (activeSession) {
+          for (const proc of probe.runningMatched) {
+            const hit = evaluateActiveGameProfile(proc, [activeSession.profile]);
+            if (hit.matched && hit.profile) {
+              matchedProfile = activeSession.profile;
+              source = activeSession.detectionSource || 'running-process';
+              break;
+            }
+          }
+        }
+        if (!matchedProfile) {
+          for (const proc of probe.runningMatched) {
+            const hit = evaluateActiveGameProfile(proc, profiles);
+            if (hit.matched && hit.profile) {
+              matchedProfile = hit.profile;
+              source = 'running-process';
+              break;
+            }
           }
         }
       }
@@ -1228,6 +1299,217 @@ function findPrimaryGameExe(dirPath, maxDepthOrGameName = 4, gameNameArg = '', o
   }
 
   walk(dirPath, 0);
+  if (!best) return null;
+  return {
+    processName: best.processName,
+    fullPath: best.fullPath,
+    engineHint: best.engineHint,
+    confidence: best.confidence,
+    subsystem: best.subsystem,
+    is64Bit: best.is64Bit,
+    signals: best.signals
+  };
+}
+
+/**
+ * Non-blocking async version of detectGameDirectorySignals using fs.promises.
+ */
+async function detectGameDirectorySignalsAsync(dirPath, maxDepth = 3) {
+  const signals = new Set();
+  let engineHint = '';
+  let scannedEntries = 0;
+  const MAX_ENTRIES = 650;
+  if (!dirPath) return { hasGameEngine: false, engineHint: '', signals: [] };
+
+  async function walk(cur, depth) {
+    if (depth > maxDepth || scannedEntries >= MAX_ENTRIES) return;
+    let entries;
+    try {
+      entries = await fs.promises.readdir(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (scannedEntries >= MAX_ENTRIES) return;
+      scannedEntries += 1;
+      const lower = ent.name.toLowerCase();
+      if (ent.isDirectory()) {
+        if (SKIP_DIR_RE.test(ent.name)) continue;
+        if (/_data$/i.test(ent.name)) {
+          signals.add('unity-data');
+          if (!engineHint) engineHint = 'Unity';
+        }
+        if (lower === 'paks' || lower === 'engine') {
+          signals.add('unreal-layout');
+        }
+        await walk(path.join(cur, ent.name), depth + 1);
+      } else if (ent.isFile()) {
+        if (lower === 'unityplayer.dll' || lower === 'gameassembly.dll') {
+          signals.add(lower);
+          engineHint = 'Unity';
+        } else if (/-win64-shipping\.exe$/i.test(lower) || /^ue[45]-.*\.dll$/i.test(lower) || /\.pak$/i.test(lower)) {
+          signals.add('unreal-shipping');
+          engineHint = 'Unreal Engine';
+        } else if (lower === 'engine2.dll' || lower === 'tier0.dll' || lower === 'rendersystemdx11.dll' || lower === 'rendersystemvulkan.dll') {
+          signals.add(lower);
+          engineHint = 'Source 2';
+        } else if (
+          lower === 'steam_api64.dll' || lower === 'steam_api.dll' ||
+          lower === 'eossdk-win64-shipping.dll' || lower === 'galaxy64.dll' ||
+          lower === 'uplay_r1_loader64.dll' || lower === 'uplay_r2_loader64.dll'
+        ) {
+          signals.add(lower);
+          if (!engineHint) engineHint = 'Native Game SDK';
+        } else if (
+          lower === 'nvngx_dlss.dll' || lower === 'sl.interposer.dll' || lower === 'xess.dll' ||
+          /^amd_fidelityfx.*\.dll$/i.test(lower) || lower === 'd3d12core.dll' || lower === 'd3d11.dll' ||
+          lower === 'vulkan-1.dll' || lower === 'dxgi.dll' || lower === 'bink2w64.dll' ||
+          /^oo2core_.*\.dll$/i.test(lower) || /^physx.*\.dll$/i.test(lower) ||
+          lower === 'fmod.dll' || lower === 'fmodstudio.dll' || /^wwise.*\.dll$/i.test(lower)
+        ) {
+          signals.add(lower);
+          if (!engineHint) engineHint = 'DirectX / Vulkan';
+        }
+      }
+    }
+  }
+
+  await walk(dirPath, 0);
+  return {
+    hasGameEngine: signals.size > 0,
+    engineHint: engineHint || (signals.size > 0 ? 'Native Engine' : ''),
+    signals: [...signals].slice(0, 8)
+  };
+}
+
+/**
+ * Non-blocking async version of findPrimaryGameExe using fs.promises.
+ */
+async function findPrimaryGameExeAsync(dirPath, maxDepthOrGameName = 4, gameNameArg = '', optionsArg = {}) {
+  let maxDepth = 4;
+  let gameName = '';
+  let options = optionsArg || {};
+  if (typeof maxDepthOrGameName === 'string') {
+    gameName = maxDepthOrGameName;
+    if (gameNameArg && typeof gameNameArg === 'object') {
+      options = gameNameArg;
+    }
+  } else {
+    maxDepth = Number.isInteger(maxDepthOrGameName) ? maxDepthOrGameName : 4;
+    gameName = String(gameNameArg || '');
+  }
+  if (!dirPath) return null;
+  try {
+    await fs.promises.access(dirPath);
+  } catch {
+    return null;
+  }
+  const minBytes = Number.isFinite(options.minBytes) ? options.minBytes : MIN_GAME_EXE_BYTES;
+  const requireValidPe = options.requireValidPe !== undefined
+    ? Boolean(options.requireValidPe)
+    : (process.platform === 'win32' && !options.allowSyntheticNonPe);
+  const requireStrongEvidence = options.requireStrongEvidence !== false;
+  const manifestVerified = Boolean(options.manifestVerified);
+
+  const dirSignals = await detectGameDirectorySignalsAsync(dirPath, Math.min(maxDepth, 3));
+  const gameTokens = tokenizeName(gameName);
+  const compactGame = gameTokens.join('');
+  let best = null;
+
+  async function walk(cur, depth) {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await fs.promises.readdir(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        if (SKIP_DIR_RE.test(ent.name)) continue;
+        await walk(full, depth + 1);
+      } else if (ent.isFile() && /\.exe$/i.test(ent.name)) {
+        const baseNoExt = ent.name.replace(/\.exe$/i, '');
+        if (SKIP_EXE_RE.test(ent.name) || isDisallowedGameProfileProcess(baseNoExt)) continue;
+
+        const rel = path.relative(dirPath, full).toLowerCase();
+        if (/(^|[\\/])(tools|sdk|crash|crashpad|redist|installer|cef|browser|node_modules|prerequisites)[\\/]/i.test(rel)) {
+          continue;
+        }
+
+        const pe = inspectPeBinary(full);
+        let size = pe.sizeBytes || 0;
+        if (!size) {
+          try { size = (await fs.promises.stat(full)).size; } catch { size = 0; }
+        }
+        if (pe.validPe && pe.isConsole) continue;
+        if (requireValidPe && (!pe.validPe || !pe.isGui)) continue;
+
+        const knownMatch = Boolean(KNOWN_GAME_TITLES[baseNoExt.toLowerCase()]);
+        const isShipping = /-win64-shipping\.exe$/i.test(ent.name);
+        if (!knownMatch && !isShipping && size < minBytes) continue;
+
+        let score = size;
+        if (pe.validPe && pe.isGui) score += 180_000_000;
+        if (pe.is64Bit) score += 25_000_000;
+        if (knownMatch) score += 800_000_000;
+        if (isShipping) score += 260_000_000;
+        if (dirSignals.hasGameEngine) score += 90_000_000;
+
+        let titleMatched = false;
+        const exeClean = baseNoExt.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (compactGame && exeClean) {
+          if (exeClean === compactGame || exeClean.startsWith(compactGame) || compactGame.startsWith(exeClean)) {
+            score += 450_000_000;
+            titleMatched = true;
+          } else {
+            let tokenHits = 0;
+            for (const tok of gameTokens) {
+              if (exeClean.includes(tok)) tokenHits += 1;
+            }
+            if (tokenHits > 0) {
+              score += tokenHits * 120_000_000;
+              titleMatched = true;
+            }
+          }
+        }
+        const inStandardGameBin = /(binaries[\\/]win64|bin[\\/]x64|game[\\/]bin[\\/]win64)/i.test(rel);
+        if (depth === 0) score += 35_000_000;
+        if (inStandardGameBin) score += 45_000_000;
+        score -= depth * 8_000_000;
+
+        const hasStrongEvidence = knownMatch || isShipping || dirSignals.hasGameEngine || titleMatched || manifestVerified;
+        if (requireStrongEvidence && !hasStrongEvidence) continue;
+
+        const confidence = manifestVerified
+          ? 'manifest-verified'
+          : knownMatch
+            ? 'known-title'
+            : dirSignals.hasGameEngine
+              ? 'engine-verified'
+              : 'heuristic-verified';
+        const engineHint = isShipping
+          ? 'Unreal Engine'
+          : (dirSignals.engineHint || (knownMatch ? 'Verified Title' : 'Win64 GUI'));
+
+        if (!best || score > best.score) {
+          best = {
+            processName: ent.name,
+            fullPath: full,
+            engineHint,
+            confidence,
+            subsystem: pe.validPe ? pe.subsystem : 'GUI',
+            is64Bit: pe.validPe ? pe.is64Bit : true,
+            signals: dirSignals.signals,
+            score
+          };
+        }
+      }
+    }
+  }
+
+  await walk(dirPath, 0);
   if (!best) return null;
   return {
     processName: best.processName,
@@ -1724,7 +2006,16 @@ async function detectInstalledGamesAsync(options = {}) {
     const regGames = Array.isArray(options.registryGames)
       ? options.registryGames
       : (!options.skipRegistry && process.platform === 'win32' ? await queryRegistryInstalledGamesAsync() : []);
-    const list = detectInstalledGames({ ...options, registryGames: regGames });
+    // Yield briefly before scanning and resolve any directory-only registry entries asynchronously
+    const resolvedRegGames = await Promise.all(regGames.map(async (item) => {
+      if (!item || (item.exe && !SKIP_EXE_RE.test(path.basename(item.exe))) || !item.dir) return item;
+      const hit = await findPrimaryGameExeAsync(item.dir, 3, item.name, {
+        minBytes: Number.isFinite(options.minBytes) ? options.minBytes : MIN_GAME_EXE_BYTES,
+        allowSyntheticNonPe: Boolean(options.allowSyntheticNonPe)
+      });
+      return hit ? { ...item, exe: hit.fullPath } : item;
+    }));
+    const list = detectInstalledGames({ ...options, registryGames: resolvedRegGames });
     if (!hasCustomOpts) {
       detectedGamesCache = { value: list, at: Date.now() };
     }
@@ -1819,7 +2110,9 @@ module.exports = {
   parseXboxMicrosoftGameConfig,
   inspectPeBinary,
   detectGameDirectorySignals,
+  detectGameDirectorySignalsAsync,
   findPrimaryGameExe,
+  findPrimaryGameExeAsync,
   detectInstalledGames,
   detectInstalledGamesAsync,
   listRunningUserProcesses,

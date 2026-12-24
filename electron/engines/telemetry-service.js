@@ -4,8 +4,17 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 const { runPowerShell, checkIsAdmin } = require('./system-info');
+const { suiteLogger } = require('./engine-utils');
 const appPaths = require('./app-paths');
+
+const RESTART_BACKOFF_MS = [2500, 5000, 15000, 30000];
+const MAX_RESTART_ATTEMPTS_BEFORE_BREAK = 6;
+const CIRCUIT_BREAKER_COOLDOWN_MS = 60000;
+const STABLE_RUN_RESET_MS = 30000;
+const MAX_STDOUT_BUFFER_BYTES = 256 * 1024;
+const GRACEFUL_QUIT_WAIT_MS = 1000;
 
 const CS_SOURCE_PATH = path.join(__dirname, 'telemetry_native.cs');
 const PKG_JSON_PATH = path.join(__dirname, '..', '..', 'package.json');
@@ -151,6 +160,7 @@ class NativeTelemetryService extends EventEmitter {
     super();
     this.proc = null;
     this.buffer = '';
+    this.stdoutDecoder = new StringDecoder('utf8');
     this.wantHw = false;
     this.wantBw = false;
     this.wantFps = false;
@@ -161,11 +171,14 @@ class NativeTelemetryService extends EventEmitter {
     this.cachedExePath = null;
     this.cachedExeSha256 = null;
     this.restartTimer = null;
+    this.restartAttempts = 0;
+    this.circuitOpenUntil = 0;
     this.watchTimer = null;
     this.procStartedAt = 0;
     this.lastOutputAt = 0;
     this.prereqPromise = null;
     this.hudHwnds = new Map();
+    this.pendingKillTimers = new Set();
   }
 
   resolvePrebuiltBinary() {
@@ -387,20 +400,40 @@ class NativeTelemetryService extends EventEmitter {
             return prebuiltExe;
           }
           const cscPath = CSC_CANDIDATES.find(p => fs.existsSync(p));
-          if (!cscPath) return null;
+          if (!cscPath) {
+            suiteLogger.warn('telemetry-service', 'csc.exe not found; cannot compile prebuilt sn_telemetry.exe.');
+            return null;
+          }
 
           const nativeDir = path.dirname(prebuiltExe);
           if (!fs.existsSync(nativeDir)) fs.mkdirSync(nativeDir, { recursive: true });
-          const args = buildCscArgs(prebuiltExe, csSourcePath);
-          const compiled = await new Promise((resolve) => {
+          const tmpOutExe = path.join(nativeDir, `sn_telemetry.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp.exe`);
+          const args = buildCscArgs(tmpOutExe, csSourcePath);
+          const compileRes = await new Promise((resolve) => {
             execFile(
               cscPath,
               args,
               { windowsHide: true, timeout: 30000 },
-              (err) => resolve(!err && fs.existsSync(prebuiltExe))
+              (err, stdout, stderr) => resolve({
+                ok: !err && fs.existsSync(tmpOutExe),
+                err,
+                output: String(stderr || stdout || '').trim()
+              })
             );
           });
-          if (!compiled) return null;
+          if (!compileRes.ok) {
+            try { if (fs.existsSync(tmpOutExe)) fs.unlinkSync(tmpOutExe); } catch {}
+            suiteLogger.warn('telemetry-service', `Prebuilt csc.exe compilation failed: ${compileRes.output || compileRes.err?.message || 'unknown error'}`);
+            return null;
+          }
+
+          try {
+            fs.renameSync(tmpOutExe, prebuiltExe);
+          } catch (renameErr) {
+            try { if (fs.existsSync(tmpOutExe)) fs.unlinkSync(tmpOutExe); } catch {}
+            suiteLogger.warn('telemetry-service', `Atomic rename of sn_telemetry.exe failed: ${renameErr?.message || renameErr}`);
+            return null;
+          }
 
           const binarySha = computeFileSha256(prebuiltExe);
           fs.writeFileSync(prebuiltStamp, binarySha, 'utf8');
@@ -419,11 +452,18 @@ class NativeTelemetryService extends EventEmitter {
 
         const binDir = this.resolveBinDir();
         const exePath = path.join(binDir, `sn_telemetry_${shortSrcHash}.exe`);
+        const devStampPath = `${exePath}.sha256`;
         if (fs.existsSync(exePath)) {
-          const sha = computeFileSha256(exePath);
-          this.cachedExePath = exePath;
-          this.cachedExeSha256 = sha;
-          return exePath;
+          const expectedDevSha = readStampFile(devStampPath);
+          if (verifyBinaryIntegrity(exePath, expectedDevSha)) {
+            this.cachedExePath = exePath;
+            this.cachedExeSha256 = expectedDevSha;
+            return exePath;
+          }
+          // Reject untrusted, symlinked, or tampered dev-mode binary
+          suiteLogger.warn('telemetry-service', `Dev-mode telemetry binary failed SHA-256 stamp verification; removing ${exePath}`);
+          try { fs.unlinkSync(exePath); } catch {}
+          try { if (fs.existsSync(devStampPath)) fs.unlinkSync(devStampPath); } catch {}
         }
 
         const cscPath = CSC_CANDIDATES.find(p => fs.existsSync(p));
@@ -438,32 +478,52 @@ class NativeTelemetryService extends EventEmitter {
 
         try {
           for (const f of fs.readdirSync(binDir)) {
-            if (f.startsWith('sn_telemetry_') && f.endsWith('.exe') && f !== `sn_telemetry_${shortSrcHash}.exe`) {
+            if (
+              f.startsWith('sn_telemetry_') &&
+              (f.endsWith('.exe') || f.endsWith('.exe.sha256')) &&
+              f !== `sn_telemetry_${shortSrcHash}.exe` &&
+              f !== `sn_telemetry_${shortSrcHash}.exe.sha256`
+            ) {
               try { fs.unlinkSync(path.join(binDir, f)); } catch {}
             }
           }
         } catch {}
 
-        const tmpCs = path.join(binDir, `sn_telemetry_${shortSrcHash}.cs`);
-        fs.writeFileSync(tmpCs, src, 'utf8');
+        const tmpCs = path.join(binDir, `sn_telemetry_${shortSrcHash}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.cs`);
+        const tmpOutExe = path.join(binDir, `sn_telemetry_${shortSrcHash}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp.exe`);
+        fs.writeFileSync(tmpCs, src, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
 
-        const args = buildCscArgs(exePath, tmpCs);
+        const args = buildCscArgs(tmpOutExe, tmpCs);
 
-        const compiled = await new Promise((resolve) => {
+        const compileRes = await new Promise((resolve) => {
           execFile(
             cscPath,
             args,
             { windowsHide: true, timeout: 30000 },
-            (err) => resolve(!err && fs.existsSync(exePath))
+            (err, stdout, stderr) => resolve({
+              ok: !err && fs.existsSync(tmpOutExe),
+              err,
+              output: String(stderr || stdout || '').trim()
+            })
           );
         });
 
         try { fs.unlinkSync(tmpCs); } catch {}
-        if (compiled) {
-          const devSha = computeFileSha256(exePath);
-          this.cachedExePath = exePath;
-          this.cachedExeSha256 = devSha;
-          return exePath;
+        if (compileRes.ok) {
+          try {
+            fs.renameSync(tmpOutExe, exePath);
+            const devSha = computeFileSha256(exePath);
+            fs.writeFileSync(devStampPath, devSha, 'utf8');
+            this.cachedExePath = exePath;
+            this.cachedExeSha256 = devSha;
+            return exePath;
+          } catch (renameErr) {
+            try { if (fs.existsSync(tmpOutExe)) fs.unlinkSync(tmpOutExe); } catch {}
+            suiteLogger.warn('telemetry-service', `Atomic rename of dev telemetry binary failed: ${renameErr?.message || renameErr}`);
+          }
+        } else {
+          try { if (fs.existsSync(tmpOutExe)) fs.unlinkSync(tmpOutExe); } catch {}
+          suiteLogger.warn('telemetry-service', `Dev csc.exe compilation failed: ${compileRes.output || compileRes.err?.message || 'unknown error'}`);
         }
         if (prebuiltValid) {
           this.cachedExePath = prebuiltExe;
@@ -471,7 +531,8 @@ class NativeTelemetryService extends EventEmitter {
           return prebuiltExe;
         }
         return null;
-      } catch {
+      } catch (err) {
+        suiteLogger.warn('telemetry-service', `ensureCompiledBinary error: ${err?.message || err}`);
         return null;
       } finally {
         if (!writePrebuilt) {
@@ -603,6 +664,10 @@ class NativeTelemetryService extends EventEmitter {
       return;
     }
 
+    if (Date.now() < this.circuitOpenUntil) {
+      return;
+    }
+
     const ctx = await this.getExecutionContext(options);
     const exePath = await this.ensureCompiledBinary(options);
     if (this.isStopping || (!this.wantHw && !this.wantBw && !this.wantAppBw) || this.proc) return;
@@ -611,6 +676,7 @@ class NativeTelemetryService extends EventEmitter {
 
     try {
       this.buffer = '';
+      this.stdoutDecoder = new StringDecoder('utf8');
       const child = spawn(verifiedExe, [], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore']
@@ -628,7 +694,16 @@ class NativeTelemetryService extends EventEmitter {
       child.stdout.on('data', (chunk) => {
         if (this.isStopping || this.proc !== child) return;
         this.lastOutputAt = Date.now();
-        this.buffer += chunk.toString('utf8');
+        const text = typeof chunk === 'string' ? chunk : this.stdoutDecoder.write(chunk);
+        this.buffer += text;
+        if (Buffer.byteLength(this.buffer, 'utf8') > MAX_STDOUT_BUFFER_BYTES) {
+          suiteLogger.warn('telemetry-service', `Telemetry stdout buffer exceeded ${MAX_STDOUT_BUFFER_BYTES} bytes; dropping partial buffer.`);
+          const lastNl = this.buffer.lastIndexOf('\n');
+          this.buffer = lastNl >= 0 ? this.buffer.slice(lastNl + 1) : '';
+          if (Buffer.byteLength(this.buffer, 'utf8') > MAX_STDOUT_BUFFER_BYTES) {
+            this.buffer = '';
+          }
+        }
         const lines = this.buffer.split(/\r?\n/);
         this.buffer = lines.pop() || '';
         for (const raw of lines) {
@@ -646,10 +721,31 @@ class NativeTelemetryService extends EventEmitter {
 
       child.on('exit', () => {
         if (this.proc !== child) return;
+        const ranForMs = this.procStartedAt ? (Date.now() - this.procStartedAt) : 0;
         this.proc = null;
         this.buffer = '';
+        this.stdoutDecoder = new StringDecoder('utf8');
         if (!this.isStopping && (this.wantHw || this.wantBw || this.wantAppBw)) {
-          this.restartTimer = setTimeout(() => this.syncProcess(), 2500);
+          if (ranForMs >= STABLE_RUN_RESET_MS) {
+            this.restartAttempts = 0;
+          } else {
+            this.restartAttempts += 1;
+          }
+          if (this.restartAttempts >= MAX_RESTART_ATTEMPTS_BEFORE_BREAK) {
+            this.circuitOpenUntil = Date.now() + CIRCUIT_BREAKER_COOLDOWN_MS;
+            this.restartAttempts = 0;
+            suiteLogger.warn('telemetry-service', `Telemetry helper crashed repeatedly; pausing restarts for ${CIRCUIT_BREAKER_COOLDOWN_MS / 1000}s.`);
+            this.restartTimer = setTimeout(() => {
+              this.circuitOpenUntil = 0;
+              this.syncProcess();
+            }, CIRCUIT_BREAKER_COOLDOWN_MS);
+            if (typeof this.restartTimer.unref === 'function') this.restartTimer.unref();
+            return;
+          }
+          const delayIdx = Math.min(RESTART_BACKOFF_MS.length - 1, Math.max(0, this.restartAttempts - 1));
+          const delayMs = RESTART_BACKOFF_MS[delayIdx];
+          this.restartTimer = setTimeout(() => this.syncProcess(), delayMs);
+          if (typeof this.restartTimer.unref === 'function') this.restartTimer.unref();
         }
       });
     } catch {
@@ -706,7 +802,7 @@ class NativeTelemetryService extends EventEmitter {
       const refTs = this.lastOutputAt || this.procStartedAt;
       const stallMs = this.lastOutputAt ? 6500 : 12000;
       if (refTs && (now - refTs) > stallMs) {
-        this.killProc(true);
+        this.killProc(false);
         this.syncProcess();
       }
     }, 5000);
@@ -725,21 +821,37 @@ class NativeTelemetryService extends EventEmitter {
     const p = this.proc;
     this.proc = null;
     this.buffer = '';
+    this.stdoutDecoder = new StringDecoder('utf8');
     if (p) {
       try { p.stdin?.on?.('error', () => {}); } catch {}
       if (immediate) {
         try { if (p.stdin && !p.stdin.destroyed) p.stdin.destroy(); } catch {}
         try { p.kill(); } catch {}
       } else {
+        let sentQuit = false;
         try {
           if (p.stdin && !p.stdin.destroyed && !p.stdin.writableEnded && p.stdin.writable) {
             p.stdin.end('QUIT\n');
+            sentQuit = true;
           }
         } catch {}
-        const forceTimer = setTimeout(() => {
+        if (!sentQuit) {
           try { if (p.stdin && !p.stdin.destroyed) p.stdin.destroy(); } catch {}
           try { if (!p.killed) p.kill(); } catch {}
-        }, 180);
+          return;
+        }
+        const forceTimer = setTimeout(() => {
+          this.pendingKillTimers.delete(forceTimer);
+          try { if (p.stdin && !p.stdin.destroyed) p.stdin.destroy(); } catch {}
+          try { if (!p.killed) p.kill(); } catch {}
+        }, GRACEFUL_QUIT_WAIT_MS);
+        this.pendingKillTimers.add(forceTimer);
+        if (typeof p.once === 'function') {
+          p.once('exit', () => {
+            clearTimeout(forceTimer);
+            this.pendingKillTimers.delete(forceTimer);
+          });
+        }
         if (typeof forceTimer.unref === 'function') forceTimer.unref();
       }
     }
@@ -751,7 +863,7 @@ class NativeTelemetryService extends EventEmitter {
     this.wantBw = false;
     this.wantFps = false;
     this.wantAppBw = false;
-    this.killProc(true);
+    this.killProc(false);
   }
 }
 
@@ -774,6 +886,11 @@ const exportedService = Object.assign(serviceInstance, {
   formatAssemblyVersion,
   readPackageVersion,
   injectAssemblyVersion,
+  RESTART_BACKOFF_MS,
+  MAX_RESTART_ATTEMPTS_BEFORE_BREAK,
+  CIRCUIT_BREAKER_COOLDOWN_MS,
+  MAX_STDOUT_BUFFER_BYTES,
+  GRACEFUL_QUIT_WAIT_MS,
   NativeTelemetryService
 });
 module.exports = exportedService;

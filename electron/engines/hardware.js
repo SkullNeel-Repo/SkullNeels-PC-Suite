@@ -7,6 +7,14 @@ const FRAMETIME_BUFFER_CAP = 1500;
 const FRAMETIME_MIN_LOW_SAMPLES = 100;
 const FRAMETIME_MAX_GAP_MS = 2000;
 
+function sanitizeCsvCell(value) {
+  let str = String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/,/g, ' ');
+  if (/^[=+\-@\t\r\n]/.test(str)) {
+    str = `'${str}`;
+  }
+  return str;
+}
+
 function computeFrameTimeMetrics(samplesMs) {
   if (!Array.isArray(samplesMs) || samplesMs.length === 0) {
     return { count: 0, avgFrameTimeMs: null, fps1Low: null, fps01Low: null };
@@ -211,7 +219,17 @@ class LiveHardwareMonitor extends EventEmitter {
     const srcParts = [];
     if (cpuTemp !== null) srcParts.push(hasMahm ? 'MAHM' : 'ACPI');
     if (etwStatus === 0) srcParts.push('ETW');
-    if (validGpuTemp !== null && !hasMahm) srcParts.push('NVML');
+    if (validGpuTemp !== null && !hasMahm) {
+      if (/nvidia|geforce|rtx|gtx|quadro|tesla/i.test(parsedGpuName)) {
+        srcParts.push('NVML');
+      } else if (/amd|radeon|rx\s?\d/i.test(parsedGpuName)) {
+        srcParts.push('ADL');
+      } else if (/intel|arc|iris|uhd/i.test(parsedGpuName)) {
+        srcParts.push('Intel GPU');
+      } else {
+        srcParts.push('GPU');
+      }
+    }
     const sourceLabel = srcParts.length > 0 ? srcParts.join(' + ') : 'User-Mode OS';
 
     this.current = {
@@ -281,7 +299,7 @@ class LiveHardwareMonitor extends EventEmitter {
     const header = 'timestamp_iso,app,fps,frame_time_ms,fps_1_low,fps_01_low,cpu_temp_c,gpu_temp_c,cpu_usage_pct,gpu_usage_pct,throttled';
     const rows = samples.map(s => [
       new Date(s.ts || Date.now()).toISOString(),
-      String(s.app || '').replace(/,/g, ' '),
+      sanitizeCsvCell(s.app || ''),
       s.fps ?? '',
       s.frameTimeMs ?? '',
       s.fps1Low ?? '',
@@ -332,7 +350,11 @@ class LiveHardwareMonitor extends EventEmitter {
     this.isStopping = true;
     this.demandActive = false;
     this.overlayActive = false;
-    telemetryService.stop();
+    if (typeof telemetryService.removeListener === 'function') {
+      telemetryService.removeListener('hw', this._onHwLine);
+    }
+    telemetryService.setHwDemand(false);
+    telemetryService.setFpsDemand(false);
   }
 }
 
@@ -414,6 +436,7 @@ module.exports.LiveHardwareMonitor = LiveHardwareMonitor;
 module.exports.FrameTimeRingBuffer = FrameTimeRingBuffer;
 module.exports.computeFrameTimeMetrics = computeFrameTimeMetrics;
 module.exports.computeFrameSessionSummary = computeFrameSessionSummary;
+module.exports.sanitizeCsvCell = sanitizeCsvCell;
 module.exports.FRAMETIME_BUFFER_CAP = FRAMETIME_BUFFER_CAP;
 module.exports.FRAMETIME_MIN_LOW_SAMPLES = FRAMETIME_MIN_LOW_SAMPLES;
 module.exports.FRAMETIME_MAX_GAP_MS = FRAMETIME_MAX_GAP_MS;

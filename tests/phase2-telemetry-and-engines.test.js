@@ -25,7 +25,7 @@ test('telemetry_native.cs eliminates 24.9-day Environment.TickCount wraparound, 
   assert.match(cs, /LOAD_LIBRARY_SEARCH_SYSTEM32/);
   assert.match(cs, /_nvmlDevices/);
   assert.match(cs, /atiadlxx\.dll/i);
-  assert.match(cs, /ControlLib\.dll/i);
+  assert.doesNotMatch(cs, /ControlLib\.dll/i);
   assert.match(cs, /RefreshPdhGpuEngineInstances|engtype_3D/);
 });
 

@@ -145,11 +145,12 @@ class LiveBandwidthMonitor extends EventEmitter {
   startStaleWatchdog() {
     if (this.watchdogTimer) return;
     this.watchdogTimer = setInterval(() => {
-      if (!this.demandActive || this.isStopping) return;
+      if (this.isStopping || (!this.demandActive && !this.appBwActive)) return;
       const now = Date.now();
-      if (this.lastEmitAt > 0 && (now - this.lastEmitAt) > 4500 &&
+      if (this.demandActive && this.lastEmitAt > 0 && (now - this.lastEmitAt) > 4500 &&
           (this.current.downBytesPerSec > 0 || this.current.upBytesPerSec > 0)) {
-        // Clear stale non-zero rates to 0 B/s if stream paused unexpectedly, keeping session totals
+        // Clear stale non-zero rates to 0 B/s and reset baseline so next tick cannot spike
+        this.lastSample = null;
         this.current = {
           ...this.current,
           downBytesPerSec: 0,
@@ -167,6 +168,15 @@ class LiveBandwidthMonitor extends EventEmitter {
           updatedAt: now
         };
         this.emit('traffic', this.current);
+      }
+      if (this.appBwActive && this.appBwCurrent.updatedAt > 0 && (now - this.appBwCurrent.updatedAt) > 6000 &&
+          (this.appBwCurrent.processes.length > 0 || this.appBwCurrent.etwStatus === 0)) {
+        this.appBwCurrent = {
+          ...this.appBwCurrent,
+          processes: [],
+          updatedAt: now
+        };
+        this.emit('appBandwidth', this.appBwCurrent);
       }
     }, 4500);
     if (typeof this.watchdogTimer.unref === 'function') this.watchdogTimer.unref();
@@ -277,7 +287,7 @@ class LiveBandwidthMonitor extends EventEmitter {
     if (this.isStopping) return;
     if (!needed) {
       this.lastSample = null;
-      this.stopStaleWatchdog();
+      if (!this.appBwActive) this.stopStaleWatchdog();
     } else {
       this.startStaleWatchdog();
     }
@@ -307,9 +317,12 @@ class LiveBandwidthMonitor extends EventEmitter {
     if (this.isStopping) return;
     if (!needed) {
       this.appBwCurrent = { etwStatus: -1, processes: [], updatedAt: 0 };
+      if (!this.demandActive) this.stopStaleWatchdog();
       if (changed) {
         this.emit('appBandwidth', this.appBwCurrent);
       }
+    } else {
+      this.startStaleWatchdog();
     }
     telemetryService.setAppBwDemand(needed);
   }
@@ -325,6 +338,10 @@ class LiveBandwidthMonitor extends EventEmitter {
     this.appBwCurrent = { etwStatus: -1, processes: [], updatedAt: 0 };
     this.lastSample = null;
     this.stopStaleWatchdog();
+    if (typeof telemetryService.removeListener === 'function') {
+      telemetryService.removeListener('bw', this._onBwLine);
+      telemetryService.removeListener('appbw', this._onAppBwLine);
+    }
     telemetryService.setBwDemand(false);
     telemetryService.setAppBwDemand(false);
   }
