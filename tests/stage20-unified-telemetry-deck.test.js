@@ -153,12 +153,9 @@ test('Unified HUD: overlay.html strict CSP, logo watermark, frosted glass blur, 
   assert.ok(compactHtml.includes('cFgBadge') && compactHtml.includes('cPingWrap'), 'Compact must keep conditional FG badge and game ping');
   // Green dot must be removed from ALL three modes (Compact, Important, Detailed)
   assert.ok(!html.includes('enigma-dot'), 'overlay.html must not include green dot in any mode');
-  assert.ok(!/bg-emerald-400/.test(gallerySrc.slice(gallerySrc.indexOf('function DeckCardPreview'), gallerySrc.indexOf('export default function HudStyleGallery'))), 'HudStyleGallery DeckCardPreview must not include green dot in any mode');
   // No internal labels (ETW, Flip, 0-HOOK, 0-Hook, Present) in any HUD view
-  const hudPreviewSrc = gallerySrc.slice(gallerySrc.indexOf('const PREVIEW_SCENARIOS'), gallerySrc.indexOf('export default function HudStyleGallery'));
   assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(html), 'overlay.html must not display internal labels');
   assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(rendererSrc), 'overlay-renderer.js must not display internal labels');
-  assert.ok(!/\bETW\b|0-HOOK|0-Hook|\bFlip\b|\bPresent\b/i.test(hudPreviewSrc), 'HudStyleGallery preview must not display internal labels');
   // Important & Detailed must still retain their ms / 1%
   assert.ok(html.includes('id="i1Low"') && html.includes('id="d1Low"'));
 
@@ -236,7 +233,7 @@ test('Unified HUD: refined zero-hook resolveFrameGenInfo handles delta guard, in
   const gallery = fs.readFileSync(path.join(ROOT, 'src', 'components', 'gaming', 'HudStyleGallery.jsx'), 'utf8');
   assert.ok(html.includes('cFgBadge') && html.includes('iFgBadge') && html.includes('dFgBadge'));
   assert.ok(renderer.includes('badgeText') && renderer.includes('rendered FPS'));
-  assert.ok(gallery.includes('framegen:') && gallery.includes('computeFrameGenPreview'));
+  assert.ok(!gallery.includes('Simulated Game Frame'), 'Simulated game frame preview stage should be removed');
   assert.ok(!/DLSS\s*\dx/i.test(html) && !/DLSS\s*\dx/i.test(gallery));
 });
 
