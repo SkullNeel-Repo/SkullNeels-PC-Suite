@@ -1,5 +1,5 @@
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
-const { parseLastJsonPayload } = require('./engine-utils');
+const { parseLastJsonPayload, resolveSystemBinary } = require('./engine-utils');
 const anticheatGuard = require('./anticheat-guard');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -10,6 +10,7 @@ const installedAppsCache = createTtlCache(45000);
 
 // Active uninstaller process handle so the UI can force-advance or inspect status
 let activeUninstallSkip = null;
+let activeUninstallToken = 0;
 
 // Common generic tokens/publishers that must NEVER trigger fuzzy folder or registry deletion on their own
 const GENERIC_TOKENS = new Set([
@@ -692,8 +693,8 @@ async function closeApplicationProcesses(pids = []) {
  * Allows the UI to force-advance out of waiting for an uninstaller child process.
  */
 function skipWaitingNativeUninstaller() {
-  if (typeof activeUninstallSkip === 'function') {
-    activeUninstallSkip();
+  if (activeUninstallSkip && typeof activeUninstallSkip.fn === 'function') {
+    activeUninstallSkip.fn();
     return { success: true };
   }
   return { success: false };
@@ -833,17 +834,24 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
     let spawnedPid = null;
     let forceAdvanceTimer = null;
 
+    const myToken = ++activeUninstallToken;
+
     const finish = (payload) => {
       if (settled) return;
       settled = true;
-      activeUninstallSkip = null;
+      if (activeUninstallSkip && activeUninstallSkip.token === myToken) {
+        activeUninstallSkip = null;
+      }
       if (forceAdvanceTimer) clearTimeout(forceAdvanceTimer);
       resolve(payload);
     };
 
-    activeUninstallSkip = () => {
-      emit('native', 'warn', 'User manually advanced past waiting for background uninstaller worker.');
-      finish({ exitCode: 0, forcedSkip: true, pid: spawnedPid });
+    activeUninstallSkip = {
+      token: myToken,
+      fn: () => {
+        emit('native', 'warn', 'User manually advanced past waiting for background uninstaller worker.');
+        finish({ exitCode: 0, forcedSkip: true, pid: spawnedPid });
+      }
     };
 
     try {
@@ -930,7 +938,7 @@ async function runNativeUninstaller(app, options = {}, onProgress) {
     `;
     const elevRes = await runPowerShell(elevatedScript);
     try {
-      const parsedElev = JSON.parse(elevRes.stdout || '{}');
+      const parsedElev = parseLastJsonPayload(elevRes.stdout || '', null);
       const safeElev = parsedElev && typeof parsedElev === 'object' ? parsedElev : {};
       execResult = {
         exitCode: safeElev.ExitCode ?? (safeElev.Success ? 0 : 1),
@@ -1037,6 +1045,8 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     $publisher = $scanCfg.publisher
     $exeHint = $scanCfg.exeHint
     $matchNames = @($scanCfg.matchNames)
+    $installDirNorm = if ($installDir) { $installDir.TrimEnd('\\', '/') } else { '' }
+    $installDirRegex = if ($installDirNorm -and $installDirNorm.Length -ge 12) { '(?i)(?:^|["\\s=;,])' + [regex]::Escape($installDirNorm) + '(?:[\\\\/"]|$|\\s)' } else { '' }
 
     $regItems = New-Object 'System.Collections.Generic.List[object]'
     $regSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -1106,8 +1116,16 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
           $vName = $_.Name
           $vVal = [string]$_.Value
           $hit = $false
-          if ($installDir -and $installDir.Length -ge 12 -and $vVal -like "*$installDir*") { $hit = $true }
-          elseif ($matchNames | Where-Object { $vName -eq $_ -or $vVal -match ([regex]::Escape($_)) }) { $hit = $true }
+          if ($installDirRegex -and $vVal -match $installDirRegex) { $hit = $true }
+          elseif ($matchNames | Where-Object {
+            if (-not $_) { return $false }
+            if ($vName -ieq $_) { return $true }
+            if ($_.Length -ge 4) {
+              $tokRe = '(?i)(?:^|[\\\\/"''\\s_-])' + [regex]::Escape($_) + '(?:[\\\\/"''\\s._-]|$)'
+              if ($vVal -match $tokRe) { return $true }
+            }
+            return $false
+          }) { $hit = $true }
           if ($hit) {
             Add-RegItem $rk $vName "VALUE" "Orphan Startup Entry" $vVal
           }
@@ -1127,7 +1145,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
             $pItem = Get-ItemProperty -LiteralPath $_.PSPath
             $defVal = [string]$pItem.'(default)'
             $pathVal = [string]$pItem.Path
-            if (($installDir -and ($defVal -like "*$installDir*" -or $pathVal -like "*$installDir*")) -or ($exeHint -and $_.PSChildName -eq "$exeHint.exe")) {
+            if (($installDirRegex -and ($defVal -match $installDirRegex -or $pathVal -match $installDirRegex)) -or ($exeHint -and $_.PSChildName -ieq "$exeHint.exe")) {
               $cleanSub = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
               Add-RegItem $cleanSub "" "KEY" "Registered App Path" $defVal
             }
@@ -1135,11 +1153,11 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
         }
       }
 
-      if ($installDir -and $installDir.Length -ge 12) {
+      if ($installDirRegex) {
         $muiKey = "HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache"
         if (Test-Path -LiteralPath $muiKey) {
           $muiProps = Get-ItemProperty -LiteralPath $muiKey
-          $muiProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -like "*$installDir*" } | ForEach-Object {
+          $muiProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -match $installDirRegex } | ForEach-Object {
             Add-RegItem $muiKey $_.Name "VALUE" "Shell MuiCache Trace" ([string]$_.Value)
           }
         }
@@ -1147,7 +1165,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
         $compatKey = "HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Compatibility Assistant\\Store"
         if (Test-Path -LiteralPath $compatKey) {
           $cProps = Get-ItemProperty -LiteralPath $compatKey
-          $cProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -like "*$installDir*" } | ForEach-Object {
+          $cProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -match $installDirRegex } | ForEach-Object {
             Add-RegItem $compatKey $_.Name "VALUE" "Program Compatibility Trace" $_.Name
           }
         }
@@ -1156,7 +1174,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
         Get-ChildItem "HKLM:\\SYSTEM\\CurrentControlSet\\Services" | ForEach-Object {
           if ($_.PSChildName -match $acProtectedSvcPattern) { return }
           $img = [string](Get-ItemProperty -LiteralPath $_.PSPath).ImagePath
-          if ($img -and $img -like "*$installDir*") {
+          if ($img -and $img -match $installDirRegex) {
             $svcPath = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
             Add-RegItem $svcPath "" "KEY" "Residual Windows Service ($($_.PSChildName))" $img
           }
@@ -1165,11 +1183,11 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     }
 
     # 5. Advanced: Classes protocol handlers & Firewall Rules referencing installDir
-    if ($mode -eq 'advanced' -and $installDir -and $installDir.Length -ge 12) {
+    if ($mode -eq 'advanced' -and $installDirRegex) {
       $fwKey = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\FirewallRules"
       if (Test-Path -LiteralPath $fwKey) {
         $fwProps = Get-ItemProperty -LiteralPath $fwKey
-        $fwProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and ([string]$_.Value) -like "*$installDir*" } | Select-Object -First 40 | ForEach-Object {
+        $fwProps.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and ([string]$_.Value) -match $installDirRegex } | Select-Object -First 40 | ForEach-Object {
           Add-RegItem $fwKey $_.Name "VALUE" "Orphan Firewall Rule" ([string]$_.Value)
         }
       }
@@ -1178,7 +1196,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
         $cmdKey = Join-Path $_.PSPath "shell\\open\\command"
         if (Test-Path -LiteralPath $cmdKey) {
           $cmdVal = [string](Get-ItemProperty -LiteralPath $cmdKey).'(default)'
-          if ($cmdVal -and $cmdVal -like "*$installDir*") {
+          if ($cmdVal -and $cmdVal -match $installDirRegex) {
             $clsPath = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
             Add-RegItem $clsPath "" "KEY" "File/Protocol Class Handler ($($_.PSChildName))" $cmdVal
           }
@@ -1198,7 +1216,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
             $smCmd = Join-Path $_.PSPath "command"
             if (Test-Path -LiteralPath $smCmd) {
               $smVal = [string](Get-ItemProperty -LiteralPath $smCmd).'(default)'
-              if ($smVal -and $smVal -like "*$installDir*") {
+              if ($smVal -and $smVal -match $installDirRegex) {
                 $smPath = ($_.PSPath -replace '^Microsoft\\.PowerShell\\.Core\\\\Registry::', '')
                 Add-RegItem $smPath "" "KEY" "Explorer Context-Menu Handler ($($_.PSChildName))" $smVal
               }
@@ -1215,7 +1233,7 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
         } | ForEach-Object {
           $taskObj = $_
           $execs = @($taskObj.Actions | ForEach-Object { [string]$_.Execute + ' ' + [string]$_.Arguments }) -join ' '
-          if ($execs -and $execs -like "*$installDir*" -and $execs -notmatch $acTaskPathPattern) {
+          if ($execs -and $execs -match $installDirRegex -and $execs -notmatch $acTaskPathPattern) {
             $tid = "TASK|$($taskObj.TaskPath)|$($taskObj.TaskName)"
             if (-not $regSeen.Contains($tid)) {
               [void]$regSeen.Add($tid)
@@ -1270,43 +1288,50 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
   const fileItems = [];
   const fileSeen = new Set();
 
-  const addFileItem = (candidatePath, kind, reason) => {
+  const addFileItem = async (candidatePath, kind, reason, defaultChecked = true) => {
     const resolved = normalizePathSafe(candidatePath);
     if (!resolved || fileSeen.has(resolved.toLowerCase())) return;
     if (isProtectedPath(resolved)) return;
-    if (!fs.existsSync(resolved)) return;
+    let stat = null;
+    try {
+      stat = await fs.promises.lstat(resolved);
+    } catch {
+      return;
+    }
     fileSeen.add(resolved.toLowerCase());
 
     let sizeBytes = 0;
     let itemCount = 0;
     try {
-      const stat = fs.statSync(resolved);
-      if (stat.isFile()) {
+      if (stat.isSymbolicLink()) {
+        itemCount = 1;
+      } else if (stat.isFile()) {
         sizeBytes = stat.size;
         itemCount = 1;
       } else if (stat.isDirectory()) {
-        // Bounded recursive measurement (up to 4000 files per leftover folder so large folders stay snappy)
-        const measure = (dir, depth = 0) => {
+        // Bounded async recursive measurement (up to 4000 items so UI/main thread stay responsive)
+        const measure = async (dir, depth = 0) => {
           if (depth > 8 || itemCount > 4000) return;
-          try {
-            const entries = fs.readdirSync(dir, { withFileTypes: true });
-            for (const ent of entries) {
-              if (itemCount > 4000) break;
-              const full = path.join(dir, ent.name);
-              try {
-                if (ent.isDirectory()) {
-                  itemCount++;
-                  measure(full, depth + 1);
-                } else {
-                  const st = fs.statSync(full);
+          const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+          for (const ent of entries) {
+            if (itemCount > 4000) break;
+            if (ent.isSymbolicLink()) continue;
+            const full = path.join(dir, ent.name);
+            try {
+              if (ent.isDirectory()) {
+                itemCount++;
+                await measure(full, depth + 1);
+              } else {
+                const st = await fs.promises.lstat(full);
+                if (!st.isSymbolicLink()) {
                   sizeBytes += st.size;
                   itemCount++;
                 }
-              } catch {}
-            }
-          } catch {}
+              }
+            } catch {}
+          }
         };
-        measure(resolved, 0);
+        await measure(resolved, 0);
       }
     } catch {}
 
@@ -1318,13 +1343,13 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
       sizeBytes,
       sizeMB: Number((sizeBytes / (1024 * 1024)).toFixed(2)),
       itemCount,
-      checked: true
+      checked: Boolean(defaultChecked)
     });
   };
 
   // A. Install directory
   if (inferredDir) {
-    addFileItem(inferredDir, 'INSTALL_DIR', 'Residual Program Installation Directory');
+    await addFileItem(inferredDir, 'INSTALL_DIR', 'Residual Program Installation Directory', true);
   }
 
   // B. AppData (Roaming, Local, LocalLow), Programs, ProgramData, Documents, Dotfiles, Temp
@@ -1343,36 +1368,36 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     typeof seg === 'string' && seg.trim().length > 0 && seg !== '.' && seg !== '..' && !/[\\/:*?"<>|]/.test(seg);
 
   for (const root of appDataRoots) {
-    if (!root.dir || !fs.existsSync(root.dir)) continue;
+    if (!root.dir) continue;
     for (const mName of exactNames) {
       if (!isSafeLeafName(mName)) continue;
-      addFileItem(path.join(root.dir, mName), root.kind, root.label);
+      await addFileItem(path.join(root.dir, mName), root.kind, root.label, true);
       if (isSafeLeafName(publisher) && publisher !== 'Unknown' && publisher !== mName) {
-        addFileItem(path.join(root.dir, publisher, mName), root.kind, `${publisher} ${root.label}`);
+        await addFileItem(path.join(root.dir, publisher, mName), root.kind, `${publisher} ${root.label}`, true);
       }
     }
   }
 
-  // Moderate + Advanced: User Documents app config folders, user dotfiles & Temp folders
+  // Moderate + Advanced: User Documents app config folders & user dotfiles (unchecked by default for safety) + Temp folders
   if (mode === 'moderate' || mode === 'advanced') {
     const userProfileDir = process.env.USERPROFILE || os.homedir();
     const documentsDir = userProfileDir ? path.join(userProfileDir, 'Documents') : '';
-    if (documentsDir && fs.existsSync(documentsDir)) {
+    if (documentsDir) {
       for (const mName of exactNames) {
         if (!isSafeLeafName(mName) || mName.length < 4) continue;
-        addFileItem(path.join(documentsDir, mName), 'DOCUMENTS', 'Documents App Data Folder');
+        await addFileItem(path.join(documentsDir, mName), 'DOCUMENTS', 'Documents App Data Folder (review before deleting)', false);
       }
     }
     if (userProfileDir && cleanName && cleanName.length >= 4 && !/[\s\\/:*?"<>|]/.test(cleanName)) {
-      addFileItem(path.join(userProfileDir, `.${cleanName}`), 'USER_DOTDIR', 'User Profile Config Folder');
-      addFileItem(path.join(userProfileDir, `.${cleanName.toLowerCase()}`), 'USER_DOTDIR', 'User Profile Config Folder');
+      await addFileItem(path.join(userProfileDir, `.${cleanName}`), 'USER_DOTDIR', 'User Profile Config Folder (review before deleting)', false);
+      await addFileItem(path.join(userProfileDir, `.${cleanName.toLowerCase()}`), 'USER_DOTDIR', 'User Profile Config Folder (review before deleting)', false);
     }
 
     const tempDir = process.env.TEMP || os.tmpdir();
-    if (tempDir && fs.existsSync(tempDir)) {
+    if (tempDir) {
       for (const mName of exactNames) {
         if (!isSafeLeafName(mName)) continue;
-        addFileItem(path.join(tempDir, mName), 'TEMP', 'Residual Installer Temp Folder');
+        await addFileItem(path.join(tempDir, mName), 'TEMP', 'Residual Installer Temp Folder', true);
       }
     }
   }
@@ -1387,6 +1412,8 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
     $ErrorActionPreference = 'SilentlyContinue'
     $scCfg = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("${scCfgB64}")) | ConvertFrom-Json
     $installDir = $scCfg.installDir
+    $installDirNorm = if ($installDir) { $installDir.TrimEnd('\\', '/') } else { '' }
+    $installDirRegex = if ($installDirNorm -and $installDirNorm.Length -ge 12) { '(?i)(?:^|["\\s=;,])' + [regex]::Escape($installDirNorm) + '(?:[\\\\/"]|$|\\s)' } else { '' }
     $matchNames = @($scCfg.matchNames)
     $wsh = New-Object -ComObject WScript.Shell
     $roots = @(
@@ -1404,8 +1431,8 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
             $t = [string]$sc.TargetPath
             $base = $_.BaseName
             if (
-              ($installDir -and $installDir.Length -ge 12 -and $t -like "*$installDir*") -or
-              ($matchNames | Where-Object { $base -eq $_ })
+              ($installDirRegex -and $t -match $installDirRegex) -or
+              ($matchNames | Where-Object { $base -ieq $_ })
             ) {
               $hits += $_.FullName
             }
@@ -1418,10 +1445,10 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
   const scRes = await runPowerShell(shortcutScript);
   try {
     if (scRes.stdout) {
-      const scList = JSON.parse(scRes.stdout);
+      const scList = parseLastJsonPayload(scRes.stdout, []);
       const arr = scList ? (Array.isArray(scList) ? scList : [scList]).filter(p => typeof p === 'string' && p.trim()) : [];
       for (const lnkPath of arr) {
-        addFileItem(lnkPath, 'SHORTCUT', 'Orphan Start Menu / Desktop Shortcut');
+        await addFileItem(lnkPath, 'SHORTCUT', 'Orphan Start Menu / Desktop Shortcut', true);
       }
     }
   } catch {}
@@ -1429,17 +1456,15 @@ async function scanApplicationLeftovers(app, scanMode = 'moderate', onProgress) 
   // D. Advanced: Prefetch files
   if (mode === 'advanced' && exeHint && exeHint.length >= 4) {
     const prefetchDir = path.join(process.env.SystemRoot || 'C:\\Windows', 'Prefetch');
-    if (fs.existsSync(prefetchDir)) {
-      try {
-        const pfFiles = fs.readdirSync(prefetchDir);
-        const prefixUpper = exeHint.toUpperCase() + '-';
-        for (const pf of pfFiles) {
-          if (pf.toUpperCase().startsWith(prefixUpper) && pf.toLowerCase().endsWith('.pf')) {
-            addFileItem(path.join(prefetchDir, pf), 'PREFETCH', 'Windows Prefetch Trace File');
-          }
+    try {
+      const pfFiles = await fs.promises.readdir(prefetchDir);
+      const prefixUpper = exeHint.toUpperCase() + '-';
+      for (const pf of pfFiles) {
+        if (pf.toUpperCase().startsWith(prefixUpper) && pf.toLowerCase().endsWith('.pf')) {
+          await addFileItem(path.join(prefetchDir, pf), 'PREFETCH', 'Windows Prefetch Trace File', true);
         }
-      } catch {}
-    }
+      }
+    } catch {}
   }
 
   const verification = await verifyApplicationRemoved(app);
@@ -1501,7 +1526,7 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
               throw "Refused: protected Windows or anti-cheat service '$svcName' cannot be deleted."
             }
             Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
-            & sc.exe delete $svcName | Out-Null
+            & '${escapePsSingle(resolveSystemBinary('sc.exe'))}' delete $svcName | Out-Null
           }
           if ($t.Kind -eq 'TASK' -and $t.ValueName) {
             if ($t.PSPath -like '\\Microsoft\\Windows\\*' -or $t.ValueName -match $acProtectedSvcPattern) {
@@ -1567,27 +1592,30 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
     if (!resolved || isProtectedPath(resolved)) continue;
 
     try {
-      if (!fs.existsSync(resolved)) {
+      let st = null;
+      try {
+        st = await fs.promises.lstat(resolved);
+      } catch {
         deletedFileCount++;
         emit('purge', 'success', `[ALREADY GONE] ${resolved}`);
         continue;
       }
 
-      const st = fs.lstatSync(resolved);
       if (st.isSymbolicLink()) {
         // Remove the symlink/junction itself without traversing into its target
         try {
-          fs.unlinkSync(resolved);
+          await fs.promises.unlink(resolved);
         } catch {
-          fs.rmdirSync(resolved);
+          await fs.promises.rmdir(resolved);
         }
       } else if (st.isDirectory()) {
-        fs.rmSync(resolved, { recursive: true, force: true });
+        await fs.promises.rm(resolved, { recursive: true, force: true });
       } else {
-        fs.unlinkSync(resolved);
+        await fs.promises.unlink(resolved);
       }
 
-      if (!fs.existsSync(resolved)) {
+      const stillExists = await fs.promises.lstat(resolved).then(() => true, () => false);
+      if (!stillExists) {
         deletedFileCount++;
         freedBytes += item.sizeBytes || st.size || 0;
         emit('purge', 'success', `[DELETED] ${resolved} (${item.sizeMB || 0} MB)`);
@@ -1621,11 +1649,29 @@ async function deleteApplicationLeftovers({ app, registryItems = [], fileItems =
   };
 }
 
-// In-memory icon cache keyed by registryPath || packageFullName || name
+// Bounded in-memory icon cache keyed by registryPath || packageFullName || name
+const MAX_APP_ICON_CACHE = 256;
 const appIconCache = new Map();
+
+function setAppIconCache(key, val) {
+  if (appIconCache.has(key)) appIconCache.delete(key);
+  appIconCache.set(key, val);
+  while (appIconCache.size > MAX_APP_ICON_CACHE) {
+    const oldestKey = appIconCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    appIconCache.delete(oldestKey);
+  }
+}
 
 function getAppCacheKey(app) {
   return app?.registryPath || app?.packageFullName || `${app?.name || ''}|${app?.version || ''}|${app?.scope || ''}`;
+}
+
+function isContainedInsideDir(candidatePath, baseDir) {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedCand = path.resolve(candidatePath);
+  const rel = path.relative(resolvedBase, resolvedCand);
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 /**
@@ -1648,11 +1694,13 @@ function resolveAppxLogoPath(installLocation) {
     if (sq150Match) candidates.push(sq150Match[1]);
 
     for (const rel of candidates) {
-      const cleanRel = rel.replace(/\//g, '\\').trim();
-      const absBase = path.join(installLocation, cleanRel);
+      const cleanRel = rel.replace(/\\/g, path.sep).replace(/\//g, path.sep).trim();
+      const absBase = path.resolve(installLocation, cleanRel);
+      if (!isContainedInsideDir(absBase, installLocation)) continue;
       if (fs.existsSync(absBase)) return absBase;
 
       const dir = path.dirname(absBase);
+      if (!isContainedInsideDir(dir, installLocation) && path.resolve(dir) !== path.resolve(installLocation)) continue;
       const ext = path.extname(absBase) || '.png';
       const stem = path.basename(absBase, ext).toLowerCase();
       if (!fs.existsSync(dir)) continue;
@@ -1668,7 +1716,8 @@ function resolveAppxLogoPath(installLocation) {
           matching.find(f => /targetsize-(48|40|32)(?!_altform-unplated)|scale-(200|150|125)(?!.*contrast)/i.test(f) && !/contrast-black/i.test(f)) ||
           matching.find(f => !/contrast-black|lightunplated/i.test(f)) ||
           matching[0];
-        return path.join(dir, preferred);
+        const finalPath = path.resolve(dir, preferred);
+        if (isContainedInsideDir(finalPath, installLocation)) return finalPath;
       }
     }
   } catch {}
@@ -1792,7 +1841,7 @@ async function getApplicationIcons(apps = []) {
       }
     } catch {}
 
-    appIconCache.set(key, dataUrl || null);
+    setAppIconCache(key, dataUrl || null);
     if (dataUrl) result[key] = dataUrl;
   }
 

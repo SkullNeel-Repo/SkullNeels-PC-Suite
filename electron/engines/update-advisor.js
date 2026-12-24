@@ -147,7 +147,7 @@ async function getUpdateAndDriverAdvisor(options = {}) {
         $_.DeviceClass -in @('DISPLAY', 'NET', 'MEDIA', 'SCSIADAPTER', 'SYSTEM') -and
         $_.DeviceName -and $_.DriverDate -and
         $_.DeviceName -notmatch 'WAN Miniport|Kernel Debug|Composite Bus|Microsoft Basic|Root Enumerator|Direct Access'
-      } | Sort-Object DeviceClass, DeviceName -Unique | Select-Object -First 24 | ForEach-Object {
+      } | Sort-Object DriverDate -Ascending | Select-Object -First 24 | ForEach-Object {
         $iso = ''
         try { $iso = ([DateTime]$_.DriverDate).ToString('yyyy-MM-dd') } catch {}
         [PSCustomObject]@{
@@ -193,8 +193,29 @@ async function getUpdateAndDriverAdvisor(options = {}) {
     `;
 
     const res = await runPs(script);
-    const parsed = parseLastJsonPayload(res?.stdout || '', null);
-    const report = buildUpdateAdvisorReport(parsed || {});
+    const queryFailed = !res || (res.code != null && res.code !== 0) || Boolean(res.error);
+    const parsed = res && res.stdout ? parseLastJsonPayload(res.stdout, null) : null;
+    if (queryFailed || !parsed || typeof parsed !== 'object') {
+      suiteLogger.warn('update-advisor', 'Driver/Update audit failed or returned empty payload.');
+      return {
+        supported: true,
+        overallStatus: 'Unknown',
+        error: 'Unable to query Windows driver and update status.',
+        lastHotfixId: 'Unknown',
+        lastHotfixDate: 'Unknown',
+        hotfixAgeDays: null,
+        pendingUpdatesCount: 0,
+        securityPendingCount: 0,
+        pendingUpdates: [],
+        driversCount: 0,
+        upToDateDriversCount: 0,
+        agingDriversCount: 0,
+        considerDriversCount: 0,
+        drivers: [],
+        inspectedAt: new Date().toISOString()
+      };
+    }
+    const report = buildUpdateAdvisorReport(parsed);
     suiteLogger.info('update-advisor', `Driver/Update audit complete: ${report.overallStatus} (${report.driversCount} drivers, ${report.pendingUpdatesCount} pending).`);
     return report;
   };

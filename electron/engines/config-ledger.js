@@ -9,10 +9,13 @@ const VALID_KINDS = new Set([
   'service_mode',
   'gaming_ultra',
   'dns_adapter',
-  'startup_item'
+  'startup_item',
+  'startup_delay',
+  'startup_toggle'
 ]);
 
 const writeQueues = new Map();
+const inFlightReverts = new Set();
 
 function resolveUserDataDir(userDataPath) {
   if (typeof userDataPath === 'string' && userDataPath.trim()) {
@@ -41,6 +44,8 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function canonicalize(value) {
   if (Array.isArray(value)) {
     return value.map(canonicalize);
@@ -48,6 +53,7 @@ function canonicalize(value) {
   if (value && typeof value === 'object') {
     const sorted = {};
     for (const key of Object.keys(value).sort()) {
+      if (DANGEROUS_KEYS.has(key)) continue;
       if (value[key] !== undefined) {
         sorted[key] = canonicalize(value[key]);
       }
@@ -102,7 +108,15 @@ function parseLedgerText(rawText) {
   const deduped = new Map();
   for (const item of parsed.entries) {
     const norm = normalizeEntry(item);
-    if (norm && !deduped.has(norm.id)) {
+    if (!norm) continue;
+    const prev = deduped.get(norm.id);
+    if (!prev) {
+      deduped.set(norm.id, norm);
+      continue;
+    }
+    const prevTs = Date.parse(prev.updatedAt || prev.firstModifiedAt || '') || 0;
+    const nextTs = Date.parse(norm.updatedAt || norm.firstModifiedAt || '') || 0;
+    if (nextTs >= prevTs) {
       deduped.set(norm.id, norm);
     }
   }
@@ -147,15 +161,26 @@ function writeLedgerAtomicSync(ledgerData, userDataPath) {
   writeFileDurableSync(tmpPath, json);
   fs.renameSync(tmpPath, filePath);
 
-  // Sync verified last-known-good backup atomically
-  const bakTmpPath = `${bakPath}.tmp`;
-  try {
-    writeFileDurableSync(bakTmpPath, json);
-    fs.renameSync(bakTmpPath, bakPath);
-  } catch {
+  // Sync verified last-known-good backup atomically, never clobbering a populated .bak with an empty ledger
+  let skipBackupOverwrite = false;
+  if (normalized.entries.length === 0 && fs.existsSync(bakPath)) {
     try {
-      if (fs.existsSync(bakTmpPath)) fs.unlinkSync(bakTmpPath);
+      const existingBak = parseLedgerText(fs.readFileSync(bakPath, 'utf8'));
+      if (existingBak && existingBak.entries.length > 0) {
+        skipBackupOverwrite = true;
+      }
     } catch {}
+  }
+  if (!skipBackupOverwrite) {
+    const bakTmpPath = `${bakPath}.tmp`;
+    try {
+      writeFileDurableSync(bakTmpPath, json);
+      fs.renameSync(bakTmpPath, bakPath);
+    } catch {
+      try {
+        if (fs.existsSync(bakTmpPath)) fs.unlinkSync(bakTmpPath);
+      } catch {}
+    }
   }
 
   return normalized;
@@ -380,6 +405,37 @@ function getDefaultHandlers(userDataPath) {
         skipLedger: true,
         userDataPath
       });
+    },
+    async startup_delay(entry) {
+      const optimizer = require('./optimizer');
+      const loc = String(entry.originalState?.locationPath || entry.currentState?.locationPath || '').trim();
+      const origEnabled = entry.originalState?.enabled !== false;
+      if (typeof optimizer.cancelDelayedStartupLaunch !== 'function') {
+        return { success: false, error: 'Delayed startup restoration is unavailable.' };
+      }
+      const res = await optimizer.cancelDelayedStartupLaunch(entry.target, loc, {
+        skipLedger: true,
+        userDataPath
+      });
+      if (res?.success && !origEnabled && typeof optimizer.setStartupProgramEnabled === 'function') {
+        return await optimizer.setStartupProgramEnabled(entry.target, loc, false, {
+          skipLedger: true,
+          userDataPath
+        });
+      }
+      return res;
+    },
+    async startup_toggle(entry) {
+      const optimizer = require('./optimizer');
+      const loc = String(entry.originalState?.locationPath || entry.currentState?.locationPath || '').trim();
+      const origEnabled = Boolean(entry.originalState?.enabled);
+      if (typeof optimizer.setStartupProgramEnabled !== 'function') {
+        return { success: false, error: 'Startup toggle restoration is unavailable.' };
+      }
+      return await optimizer.setStartupProgramEnabled(entry.target, loc, origEnabled, {
+        skipLedger: true,
+        userDataPath
+      });
     }
   };
 }
@@ -432,43 +488,69 @@ async function revertLedgerEntry(id, options = {}) {
     return { success: false, id, error: `No revert handler registered for kind "${targetEntry.kind}".` };
   }
 
-  let res;
-  try {
-    res = await handler(cloneJson(targetEntry), { userDataPath });
-  } catch (err) {
-    res = { success: false, error: err?.message || 'Revert operation failed.' };
-  }
-
-  if (!res || !res.success) {
+  const revertKey = `${getLedgerFilePath(userDataPath).toLowerCase()}::${id}`;
+  if (inFlightReverts.has(revertKey)) {
     return {
       success: false,
+      inFlight: true,
       id,
       entry: targetEntry,
-      error: res?.error || `Failed to revert "${targetEntry.label}".`,
-      result: res || null
+      error: `A revert is already in progress for "${targetEntry.label}".`
     };
   }
+  inFlightReverts.add(revertKey);
 
-  return await withLedgerLock(userDataPath, async () => {
-    const ledger = readLedger(userDataPath);
-    const idx = ledger.entries.findIndex(e => e.id === id);
-    if (idx === -1) {
-      return { success: true, id, result: res };
+  try {
+    let res;
+    try {
+      res = await handler(cloneJson(targetEntry), { userDataPath });
+    } catch (err) {
+      res = { success: false, error: err?.message || 'Revert operation failed.' };
     }
-    const now = new Date().toISOString();
-    const cur = ledger.entries[idx];
-    const updated = {
-      ...cur,
-      currentState: cloneJson(cur.originalState),
-      status: 'reverted',
-      revertedAt: now,
-      updatedAt: now
-    };
-    ledger.entries[idx] = updated;
-    ledger.updatedAt = now;
-    writeLedgerAtomicSync(ledger, userDataPath);
-    return { success: true, id, entry: updated, result: res };
-  });
+
+    if (!res || !res.success) {
+      return {
+        success: false,
+        id,
+        entry: targetEntry,
+        error: res?.error || `Failed to revert "${targetEntry.label}".`,
+        result: res || null
+      };
+    }
+
+    return await withLedgerLock(userDataPath, async () => {
+      const ledger = readLedger(userDataPath);
+      const idx = ledger.entries.findIndex(e => e.id === id);
+      if (idx === -1) {
+        return { success: true, id, result: res };
+      }
+      const cur = ledger.entries[idx];
+      if (cur.status !== 'reverted' && !areStatesEqual(cur.currentState, targetEntry.currentState)) {
+        return {
+          success: false,
+          conflict: true,
+          id,
+          entry: cur,
+          error: `Entry "${cur.label}" changed while revert was running; state not marked reverted.`,
+          result: res
+        };
+      }
+      const now = new Date().toISOString();
+      const updated = {
+        ...cur,
+        currentState: cloneJson(cur.originalState),
+        status: 'reverted',
+        revertedAt: now,
+        updatedAt: now
+      };
+      ledger.entries[idx] = updated;
+      ledger.updatedAt = now;
+      writeLedgerAtomicSync(ledger, userDataPath);
+      return { success: true, id, entry: updated, result: res };
+    });
+  } finally {
+    inFlightReverts.delete(revertKey);
+  }
 }
 
 async function revertAllSuiteChanges(options = {}) {

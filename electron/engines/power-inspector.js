@@ -181,12 +181,21 @@ async function inspectPowerAndWake(options = {}) {
       runCfg(['/a'])
     ]);
 
-    const lastWake = parseLastWakeOutput(lastWakeRes.stdout);
-    const wakeTimers = parseWakeTimersOutput(timersRes.stdout);
-    const activeRequests = parsePowerRequestsOutput(reqRes.stdout);
-    const sleepStates = parseSleepStatesOutput(statesRes.stdout);
+    const queryErrors = [];
+    if (!lastWakeRes || lastWakeRes.ok === false) queryErrors.push('lastwake');
+    if (!timersRes || timersRes.ok === false) queryErrors.push('waketimers');
+    if (!reqRes || reqRes.ok === false) queryErrors.push('requests');
+    if (!statesRes || statesRes.ok === false) queryErrors.push('sleep_states');
+
+    const lastWake = parseLastWakeOutput(lastWakeRes?.stdout || '');
+    const wakeTimers = parseWakeTimersOutput(timersRes?.stdout || '');
+    const activeRequests = parsePowerRequestsOutput(reqRes?.stdout || '');
+    const sleepStates = parseSleepStatesOutput(statesRes?.stdout || '');
 
     const advisories = [];
+    if (queryErrors.length > 0) {
+      advisories.push(`Unable to query powercfg (${queryErrors.join(', ')}) — administrator rights or platform support may be required.`);
+    }
     if (activeRequests.length > 0) {
       advisories.push(`${activeRequests.length} active power request(s) are currently blocking display or system sleep.`);
     }
@@ -200,16 +209,22 @@ async function inspectPowerAndWake(options = {}) {
       advisories.push('No active sleep blockers or pending wake timers detected.');
     }
 
-    const drainRiskLevel = activeRequests.length >= 2 || (sleepStates.modernStandbyS0 && wakeTimers.length >= 2)
-      ? 'High'
-      : (activeRequests.length > 0 || wakeTimers.length > 0)
-        ? 'Moderate'
-        : 'Low';
+    const drainRiskLevel = queryErrors.length === 4
+      ? 'Unknown'
+      : activeRequests.length >= 2 || (sleepStates.modernStandbyS0 && wakeTimers.length >= 2)
+        ? 'High'
+        : (activeRequests.length > 0 || wakeTimers.length > 0)
+          ? 'Moderate'
+          : (queryErrors.includes('requests') || queryErrors.includes('waketimers'))
+            ? 'Unknown'
+            : 'Low';
 
-    suiteLogger.info('power-inspector', `Inspected power state: ${sleepStates.sleepModeSummary}, ${activeRequests.length} blocker(s), ${wakeTimers.length} wake timer(s).`);
+    suiteLogger.info('power-inspector', `Inspected power state: ${sleepStates.sleepModeSummary}, ${activeRequests.length} blocker(s), ${wakeTimers.length} wake timer(s), ${queryErrors.length} error(s).`);
 
     return {
       supported: true,
+      partialData: queryErrors.length > 0 && queryErrors.length < 4,
+      ...(queryErrors.length > 0 ? { queryErrors } : {}),
       lastWake,
       wakeTimers,
       activeRequests,

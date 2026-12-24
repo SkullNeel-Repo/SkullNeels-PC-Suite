@@ -65,6 +65,7 @@ function loadMaintenanceState(userDataPath) {
     lastRestorePointNote: '',
     lastStartupDelayAt: 0,
     lastStartupDelayNote: '',
+    lastStartupDelayPoints: 0,
     lastDohEnableAt: 0,
     lastDohEnableNote: ''
   };
@@ -98,6 +99,8 @@ function recordMaintenanceCompletion(kind, userDataPath, meta = {}) {
   } else if (kind === 'delay_startups') {
     next.lastStartupDelayAt = now;
     next.lastStartupDelayNote = note || 'Non-critical startups delayed (+45s)';
+    const pts = Number(meta.pointsRecovered ?? meta.pointsValue);
+    if (Number.isFinite(pts) && pts > 0) next.lastStartupDelayPoints = Math.round(pts);
   } else if (kind === 'enable_doh') {
     next.lastDohEnableAt = now;
     next.lastDohEnableNote = note || 'Cloudflare DoH encryption active';
@@ -165,7 +168,7 @@ function computeSystemHealthScore(snapshot = {}) {
       actions.push({
         id: 'wizard_quick_clean',
         title: 'Run Safe Quick Clean Cache',
-        description: 'Clears Windows temp, browser caches, thumbnails, and stale logs safely without touching personal files.',
+        description: 'Clears Windows temp, browser caches, and stale logs safely without touching personal files or Explorer thumbnails.',
         tier: 'safe_recommended',
         defaultSelected: true,
         actionKind: 'quick_clean',
@@ -207,7 +210,7 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'wizard_quick_clean',
       title: 'Safe Quick Clean Cache',
       pointsRecovered: 5,
-      note: maint.lastQuickCleanNote || 'Temp & thumbnail caches swept',
+      note: maint.lastQuickCleanNote || 'Temp & stale log caches swept',
       completedAt: new Date(maint.lastQuickCleanAt).toISOString()
     });
   } else {
@@ -216,12 +219,12 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'ded_cache_hygiene',
       area: 'Cache Hygiene',
       points: -5,
-      detail: 'Temporary Windows & thumbnail cache sweep due.'
+      detail: 'Temporary Windows & stale cache sweep due.'
     });
     actions.push({
       id: 'wizard_quick_clean',
       title: 'Run Safe Quick Clean Cache',
-      description: 'Light user-mode sweep of Windows temp files, stale logs, and Explorer thumbnails.',
+      description: 'Light user-mode sweep of Windows temp files and stale logs (Explorer thumbnails excluded by default).',
       tier: 'safe_recommended',
       defaultSelected: true,
       actionKind: 'quick_clean',
@@ -252,8 +255,8 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'wizard_review_startup',
       title: 'Delay Non-Critical Startup Apps (+45s)',
       description: `1-click staggers ${enabledStartups.length} modifiable startup apps by +45s after sign-in via Task Scheduler (reversible; protected OS/launcher entries untouched).`,
-      tier: 'safe_recommended',
-      defaultSelected: true,
+      tier: 'optional',
+      defaultSelected: false,
       actionKind: 'delay_startups',
       targetTab: 'optimizer',
       targetSubTab: 'startup',
@@ -272,8 +275,8 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'wizard_review_startup',
       title: 'Trim Boot Startup Queue (+45s Delay)',
       description: `1-click delays excess modifiable startup apps by +45s after logon (non-destructive, Config Ledger tracked, skips protected entries).`,
-      tier: 'safe_recommended',
-      defaultSelected: true,
+      tier: 'optional',
+      defaultSelected: false,
       actionKind: 'delay_startups',
       targetTab: 'optimizer',
       targetSubTab: 'startup',
@@ -284,7 +287,7 @@ function computeSystemHealthScore(snapshot = {}) {
     resolvedActions.push({
       id: 'wizard_review_startup',
       title: 'Delayed Boot Startup Queue',
-      pointsRecovered: 5,
+      pointsRecovered: Number(maint.lastStartupDelayPoints) > 0 ? Number(maint.lastStartupDelayPoints) : 5,
       note: maint.lastStartupDelayNote || 'Excess startups delayed +45s',
       completedAt: new Date(maint.lastStartupDelayAt).toISOString()
     });
@@ -304,8 +307,8 @@ function computeSystemHealthScore(snapshot = {}) {
       id: 'wizard_ram_trim',
       title: 'Safe Working-Set RAM Trim',
       description: 'Reclaims idle standby memory outside active games (100% user-mode, skips anti-cheat/game processes).',
-      tier: 'safe_recommended',
-      defaultSelected: true,
+      tier: 'optional',
+      defaultSelected: false,
       actionKind: 'trim_ram',
       pointsValue: 10,
       impact: 'Medium'
@@ -427,7 +430,7 @@ function computeSystemHealthScore(snapshot = {}) {
       title: 'Enable Encrypted DNS-over-HTTPS (DoH)',
       description: '1-click enables Cloudflare 1.1.1.1 + native Windows DoH encryption on your primary adapter (fully reversible in Config Ledger).',
       tier: 'safe_recommended',
-      defaultSelected: true,
+      defaultSelected: false,
       actionKind: 'enable_doh',
       targetTab: 'network',
       targetSubTab: 'dns',

@@ -5,7 +5,9 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const { Worker } = require('worker_threads');
 const { getCanonicalUserDataDir } = require('./app-paths');
+const { resolveSystemBinary } = require('./engine-utils');
 const anticheatGuard = require('./anticheat-guard');
 
 const execFileAsync = promisify(execFile);
@@ -168,10 +170,52 @@ function parseArpOutput(rawText, { localIps = [], gatewayIp = '' } = {}) {
   });
 }
 
+function ipv4ToInt(ip) {
+  const parts = String(ip || '').trim().split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0);
+}
+
+function intToIpv4(num) {
+  const n = num >>> 0;
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
+
+function netmaskToPrefix(netmask) {
+  const maskInt = ipv4ToInt(netmask);
+  if (maskInt === null) return 24;
+  let bits = 0;
+  for (let i = 31; i >= 0; i--) {
+    if ((maskInt & (1 << i)) !== 0) bits++;
+    else break;
+  }
+  return bits;
+}
+
+function isIpInSubnet(ip, networkAddr, netmask) {
+  const ipInt = ipv4ToInt(ip);
+  const netInt = ipv4ToInt(networkAddr);
+  const maskInt = ipv4ToInt(netmask);
+  if (ipInt === null || netInt === null || maskInt === null) return false;
+  return ((ipInt & maskInt) >>> 0) === ((netInt & maskInt) >>> 0);
+}
+
+async function runBoundedConcurrency(items, limit, fn) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  let idx = 0;
+  const count = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (idx < items.length) {
+      const item = items[idx++];
+      try { await fn(item); } catch {}
+    }
+  }));
+}
+
 async function detectDefaultGatewayWindows() {
   if (process.platform !== 'win32') return '';
   try {
-    const { stdout } = await execFileAsync('route.exe', ['print', '0.0.0.0'], {
+    const { stdout } = await execFileAsync(resolveSystemBinary('route.exe'), ['print', '0.0.0.0'], {
       timeout: 3500,
       windowsHide: true
     });
@@ -187,7 +231,7 @@ async function probePingOnce(ip) {
   const args = process.platform === 'win32'
     ? ['-n', '1', '-w', '350', ip]
     : ['-c', '1', '-W', '1', ip];
-  const bin = process.platform === 'win32' ? 'ping.exe' : 'ping';
+  const bin = process.platform === 'win32' ? resolveSystemBinary('ping.exe') : 'ping';
   const t0 = Date.now();
   try {
     const { stdout } = await execFileAsync(bin, args, { timeout: 900, windowsHide: true });
@@ -202,37 +246,62 @@ async function probePingOnce(ip) {
 async function scanLanDevices() {
   const startedAt = Date.now();
   const ifaces = os.networkInterfaces();
+  const candidates = [];
   const localIps = [];
-  let primarySubnet = '';
-  let localMac = '';
 
   for (const [, entries] of Object.entries(ifaces)) {
     for (const info of entries || []) {
       if (info && info.family === 'IPv4' && !info.internal) {
         localIps.push(info.address);
-        if (!primarySubnet) {
-          const parts = info.address.split('.');
-          primarySubnet = `${parts[0]}.${parts[1]}.${parts[2]}`;
-          localMac = normalizeMac(info.mac || '');
-        }
+        candidates.push({
+          address: info.address,
+          netmask: info.netmask || '255.255.255.0',
+          mac: normalizeMac(info.mac || '')
+        });
       }
     }
   }
 
   const gatewayIp = await detectDefaultGatewayWindows();
 
-  // Gentle quick sweep of common router/DHCP range (.1-.32 + gateway) to refresh ARP cache without CPU spikes
-  if (primarySubnet) {
-    const quickTargets = new Set();
-    if (gatewayIp) quickTargets.add(gatewayIp);
-    for (let i = 1; i <= 24; i++) quickTargets.add(`${primarySubnet}.${i}`);
-    const batch = Array.from(quickTargets);
-    await Promise.allSettled(batch.map((ip) => probePingOnce(ip)));
+  // Prefer the interface whose real subnet contains the default gateway
+  let primaryIface = gatewayIp
+    ? candidates.find((c) => isIpInSubnet(gatewayIp, c.address, c.netmask))
+    : null;
+  if (!primaryIface && candidates.length > 0) primaryIface = candidates[0];
+
+  const primaryLocalIp = primaryIface?.address || localIps[0] || '';
+  const primaryNetmask = primaryIface?.netmask || '255.255.255.0';
+  const primaryPrefix = netmaskToPrefix(primaryNetmask);
+  const localMac = primaryIface?.mac || '';
+  let subnetDisplay = 'Local LAN';
+
+  if (primaryIface) {
+    const ipInt = ipv4ToInt(primaryIface.address);
+    const maskInt = ipv4ToInt(primaryNetmask);
+    if (ipInt !== null && maskInt !== null) {
+      const netInt = (ipInt & maskInt) >>> 0;
+      const bcastInt = (netInt | (~maskInt >>> 0)) >>> 0;
+      subnetDisplay = `${intToIpv4(netInt)}/${primaryPrefix}`;
+
+      // Bounded gentle quick sweep of up to 24 host addresses + gateway to refresh ARP cache
+      const quickTargets = new Set();
+      if (gatewayIp && isIpInSubnet(gatewayIp, primaryIface.address, primaryNetmask)) {
+        quickTargets.add(gatewayIp);
+      }
+      const firstHost = netInt + 1;
+      const lastHost = Math.min(bcastInt - 1, firstHost + 23);
+      for (let h = firstHost; h <= lastHost; h++) {
+        const candidateIp = intToIpv4(h);
+        if (candidateIp !== primaryLocalIp) quickTargets.add(candidateIp);
+      }
+      await runBoundedConcurrency(Array.from(quickTargets), 6, (ip) => probePingOnce(ip));
+    }
   }
 
   let arpRaw = '';
   try {
-    const bin = process.platform === 'win32' ? 'arp.exe' : 'arp';
+    const bin = process.platform === 'win32' ? resolveSystemBinary('arp.exe') : 'arp';
     const { stdout } = await execFileAsync(bin, ['-a'], { timeout: 5000, windowsHide: true });
     arpRaw = String(stdout || '');
   } catch {
@@ -242,10 +311,10 @@ async function scanLanDevices() {
   const devices = parseArpOutput(arpRaw, { localIps, gatewayIp });
 
   // Ensure this PC is always represented in the list
-  if (localIps[0] && !devices.some((d) => d.isLocalHost)) {
+  if (primaryLocalIp && !devices.some((d) => d.isLocalHost)) {
     const vendor = lookupMacVendor(localMac);
     devices.unshift({
-      ip: localIps[0],
+      ip: primaryLocalIp,
       mac: localMac || 'LOCAL-ADAPTER',
       vendor,
       hostname: os.hostname(),
@@ -257,30 +326,28 @@ async function scanLanDevices() {
     });
   }
 
-  // Enrich up to 24 discovered devices with reverse DNS + quick latency in parallel
-  await Promise.allSettled(
-    devices.slice(0, 24).map(async (dev) => {
-      if (!dev.isLocalHost) {
-        const [ms, hosts] = await Promise.all([
-          probePingOnce(dev.ip),
-          dns.reverse(dev.ip).catch(() => [])
-        ]);
-        if (ms !== null) dev.latencyMs = ms;
-        if (Array.isArray(hosts) && hosts[0]) {
-          dev.hostname = String(hosts[0]).replace(/\.local\.?$/i, '');
-          dev.deviceClass = classifyLanDevice(dev);
-        }
+  // Enrich up to 24 discovered devices with bounded concurrency for reverse DNS + latency
+  await runBoundedConcurrency(devices.slice(0, 24), 6, async (dev) => {
+    if (!dev.isLocalHost) {
+      const [ms, hosts] = await Promise.all([
+        probePingOnce(dev.ip),
+        dns.reverse(dev.ip).catch(() => [])
+      ]);
+      if (ms !== null) dev.latencyMs = ms;
+      if (Array.isArray(hosts) && hosts[0]) {
+        dev.hostname = String(hosts[0]).replace(/\.local\.?$/i, '');
+        dev.deviceClass = classifyLanDevice(dev);
       }
-    })
-  );
+    }
+  });
 
   return {
     ok: true,
     scannedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
-    subnet: primarySubnet ? `${primarySubnet}.0/24` : 'Local LAN',
+    subnet: subnetDisplay,
     gatewayIp: gatewayIp || null,
-    localIp: localIps[0] || null,
+    localIp: primaryLocalIp || null,
     devices
   };
 }
@@ -302,12 +369,35 @@ function startupEntryKey(item) {
 function diffStartupSnapshot(currentItems = [], baselineItems = []) {
   const curList = Array.isArray(currentItems) ? currentItems.filter(Boolean) : [];
   const baseList = Array.isArray(baselineItems) ? baselineItems.filter(Boolean) : [];
-  const baseKeys = new Set(baseList.map(startupEntryKey));
-  const curKeys = new Set(curList.map(startupEntryKey));
+  const baseByKey = new Map(baseList.map((item) => [startupEntryKey(item), item]));
+  const curByKey = new Map(curList.map((item) => [startupEntryKey(item), item]));
 
-  const newEntries = curList.filter((item) => !baseKeys.has(startupEntryKey(item)));
-  const removedEntries = baseList.filter((item) => !curKeys.has(startupEntryKey(item)));
-  return { newEntries, removedEntries };
+  const newEntries = [];
+  const changedEntries = [];
+  for (const item of curList) {
+    const key = startupEntryKey(item);
+    const prev = baseByKey.get(key);
+    if (!prev) {
+      newEntries.push(item);
+    } else {
+      const prevCmd = String(prev.command || '').trim();
+      const curCmd = String(item.command || '').trim();
+      const prevEnabled = prev.enabled !== false;
+      const curEnabled = item.enabled !== false;
+      if (prevCmd !== curCmd || prevEnabled !== curEnabled) {
+        changedEntries.push({
+          ...item,
+          previousCommand: prevCmd,
+          previousEnabled: prevEnabled,
+          changeType: prevCmd !== curCmd && prevEnabled !== curEnabled
+            ? 'command_and_state'
+            : (prevCmd !== curCmd ? 'command' : 'enabled')
+        });
+      }
+    }
+  }
+  const removedEntries = baseList.filter((item) => !curByKey.has(startupEntryKey(item)));
+  return { newEntries, removedEntries, changedEntries };
 }
 
 function readJsonSafe(filePath) {
@@ -351,11 +441,12 @@ function getStartupWatchdogStatus(currentItems = []) {
       baselineUpdatedAt: initial.updatedAt,
       totalTracked: curList.length,
       newEntries: [],
-      removedEntries: []
+      removedEntries: [],
+      changedEntries: []
     };
   }
 
-  const { newEntries, removedEntries } = diffStartupSnapshot(curList, saved.entries);
+  const { newEntries, removedEntries, changedEntries } = diffStartupSnapshot(curList, saved.entries);
   return {
     ok: true,
     hasBaseline: true,
@@ -363,7 +454,8 @@ function getStartupWatchdogStatus(currentItems = []) {
     baselineUpdatedAt: saved.updatedAt || null,
     totalTracked: saved.entries.length,
     newEntries,
-    removedEntries
+    removedEntries,
+    changedEntries
   };
 }
 
@@ -424,7 +516,7 @@ async function listPowerPlans() {
     };
   }
   try {
-    const { stdout } = await execFileAsync('powercfg.exe', ['/list'], { timeout: 5000, windowsHide: true });
+    const { stdout } = await execFileAsync(resolveSystemBinary('powercfg.exe'), ['/list'], { timeout: 5000, windowsHide: true });
     const plans = parsePowerPlans(stdout);
     return { ok: true, supported: true, plans };
   } catch (err) {
@@ -441,7 +533,7 @@ async function setActivePowerPlan(guid) {
     return { ok: true, activeGuid: cleanGuid, simulated: true };
   }
   try {
-    await execFileAsync('powercfg.exe', ['/setactive', cleanGuid], { timeout: 5000, windowsHide: true });
+    await execFileAsync(resolveSystemBinary('powercfg.exe'), ['/setactive', cleanGuid], { timeout: 5000, windowsHide: true });
     const updated = await listPowerPlans();
     return { ok: true, activeGuid: cleanGuid, plans: updated.plans || [] };
   } catch (err) {
@@ -540,10 +632,14 @@ function clearRigBenchmarkHistory() {
   return { ok: true, baseline: saved.baseline || null, history: [], delta: null };
 }
 
-async function runQuickRigBenchmark() {
-  const startedAt = Date.now();
+const BENCHMARK_WORKER_SOURCE = `
+const { parentPort, workerData } = require('worker_threads');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
-  // Stage 1: CPU SHA-256 + Floating-point compute (~650ms)
+(function run() {
   const cpuStart = process.hrtime.bigint();
   let hashIterations = 0;
   let digestBuf = Buffer.from('skullneel-pc-suite-rig-benchmark-seed-v2');
@@ -558,11 +654,7 @@ async function runQuickRigBenchmark() {
   const cpuOpsPerSec = Math.round(hashIterations / cpuSec);
   const cpuScore = Math.max(100, Math.round((cpuOpsPerSec / 180) * Math.max(1, Math.min(32, os.cpus()?.length || 4)) * 0.25));
 
-  // Yield briefly to keep UI responsive
-  await new Promise((r) => setTimeout(r, 25));
-
-  // Stage 2: RAM Bandwidth (48 MB typed-array copy & checksum passes)
-  const chunkBytes = 16 * 1024 * 1024; // 16 MB buffer
+  const chunkBytes = 16 * 1024 * 1024;
   const srcBuf = Buffer.allocUnsafe(chunkBytes);
   const dstBuf = Buffer.allocUnsafe(chunkBytes);
   srcBuf.fill(0x5a);
@@ -574,23 +666,19 @@ async function runQuickRigBenchmark() {
     ramPasses += 1;
   }
   const ramSec = Math.max(0.02, Number(process.hrtime.bigint() - ramStart) / 1e9);
-  // Each copy reads 16MB + writes 16MB = 32MB transferred
   const ramBandwidthMBs = Math.round((ramPasses * (chunkBytes * 2)) / (1024 * 1024) / ramSec);
   const ramScore = Math.max(100, Math.round(ramBandwidthMBs / 8));
 
-  await new Promise((r) => setTimeout(r, 25));
-
-  // Stage 3: SSD Sequential & 4K Random I/O inside os.tmpdir() with atomic teardown
-  const benchFile = path.join(os.tmpdir(), `sn_rig_bench_${process.pid}_${Date.now()}.tmp`);
-  const ioBlock = Buffer.alloc(4 * 1024 * 1024, 0x3c); // 4 MB
-  const totalBlocks = 16; // 64 MB sequential test
+  const benchFile = path.join(workerData.tmpDir || os.tmpdir(), 'sn_rig_bench_' + workerData.nonce + '.tmp');
+  const ioBlock = Buffer.alloc(4 * 1024 * 1024, 0x3c);
+  const totalBlocks = 16;
   let seqWriteMBs = 0;
   let seqReadMBs = 0;
   let random4kIops = 0;
 
   try {
     const wStart = process.hrtime.bigint();
-    const wFd = fs.openSync(benchFile, 'w');
+    const wFd = fs.openSync(benchFile, 'wx', 0o600);
     try {
       for (let i = 0; i < totalBlocks; i++) {
         fs.writeSync(wFd, ioBlock, 0, ioBlock.length, i * ioBlock.length);
@@ -609,7 +697,6 @@ async function runQuickRigBenchmark() {
       for (let i = 0; i < totalBlocks; i++) {
         fs.readSync(rFd, readBuf, 0, readBuf.length, i * readBuf.length);
       }
-      // 4K random read sample (512 ops)
       const smallBuf = Buffer.allocUnsafe(4096);
       const maxOffset = (totalBlocks * ioBlock.length) - 4096;
       const randStart = process.hrtime.bigint();
@@ -629,6 +716,50 @@ async function runQuickRigBenchmark() {
     try { if (fs.existsSync(benchFile)) fs.unlinkSync(benchFile); } catch {}
   }
 
+  parentPort.postMessage({ cpuScore, cpuOpsPerSec, ramScore, ramBandwidthMBs, seqWriteMBs, seqReadMBs, random4kIops });
+})();
+`;
+
+function runBenchmarkInWorker() {
+  return new Promise((resolve, reject) => {
+    const nonce = crypto.randomBytes(8).toString('hex');
+    const worker = new Worker(BENCHMARK_WORKER_SOURCE, {
+      eval: true,
+      workerData: { tmpDir: os.tmpdir(), nonce }
+    });
+    let settled = false;
+    worker.once('message', (msg) => {
+      settled = true;
+      resolve(msg);
+    });
+    worker.once('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    worker.once('exit', (code) => {
+      if (!settled && code !== 0) {
+        settled = true;
+        reject(new Error(`Benchmark worker exited with code ${code}`));
+      }
+    });
+  });
+}
+
+async function runQuickRigBenchmark() {
+  const startedAt = Date.now();
+  let metrics;
+  try {
+    metrics = await runBenchmarkInWorker();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || 'Quick rig benchmark worker failed.'
+    };
+  }
+
+  const { cpuScore, cpuOpsPerSec, ramScore, ramBandwidthMBs, seqWriteMBs, seqReadMBs, random4kIops } = metrics;
   const ssdScore = Math.max(100, Math.round((seqReadMBs * 0.45 + seqWriteMBs * 0.45 + Math.min(random4kIops, 120000) * 0.01)));
   const overallScore = Math.round(cpuScore * 0.4 + ramScore * 0.3 + ssdScore * 0.3);
 
@@ -637,6 +768,7 @@ async function runQuickRigBenchmark() {
     timestamp: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
     overallScore,
+    executionMode: 'worker_thread',
     cpu: {
       score: cpuScore,
       opsPerSec: cpuOpsPerSec,
@@ -652,7 +784,9 @@ async function runQuickRigBenchmark() {
       score: ssdScore,
       seqReadMBs,
       seqWriteMBs,
-      random4kIops
+      random4kIops,
+      ioMode: 'buffered_os_cache',
+      pageCacheNote: 'Cached OS read timing may reflect RAM page cache on a 64 MB sample.'
     }
   };
 

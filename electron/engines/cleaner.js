@@ -56,19 +56,7 @@ function buildReparseSafeWalkPs({
     `;
   }
 
-  const clearFallback = clearContentOnFail
-    ? `
-                  try {
-                    Clear-Content -LiteralPath $fileFull -Force -ErrorAction Stop
-                    ${countVar}++
-                    ${freedVar} += $len
-                  } catch {
-                    ${lockedVar}++
-                    ${lockedBytesVar} += $len
-                    if (${samplesVar}.Count -lt 4) { ${samplesVar} += $fileName }
-                  }
-      `
-    : `
+  const clearFallback = `
                   ${lockedVar}++
                   ${lockedBytesVar} += $len
                   if (${samplesVar}.Count -lt 4) { ${samplesVar} += $fileName }
@@ -142,10 +130,24 @@ function attachSafetyMetadata(target, categoryHint = '') {
 }
 
 let activeDismProc = null;
-let cleanAbortRequested = false;
+let activeCleanController = null;
+
+function beginCleanRunController() {
+  const controller = new AbortController();
+  activeCleanController = controller;
+  return controller;
+}
+
+function endCleanRunController(controller) {
+  if (activeCleanController === controller) {
+    activeCleanController = null;
+  }
+}
 
 function abortActiveClean() {
-  cleanAbortRequested = true;
+  if (activeCleanController && !activeCleanController.signal.aborted) {
+    try { activeCleanController.abort(); } catch {}
+  }
   if (activeDismProc && activeDismProc.pid) {
     try {
       execFile(resolveSystemBinary('taskkill.exe'), ['/T', '/F', '/PID', String(activeDismProc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
@@ -333,7 +335,7 @@ async function cleanDirectoryContentsAsync(dirPath, depth = 0, options = {}) {
   let lockedCount = 0;
   let lockedSize = 0;
   const sampleLocked = [];
-  const isAborted = () => Boolean(options.signal?.aborted || (options.honorGlobalAbort !== false && cleanAbortRequested));
+  const isAborted = () => Boolean(options.signal?.aborted || (options.honorGlobalAbort !== false && activeCleanController?.signal?.aborted));
   if (depth > 25 || !dirPath || isProtectedPath(dirPath) || isAborted()) {
     return { freedSize: 0, deletedCount: 0, lockedCount: 0, lockedSize: 0, sampleLocked, aborted: isAborted() };
   }
@@ -1066,10 +1068,27 @@ function parseDismSize(rawValue) {
     return { bytes: 0, formatted: s };
   }
   let numStr = m[1].replace(/\s+/g, '');
-  if (numStr.includes(',') && numStr.includes('.')) {
-    numStr = numStr.replace(/,/g, '');
-  } else if (numStr.includes(',') && !numStr.includes('.')) {
-    numStr = numStr.replace(/,/g, '.');
+  const hasComma = numStr.includes(',');
+  const hasDot = numStr.includes('.');
+  if (hasComma && hasDot) {
+    // Whichever separator appears last is the decimal mark (handles both US 1,234.56 and EU 1.234,56)
+    if (numStr.lastIndexOf(',') > numStr.lastIndexOf('.')) {
+      numStr = numStr.replace(/\./g, '').replace(/,/g, '.');
+    } else {
+      numStr = numStr.replace(/,/g, '');
+    }
+  } else if (hasComma && !hasDot) {
+    const parts = numStr.split(',');
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && Number(parts[0]) >= 1)) {
+      numStr = numStr.replace(/,/g, '');
+    } else {
+      numStr = numStr.replace(/,/g, '.');
+    }
+  } else if (hasDot && !hasComma) {
+    const parts = numStr.split('.');
+    if (parts.length > 2) {
+      numStr = numStr.replace(/\./g, '');
+    }
   }
   const val = Number(numStr);
   if (!Number.isFinite(val) || val <= 0) {
@@ -1207,9 +1226,14 @@ function parseDismError(err, stdout = '', stderr = '') {
     };
   }
 
-  if (err?.killed && /timed?\s*out/i.test(errMsg) || /ETIMEDOUT|timed?\s*out/i.test(combined)) {
+  if (
+    (err?.killed && (err?.signal === 'SIGTERM' || err?.signal === 'SIGKILL' || /timed?\s*out/i.test(errMsg))) ||
+    err?.code === 'ETIMEDOUT' ||
+    /ETIMEDOUT|timed?\s*out/i.test(combined)
+  ) {
     return {
       requiresAdmin: false,
+      timedOut: true,
       code: typeof err?.code === 'number' ? err.code : null,
       message: 'DISM WinSxS servicing timed out after 5 minutes while Windows servicing was busy. Wait a moment and retry.'
     };
@@ -1285,7 +1309,7 @@ async function analyzeDismComponentStore(options = {}) {
   const runDism = () => new Promise((resolve) => {
     try {
       execFileFn(
-        'dism.exe',
+        isCustomTestExec ? 'dism.exe' : resolveSystemBinary('dism.exe'),
         ['/online', '/Cleanup-Image', '/AnalyzeComponentStore'],
         {
           windowsHide: true,
@@ -1348,12 +1372,15 @@ async function checkWindowsUpdateLock(options = {}) {
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
+    $activeSvcs = @(Get-Service -Name @('wuauserv', 'UsoSvc', 'BITS', 'DoSvc') -ErrorAction SilentlyContinue |
+      Where-Object { $_.Status -eq 'Running' } |
+      Select-Object -ExpandProperty Name)
     $activeProcs = @(Get-Process -Name @('TiWorker', 'TrustedInstaller', 'MoUsoCoreWorker') -ErrorAction SilentlyContinue |
       Select-Object -ExpandProperty ProcessName -Unique)
     $wuReboot = Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired'
     $cbsReboot = Test-Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Component Based Servicing\\RebootPending'
     [PSCustomObject]@{
-      ActiveServices = @()
+      ActiveServices = $activeSvcs
       ActiveProcesses = $activeProcs
       RebootPending = [bool]($wuReboot -or $cbsReboot)
     } | ConvertTo-Json -Compress
@@ -1361,9 +1388,8 @@ async function checkWindowsUpdateLock(options = {}) {
   try {
     const res = await runPs(script, { timeoutMs: 8000 });
     if (res && res.stdout) {
-      const jsonMatch = res.stdout.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
+      const parsed = parseLastJsonPayload(res.stdout, null);
+      if (parsed && typeof parsed === 'object') {
         const activeServices = Array.isArray(parsed.ActiveServices)
           ? parsed.ActiveServices.filter(Boolean)
           : (parsed.ActiveServices ? [String(parsed.ActiveServices)] : []);
@@ -1397,33 +1423,47 @@ function unlinkBrowserFileSafe(filePath) {
   return size;
 }
 
-async function runDismCommand(args, timeoutMs = 120000) {
-  cleanAbortRequested = false;
+async function runDismCommand(args, timeoutMs = 120000, options = {}) {
+  const signal = options.signal || null;
   return await new Promise((resolve) => {
     let finished = false;
     let proc = null;
+    const onAbort = () => {
+      if (proc && proc.pid) {
+        try {
+          execFile(resolveSystemBinary('taskkill.exe'), ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+        } catch {}
+        try { proc.kill(); } catch {}
+      }
+      finish({ timedOut: false, aborted: true, code: 1 });
+    };
     const finish = (payload) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       if (activeDismProc === proc) activeDismProc = null;
       resolve(payload);
     };
+    if (signal?.aborted) {
+      return finish({ timedOut: false, aborted: true, code: 1 });
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     try {
-      proc = spawn('dism.exe', args, {
+      proc = spawn(resolveSystemBinary('dism.exe'), args, {
         windowsHide: true,
         stdio: 'ignore'
       });
       activeDismProc = proc;
-      proc.on('exit', (code) => finish({ timedOut: false, aborted: cleanAbortRequested, code: code ?? 0 }));
-      proc.on('error', () => finish({ timedOut: false, aborted: cleanAbortRequested, code: 1 }));
+      proc.on('exit', (code) => finish({ timedOut: false, aborted: Boolean(signal?.aborted), code: code ?? 0 }));
+      proc.on('error', () => finish({ timedOut: false, aborted: Boolean(signal?.aborted), code: 1 }));
     } catch {
       finish({ timedOut: false, aborted: false, code: 1 });
     }
     const timer = setTimeout(() => {
       if (proc && proc.pid) {
         try {
-          execFile('taskkill.exe', ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
+          execFile(resolveSystemBinary('taskkill.exe'), ['/T', '/F', '/PID', String(proc.pid)], { windowsHide: true, timeout: 5000 }, () => {});
         } catch {}
         try { proc.kill(); } catch {}
       }
@@ -1591,17 +1631,15 @@ async function cleanTarget(target, options = {}) {
           message = `${target.name} cleanup hit the 45s safety limit cleanly.`;
         } else {
           if (psRes.stdout) {
-            try {
-              const p = JSON.parse(psRes.stdout);
-              if (p && typeof p === 'object') {
-                deletedCount = p.Count || 0;
-                freedSize = p.Freed || 0;
-                lockedCount = p.Locked || 0;
-                lockedSize = p.LockedSize || 0;
-                if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
-                else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
-              }
-            } catch {}
+            const p = parseLastJsonPayload(psRes.stdout, null);
+            if (p && typeof p === 'object') {
+              deletedCount = p.Count || 0;
+              freedSize = p.Freed || 0;
+              lockedCount = p.Locked || 0;
+              lockedSize = p.LockedSize || 0;
+              if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+              else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+            }
           }
           await applyOutcomeClassification(`"${target.name}" is already empty (0 B).`);
         }
@@ -1629,34 +1667,32 @@ async function cleanTarget(target, options = {}) {
           `;
           const psRes = await runPs(script, { timeoutMs: 30000 });
           if (psRes.stdout) {
-            try {
-              const p = JSON.parse(psRes.stdout);
-              if (p && typeof p === 'object') {
-                deletedCount += (p.Count || 0);
-                freedSize += (p.Freed || 0);
-                if (typeof p.Remaining === 'number') lockedCount = p.Remaining;
-                if (typeof p.RemainingSize === 'number') lockedSize = p.RemainingSize;
-                if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
-                else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
-              }
-            } catch {}
+            const p = parseLastJsonPayload(psRes.stdout, null);
+            if (p && typeof p === 'object') {
+              deletedCount += (p.Count || 0);
+              freedSize += (p.Freed || 0);
+              if (typeof p.Remaining === 'number') lockedCount = p.Remaining;
+              if (typeof p.RemainingSize === 'number') lockedSize = p.RemainingSize;
+              if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
+              else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
+            }
           }
         }
 
         await applyOutcomeClassification(`"${target.name}" is already clean (0 B).`);
       }
     } else if (target.type === 'pattern_directory') {
-      if (target.path && fs.existsSync(target.path) && target.pattern instanceof RegExp) {
-        const files = fs.readdirSync(target.path);
+      if (target.path && target.pattern instanceof RegExp) {
+        const files = await fs.promises.readdir(target.path).catch(() => []);
         for (const f of files) {
           if (target.pattern.test(f)) {
             const p = path.join(target.path, f);
             try {
-              const s = fs.lstatSync(p);
+              const s = await fs.promises.lstat(p);
               if (s.isSymbolicLink() || s.isDirectory()) continue;
               try {
-                fs.chmodSync(p, 0o666);
-                fs.unlinkSync(p);
+                await fs.promises.chmod(p, 0o666).catch(() => {});
+                await fs.promises.unlink(p);
                 freedSize += s.size;
                 deletedCount++;
               } catch {
@@ -1672,7 +1708,29 @@ async function cleanTarget(target, options = {}) {
     } else if (target.type === 'multi_path') {
       for (const p of (Array.isArray(target.paths) ? target.paths : [])) {
         if (!p || isProtectedCleanPath(p)) continue;
-        const res = await cleanDirectoryContentsAsync(p);
+        let st = null;
+        try {
+          st = await fs.promises.lstat(p);
+        } catch {
+          continue;
+        }
+        if (st.isSymbolicLink()) continue;
+        if (st.isFile()) {
+          try {
+            await fs.promises.chmod(p, 0o666).catch(() => {});
+            await fs.promises.unlink(p);
+            freedSize += st.size;
+            deletedCount++;
+          } catch {
+            lockedCount++;
+            lockedSize += st.size;
+            const bn = path.basename(p);
+            if (sampleLocked.length < 4 && !sampleLocked.includes(bn)) sampleLocked.push(bn);
+          }
+          continue;
+        }
+        if (!st.isDirectory()) continue;
+        const res = await cleanDirectoryContentsAsync(p, 0, { signal: options.signal, honorGlobalAbort: options.honorGlobalAbort });
         freedSize += res.freedSize;
         deletedCount += res.deletedCount;
         lockedCount += res.lockedCount;
@@ -1714,8 +1772,8 @@ async function cleanTarget(target, options = {}) {
       `;
       const res = await runPs(script, { timeoutMs: 25000 });
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           const preCount = p.BeforeCount || 0;
           const preSize = p.BeforeSize || 0;
           const afterCount = p.AfterCount || 0;
@@ -1724,7 +1782,7 @@ async function cleanTarget(target, options = {}) {
           freedSize = Math.max(0, preSize - afterSize);
           lockedCount = afterCount;
           lockedSize = afterSize;
-        } catch {}
+        }
       }
       await applyOutcomeClassification('Recycle Bin is already empty (0 B).');
     } else if (target.type === 'special_clipboard') {
@@ -1802,20 +1860,20 @@ async function cleanTarget(target, options = {}) {
           $logsDir = "$env:SystemRoot\\Logs"
           $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
           $count = 0; $freed = [int64]0; $locked = 0; $lockedBytes = [int64]0; $samples = @()
-          ${buildReparseSafeWalkPs({ rootExpr: '$logsDir', skipProtected: true, clearContentOnFail: true, mode: 'delete' })}
+          ${buildReparseSafeWalkPs({ rootExpr: '$logsDir', skipProtected: true, mode: 'delete' })}
           [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
         `;
         const res = await runPs(script, { timeoutMs: 25000 });
         if (res.stdout) {
-          try {
-            const p = JSON.parse(res.stdout);
+          const p = parseLastJsonPayload(res.stdout, null);
+          if (p && typeof p === 'object') {
             deletedCount = p.Count || 0;
             freedSize = p.Freed || 0;
             lockedCount = p.Locked || 0;
             lockedSize = p.LockedSize || 0;
             if (Array.isArray(p.Samples)) sampleLocked = p.Samples;
             else if (typeof p.Samples === 'string' && p.Samples) sampleLocked = [p.Samples];
-          } catch {}
+          }
         }
         await applyOutcomeClassification('Windows Logs directory is already clean (0 B).');
       }
@@ -1846,12 +1904,12 @@ async function cleanTarget(target, options = {}) {
       `;
       const res = await runPs(script, { timeoutMs: 20000 });
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           deletedCount = p.Count || 0;
           freedSize = p.Freed || 0;
           lockedCount = p.Locked || 0;
-        } catch {}
+        }
       }
       if (deletedCount === 0 && lockedCount > 0) {
         status = 'error';
@@ -1873,11 +1931,11 @@ async function cleanTarget(target, options = {}) {
       let cleared = 0;
       let denied = 0;
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           cleared = p.Cleared || 0;
           denied = p.Denied || 0;
-        } catch {}
+        }
       }
       if (cleared > 0) {
         freedSize = target.size || 0;
@@ -1897,12 +1955,12 @@ async function cleanTarget(target, options = {}) {
         [PSCustomObject]@{ Count = $count; Freed = $freed; Locked = $locked; LockedSize = $lockedBytes; Samples = $samples } | ConvertTo-Json
       `, { timeoutMs: 25000 });
       if (res.stdout) {
-        try {
-          const p = JSON.parse(res.stdout);
+        const p = parseLastJsonPayload(res.stdout, null);
+        if (p && typeof p === 'object') {
           deletedCount = p.Count || 0;
           freedSize = p.Freed || 0;
           lockedCount = p.Locked || 0;
-        } catch {}
+        }
       }
       message = `Windows Defender scan history processed (${deletedCount} files purged, ${formatBytes(freedSize)}). Active shield files remain protected by Tamper Protection.`;
     } else if (target.type === 'special_dism' || target.type === 'special_dism_reset_base') {
@@ -1923,21 +1981,44 @@ async function cleanTarget(target, options = {}) {
           message: `DISM Component Store ${isResetBase ? 'ResetBase' : 'cleanup'} requires Administrator privileges.`
         };
       }
+      const wuLock = await checkWindowsUpdateLock(options);
+      if (wuLock.locked) {
+        return {
+          id: target.id,
+          name: target.name,
+          freedSize: 0,
+          freedBytes: 0,
+          freedSizeFormatted: '0 B',
+          deletedCount: 0,
+          lockedCount: 0,
+          lockedSize: 0,
+          lockedSizeFormatted: '0 B',
+          sampleLocked: wuLock.activeServices,
+          updateLocked: true,
+          status: 'locked',
+          actionStatus: 'IN USE / LOCKED',
+          message: `Skipped WinSxS cleanup due to ${wuLock.reason}. Finish or reboot Windows Update first.`
+        };
+      }
       const winsxsTemp = typeof options.winsxsTempPath === 'string'
         ? options.winsxsTempPath
         : path.join(process.env.SystemRoot || 'C:\\Windows', 'WinSxS', 'Temp');
-      if (winsxsTemp && fs.existsSync(winsxsTemp)) {
-        const tmpRes = await cleanDirectoryContentsAsync(winsxsTemp);
-        deletedCount += tmpRes.deletedCount;
-        freedSize += tmpRes.freedSize;
+      if (winsxsTemp) {
+        const tmpExists = await fs.promises.lstat(winsxsTemp).then(st => st.isDirectory() && !st.isSymbolicLink()).catch(() => false);
+        if (tmpExists) {
+          const tmpRes = await cleanDirectoryContentsAsync(winsxsTemp, 0, { signal: options.signal, honorGlobalAbort: options.honorGlobalAbort });
+          deletedCount += tmpRes.deletedCount;
+          freedSize += tmpRes.freedSize;
+        }
       }
 
       const dismArgs = isResetBase
         ? ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/ResetBase', '/Quiet']
         : ['/online', '/Cleanup-Image', '/StartComponentCleanup', '/Quiet'];
+      const runSignal = options.signal || activeCleanController?.signal || null;
       const dismOutcome = typeof options.runDismFn === 'function'
         ? await options.runDismFn(dismArgs, DEFAULT_DISM_TIMEOUT_MS)
-        : await runDismCommand(dismArgs, DEFAULT_DISM_TIMEOUT_MS);
+        : await runDismCommand(dismArgs, DEFAULT_DISM_TIMEOUT_MS, { signal: runSignal });
 
       if (dismOutcome.aborted) {
         status = 'info';
@@ -2079,33 +2160,39 @@ function formatBytes(bytes, decimals = 1) {
 
 /**
  * Master One-Click Quick Clean Cache.
- * Sweeps User Temp, Windows Temp, Recycle Bin, and Explorer Thumbcache.
+ * Sweeps only safe_recommended default-selected targets (respects safety-metadata.js; thumbnails are opt-in).
  */
-async function quickCleanCache() {
-  cleanAbortRequested = false;
-  const general = getGeneralTargets();
-  const safeTargets = general.filter(t => ['user_temp', 'windows_temp', 'thumbnails', 'windows_logs', 'error_reporting'].includes(t.id));
-  
-  let totalFreed = 0;
-  let totalFiles = 0;
-  const results = [];
+async function quickCleanCache(options = {}) {
+  const controller = beginCleanRunController();
+  try {
+    const general = getGeneralTargets();
+    const allowIds = new Set(['user_temp', 'windows_temp', 'windows_logs', 'error_reporting']);
+    if (options.includeThumbnails === true) allowIds.add('thumbnails');
+    const safeTargets = general.filter(t => allowIds.has(t.id) && (options.includeThumbnails === true || t.defaultSelected !== false || t.id !== 'thumbnails'));
 
-  for (const t of safeTargets) {
-    if (cleanAbortRequested) break;
-    const res = await cleanTarget(t);
-    totalFreed += res.freedSize || 0;
-    totalFiles += res.deletedCount || 0;
-    results.push(res);
+    let totalFreed = 0;
+    let totalFiles = 0;
+    const results = [];
+
+    for (const t of safeTargets) {
+      if (controller.signal.aborted) break;
+      const res = await cleanTarget(t, { ...options, signal: controller.signal, honorGlobalAbort: false });
+      totalFreed += res.freedSize || 0;
+      totalFiles += res.deletedCount || 0;
+      results.push(res);
+    }
+
+    return {
+      success: true,
+      aborted: controller.signal.aborted,
+      totalFreed,
+      freedFormatted: formatBytes(totalFreed),
+      totalFiles,
+      details: results
+    };
+  } finally {
+    endCleanRunController(controller);
   }
-
-  return {
-    success: true,
-    aborted: cleanAbortRequested,
-    totalFreed,
-    freedFormatted: formatBytes(totalFreed),
-    totalFiles,
-    details: results
-  };
 }
 
 module.exports = {

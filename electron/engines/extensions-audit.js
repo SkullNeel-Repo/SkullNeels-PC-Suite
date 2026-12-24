@@ -89,9 +89,15 @@ const KNOWN_EXTENSION_CATALOG = {
   bfnaelmomeimhlpmgjnjophhpkkoljpa: { name: 'Phantom', description: 'Multi-chain crypto wallet extension.' }
 };
 
+const MAX_EXT_JSON_BYTES = 5 * 1024 * 1024;
+const localeCache = new Map();
+const MAX_LOCALE_CACHE = 128;
+
 function safeReadJson(filePath) {
   try {
-    if (!filePath || !fs.existsSync(filePath)) return null;
+    if (!filePath || typeof filePath !== 'string') return null;
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_EXT_JSON_BYTES) return null;
     const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
     return JSON.parse(raw);
   } catch {
@@ -99,18 +105,40 @@ function safeReadJson(filePath) {
   }
 }
 
+function compareVersionsDesc(a, b) {
+  const pa = String(a || '').split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+  const pb = String(b || '').split(/[.-]/).map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (typeof va === 'number' && typeof vb === 'number') {
+      if (va !== vb) return vb - va;
+    } else {
+      const sa = String(va);
+      const sb = String(vb);
+      if (sa !== sb) return sb.localeCompare(sa);
+    }
+  }
+  return 0;
+}
+
 /**
  * Loads a case-insensitive lookup map of Chromium _locales/<locale>/messages.json strings.
+ * Reads only default_locale + en* locales (cached) instead of scanning every locale folder.
  */
 function loadExtensionLocaleMessages(installPath, defaultLocale = '') {
   if (!installPath) return {};
+  const cacheKey = `${installPath}|${String(defaultLocale || '').toLowerCase()}`;
+  if (localeCache.has(cacheKey)) return localeCache.get(cacheKey);
+
   const localesDir = path.join(installPath, '_locales');
   if (!fs.existsSync(localesDir)) return {};
 
   let availableDirs = [];
   try {
     availableDirs = fs.readdirSync(localesDir, { withFileTypes: true })
-      .filter(d => d.isDirectory())
+      .filter(d => !d.isSymbolicLink() && d.isDirectory())
       .map(d => d.name);
   } catch {
     return {};
@@ -118,6 +146,7 @@ function loadExtensionLocaleMessages(installPath, defaultLocale = '') {
   if (availableDirs.length === 0) return {};
 
   const dirByLower = new Map(availableDirs.map(name => [name.toLowerCase(), name]));
+  const enFallbackDirs = availableDirs.filter(d => /^en(?:[_-]|$)/i.test(d));
   const preferred = [
     String(defaultLocale || '').trim(),
     'en',
@@ -125,7 +154,7 @@ function loadExtensionLocaleMessages(installPath, defaultLocale = '') {
     'en-us',
     'en_gb',
     'en-gb',
-    ...availableDirs
+    ...enFallbackDirs
   ].filter(Boolean);
 
   const merged = {};
@@ -151,6 +180,12 @@ function loadExtensionLocaleMessages(installPath, defaultLocale = '') {
       }
     }
   }
+
+  if (localeCache.size >= MAX_LOCALE_CACHE) {
+    const oldestKey = localeCache.keys().next().value;
+    if (oldestKey !== undefined) localeCache.delete(oldestKey);
+  }
+  localeCache.set(cacheKey, merged);
   return merged;
 }
 
@@ -278,13 +313,30 @@ function resolveExtensionIdentity(manifest = {}, meta = {}) {
  * Pure risk classifier for a parsed browser extension manifest.json.
  */
 function classifyExtensionManifest(manifest, meta = {}) {
-  const perms = [
+  const contentScriptMatches = [];
+  if (Array.isArray(manifest?.content_scripts)) {
+    for (const cs of manifest.content_scripts) {
+      if (Array.isArray(cs?.matches)) {
+        for (const m of cs.matches) {
+          if (m) contentScriptMatches.push(String(m).trim());
+        }
+      }
+    }
+  }
+
+  const requiredPerms = [
     ...(Array.isArray(manifest?.permissions) ? manifest.permissions : []),
     ...(Array.isArray(manifest?.host_permissions) ? manifest.host_permissions : []),
-    ...(Array.isArray(manifest?.optional_permissions) ? manifest.optional_permissions : [])
+    ...contentScriptMatches
   ].map(p => String(p || '').trim()).filter(Boolean);
 
-  const flaggedPermissions = [...new Set(perms.filter(p => HIGH_RISK_PERMISSIONS.has(p)))];
+  const optionalPermissions = [
+    ...(Array.isArray(manifest?.optional_permissions) ? manifest.optional_permissions : []),
+    ...(Array.isArray(manifest?.optional_host_permissions) ? manifest.optional_host_permissions : [])
+  ].map(p => String(p || '').trim()).filter(Boolean);
+
+  const flaggedPermissions = [...new Set(requiredPerms.filter(p => HIGH_RISK_PERMISSIONS.has(p)))];
+  const flaggedOptionalPermissions = [...new Set(optionalPermissions.filter(p => HIGH_RISK_PERMISSIONS.has(p)))];
   let riskLevel = 'low';
   if (flaggedPermissions.includes('debugger') || flaggedPermissions.includes('proxy') || flaggedPermissions.includes('nativeMessaging') || flaggedPermissions.length >= 3) {
     riskLevel = 'high';
@@ -306,7 +358,9 @@ function classifyExtensionManifest(manifest, meta = {}) {
     description: identity.description,
     resolutionSource: identity.resolutionSource,
     isUnresolvedId: identity.isUnresolvedId,
-    permissionsCount: perms.length,
+    permissionsCount: requiredPerms.length,
+    optionalPermissions,
+    flaggedOptionalPermissions,
     flaggedPermissions,
     riskLevel,
     path: String(meta.installPath || '')
@@ -365,20 +419,18 @@ function auditBrowserExtensions(env = process.env) {
       const profileName = path.basename(profDir);
       const preferenceHints = loadProfilePreferenceHints(profDir);
       try {
-        const extDirs = fs.readdirSync(extRoot, { withFileTypes: true }).filter(d => d.isDirectory());
+        const extDirs = fs.readdirSync(extRoot, { withFileTypes: true }).filter(d => !d.isSymbolicLink() && d.isDirectory());
         for (const extEnt of extDirs) {
           if (extEnt.name === 'Temp') continue;
           const extPath = path.join(extRoot, extEnt.name);
           try {
             const versions = fs.readdirSync(extPath, { withFileTypes: true })
-              .filter(v => v.isDirectory())
+              .filter(v => !v.isSymbolicLink() && v.isDirectory())
               .map(v => v.name)
-              .sort()
-              .reverse();
+              .sort(compareVersionsDesc);
             if (versions.length === 0) continue;
             const latestVerDir = path.join(extPath, versions[0]);
             const manifestFile = path.join(latestVerDir, 'manifest.json');
-            if (!fs.existsSync(manifestFile)) continue;
             const manifest = safeReadJson(manifestFile);
             if (!manifest) continue;
             extensions.push(classifyExtensionManifest(manifest, {
@@ -436,6 +488,7 @@ module.exports = {
   loadProfilePreferenceHints,
   resolveExtensionIdentity,
   classifyExtensionManifest,
+  compareVersionsDesc,
   auditBrowserExtensions,
   classifyAppxReinstallability
 };

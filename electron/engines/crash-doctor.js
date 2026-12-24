@@ -192,7 +192,7 @@ async function analyzeSystemCrashes(options = {}) {
       $appEvents = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = @(1000, 1001); StartTime = $since } -MaxEvents 20 -ErrorAction SilentlyContinue
       foreach ($ev in $appEvents) {
         $msg = [string]$ev.Message
-        if ($ev.Id -eq 1000 -or $msg -match 'LiveKernelEvent|BlueScreen|141|117') {
+        if ($ev.Id -eq 1000 -or $msg -match '\\bLiveKernelEvent\\b|\\bBlueScreen\\b|\\b(?:LiveKernelEvent|BugCheck|Stop\\s*Code)\\s*[:=]?\\s*(?:0x0*)?(?:141|117)\\b') {
           $events += [PSCustomObject]@{
             Log = 'Application'
             Id = [int]$ev.Id
@@ -207,13 +207,14 @@ async function analyzeSystemCrashes(options = {}) {
     `;
 
     const res = await runPs(script);
+    const queryFailed = !res || (res.code != null && res.code !== 0) || Boolean(res.error);
     const rawEvents = res && res.stdout ? parseLastJsonPayload(res.stdout, []) : [];
     const list = (Array.isArray(rawEvents) ? rawEvents : (rawEvents ? [rawEvents] : [])).filter(Boolean);
 
     const parsedEvents = list.map((ev, idx) => {
       const msg = safeStr(ev.Message, '');
       const id = Number(ev.Id) || 0;
-      const codeMatch = msg.match(/0x[0-9a-fA-F]{2,8}/) || msg.match(/LiveKernelEvent\s*([0-9a-fA-F]{2,4})/i);
+      const codeMatch = msg.match(/\b0x[0-9a-fA-F]{2,8}\b/) || msg.match(/\bLiveKernelEvent\b[\s:=]+(?:0x)?([0-9a-fA-F]{2,4})\b/i);
       const decoded = decodeStopCode(codeMatch ? codeMatch[1] || codeMatch[0] : (id === 41 ? 'Event 41' : ''), msg);
       const appMatch = msg.match(/Faulting application name:\s*([^,\r\n]+)/i);
       const modMatch = msg.match(/Faulting module name:\s*([^,\r\n]+)/i);
@@ -236,20 +237,26 @@ async function analyzeSystemCrashes(options = {}) {
     });
 
     const minidumps = listMinidumpFiles(options.minidumpDir);
-    const bsodCount = parsedEvents.filter(e => e.eventId === 1001 && e.log === 'System').length + minidumps.length;
+    const event1001Count = parsedEvents.filter(e => e.eventId === 1001 && e.log === 'System').length;
+    // Avoid double-counting BSODs that generate both a System Event 1001 and a Minidump file
+    const bsodCount = Math.max(event1001Count, minidumps.length);
     const kernelPowerCount = parsedEvents.filter(e => e.eventId === 41).length;
     const gpuTdrCount = parsedEvents.filter(e => /0x00000141|0x00000117|0x00000116/i.test(e.stopCode)).length;
     const appCrashCount = parsedEvents.filter(e => e.eventId === 1000).length;
 
-    const stabilityGrade = (bsodCount === 0 && kernelPowerCount === 0 && gpuTdrCount === 0)
-      ? 'Rock Solid'
-      : (bsodCount + kernelPowerCount >= 3 ? 'Needs Attention' : 'Minor Events');
+    const stabilityGrade = queryFailed && parsedEvents.length === 0 && minidumps.length === 0
+      ? 'Unknown'
+      : (bsodCount === 0 && kernelPowerCount === 0 && gpuTdrCount === 0)
+        ? 'Rock Solid'
+        : (bsodCount + kernelPowerCount >= 3 ? 'Needs Attention' : 'Minor Events');
 
     return {
       lookbackDays,
       stabilityGrade,
+      ...(queryFailed ? { error: 'Event Viewer query failed or was denied access.' } : {}),
       counts: {
         bsodCount,
+        event1001Count,
         kernelPowerCount,
         gpuTdrCount,
         appCrashCount,

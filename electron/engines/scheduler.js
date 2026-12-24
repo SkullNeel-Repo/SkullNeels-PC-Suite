@@ -5,7 +5,7 @@ const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache, escapePsSingle } = require('./system-info');
 const { buildSafeMemoryTrimPs } = require('./optimizer');
 const { PS_PROTECTED_PATH_PATTERN, PS_PROTECTED_PROCESS_PATTERN } = require('./anticheat-guard');
-const { resolveSystemBinary } = require('./engine-utils');
+const { resolveSystemBinary, parseLastJsonPayload } = require('./engine-utils');
 const appPaths = require('./app-paths');
 
 const taskStatusCache = createTtlCache(15000);
@@ -402,13 +402,17 @@ async function registerInteractiveTaskPs({
   argumentsStr = '',
   workingDir = '',
   runLevel = 'Limited',
-  fallbackToLimited = false
+  fallbackToLimited = false,
+  executionTimeLimitPs = '([TimeSpan]::FromMinutes(10))'
 }) {
   const normalizedLevel = runLevel === 'Highest' ? 'Highest' : 'Limited';
   const safeName = escapePsSingle(taskName);
   const safeExe = escapePsSingle(execute);
   const safeArgs = escapePsSingle(argumentsStr);
   const safeDir = workingDir ? escapePsSingle(workingDir) : '';
+  const safeTimeLimit = typeof executionTimeLimitPs === 'string' && executionTimeLimitPs.trim()
+    ? executionTimeLimitPs.trim()
+    : '([TimeSpan]::FromMinutes(10))';
 
   if (normalizedLevel === 'Highest') {
     const scriptTarget = extractScriptPathFromArgs(argumentsStr);
@@ -468,7 +472,7 @@ async function registerInteractiveTaskPs({
     }
     ${triggerPs}
     $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel ${effectiveLevel}
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ${safeTimeLimit} -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName '${safeName}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     Write-Output 'TASK_REG_OK'
   `;
@@ -507,6 +511,22 @@ function buildMaintenanceScriptBody(options = {}) {
   const historyPath = path.join(baseDir, 'maintenance_history.json');
   const safeLogPath = escapePsSingle(logPath);
   const safeHistoryPath = escapePsSingle(historyPath);
+  const safePowercfg = escapePsSingle(resolveSystemBinary('powercfg.exe'));
+  const trimExePath = options.trimExePath
+    ? path.resolve(options.trimExePath)
+    : path.join(__dirname, '..', 'native', 'sn_telemetry.exe');
+  const trimExeSha256 = options.trimExeSha256 || (() => {
+    try {
+      const shaFile = path.join(__dirname, '..', 'native', 'sn_telemetry.sha256');
+      if (fs.existsSync(shaFile)) {
+        const digest = fs.readFileSync(shaFile, 'utf8').trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(digest)) return digest;
+      }
+    } catch {}
+    return '';
+  })();
+  const safeTrimExe = escapePsSingle(trimExePath);
+  const safeTrimSha = escapePsSingle(trimExeSha256);
   const trimBlock = buildSafeMemoryTrimPs({ countVar: '$trimCnt' });
   return `# SkullNeel's PC Suite - Silent Maintenance Script
 $ErrorActionPreference = 'SilentlyContinue'
@@ -519,14 +539,17 @@ $freedBytes = [int64]0
 $skipTrim = $false
 $skipReason = 'none'
 try {
-  $scheme = (powercfg /getactivescheme | Out-String)
-  $isUltPower = $scheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance'
+  $scheme = (& '${safePowercfg}' /getactivescheme | Out-String)
+  $isUltPower = $scheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
   $guMarker = Get-ItemProperty -Path 'HKCU:\\Software\\SkullNeelsPCSuite' -Name 'GamingUltraFallback' -ErrorAction SilentlyContinue
   $hasPowerFallback = $guMarker -and $guMarker.GamingUltraFallback -eq 1
   $netProp = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile' -Name 'NetworkThrottlingIndex' -ErrorAction SilentlyContinue
   $isNetThrottled = $netProp -and ($netProp.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $netProp.NetworkThrottlingIndex -eq 4294967295 -or $netProp.NetworkThrottlingIndex -eq -1)
   if (($isUltPower -or $hasPowerFallback) -and $isNetThrottled) { $skipTrim = $true; $skipReason = 'gaming_ultra_mode' }
-} catch {}
+} catch {
+  $skipTrim = $true
+  $skipReason = 'fullscreen_guard_failed'
+}
 if (-not $skipTrim) {
   try {
     if (-not ([System.Management.Automation.PSTypeName]'SnFullscreenGuard').Type) {
@@ -599,10 +622,13 @@ public class SnFullscreenGuard {
         return (int)pid;
     }
 }
-"@ -ErrorAction SilentlyContinue
+"@ -ErrorAction Stop
     }
     if ([SnFullscreenGuard]::IsFullscreenAppActive()) { $skipTrim = $true; $skipReason = 'fullscreen_app' }
-  } catch {}
+  } catch {
+    $skipTrim = $true
+    $skipReason = 'fullscreen_guard_failed'
+  }
 }
 if (-not $skipTrim) {
   try {
@@ -628,11 +654,30 @@ if (-not $skipTrim) {
         }
       }
     }
-  } catch {}
+  } catch {
+    $skipTrim = $true
+    $skipReason = 'fullscreen_guard_failed'
+  }
 }
 if (-not $skipTrim) {
   try {
+    $trimmedWithNative = $false
+    $trimExe = '${safeTrimExe}'
+    $expectedSha = '${safeTrimSha}'
+    if ($trimExe -and $expectedSha -and (Test-Path -LiteralPath $trimExe)) {
+      $actualSha = (Get-FileHash -LiteralPath $trimExe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+      if ($actualSha -eq $expectedSha) {
+        $trimOut = (& $trimExe --trim-ram 2>$null | Out-String)
+        $trimMatch = [regex]::Match($trimOut, '"trimmed"\s*:\s*(\d+)')
+        if ($trimMatch.Success) {
+          $trimCnt = [int]$trimMatch.Groups[1].Value
+          $trimmedWithNative = $true
+        }
+      }
+    }
+    if (-not $trimmedWithNative) {
 ${trimBlock}
+    }
   } catch {}
 }
 $acProtectedPathPattern = '${PS_PROTECTED_PATH_PATTERN}'
@@ -927,7 +972,7 @@ async function getScheduledTaskStatus(taskName = TASK_NAME, options = {}) {
     const res = await runPowerShell(script, { timeoutMs: 12000 });
     if (res.stdout) {
       try {
-        const data = JSON.parse(res.stdout);
+        const data = parseLastJsonPayload(res.stdout, null);
         if (data && data.Exists) {
           return {
             exists: true,
@@ -1009,11 +1054,12 @@ async function createScheduledTask(frequency = 'daily', time = '09:00', taskName
   const res = await registerInteractiveTaskPs({
     taskName: safeTaskName,
     triggerPs,
-    execute: 'powershell.exe',
+    execute: resolveSystemBinary('powershell.exe'),
     argumentsStr: `-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${scriptPath}"`,
     workingDir: path.dirname(scriptPath),
     runLevel: useElevated ? 'Highest' : 'Limited',
-    fallbackToLimited: false
+    fallbackToLimited: false,
+    executionTimeLimitPs: '([TimeSpan]::FromMinutes(10))'
   });
 
   taskStatusCache.invalidate();
@@ -1081,10 +1127,24 @@ async function runScheduledTaskNow(taskName = TASK_NAME, options = {}) {
       }
     }
   }
-  // Ensure the on-disk script is up to date before running
+  // Ensure the on-disk script is up to date before running, then re-verify ACLs for elevated tasks
   try {
     await ensureMaintenanceScript({ elevated: preStatus.runLevel === 'Highest' });
   } catch {}
+  if (preStatus.runLevel === 'Highest' && taskName === TASK_NAME) {
+    const elevatedDir = getElevatedMaintenanceScriptsDir();
+    const argScript = extractScriptPathFromArgs(preStatus.actionArguments);
+    const parentAclOk = await verifyProtectedAcl(path.dirname(elevatedDir));
+    const dirAclOk = await verifyProtectedAcl(elevatedDir);
+    const fileAclOk = await verifyProtectedAcl(argScript);
+    if (!parentAclOk || !dirAclOk || !fileAclOk) {
+      return {
+        success: false,
+        status: preStatus,
+        error: 'Security policy violation: elevated maintenance script ACL verification failed after refresh.'
+      };
+    }
+  }
   const prevRanAt = preStatus.lastSummary?.ranAt || '';
   const safeName = escapePsSingle(taskName);
   const res = await runPowerShell(`
@@ -1349,7 +1409,8 @@ async function getAppAutostartStatus(taskName = AUTOSTART_TASK_NAME) {
   const res = await runPowerShell(script, { timeoutMs: 12000 });
   if (!res.stdout) return { exists: false, enabled: false };
   try {
-    const parsed = JSON.parse(res.stdout);
+    const parsed = parseLastJsonPayload(res.stdout, null);
+    if (!parsed) return { exists: false, enabled: false };
     return {
       exists: Boolean(parsed.Exists),
       enabled: Boolean(parsed.Exists && parsed.Enabled !== false),
@@ -1378,9 +1439,9 @@ async function syncAppAutostartTask({
   cleanLegacyRunKeys = true
 } = {}) {
   if (cleanLegacyRunKeys) {
-    // Always remove HKCU Run keys that trigger silent UAC failure or Task Manager duplicates
+    // Only remove our own legacy HKCU Run key; never delete generic third-party 'Electron' keys
     await runPowerShell(
-      "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'com.skullneel.pcsuite','Electron' -ErrorAction SilentlyContinue",
+      "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'com.skullneel.pcsuite' -ErrorAction SilentlyContinue",
       { timeoutMs: 8000 }
     ).catch(() => {});
   }
@@ -1419,7 +1480,8 @@ async function syncAppAutostartTask({
     argumentsStr,
     workingDir: workingDir || path.dirname(executablePath),
     runLevel: forceLimited ? 'Limited' : 'Highest',
-    fallbackToLimited: !isPackaged && !forceLimited
+    fallbackToLimited: !isPackaged && !forceLimited,
+    executionTimeLimitPs: '([TimeSpan]::Zero)'
   });
 
   const status = await getAppAutostartStatus(taskName);

@@ -128,8 +128,28 @@ async function getBatteryHealthReport(options = {}) {
       } | ConvertTo-Json -Compress
     `;
     const res = await runPs(script);
-    if (!res || !res.stdout) return parseBatteryReportData({ HasBattery: false });
-    const parsed = parseLastJsonPayload(res.stdout, { HasBattery: false });
+    const queryFailed = !res || (res.code != null && res.code !== 0) || Boolean(res.error);
+    const parsed = res && res.stdout ? parseLastJsonPayload(res.stdout, null) : null;
+    if (queryFailed || !parsed || typeof parsed !== 'object' || typeof parsed.HasBattery !== 'boolean') {
+      return {
+        hasBattery: null,
+        name: 'Battery Status Unavailable',
+        manufacturer: '',
+        chemistry: '',
+        designCapacityMwh: null,
+        fullChargeCapacityMwh: null,
+        healthPercent: null,
+        wearPercent: null,
+        cycleCount: null,
+        chargePercent: null,
+        statusLabel: 'Unknown',
+        estimatedRuntimeMinutes: null,
+        wearGrade: 'Unknown',
+        error: 'Unable to query battery telemetry.',
+        advisory: 'Battery telemetry could not be read on this system.',
+        capturedAt: new Date().toISOString()
+      };
+    }
     return {
       ...parseBatteryReportData(parsed),
       capturedAt: new Date().toISOString()

@@ -151,15 +151,26 @@ async function getDiskSmartHealth(options = {}) {
 async function analyzeDiskSpaceTree(rootPath, options = {}) {
   const defaultRoot = process.env.USERPROFILE || process.cwd();
   const targetRoot = (typeof rootPath === 'string' && rootPath.trim()) ? path.resolve(rootPath.trim()) : defaultRoot;
-  if (!targetRoot || !fs.existsSync(targetRoot)) {
+  let rootStat;
+  try {
+    rootStat = await fs.promises.lstat(targetRoot);
+  } catch {
     return { success: false, error: 'Selected path does not exist.', root: null };
+  }
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return { success: false, error: 'Selected path must be a directory.', root: null };
   }
 
   const maxDepth = Math.max(1, Math.min(6, Number(options.maxDepth) || 3));
   const maxChildrenPerNode = Math.max(4, Math.min(24, Number(options.maxChildren) || 12));
   const maxEntriesBudget = Math.max(500, Math.min(250000, Number(options.maxEntries) || 80000));
   const controller = options.signal ? null : new AbortController();
-  if (controller) activeTreeAbortController = controller;
+  if (controller) {
+    if (activeTreeAbortController) {
+      try { activeTreeAbortController.abort(); } catch {}
+    }
+    activeTreeAbortController = controller;
+  }
   const signal = options.signal || controller.signal;
   const isAborted = () => Boolean(signal && signal.aborted);
 
@@ -199,6 +210,7 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
     const childDirs = [];
     const directFiles = [];
 
+    const fileBatch = [];
     for (const ent of entries) {
       if (isAborted()) break;
       if (scannedEntries >= maxEntriesBudget) {
@@ -223,7 +235,11 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
             // Shallow size aggregation one level deeper without expanding tree nodes
             const agg = await aggregateFlatBytes(full, 2, isAborted, () => {
               scannedEntries++;
-              return scannedEntries >= maxEntriesBudget;
+              if (scannedEntries >= maxEntriesBudget) {
+                truncated = true;
+                return true;
+              }
+              return false;
             });
             totalBytes += agg.bytes;
             totalFiles += agg.files;
@@ -239,21 +255,34 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
             }
           }
         } else if (ent.isFile()) {
-          const st = await fs.promises.lstat(full);
-          if (!st.isSymbolicLink() && st.isFile()) {
-            totalBytes += st.size;
-            totalFiles += 1;
-            directFiles.push({
-              name: ent.name,
-              path: full,
-              sizeBytes: st.size,
-              fileCount: 1,
-              type: 'file',
-              children: []
-            });
-          }
+          fileBatch.push({ name: ent.name, full });
         }
       } catch {}
+    }
+
+    if (fileBatch.length > 0 && !isAborted()) {
+      let idx = 0;
+      const concurrency = Math.min(16, fileBatch.length);
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (idx < fileBatch.length && !isAborted()) {
+          const item = fileBatch[idx++];
+          try {
+            const st = await fs.promises.lstat(item.full);
+            if (!st.isSymbolicLink() && st.isFile()) {
+              totalBytes += st.size;
+              totalFiles += 1;
+              directFiles.push({
+                name: item.name,
+                path: item.full,
+                sizeBytes: st.size,
+                fileCount: 1,
+                type: 'file',
+                children: []
+              });
+            }
+          } catch {}
+        }
+      }));
     }
 
     const combined = [...childDirs, ...directFiles].sort((a, b) => b.sizeBytes - a.sizeBytes);
@@ -290,17 +319,15 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
     if (remDepth < 0 || checkAbort() || tickBudget()) return { bytes, files };
     try {
       const list = await fs.promises.readdir(dirPath, { withFileTypes: true });
+      const fileItems = [];
       for (const ent of list) {
         if (checkAbort() || tickBudget()) break;
         if (ent.isSymbolicLink()) continue;
+        if (SKIP_DIRS.has(ent.name.toUpperCase())) continue;
         const full = path.join(dirPath, ent.name);
         try {
           if (ent.isFile()) {
-            const st = await fs.promises.lstat(full);
-            if (!st.isSymbolicLink()) {
-              bytes += st.size;
-              files += 1;
-            }
+            fileItems.push(full);
           } else if (ent.isDirectory() && remDepth > 0) {
             const sub = await aggregateFlatBytes(full, remDepth - 1, checkAbort, tickBudget);
             bytes += sub.bytes;
@@ -308,19 +335,36 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
           }
         } catch {}
       }
+      if (fileItems.length > 0 && !checkAbort()) {
+        let idx = 0;
+        const concurrency = Math.min(16, fileItems.length);
+        await Promise.all(Array.from({ length: concurrency }, async () => {
+          while (idx < fileItems.length && !checkAbort()) {
+            const full = fileItems[idx++];
+            try {
+              const st = await fs.promises.lstat(full);
+              if (!st.isSymbolicLink() && st.isFile()) {
+                bytes += st.size;
+                files += 1;
+              }
+            } catch {}
+          }
+        }));
+      }
     } catch {}
     return { bytes, files };
   }
 
-  function attachShares(node, rootBytes, parentBytes) {
+  function attachShares(node, rootBytes, parentBytes, isPartialScan) {
     const shareOfRoot = rootBytes > 0 ? Number(((node.sizeBytes / rootBytes) * 100).toFixed(1)) : 0;
     const shareOfParent = parentBytes > 0 ? Number(((node.sizeBytes / parentBytes) * 100).toFixed(1)) : 0;
     return {
       ...node,
       shareOfRoot,
       shareOfParent,
+      shareBasis: isPartialScan ? 'partial_scan' : 'full_scan',
       children: Array.isArray(node.children)
-        ? node.children.map(c => attachShares(c, rootBytes, node.sizeBytes))
+        ? node.children.map(c => attachShares(c, rootBytes, node.sizeBytes, isPartialScan))
         : []
     };
   }
@@ -353,11 +397,12 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
       walk(targetRoot, 0),
       readVolumeStats(targetRoot)
     ]);
-    const rootNode = attachShares(rawTree, rawTree.sizeBytes || 1, rawTree.sizeBytes || 1);
+    const rootNode = attachShares(rawTree, rawTree.sizeBytes || 1, rawTree.sizeBytes || 1, truncated);
     return {
       success: true,
       aborted: isAborted(),
       truncated,
+      shareBasis: truncated ? 'partial_scan' : 'full_scan',
       scannedEntries,
       volumeStats,
       root: rootNode,

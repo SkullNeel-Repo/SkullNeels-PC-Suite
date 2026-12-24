@@ -1,10 +1,12 @@
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
-const { writeJsonAtomicSync, readJsonResilientSync, parseLastJsonPayload } = require('./engine-utils');
+const { writeJsonAtomicSync, readJsonResilientSync, parseLastJsonPayload, resolveSystemBinary } = require('./engine-utils');
 const appPaths = require('./app-paths');
 
 const restorePointsCache = createTtlCache(20000);
+const checkpointWriteLocks = new Map();
 
 const RESTORE_TYPE_MAP = {
   0: 'APPLICATION_INSTALL',
@@ -33,31 +35,45 @@ function getActionHistory(userDataPath) {
   return [];
 }
 
+function withCheckpointWriteLock(filePath, fn) {
+  const key = path.resolve(filePath).toLowerCase();
+  const prev = checkpointWriteLocks.get(key) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => fn());
+  const tail = next.then(
+    () => { if (checkpointWriteLocks.get(key) === tail) checkpointWriteLocks.delete(key); },
+    () => { if (checkpointWriteLocks.get(key) === tail) checkpointWriteLocks.delete(key); }
+  );
+  checkpointWriteLocks.set(key, tail);
+  return next;
+}
+
 /**
- * Appends an action log entry with checkpoint metadata using atomic JSON persistence.
+ * Appends an action log entry with checkpoint metadata using serialized atomic JSON persistence.
  */
 function recordActionCheckpoint(entry, userDataPath) {
-  try {
-    const safeEntry = (entry && typeof entry === 'object') ? entry : {};
-    const history = getActionHistory(userDataPath);
-    const newEntry = {
-      id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toISOString(),
-      actionName: safeEntry.actionName || 'System Modification',
-      actionCategory: safeEntry.actionCategory || 'Kernel Engine',
-      actionDescription: safeEntry.actionDescription || '',
-      checkpointCreated: Boolean(safeEntry.checkpointCreated),
-      checkpointDescription: safeEntry.checkpointDescription || null,
-      status: safeEntry.status || 'Completed'
-    };
-    history.unshift(newEntry);
-    const trimmed = history.slice(0, 100);
-    const file = getHistoryFilePath(userDataPath);
-    writeJsonAtomicSync(file, trimmed, { backup: true });
-    return { success: true, entry: newEntry };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
+  const file = getHistoryFilePath(userDataPath);
+  return withCheckpointWriteLock(file, () => {
+    try {
+      const safeEntry = (entry && typeof entry === 'object') ? entry : {};
+      const history = getActionHistory(userDataPath);
+      const newEntry = {
+        id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: new Date().toISOString(),
+        actionName: safeEntry.actionName || 'System Modification',
+        actionCategory: safeEntry.actionCategory || 'Kernel Engine',
+        actionDescription: safeEntry.actionDescription || '',
+        checkpointCreated: Boolean(safeEntry.checkpointCreated),
+        checkpointDescription: safeEntry.checkpointDescription || null,
+        status: safeEntry.status || 'Completed'
+      };
+      history.unshift(newEntry);
+      const trimmed = history.slice(0, 100);
+      writeJsonAtomicSync(file, trimmed, { backup: true });
+      return { success: true, entry: newEntry };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
 }
 
 /**
@@ -159,13 +175,15 @@ async function getRestorePoints(options = {}) {
  */
 async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint', options = {}) {
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
-  const safeDesc = (description || 'PC Cleaner Suite Checkpoint').replace(/[\r\n"'\`\\$]/g, ' ').trim() || 'PC Cleaner Suite Checkpoint';
+  const rawDesc = typeof description === 'string' ? description : 'PC Cleaner Suite Checkpoint';
+  const safeDesc = rawDesc.replace(/[\r\n"'\`\\$]/g, ' ').trim().slice(0, 128) || 'PC Cleaner Suite Checkpoint';
   const psDesc = escapePsSingle(safeDesc);
   const script = `
     $ErrorActionPreference = 'Stop'
     $srPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore"
     $hadFreq = $false
     $prevFreq = $null
+    $freqChanged = $false
     $beforeSeq = 0
     $afterSeq = 0
     try {
@@ -184,7 +202,8 @@ async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint', o
           $hadFreq = $true
           $prevFreq = [int]$prop.SystemRestorePointCreationFrequency
         }
-        Set-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -Value 0 -Type DWord -Force -ErrorAction Stop
+        $freqChanged = $true
       } catch {}
 
       Checkpoint-Computer -Description '${psDesc}' -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
@@ -207,49 +226,77 @@ async function createRestorePoint(description = 'PC Cleaner Suite Checkpoint', o
         Error = $_.Exception.Message
       } | ConvertTo-Json -Compress
     } finally {
-      try {
-        if ($hadFreq) {
-          Set-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -Value $prevFreq -Type DWord -Force -ErrorAction SilentlyContinue
-        } else {
-          Remove-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -ErrorAction SilentlyContinue
+      if ($freqChanged) {
+        try {
+          if ($hadFreq) {
+            Set-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -Value $prevFreq -Type DWord -Force -ErrorAction Stop
+          } else {
+            Remove-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -ErrorAction Stop
+          }
+        } catch {
+          try {
+            if ($hadFreq) {
+              Set-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -Value $prevFreq -Type DWord -Force -ErrorAction SilentlyContinue
+            } else {
+              Remove-ItemProperty -LiteralPath $srPath -Name "SystemRestorePointCreationFrequency" -ErrorAction SilentlyContinue
+            }
+          } catch {}
         }
-      } catch {}
+      }
     }
   `;
 
   const res = await runPs(script);
   const parsed = parseLastJsonPayload(res?.stdout || '', null);
-  const legacySuccess = typeof res?.stdout === 'string' && res.stdout.includes('SUCCESS');
-  const commandSucceeded = parsed ? parsed.Status === 'SUCCESS' : legacySuccess;
+  const commandSucceeded = Boolean(parsed && typeof parsed === 'object' && parsed.Status === 'SUCCESS');
   const beforeSeq = parsed ? (Number(parsed.BeforeSeq) || 0) : 0;
   const afterSeq = parsed ? (Number(parsed.AfterSeq) || 0) : 0;
-  const throttledByFrequencyCap = Boolean(commandSucceeded && parsed && beforeSeq > 0 && afterSeq <= beforeSeq);
+  const explicitlyNotCreated = parsed && parsed.CreatedNew === false;
+  const zeroToZero = commandSucceeded && beforeSeq === 0 && afterSeq === 0;
+  const throttledByFrequencyCap = Boolean(
+    commandSucceeded && parsed && (
+      (beforeSeq > 0 && afterSeq <= beforeSeq) ||
+      (zeroToZero && explicitlyNotCreated)
+    )
+  );
+  const verificationFailed = Boolean(zeroToZero && !throttledByFrequencyCap);
 
-  if (commandSucceeded) restorePointsCache.invalidate();
+  if (commandSucceeded && !throttledByFrequencyCap && !verificationFailed) restorePointsCache.invalidate();
   return {
-    success: commandSucceeded && !throttledByFrequencyCap,
+    success: commandSucceeded && !throttledByFrequencyCap && !verificationFailed,
     throttledByFrequencyCap,
+    verificationFailed,
     sequenceNumber: afterSeq > 0 ? afterSeq : null,
     description: safeDesc,
     warning: throttledByFrequencyCap
       ? 'Windows System Restore skipped creating a new checkpoint because a restore point was already created within the last 24 hours (Windows frequency cap).'
-      : null,
+      : (verificationFailed ? 'System Restore command completed but no checkpoint sequence number was observed.' : null),
     error: throttledByFrequencyCap
       ? 'Windows 24-hour System Restore frequency cap prevented a duplicate checkpoint. Your existing recent restore point remains intact.'
-      : (commandSucceeded ? null : (parsed?.Error || res?.stderr || 'Failed to create restore point. Administrator privileges required.'))
+      : (verificationFailed
+        ? 'Could not verify a new System Restore point was created (beforeSeq=0, afterSeq=0). Confirm System Protection is enabled.'
+        : (commandSucceeded ? null : (parsed?.Error || res?.stderr || 'Failed to create restore point. Administrator privileges required.')))
   };
 }
 
 /**
  * Opens Windows native System Restore GUI wizard (rstrui.exe).
  */
-async function openSystemRestoreWizard() {
-  try {
-    await runPowerShell('Start-Process "rstrui.exe" -ErrorAction SilentlyContinue');
-    return { success: true };
-  } catch (e) {
-    return { success: false, error: e.message };
-  }
+async function openSystemRestoreWizard(options = {}) {
+  const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : execFile;
+  return await new Promise((resolve) => {
+    try {
+      execFileFn(resolveSystemBinary('rstrui.exe'), [], { windowsHide: false, timeout: 10000 }, (err) => {
+        if (err && err.code && err.code !== 'ETIMEDOUT') {
+          resolve({ success: false, error: err.message });
+        } else {
+          resolve({ success: true });
+        }
+      });
+    } catch (e) {
+      resolve({ success: false, error: e.message });
+    }
+  });
 }
 
 module.exports = {

@@ -1,6 +1,6 @@
 const { execFile } = require('child_process');
 const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./system-info');
-const { resolveSystemBinary } = require('./engine-utils');
+const { resolveSystemBinary, parseLastJsonPayload } = require('./engine-utils');
 const { isProtectedPath } = require('./anticheat-guard');
 const uninstaller = require('./uninstaller');
 const fs = require('fs');
@@ -9,12 +9,17 @@ const os = require('os');
 const crypto = require('crypto');
 
 const wifiCache = createTtlCache(10000);
-let activeStorageAbortController = null;
+let activeLargeFilesController = null;
+let activeDuplicatesController = null;
 
-function abortActiveStorageScan() {
-  if (activeStorageAbortController) {
-    try { activeStorageAbortController.abort(); } catch {}
-    activeStorageAbortController = null;
+function abortActiveStorageScan(scanType) {
+  if ((!scanType || scanType === 'large_files') && activeLargeFilesController) {
+    try { activeLargeFilesController.abort(); } catch {}
+    activeLargeFilesController = null;
+  }
+  if ((!scanType || scanType === 'duplicates') && activeDuplicatesController) {
+    try { activeDuplicatesController.abort(); } catch {}
+    activeDuplicatesController = null;
   }
   return { aborted: true };
 }
@@ -190,10 +195,8 @@ async function scanEmptyDirsAndBrokenShortcuts(options = {}) {
   const res = await runPs(script);
   let brokenLinks = [];
   if (res && res.stdout) {
-    try {
-      const parsed = JSON.parse(res.stdout);
-      if (parsed) brokenLinks = Array.isArray(parsed) ? parsed : [parsed];
-    } catch {}
+    const parsed = parseLastJsonPayload(res.stdout, null);
+    if (parsed) brokenLinks = Array.isArray(parsed) ? parsed : [parsed];
   }
 
   return {
@@ -297,7 +300,12 @@ async function getLargeFiles(minSizeMB = 500, options = {}) {
       ];
 
   const controller = options.signal ? null : new AbortController();
-  if (controller) activeStorageAbortController = controller;
+  if (controller) {
+    if (activeLargeFilesController) {
+      try { activeLargeFilesController.abort(); } catch {}
+    }
+    activeLargeFilesController = controller;
+  }
   const signal = options.signal || controller.signal;
   const isAborted = () => Boolean(signal && signal.aborted);
 
@@ -352,41 +360,53 @@ async function getLargeFiles(minSizeMB = 500, options = {}) {
       await scanDir(f, 0);
     }
   } finally {
-    if (controller && activeStorageAbortController === controller) {
-      activeStorageAbortController = null;
+    if (controller && activeLargeFilesController === controller) {
+      activeLargeFilesController = null;
     }
   }
 
   return results.sort((a, b) => b.sizeBytes - a.sizeBytes);
 }
 
+function readExactBytes(fd, length, position) {
+  return new Promise((resolve) => {
+    const buf = Buffer.alloc(length);
+    let offset = 0;
+    const step = () => {
+      if (offset >= length) return resolve(buf);
+      fs.read(fd, buf, offset, length - offset, position + offset, (err, bytesRead) => {
+        if (err || !bytesRead || bytesRead <= 0) return resolve(null);
+        offset += bytesRead;
+        step();
+      });
+    };
+    step();
+  });
+}
+
 function computePartialHash(filePath, size) {
   return new Promise((resolve) => {
     const sampleSize = 65536;
-    fs.open(filePath, 'r', (openErr, fd) => {
+    fs.open(filePath, 'r', async (openErr, fd) => {
       if (openErr) return resolve('');
-      const headLen = Math.min(size, sampleSize);
-      const headBuf = Buffer.allocUnsafe(headLen);
-      fs.read(fd, headBuf, 0, headLen, 0, (rErr1) => {
-        if (rErr1) {
-          fs.close(fd, () => resolve(''));
-          return;
-        }
+      try {
+        const headLen = Math.min(size, sampleSize);
+        const headBuf = await readExactBytes(fd, headLen, 0);
+        if (!headBuf) return resolve('');
         const hash = crypto.createHash('sha256');
         hash.update(headBuf);
         if (size <= sampleSize * 2) {
-          fs.close(fd, () => resolve(hash.digest('hex')));
-          return;
+          return resolve(hash.digest('hex'));
         }
-        const tailBuf = Buffer.allocUnsafe(sampleSize);
-        fs.read(fd, tailBuf, 0, sampleSize, size - sampleSize, (rErr2) => {
-          fs.close(fd, () => {
-            if (rErr2) return resolve('');
-            hash.update(tailBuf);
-            resolve(hash.digest('hex'));
-          });
-        });
-      });
+        const tailBuf = await readExactBytes(fd, sampleSize, size - sampleSize);
+        if (!tailBuf) return resolve('');
+        hash.update(tailBuf);
+        return resolve(hash.digest('hex'));
+      } catch {
+        return resolve('');
+      } finally {
+        fs.close(fd, () => {});
+      }
     });
   });
 }
@@ -432,16 +452,22 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
   if (!targetDir || !fs.existsSync(targetDir)) return [];
 
   const controller = options.signal ? null : new AbortController();
-  if (controller) activeStorageAbortController = controller;
+  if (controller) {
+    if (activeDuplicatesController) {
+      try { activeDuplicatesController.abort(); } catch {}
+    }
+    activeDuplicatesController = controller;
+  }
   const signal = options.signal || controller.signal;
   const isAborted = () => Boolean(signal && signal.aborted);
 
   const sizeMap = new Map();
+  const seenInodes = new Set();
   const duplicates = [];
   let scannedFiles = 0;
   let hashedFiles = 0;
   let lastEmit = 0;
-  const SKIP_DIRS = new Set(['NODE_MODULES', '$RECYCLE.BIN', 'SYSTEM VOLUME INFORMATION', 'WINSXS']);
+  const SKIP_DIRS = new Set(['NODE_MODULES', '$RECYCLE.BIN', 'SYSTEM VOLUME INFORMATION', 'WINSXS', 'WINDOWS']);
 
   function emitProgress(phase, currentPath = '') {
     if (typeof options.onProgress !== 'function') return;
@@ -494,6 +520,11 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
             await walkFiles(full, depth + 1);
           }
         } else if (stat.isFile() && stat.size > minBytes) {
+          if (stat.ino > 0 && stat.nlink > 1) {
+            const inodeKey = `${stat.dev}:${stat.ino}`;
+            if (seenInodes.has(inodeKey)) continue;
+            seenInodes.add(inodeKey);
+          }
           scannedFiles++;
           if (!sizeMap.has(stat.size)) sizeMap.set(stat.size, []);
           sizeMap.get(stat.size).push({ name: ent.name, path: full, size: stat.size });
@@ -552,8 +583,8 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
       }
     }
   } catch {} finally {
-    if (controller && activeStorageAbortController === controller) {
-      activeStorageAbortController = null;
+    if (controller && activeDuplicatesController === controller) {
+      activeDuplicatesController = null;
     }
   }
 
@@ -708,19 +739,18 @@ async function getWifiProfilesAndKey(forceRefresh = false) {
         }
       }
 
-      const savedNetworks = await Promise.all(
-        profileNames.map(async (pName) => {
-          const details = await execNetsh(['wlan', 'show', 'profile', `name=${pName}`]);
-          const isCurrent = pName === ssid;
-          return {
-            ssid: safeStr(pName),
-            auth: safeStr(matchField(details, /^\s*Authentication\s*:\s*(.+)$/im, 'WPA2/WPA3'), 'WPA2'),
-            cipher: safeStr(matchField(details, /^\s*Cipher\s*:\s*(.+)$/im, 'AES'), 'AES'),
-            signal: isCurrent ? safeStr(signal, 'N/A') : 'N/A',
-            isCurrent
-          };
-        })
-      );
+      const savedNetworks = [];
+      await runBoundedPool(profileNames, 4, async (pName) => {
+        const details = await execNetsh(['wlan', 'show', 'profile', `name=${pName}`]);
+        const isCurrent = pName === ssid;
+        savedNetworks.push({
+          ssid: safeStr(pName),
+          auth: safeStr(matchField(details, /^\s*Authentication\s*:\s*(.+)$/im, 'WPA2/WPA3'), 'WPA2'),
+          cipher: safeStr(matchField(details, /^\s*Cipher\s*:\s*(.+)$/im, 'AES'), 'AES'),
+          signal: isCurrent ? safeStr(signal, 'N/A') : 'N/A',
+          isCurrent
+        });
+      });
 
       return {
         currentSsid: ssid || 'Disconnected',
@@ -899,32 +929,26 @@ function toFsLongPath(resolvedPath, platform = process.platform) {
 }
 
 /**
- * Resolves a Windows 8.3 short path via 100% user-mode Win32 GetShortPathNameW (PowerShell/.NET)
- * passing the path strictly through an environment variable (zero command injection).
+ * Resolves a Windows 8.3 short path via 100% user-mode Scripting.FileSystemObject COM
+ * (avoids per-fallback Add-Type C# compilation), passing the path strictly via env var.
  */
 function resolveWindowsShortPath(resolvedPath) {
   if (process.platform !== 'win32' || !resolvedPath) return Promise.resolve('');
-  const { execFile } = require('child_process');
   const extended = toFsLongPath(resolvedPath, 'win32');
   const psScript = [
     "$ErrorActionPreference = 'Stop'",
-    'Add-Type -TypeDefinition @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'using System.Text;',
-    'public static class SnShortPath {',
-    '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]',
-    '  public static extern uint GetShortPathNameW(string lpszLongPath, StringBuilder lpszShortPath, uint cchBuffer);',
-    '}',
-    '"@',
-    '$sb = New-Object System.Text.StringBuilder 32768',
-    '$len = [SnShortPath]::GetShortPathNameW($env:SN_LONG_PATH, $sb, [uint32]$sb.Capacity)',
-    'if ($len -gt 0) { [Console]::Out.Write($sb.ToString()) }'
+    '$fso = New-Object -ComObject Scripting.FileSystemObject',
+    '$target = $env:SN_LONG_PATH',
+    'if ($fso.FileExists($target)) {',
+    '  [Console]::Out.Write($fso.GetFile($target).ShortPath)',
+    '} elseif ($fso.FolderExists($target)) {',
+    '  [Console]::Out.Write($fso.GetFolder($target).ShortPath)',
+    '}'
   ].join('\n');
 
   return new Promise((resolve) => {
     execFile(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       {
         windowsHide: true,
@@ -949,7 +973,6 @@ function recycleViaDotNetFallback(targetPath) {
   if (process.platform !== 'win32' || !targetPath) {
     return Promise.reject(new Error('Windows Recycle Bin fallback is only available on Windows.'));
   }
-  const { execFile } = require('child_process');
   const psScript = [
     "$ErrorActionPreference = 'Stop'",
     'Add-Type -AssemblyName Microsoft.VisualBasic',
@@ -958,7 +981,7 @@ function recycleViaDotNetFallback(targetPath) {
 
   return new Promise((resolve, reject) => {
     execFile(
-      'powershell.exe',
+      resolveSystemBinary('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       {
         windowsHide: true,

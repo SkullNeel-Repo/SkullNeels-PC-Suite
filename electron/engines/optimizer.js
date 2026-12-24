@@ -230,15 +230,17 @@ async function getStartupPrograms(options = {}) {
       const arr = rawItems.filter(item => item && typeof item === 'object' && item.Name !== undefined);
       return arr.map(item => {
         const name = safeStr(item.Name, 'Startup Item');
-        const expectedTask = buildDelayedTaskName(name).toLowerCase();
-        const delayedSeconds = Number(item.DelayedSeconds) || delayedLookup.get(expectedTask) || 0;
+        const itemPath = safeStr(item.Path);
+        const expectedTask = buildDelayedTaskName(name, itemPath).toLowerCase();
+        const legacyTask = buildDelayedTaskName(name).toLowerCase();
+        const delayedSeconds = Number(item.DelayedSeconds) || delayedLookup.get(expectedTask) || delayedLookup.get(legacyTask) || 0;
         const enabled = item.Enabled === undefined ? true : Boolean(item.Enabled);
         const status = delayedSeconds > 0 ? 'delayed' : (enabled ? 'active' : 'paused');
         const base = {
           Name: name,
           Command: safeStr(item.Command),
           Location: safeStr(item.Location, 'Registry'),
-          Path: safeStr(item.Path),
+          Path: itemPath,
           ApprovedKey: safeStr(item.ApprovedKey),
           ApprovedValueName: safeStr(item.ApprovedValueName, name),
           Enabled: enabled
@@ -250,7 +252,7 @@ async function getStartupPrograms(options = {}) {
           BootImpact: impact.level,
           BootImpactReason: impact.reason,
           DelayedSeconds: delayedSeconds,
-          DelayedTaskName: delayedSeconds > 0 ? buildDelayedTaskName(name) : '',
+          DelayedTaskName: delayedSeconds > 0 ? (delayedLookup.has(expectedTask) ? buildDelayedTaskName(name, itemPath) : buildDelayedTaskName(name)) : '',
           Status: status,
           Protected: protection.protected,
           ProtectedCategory: protection.category,
@@ -298,10 +300,20 @@ function classifyStartupBootImpact(item) {
 /**
  * Builds a deterministic, safe Scheduled Task name for a delayed startup app.
  */
-function buildDelayedTaskName(name) {
+function toFiniteIntInRange(raw, min, max, fallback) {
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  const t = Math.trunc(n);
+  return (t >= min && t <= max) ? t : fallback;
+}
+
+function buildDelayedTaskName(name, locationPath = '') {
   const clean = safeStr(name, 'app').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
   const crypto = require('crypto');
-  const hash = crypto.createHash('sha256').update(safeStr(name, '')).digest('hex').slice(0, 8);
+  const locPart = safeStr(locationPath, '').trim().toLowerCase();
+  const hashInput = locPart ? `${safeStr(name, '')}|${locPart}` : safeStr(name, '');
+  const hash = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 8);
   return `SkullNeel_DelayedStartup_${clean}_${hash}`;
 }
 
@@ -408,7 +420,16 @@ async function delayNonCriticalStartupApps(options = {}) {
 
   const impactRank = { High: 3, Medium: 2, Low: 1, None: 0 };
   const sorted = [...activeModifiable].sort((a, b) => (impactRank[b.BootImpact] || 1) - (impactRank[a.BootImpact] || 1));
-  const targetCount = Math.max(1, sorted.length - keepImmediateCount);
+  const targetCount = Math.max(0, sorted.length - keepImmediateCount);
+  if (targetCount === 0) {
+    return {
+      success: true,
+      delayedCount: 0,
+      delayedNames: [],
+      remainingActiveModifiable: activeModifiable.length,
+      message: `Already within immediate-boot startup limit (${activeModifiable.length} <= ${keepImmediateCount}).`
+    };
+  }
   const candidates = sorted.slice(0, targetCount);
 
   const delayedNames = [];
@@ -470,7 +491,7 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
   }
 
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
-  const taskName = buildDelayedTaskName(safeName);
+  const taskName = buildDelayedTaskName(safeName, safeLoc);
   const safeTask = escapePsSingle(taskName);
   const safeExe = escapePsSingle(parsed.exe);
   const safeArgs = escapePsSingle(parsed.args);
@@ -510,8 +531,9 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
   const { suiteLogger } = require('./engine-utils');
   suiteLogger.info('optimizer', `Scheduled ${delay}s delayed startup for "${safeName}" (${taskName}).`);
 
+  let ledgerWarning = null;
   if (!options.skipLedger) {
-    await configLedger.recordSuiteChange({
+    const ledgerRes = await configLedger.recordSuiteChange({
       id: `startup_delay:${taskName}`,
       kind: 'startup_delay',
       target: safeName,
@@ -520,7 +542,10 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
       originalState: { enabled: true, delayedSeconds: 0, locationPath: safeLoc },
       currentState: { enabled: false, delayedSeconds: delay, taskName, locationPath: safeLoc },
       reversible: true
-    }, options.userDataPath).catch(() => {});
+    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record startup delay in Config Ledger.';
+    }
   }
 
   return {
@@ -528,12 +553,14 @@ async function scheduleDelayedStartupLaunch(name, locationPath, command, delaySe
     name: safeName,
     taskName,
     delayedSeconds: delay,
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     message: `${safeName} will now launch ${delay} seconds after logon.`
   };
 }
 
 /**
  * Cancels a delayed startup task and restores normal instant startup via StartupApproved.
+ * Re-enables StartupApproved BEFORE unregistering the delayed task so failure never drops the app.
  */
 async function cancelDelayedStartupLaunch(name, locationPath, options = {}) {
   const safeName = safeStr(name).trim();
@@ -542,17 +569,34 @@ async function cancelDelayedStartupLaunch(name, locationPath, options = {}) {
     return { success: false, error: 'Refused: Target is not a valid Windows startup location.' };
   }
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
-  const taskName = buildDelayedTaskName(safeName);
+  const taskName = buildDelayedTaskName(safeName, safeLoc);
+  const legacyTaskName = buildDelayedTaskName(safeName);
   const safeTask = escapePsSingle(taskName);
+  const safeLegacyTask = escapePsSingle(legacyTaskName);
 
-  await runPs(`Unregister-ScheduledTask -TaskName '${safeTask}' -Confirm:$false -ErrorAction SilentlyContinue; "OK"`).catch(() => {});
-  const restoreRes = await setStartupProgramEnabled(safeName, safeLoc, true, options);
+  const restoreRes = await setStartupProgramEnabled(safeName, safeLoc, true, {
+    ...options,
+    preserveDelayedTask: true
+  });
+  if (!restoreRes?.success) {
+    return {
+      success: false,
+      name: safeName,
+      taskName,
+      delayedSeconds: null,
+      error: restoreRes?.error || 'Failed to re-enable instant startup entry; delayed task kept intact.'
+    };
+  }
+
+  await runPs(
+    `Unregister-ScheduledTask -TaskName '${safeTask}' -Confirm:$false -ErrorAction SilentlyContinue; ${legacyTaskName !== taskName ? `Unregister-ScheduledTask -TaskName '${safeLegacyTask}' -Confirm:$false -ErrorAction SilentlyContinue; ` : ''}"OK"`
+  ).catch(() => {});
   return {
-    success: Boolean(restoreRes?.success),
+    success: true,
     name: safeName,
     taskName,
     delayedSeconds: 0,
-    error: restoreRes?.error || null
+    error: null
   };
 }
 
@@ -581,7 +625,8 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
   const safeKey = escapePsSingle(target.approvedKey);
   const safeVal = escapePsSingle(target.valueName);
 
-  const delayedTaskToClear = options.preserveDelayedTask ? '' : escapePsSingle(buildDelayedTaskName(safeName));
+  const delayedTaskToClear = options.preserveDelayedTask ? '' : escapePsSingle(buildDelayedTaskName(safeName, safeLoc));
+  const legacyTaskToClear = options.preserveDelayedTask ? '' : escapePsSingle(buildDelayedTaskName(safeName));
   const script = `
     $ErrorActionPreference = 'Stop'
     try {
@@ -598,6 +643,7 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
       }
       New-ItemProperty -LiteralPath $key -Name $valName -Value $bytes -PropertyType Binary -Force | Out-Null
       ${delayedTaskToClear ? `Unregister-ScheduledTask -TaskName '${delayedTaskToClear}' -Confirm:$false -ErrorAction SilentlyContinue` : ''}
+      ${legacyTaskToClear && legacyTaskToClear !== delayedTaskToClear ? `Unregister-ScheduledTask -TaskName '${legacyTaskToClear}' -Confirm:$false -ErrorAction SilentlyContinue` : ''}
       "SUCCESS"
     } catch {
       Write-Error $_.Exception.Message
@@ -608,8 +654,9 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
   startupCache.invalidate();
   const success = Boolean(res && typeof res.stdout === 'string' && res.stdout.includes('SUCCESS'));
 
+  let ledgerWarning = null;
   if (success && !options.skipLedger) {
-    await configLedger.recordSuiteChange({
+    const ledgerRes = await configLedger.recordSuiteChange({
       id: `startup_toggle:${target.approvedKey}:${target.valueName}`,
       kind: 'startup_toggle',
       target: safeName,
@@ -618,7 +665,10 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
       originalState: { enabled: !enableFlag, locationPath: safeLoc },
       currentState: { enabled: enableFlag, locationPath: safeLoc },
       reversible: true
-    }, options.userDataPath).catch(() => {});
+    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record startup toggle in Config Ledger.';
+    }
   }
 
   return {
@@ -626,6 +676,7 @@ async function setStartupProgramEnabled(name, locationPath, enabled, options = {
     name: safeName,
     enabled: enableFlag,
     approvedKey: target.approvedKey,
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     error: success ? null : (res?.stderr || 'Failed to update StartupApproved state. Administrator privileges may be required for All-Users entries.')
   };
 }
@@ -737,11 +788,13 @@ async function removeStartupProgram(name, locationPath, options = {}) {
   }
   const success = parsed ? parsed.Status === 'REMOVED' : stdout.includes('REMOVED');
 
+  let ledgerWarning = null;
   if (success && !options.skipLedger) {
+    let ledgerRes = null;
     if (isRegistry) {
       const prevCommand = parsed?.Command ?? null;
       const valueKind = parsed?.ValueKind || 'String';
-      await configLedger.recordSuiteChange({
+      ledgerRes = await configLedger.recordSuiteChange({
         id: `startup_item:${trimmedPath}::${name}`,
         kind: 'startup_item',
         target: name,
@@ -765,10 +818,10 @@ async function removeStartupProgram(name, locationPath, options = {}) {
         revertReason: typeof prevCommand === 'string' && prevCommand.length > 0
           ? ''
           : 'Original command string was unavailable during removal.'
-      }, options.userDataPath).catch(() => {});
+      }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
     } else {
       const resolvedShortcut = path.resolve(trimmedPath);
-      await configLedger.recordSuiteChange({
+      ledgerRes = await configLedger.recordSuiteChange({
         id: `startup_item:${resolvedShortcut}`,
         kind: 'startup_item',
         target: name,
@@ -788,12 +841,16 @@ async function removeStartupProgram(name, locationPath, options = {}) {
         },
         reversible: false,
         revertReason: 'Deleted Startup folder shortcut (.lnk) files cannot be recreated automatically.'
-      }, options.userDataPath).catch(() => {});
+      }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    }
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record startup removal in Config Ledger.';
     }
   }
 
   return {
     success,
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     error: success ? null : (res?.stderr || 'Failed to remove startup entry.')
   };
 }
@@ -1013,10 +1070,11 @@ async function setServiceMode(serviceName, startupType = 'Disabled', options = {
   }
   const success = parsed ? parsed.Result === 'SUCCESS' : stdout.includes('SUCCESS');
 
+  let ledgerWarning = null;
   if (success && !options.skipLedger) {
     const meta = OPTIMIZABLE_SERVICES.find(s => s.name.toLowerCase() === serviceName.toLowerCase());
     const prevStart = parsed?.PrevStartType || (safeMode === 'Disabled' ? 'Manual' : 'Disabled');
-    await configLedger.recordSuiteChange({
+    const ledgerRes = await configLedger.recordSuiteChange({
       id: `service_mode:${serviceName}`,
       kind: 'service_mode',
       target: serviceName,
@@ -1031,11 +1089,15 @@ async function setServiceMode(serviceName, startupType = 'Disabled', options = {
         status: parsed?.AfterStatus || (safeMode === 'Disabled' ? 'Stopped' : 'Running')
       },
       reversible: true
-    }, options.userDataPath).catch(() => {});
+    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record service change in Config Ledger.';
+    }
   }
 
   return {
     success,
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     error: success ? null : (res?.stderr || (stdout.includes('NOT_FOUND') ? 'Service not found' : 'Failed to configure service startup mode.'))
   };
 }
@@ -1717,8 +1779,8 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
   if (tweakId === 'ntfs_speed' && !enable && options.restoreValues && typeof options.restoreValues === 'object') {
     const raw8 = options.restoreValues.ntfsDisable8dot3NameCreation;
     const rawLa = options.restoreValues.ntfsDisableLastAccessUpdate;
-    const safe8 = Number.isFinite(Number(raw8)) && Number(raw8) >= 0 && Number(raw8) <= 3 ? Math.trunc(Number(raw8)) : 2;
-    const safeLa = Number.isFinite(Number(rawLa)) && Number(rawLa) >= 0 && Number(rawLa) <= 0xFFFFFFFF ? Math.trunc(Number(rawLa)) : 0x80000002;
+    const safe8 = toFiniteIntInRange(raw8, 0, 3, 2);
+    const safeLa = toFiniteIntInRange(rawLa, 0, 0xFFFFFFFF, 0x80000002);
     actionScript = `
       $fsPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem"
       Set-ItemProperty -Path $fsPath -Name "NtfsDisable8dot3NameCreation" -Value ([uint32]${safe8}) -Type DWord -Force -ErrorAction Stop
@@ -1798,6 +1860,7 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
     ? (Boolean(res?.stdout?.includes('OK')) && !res?.stderr && res?.code === 0)
     : (afterState === Boolean(enable));
 
+  let ledgerWarning = null;
   if (stateMatchesTarget && !options.skipLedger) {
     const origState = {
       isApplied: beforeState !== null ? beforeState : !Boolean(enable)
@@ -1819,7 +1882,7 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
         currState.ntfsDisableLastAccessUpdate = Number(parsed.AfterLastAccess);
       }
     }
-    await configLedger.recordSuiteChange({
+    const ledgerRes = await configLedger.recordSuiteChange({
       id: `debloat_tweak:${tweakId}`,
       kind: 'debloat_tweak',
       target: tweakId,
@@ -1828,7 +1891,10 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
       originalState: origState,
       currentState: currState,
       reversible: true
-    }, options.userDataPath).catch(() => {});
+    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record debloater tweak in Config Ledger.';
+    }
   }
 
   return {
@@ -1836,6 +1902,7 @@ async function setDebloaterTweak(tweakId, enable = true, options = {}) {
     tweakId,
     enabled: enable,
     isApplied: afterState !== null ? afterState : Boolean(enable),
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     error: stateMatchesTarget
       ? null
       : (psError || res?.stderr || `Change did not persist — run SkullNeel's PC Suite as Administrator to ${enable ? 'apply' : 'revert'} "${tweak.name}".`)
@@ -1893,7 +1960,7 @@ async function applyPowerPlanByKind(planKind, options = {}) {
       powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
       powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
     } elseif ($targetKind -eq 'high_performance') {
-      $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|High performance' | Select-Object -First 1)
+      $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' | Select-Object -First 1)
       if ($hp -and $hp.Line -match '([0-9a-fA-F-]{36})') {
         $targetGuid = $Matches[1]
       } else {
@@ -1913,7 +1980,7 @@ async function applyPowerPlanByKind(planKind, options = {}) {
         }
       }
     } elseif ($targetKind -eq 'ultimate_performance') {
-      $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61|Ultimate Performance' | Select-Object -First 1)
+      $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61' | Select-Object -First 1)
       if ($ult -and $ult.Line -match '([0-9a-fA-F-]{36})') {
         $targetGuid = $Matches[1]
       } else {
@@ -2065,9 +2132,9 @@ async function applyGamingSchedulerPriority(mode = 'high_foreground', options = 
     `;
   } else if (cleanMode === 'restore') {
     const b = (options.baseline && typeof options.baseline === 'object') ? options.baseline : {};
-    const targetPriSep = Number.isFinite(Number(b.prioritySeparation)) ? Math.max(0, Math.min(63, Math.trunc(Number(b.prioritySeparation)))) : 2;
-    const targetGpuPri = Number.isFinite(Number(b.gpuPriority)) ? Math.max(0, Math.min(31, Math.trunc(Number(b.gpuPriority)))) : 8;
-    const targetCpuPri = Number.isFinite(Number(b.priority)) ? Math.max(1, Math.min(8, Math.trunc(Number(b.priority)))) : 2;
+    const targetPriSep = toFiniteIntInRange(b.prioritySeparation, 0, 63, 2);
+    const targetGpuPri = toFiniteIntInRange(b.gpuPriority, 0, 31, 8);
+    const targetCpuPri = toFiniteIntInRange(b.priority, 1, 8, 2);
     const targetSched = escapePsSingle(String(b.schedulingCategory || 'Medium').trim() || 'Medium');
     const targetSfio = escapePsSingle(String(b.sfioPriority || 'Normal').trim() || 'Normal');
     const targetGm = (typeof b.autoGameModeEnabled === 'number' && (b.autoGameModeEnabled === 0 || b.autoGameModeEnabled === 1))
@@ -2286,7 +2353,10 @@ async function getGamingUltraModeStatus(options = {}) {
 
     if (!res || !res.stdout) return { active: false, checks: [], verifiedCount: 0, totalChecks: 6, ...rigFields };
     try {
-      const d = parseLastJsonPayload(res.stdout, null) || JSON.parse(res.stdout);
+      const d = parseLastJsonPayload(res.stdout, null);
+      if (!d || typeof d !== 'object') {
+        return { active: false, checks: [], verifiedCount: 0, totalChecks: 6, ...rigFields };
+      }
       const checks = Array.isArray(d.Checks) ? d.Checks : [];
       const verifiedCount = Number.isFinite(Number(d.VerifiedCount))
         ? Number(d.VerifiedCount)
@@ -2336,12 +2406,17 @@ async function setGamingUltraMode(enable = true, options = {}) {
       # Capture pre-change snapshot BEFORE applying Gaming Ultra
       $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
       $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
-      $isUltBefore = $curScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c|Ultimate Performance|High performance"
+      $isUltBefore = $curScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
       $beforeAcMin = 5
+      $beforeCpMinCores = 5
       try {
         $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
         if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
           $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
+        }
+        $qCoresBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 2>&1 | Out-String)
+        if ($qCoresBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+          $beforeCpMinCores = [Convert]::ToInt32($Matches[1], 16)
         }
       } catch {}
       $priBefore = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl" -Name "Win32PrioritySeparation" -ErrorAction SilentlyContinue
@@ -2351,14 +2426,22 @@ async function setGamingUltraMode(enable = true, options = {}) {
       $beforeResp = if ($sysProfBefore -and $null -ne $sysProfBefore.SystemResponsiveness) { [int]$sysProfBefore.SystemResponsiveness } else { $null }
       $isNetThrottledBefore = $sysProfBefore -and ($sysProfBefore.NetworkThrottlingIndex -eq [uint32]::MaxValue -or $sysProfBefore.NetworkThrottlingIndex -eq 4294967295 -or $sysProfBefore.NetworkThrottlingIndex -eq -1)
       $beforeActive = [bool](($isUltBefore -or $beforeAcMin -ge 100) -and $isNetThrottledBefore)
+      $gamesBefore = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games" -ErrorAction SilentlyContinue
+      $beforeGpuPri = if ($gamesBefore -and $null -ne $gamesBefore.'GPU Priority') { [int]$gamesBefore.'GPU Priority' } else { $null }
+      $beforeCpuPri = if ($gamesBefore -and $null -ne $gamesBefore.Priority) { [int]$gamesBefore.Priority } else { $null }
+      $beforeSchedCat = if ($gamesBefore -and $gamesBefore.'Scheduling Category') { [string]$gamesBefore.'Scheduling Category' } else { $null }
+      $beforeSfioPri = if ($gamesBefore -and $gamesBefore.'SFIO Priority') { [string]$gamesBefore.'SFIO Priority' } else { $null }
       $gdvrBefore = Get-ItemProperty -Path "HKCU:\\System\\GameConfigStore" -Name "GameDVR_Enabled" -ErrorAction SilentlyContinue
       $beforeGameDvr = if ($gdvrBefore -and $null -ne $gdvrBefore.GameDVR_Enabled) { [int]$gdvrBefore.GameDVR_Enabled } else { $null }
+      $gmBefore = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -ErrorAction SilentlyContinue
+      $beforeAutoGameMode = if ($gmBefore -and $null -ne $gmBefore.AutoGameModeEnabled) { [int]$gmBefore.AutoGameModeEnabled } else { $null }
 
       # Save prior active power scheme, AC min CPU, Win32PrioritySeparation, and WSearch state for clean restore
       if ($beforeGuid -and $beforeGuid -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
         Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPowerSchemeGuid" -Value $beforeGuid -Force -ErrorAction SilentlyContinue
       }
       Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevAcMinCpu" -Value $beforeAcMin -Type DWord -Force -ErrorAction SilentlyContinue
+      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevCpMinCores" -Value $beforeCpMinCores -Type DWord -Force -ErrorAction SilentlyContinue
       if ($beforePriSep -ne 38) {
         Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPrioritySep" -Value $beforePriSep -Type DWord -Force -ErrorAction SilentlyContinue
       }
@@ -2366,10 +2449,10 @@ async function setGamingUltraMode(enable = true, options = {}) {
       $wsWasRunning = if ($wsSvc -and $wsSvc.Status -eq 'Running') { 1 } else { 0 }
       Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevWSearchRunning" -Value $wsWasRunning -Type DWord -Force -ErrorAction SilentlyContinue
 
-      # 1. Unlock & activate Ultimate Performance -> High Performance -> verified AC 100% CPU Min State
+      # 1. Unlock & activate Ultimate Performance -> High Performance -> verified AC 100% CPU Min State (GUID-matched)
       $powerApplied = $false
       $usedModernStandby = 0
-      $existing = (powercfg /list | Select-String -Pattern "Ultimate Performance" | Select-Object -First 1)
+      $existing = (powercfg /list | Select-String -Pattern "e9a42b02-d5df-448d-aa00-03f14749eb61" | Select-Object -First 1)
       $guid = $null
       if ($existing -and $existing.Line -match '([0-9a-fA-F-]{36})') {
         $guid = $Matches[1]
@@ -2380,7 +2463,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
       if ($guid) {
         powercfg /setactive $guid 2>&1 | Out-Null
         $verifyScheme = (powercfg /getactivescheme 2>&1 | Out-String)
-        if ($verifyScheme -match [regex]::Escape($guid) -or $verifyScheme -match 'Ultimate Performance') {
+        if ($verifyScheme -match [regex]::Escape($guid) -or $verifyScheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
           $powerApplied = $true
         }
       }
@@ -2388,7 +2471,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
         $hpGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
         powercfg /setactive $hpGuid 2>&1 | Out-Null
         $verifyHp = (powercfg /getactivescheme 2>&1 | Out-String)
-        if ($verifyHp -match $hpGuid -or $verifyHp -match 'High performance') {
+        if ($verifyHp -match $hpGuid) {
           $powerApplied = $true
           $notes += 'Activated High Performance scheme (Ultimate Performance hidden by Windows SKU)'
         }
@@ -2468,11 +2551,17 @@ async function setGamingUltraMode(enable = true, options = {}) {
           active = $beforeActive
           powerSchemeGuid = $beforeGuid
           acMinCpu = $beforeAcMin
+          cpMinCores = $beforeCpMinCores
           prioritySeparation = $beforePriSep
           wsearchRunning = ($wsWasRunning -eq 1)
           networkThrottlingIndex = $beforeThrottle
           systemResponsiveness = $beforeResp
+          gpuPriority = $beforeGpuPri
+          gamesPriority = $beforeCpuPri
+          schedulingCategory = $beforeSchedCat
+          sfioPriority = $beforeSfioPri
           gameDvrEnabled = $beforeGameDvr
+          autoGameModeEnabled = $beforeAutoGameMode
         }
       } | ConvertTo-Json -Compress -Depth 3
     `;
@@ -2480,22 +2569,21 @@ async function setGamingUltraMode(enable = true, options = {}) {
     const restoreGuid = (restore?.powerSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(restore.powerSchemeGuid))
       ? escapePsSingle(restore.powerSchemeGuid)
       : '';
-    const restorePriSep = (restore && Number.isFinite(Number(restore.prioritySeparation)) && Number(restore.prioritySeparation) >= 0 && Number(restore.prioritySeparation) <= 63)
-      ? Math.trunc(Number(restore.prioritySeparation))
-      : null;
-    const restoreThrottle = (restore && Number.isFinite(Number(restore.networkThrottlingIndex)) && Number(restore.networkThrottlingIndex) >= 0)
-      ? Math.trunc(Number(restore.networkThrottlingIndex))
-      : 10;
-    const restoreResp = (restore && Number.isFinite(Number(restore.systemResponsiveness)) && Number(restore.systemResponsiveness) >= 0 && Number(restore.systemResponsiveness) <= 100)
-      ? Math.trunc(Number(restore.systemResponsiveness))
-      : 20;
+    const restorePriSep = restore ? toFiniteIntInRange(restore.prioritySeparation, 0, 63, null) : null;
+    const restoreThrottle = restore ? toFiniteIntInRange(restore.networkThrottlingIndex, 0, 0xFFFFFFFF, 10) : 10;
+    const restoreResp = restore ? toFiniteIntInRange(restore.systemResponsiveness, 0, 100, 20) : 20;
+    const restoreGpuPri = restore ? toFiniteIntInRange(restore.gpuPriority, 0, 31, 8) : 8;
+    const restoreGamesPri = restore ? toFiniteIntInRange(restore.gamesPriority, 1, 8, 2) : 2;
+    const restoreSchedCat = escapePsSingle(String(restore?.schedulingCategory || 'Medium').trim() || 'Medium');
+    const restoreSfioPri = escapePsSingle(String(restore?.sfioPriority || 'Normal').trim() || 'Normal');
     const restoreGameDvr = (restore && typeof restore.gameDvrEnabled === 'number' && (restore.gameDvrEnabled === 0 || restore.gameDvrEnabled === 1))
       ? restore.gameDvrEnabled
       : null;
-
-    const restoreAcMin = (restore && Number.isFinite(Number(restore.acMinCpu)) && Number(restore.acMinCpu) >= 0 && Number(restore.acMinCpu) <= 95)
-      ? Math.trunc(Number(restore.acMinCpu))
+    const restoreAutoGameMode = (restore && typeof restore.autoGameModeEnabled === 'number' && (restore.autoGameModeEnabled === 0 || restore.autoGameModeEnabled === 1))
+      ? restore.autoGameModeEnabled
       : null;
+    const restoreAcMin = restore ? toFiniteIntInRange(restore.acMinCpu, 0, 95, null) : null;
+    const restoreCpMinCores = restore ? toFiniteIntInRange(restore.cpMinCores, 0, 100, null) : null;
 
     script = `
       $errors = @()
@@ -2504,6 +2592,8 @@ async function setGamingUltraMode(enable = true, options = {}) {
       $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
       $prevAcMin = ${restoreAcMin !== null ? restoreAcMin : 'if ($marker -and $null -ne $marker.PrevAcMinCpu) { [int]$marker.PrevAcMinCpu } else { 5 }'}
       if ($prevAcMin -lt 0 -or $prevAcMin -gt 95) { $prevAcMin = 5 }
+      $prevCpMinCores = ${restoreCpMinCores !== null ? restoreCpMinCores : 'if ($marker -and $null -ne $marker.PrevCpMinCores) { [int]$marker.PrevCpMinCores } else { 5 }'}
+      if ($prevCpMinCores -lt 0 -or $prevCpMinCores -gt 100) { $prevCpMinCores = 5 }
 
       $explicitGuid = '${restoreGuid}'
       $prevGuid = if ($explicitGuid -match '^[0-9a-fA-F-]{36}$') { $explicitGuid } elseif ($marker -and $marker.PrevPowerSchemeGuid -match '^[0-9a-fA-F-]{36}$') { $marker.PrevPowerSchemeGuid } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
@@ -2512,7 +2602,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
         powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
       }
       powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $prevAcMin 2>&1 | Out-Null
-      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES $prevCpMinCores 2>&1 | Out-Null
       powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
 
       if (Test-Path "HKCU:\\Software\\SkullNeelsPCSuite") {
@@ -2534,10 +2624,10 @@ async function setGamingUltraMode(enable = true, options = {}) {
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value ([uint32]${restoreResp}) -Type DWord -Force -ErrorAction Stop
         $gamesReg = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games"
         if (Test-Path $gamesReg) {
-          Set-ItemProperty -Path $gamesReg -Name "GPU Priority" -Value 8 -Type DWord -Force -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path $gamesReg -Name "Priority" -Value 2 -Type DWord -Force -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path $gamesReg -Name "Scheduling Category" -Value "Medium" -Type String -Force -ErrorAction SilentlyContinue
-          Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "Normal" -Type String -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "GPU Priority" -Value ${restoreGpuPri} -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "Priority" -Value ${restoreGamesPri} -Type DWord -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "Scheduling Category" -Value "${restoreSchedCat}" -Type String -Force -ErrorAction SilentlyContinue
+          Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "${restoreSfioPri}" -Type String -Force -ErrorAction SilentlyContinue
         }
       } catch {
         $errors += ("Administrator permission required for HKLM restore: " + $_.Exception.Message)
@@ -2550,6 +2640,13 @@ async function setGamingUltraMode(enable = true, options = {}) {
         }
         if (Test-Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR") {
           Set-ItemProperty -Path "HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR" -Name "AppCaptureEnabled" -Value ${restoreGameDvr} -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      } catch {}
+      ` : ''}
+      ${restoreAutoGameMode !== null ? `
+      try {
+        if (Test-Path "HKCU:\\Software\\Microsoft\\GameBar") {
+          Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -Value ${restoreAutoGameMode} -Type DWord -Force -ErrorAction SilentlyContinue
         }
       } catch {}
       ` : ''}
@@ -2598,8 +2695,9 @@ async function setGamingUltraMode(enable = true, options = {}) {
       });
   const success = after.active === Boolean(enable) && !psErrors;
 
+  let ledgerWarning = null;
   if (success && !options.skipLedger) {
-    await configLedger.recordSuiteChange({
+    const ledgerRes = await configLedger.recordSuiteChange({
       id: 'gaming_ultra:global',
       kind: 'gaming_ultra',
       target: 'gaming_ultra',
@@ -2608,7 +2706,10 @@ async function setGamingUltraMode(enable = true, options = {}) {
       originalState: beforeState || { active: !Boolean(enable) },
       currentState: { active: after.active },
       reversible: true
-    }, options.userDataPath).catch(() => {});
+    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+    if (!ledgerRes?.success) {
+      ledgerWarning = ledgerRes?.error || 'Could not record Gaming Ultra Mode in Config Ledger.';
+    }
   }
 
   return {
@@ -2622,6 +2723,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
     totalChecks: after.totalChecks ?? 0,
     beforeState: beforeState || null,
     note: psNotes || '',
+    ...(ledgerWarning ? { ledgerWarning } : {}),
     error: success ? null : (psErrors || res?.stderr || "OS read-back verification failed — run SkullNeel's PC Suite as Administrator to apply Power Plan, PriorityControl & HKLM MMCSS tuning.")
   };
 }
