@@ -171,6 +171,9 @@ function normalizeGameProfile(raw, idx = 0) {
   const priorityMode = VALID_PRIORITY_MODES.has(raw.priorityMode)
     ? raw.priorityMode
     : (powerPlan !== 'unchanged' ? 'high_foreground' : 'unchanged');
+  const gamingUltraMode = raw.gamingUltraMode !== undefined
+    ? Boolean(raw.gamingUltraMode)
+    : powerPlan === 'ultimate_performance';
 
   return {
     id: String(raw.id || `gp-${baseProc.toLowerCase()}-${idx}`).slice(0, 64),
@@ -179,6 +182,7 @@ function normalizeGameProfile(raw, idx = 0) {
     enabled: raw.enabled !== false,
     powerPlan,
     priorityMode,
+    gamingUltraMode,
     hudCorner,
     dnsPresetId: String(raw.dnsPresetId || 'unchanged').trim().slice(0, 64),
     autoShowHud: raw.autoShowHud !== undefined ? Boolean(raw.autoShowHud) : (hudCorner !== 'hidden'),
@@ -433,6 +437,7 @@ function createGameProfileWatcher(options = {}) {
   let lastTransitionAt = '';
   let lastError = '';
   let transitionInFlight = false;
+  let transitionState = 'idle'; // 'idle' | 'engaging' | 'reverting'
   let pollInFlight = false;
   let backgroundActive = true;
   let pollTimer = null;
@@ -462,20 +467,22 @@ function createGameProfileWatcher(options = {}) {
     }
   }
 
-  function getStatus() {
-    const profiles = loadGameProfiles(userDataPath);
+  function getStatus(preloadedProfiles) {
+    const profiles = Array.isArray(preloadedProfiles) ? preloadedProfiles : loadGameProfiles(userDataPath);
     const enabledProfilesCount = profiles.filter((p) => p && p.enabled !== false).length;
     return {
       watcherEnabled: settings.watcherEnabled,
       postGameDigestEnabled: settings.postGameDigestEnabled,
       enabledProfilesCount,
       pollingActive: Boolean(pollTimer),
+      transitionState,
       activeProfile: activeSession ? {
         id: activeSession.profile.id,
         name: activeSession.profile.name,
         processName: activeSession.profile.processName,
         powerPlan: activeSession.profile.powerPlan,
         priorityMode: activeSession.profile.priorityMode || 'unchanged',
+        gamingUltraMode: Boolean(activeSession.profile.gamingUltraMode),
         hudCorner: activeSession.profile.hudCorner,
         dnsPresetId: activeSession.profile.dnsPresetId || 'unchanged',
         startedAt: new Date(activeSession.startedAt).toISOString(),
@@ -490,8 +497,8 @@ function createGameProfileWatcher(options = {}) {
     };
   }
 
-  function syncPollingTimer() {
-    const profiles = loadGameProfiles(userDataPath);
+  function syncPollingTimer(preloadedProfiles) {
+    const profiles = Array.isArray(preloadedProfiles) ? preloadedProfiles : loadGameProfiles(userDataPath);
     const hasEnabled = profiles.some((p) => p && p.enabled !== false);
     const shouldPoll = enableBackgroundPolling && backgroundActive && settings.watcherEnabled && hasEnabled;
     if (shouldPoll && !pollTimer) {
@@ -515,7 +522,9 @@ function createGameProfileWatcher(options = {}) {
       await revertActiveSession('switched-game');
     }
     transitionInFlight = true;
+    transitionState = 'engaging';
     lastError = '';
+    try { onStateChange(getStatus()); } catch {}
     try {
       const applyRes = await onApplyProfile(profile);
       const appliedActions = Array.isArray(applyRes?.applied)
@@ -539,16 +548,20 @@ function createGameProfileWatcher(options = {}) {
       lastTransitionAt = new Date().toISOString();
       suiteLogger.info('game-watcher', `Engaged profile "${profile.name}" (${detectionSource}) for ${profile.processName}.`, {
         powerPlan: profile.powerPlan,
+        gamingUltraMode: Boolean(profile.gamingUltraMode),
         hudCorner: profile.hudCorner,
         appliedActions
       });
+      transitionState = 'idle';
       return { success: true, appliedActions, status: getStatus() };
     } catch (err) {
       lastError = err?.message || String(err);
       suiteLogger.warn('game-watcher', `Failed to apply profile "${profile.name}": ${lastError}`);
+      transitionState = 'idle';
       return { success: false, error: lastError, status: getStatus() };
     } finally {
       transitionInFlight = false;
+      transitionState = 'idle';
       try { onStateChange(getStatus()); } catch {}
     }
   }
@@ -556,9 +569,11 @@ function createGameProfileWatcher(options = {}) {
   async function revertActiveSession(reason = 'game-exited') {
     if (!activeSession || transitionInFlight) return null;
     transitionInFlight = true;
+    transitionState = 'reverting';
     const ended = activeSession;
     activeSession = null;
     let digest = null;
+    try { onStateChange(getStatus()); } catch {}
     try {
       await onRevertProfile(ended.profile, ended.baseline, reason);
       lastTransitionAt = new Date().toISOString();
@@ -584,6 +599,7 @@ function createGameProfileWatcher(options = {}) {
       suiteLogger.warn('game-watcher', `Failed to revert profile "${ended.profile.name}": ${lastError}`);
     } finally {
       transitionInFlight = false;
+      transitionState = 'idle';
       try { onStateChange(getStatus()); } catch {}
     }
     return digest;
@@ -599,8 +615,8 @@ function createGameProfileWatcher(options = {}) {
     }
     const profiles = loadGameProfiles(userDataPath).filter((p) => p && p.enabled !== false);
     if (profiles.length === 0) {
-      syncPollingTimer();
-      return getStatus();
+      syncPollingTimer(profiles);
+      return getStatus(profiles);
     }
     pollInFlight = true;
     try {
@@ -658,9 +674,12 @@ function createGameProfileWatcher(options = {}) {
     syncPollingTimer();
   }
 
-  function notifyProfilesChanged() {
-    syncPollingTimer();
-    try { onStateChange(getStatus()); } catch {}
+  function notifyProfilesChanged(preloadedProfiles) {
+    const profiles = Array.isArray(preloadedProfiles) ? preloadedProfiles : loadGameProfiles(userDataPath);
+    syncPollingTimer(profiles);
+    const status = getStatus(profiles);
+    try { onStateChange(status); } catch {}
+    return status;
   }
 
   async function engageProfileManually(profileId) {
@@ -1507,6 +1526,92 @@ function detectInstalledGames(options = {}) {
   return results;
 }
 
+const DETECT_GAMES_CACHE_TTL_MS = 20000;
+let detectedGamesCache = { value: null, at: 0 };
+let detectedGamesInFlight = null;
+
+function queryRegistryInstalledGamesAsync() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve([]);
+      return;
+    }
+    const psScript = [
+      "$out = @();",
+      "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\GOG.com\\Games' -ErrorAction SilentlyContinue | ForEach-Object {",
+      "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+      "  if ($p.gameName -and ($p.exe -or $p.path)) { $out += [PSCustomObject]@{ name = [string]$p.gameName; exe = [string]$p.exe; dir = [string]$p.path; source = 'GOG' } }",
+      "};",
+      "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs' -ErrorAction SilentlyContinue | ForEach-Object {",
+      "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+      "  if ($p.InstallDir) { $out += [PSCustomObject]@{ name = (Split-Path $p.InstallDir -Leaf); exe = ''; dir = [string]$p.InstallDir; source = 'Ubisoft' } }",
+      "};",
+      "foreach ($eaKey in @('HKLM:\\SOFTWARE\\EA Games', 'HKLM:\\SOFTWARE\\WOW6432Node\\Origin Games')) {",
+      "  Get-ChildItem $eaKey -ErrorAction SilentlyContinue | ForEach-Object {",
+      "    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+      "    $dir = if ($p.'Install Dir') { [string]$p.'Install Dir' } elseif ($p.InstallDir) { [string]$p.InstallDir } else { '' };",
+      "    if ($dir) { $out += [PSCustomObject]@{ name = (Split-Path $_.Name -Leaf); exe = ''; dir = $dir; source = 'EA App' } }",
+      "  };",
+      "};",
+      "Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object {",
+      "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue;",
+      "  if ($p.Publisher -match 'Blizzard Entertainment' -and $p.InstallLocation -and $p.DisplayName -and $p.DisplayName -notmatch 'Battle\\.net') {",
+      "    $out += [PSCustomObject]@{ name = [string]$p.DisplayName; exe = ''; dir = [string]$p.InstallLocation; source = 'Battle.net' }",
+      "  }",
+      "};",
+      "ConvertTo-Json -InputObject @($out) -Compress"
+    ].join(' ');
+
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve([]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(String(stdout).trim());
+          const arr = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+          resolve(arr.filter((item) => item && (item.exe || item.dir)));
+        } catch {
+          resolve([]);
+        }
+      }
+    );
+  });
+}
+
+/**
+ * Non-blocking cached installed-game detector for IPC handlers so Electron's main thread
+ * never stalls on PowerShell registry scans.
+ */
+async function detectInstalledGamesAsync(options = {}) {
+  const hasCustomOpts = Boolean(options.steamRoot || options.epicManifestsDir || options.riotRoot || options.riotMetadataDir || options.xboxGamesRoots || options.registryGames || options.forceRefresh);
+  if (!hasCustomOpts && detectedGamesCache.value && (Date.now() - detectedGamesCache.at) < DETECT_GAMES_CACHE_TTL_MS) {
+    return detectedGamesCache.value;
+  }
+  if (!hasCustomOpts && detectedGamesInFlight) {
+    return await detectedGamesInFlight;
+  }
+  const run = async () => {
+    const regGames = Array.isArray(options.registryGames)
+      ? options.registryGames
+      : (!options.skipRegistry && process.platform === 'win32' ? await queryRegistryInstalledGamesAsync() : []);
+    const list = detectInstalledGames({ ...options, registryGames: regGames });
+    if (!hasCustomOpts) {
+      detectedGamesCache = { value: list, at: Date.now() };
+    }
+    return list;
+  };
+  if (hasCustomOpts) return await run();
+  detectedGamesInFlight = run().finally(() => {
+    detectedGamesInFlight = null;
+  });
+  return await detectedGamesInFlight;
+}
+
 /**
  * 100% user-mode listing of active non-system running processes for quick .exe selection.
  */
@@ -1591,6 +1696,7 @@ module.exports = {
   detectGameDirectorySignals,
   findPrimaryGameExe,
   detectInstalledGames,
+  detectInstalledGamesAsync,
   listRunningUserProcesses,
   parseTasklistCsvNames
 };

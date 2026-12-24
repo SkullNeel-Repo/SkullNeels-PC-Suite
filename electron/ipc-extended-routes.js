@@ -49,57 +49,65 @@ function registerExtendedIpcRoutes({
       const applied = [];
       const baseline = {};
       const errors = [];
-      let gamingUltraHandledPriority = false;
+      let gamingUltraHandledPowerAndPriority = false;
+      const wantsGamingUltra = profile.gamingUltraMode !== undefined
+        ? Boolean(profile.gamingUltraMode)
+        : profile.powerPlan === 'ultimate_performance';
       try {
-        // 1. Real verified Windows Power Plan & Gaming Ultra switch
-        if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
-          const beforeGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false, powerSchemeGuid: '', acMinCpuPercent: null }));
-          baseline.gamingUltraActive = Boolean(beforeGaming?.active);
-          baseline.previousSchemeGuid = beforeGaming?.powerSchemeGuid || beforeGaming?.activeSchemeGuid || '';
-          baseline.previousAcMinCpu = beforeGaming?.acMinCpuPercent ?? null;
-
-          if (profile.powerPlan === 'ultimate_performance') {
-            if (!baseline.gamingUltraActive) {
-              const ultraRes = await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
-              if (ultraRes?.success) {
-                applied.push(`Power: ${ultraRes.powerScheme || 'Ultimate Performance'}`);
-                applied.push('Priority: High Foreground (0x26) + MMCSS');
-                gamingUltraHandledPriority = true;
-              } else {
-                const planRes = await optimizer.applyPowerPlanByKind?.('ultimate_performance', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
-                if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
-                if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
-                  baseline.previousAcMinCpu = planRes.previousAcMinCpu;
-                }
-                if (planRes?.success) {
-                  applied.push(`Power: ${planRes.powerScheme || 'Ultimate Performance'}`);
-                } else if (ultraRes?.error || planRes?.error) {
-                  errors.push(ultraRes?.error || planRes?.error);
-                }
+        // 1. Explicit Gaming Ultra Mode switch (single PS call captures beforeState & verifies after)
+        if (wantsGamingUltra) {
+          const ultraRes = await optimizer.setGamingUltraMode(true, { userDataPath, skipLedger: true }).catch((e) => ({ success: false, error: e?.message }));
+          const beforeState = ultraRes?.beforeState && typeof ultraRes.beforeState === 'object' ? ultraRes.beforeState : null;
+          baseline.gamingUltraActive = Boolean(beforeState?.active);
+          baseline.previousSchemeGuid = beforeState?.powerSchemeGuid || '';
+          baseline.previousAcMinCpu = beforeState?.acMinCpu ?? null;
+          if (!baseline.gamingUltraActive && beforeState) {
+            baseline.ultraRestoreValues = {
+              powerSchemeGuid: beforeState.powerSchemeGuid || '',
+              prioritySeparation: beforeState.prioritySeparation,
+              networkThrottlingIndex: beforeState.networkThrottlingIndex,
+              systemResponsiveness: beforeState.systemResponsiveness,
+              gameDvrEnabled: beforeState.gameDvrEnabled,
+              wsearchRunning: beforeState.wsearchRunning
+            };
+          }
+          if (ultraRes?.success) {
+            gamingUltraHandledPowerAndPriority = true;
+            applied.push(`Gaming Ultra Mode: ${ultraRes.active ? 'ON' : 'PARTIAL'}`);
+            applied.push(`Power: ${ultraRes.powerScheme || 'Ultimate Performance'}`);
+            applied.push('Priority: High Foreground (0x26) + MMCSS');
+          } else {
+            if (ultraRes?.error) errors.push(ultraRes.error);
+            // Fall back gracefully to power plan only when requested & not already handled
+            if (profile.powerPlan && profile.powerPlan !== 'unchanged' && typeof optimizer.applyPowerPlanByKind === 'function') {
+              const planRes = await optimizer.applyPowerPlanByKind(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+              if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
+              if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
+                baseline.previousAcMinCpu = planRes.previousAcMinCpu;
               }
-            } else {
-              applied.push(`Power: ${beforeGaming?.powerScheme || 'Ultimate Performance'} (active)`);
-              if (profile.priorityMode === 'high_foreground') {
-                gamingUltraHandledPriority = true;
-                applied.push('Priority: High Foreground (0x26) (active)');
+              if (planRes?.success) {
+                applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
+              } else if (planRes?.error) {
+                errors.push(planRes.error);
               }
             }
-          } else if (profile.powerPlan === 'high_performance' || profile.powerPlan === 'balanced') {
-            const planRes = await optimizer.applyPowerPlanByKind?.(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
-            if (planRes?.previousGuid && !baseline.previousSchemeGuid) baseline.previousSchemeGuid = planRes.previousGuid;
-            if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
-              baseline.previousAcMinCpu = planRes.previousAcMinCpu;
-            }
-            if (planRes?.success) {
-              applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
-            } else if (planRes?.error) {
-              errors.push(planRes.error);
-            }
+          }
+        } else if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
+          // 1b. Standalone Windows Power Plan switch (without full Gaming Ultra Mode)
+          const planRes = await optimizer.applyPowerPlanByKind?.(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+          if (planRes?.previousGuid) baseline.previousSchemeGuid = planRes.previousGuid;
+          if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined) {
+            baseline.previousAcMinCpu = planRes.previousAcMinCpu;
+          }
+          if (planRes?.success) {
+            applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
+          } else if (planRes?.error) {
+            errors.push(planRes.error);
           }
         }
 
         // 2. Real verified Windows Foreground Scheduler Priority & MMCSS Games Priority (100% user-mode, zero handle injection)
-        if (profile.priorityMode === 'high_foreground' && !gamingUltraHandledPriority && typeof optimizer.applyGamingSchedulerPriority === 'function') {
+        if (profile.priorityMode === 'high_foreground' && !gamingUltraHandledPowerAndPriority && typeof optimizer.applyGamingSchedulerPriority === 'function') {
           const priRes = await optimizer.applyGamingSchedulerPriority('high_foreground', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
           if (priRes?.success) {
             baseline.priorityBaseline = priRes.baseline || { prioritySeparation: 2, gpuPriority: 8, priority: 2, schedulingCategory: 'Medium', sfioPriority: 'Normal' };
@@ -179,24 +187,35 @@ function registerExtendedIpcRoutes({
         errors.push(err?.message || String(err));
         suiteLogger.warn('game-watcher', `Partial profile apply error: ${err?.message || err}`);
       }
-      try { syncBackgroundMonitors?.(); } catch {}
       return { applied, baseline, error: errors.filter(Boolean).join('; ') };
     },
     onRevertProfile: async (_profile, baseline) => {
       try {
+        let restoredByUltra = false;
         if (baseline && typeof baseline.gamingUltraActive === 'boolean' && !baseline.gamingUltraActive) {
-          const curGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false }));
-          if (curGaming?.active) {
-            await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch(() => {});
+          if (baseline.ultraRestoreValues) {
+            // Single atomic PowerShell call restores power plan, AC min CPU, PriorityControl, MMCSS, GameDVR & WSearch
+            await optimizer.setGamingUltraMode(false, {
+              userDataPath,
+              skipLedger: true,
+              restoreValues: baseline.ultraRestoreValues
+            }).catch(() => {});
+            restoredByUltra = true;
+          } else {
+            const curGaming = await optimizer.getGamingUltraModeStatus({ forceRefresh: true }).catch(() => ({ active: false }));
+            if (curGaming?.active) {
+              await optimizer.setGamingUltraMode(false, { userDataPath, skipLedger: true }).catch(() => {});
+              restoredByUltra = true;
+            }
           }
         }
-        if (baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
+        if (!restoredByUltra && baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
           await optimizer.applyGamingSchedulerPriority('restore', {
             userDataPath,
             baseline: baseline.priorityBaseline
           }).catch(() => {});
         }
-        if (baseline && baseline.previousSchemeGuid) {
+        if (!restoredByUltra && baseline && baseline.previousSchemeGuid) {
           await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
             userDataPath,
             restoreAcMinCpu: baseline.previousAcMinCpu
@@ -238,7 +257,6 @@ function registerExtendedIpcRoutes({
       } catch (err) {
         suiteLogger.warn('game-watcher', `Profile revert error: ${err?.message || err}`);
       }
-      try { syncBackgroundMonitors?.(); } catch {}
       return { reverted: true };
     },
     onStateChange: (status) => {
@@ -278,8 +296,8 @@ function registerExtendedIpcRoutes({
   ipcMain.handle('gaming:getGameProfiles', () => gameProfiles.loadGameProfiles(userDataPath));
   ipcMain.handle('gaming:saveGameProfiles', ipcValidator.guard('gaming:saveGameProfiles', (_e, profiles) => {
     const res = gameProfiles.saveGameProfiles(profiles, userDataPath);
-    gameProfileWatcher.notifyProfilesChanged?.();
-    return res;
+    const status = gameProfileWatcher.notifyProfilesChanged?.(res.profiles);
+    return { ...res, ...(status ? { status } : {}) };
   }));
   ipcMain.handle('gaming:browseExe', async () => {
     const { dialog } = require('electron');
@@ -307,7 +325,11 @@ function registerExtendedIpcRoutes({
       suggestedName: gameProfiles.suggestGameNameFromExe(processName)
     };
   });
-  ipcMain.handle('gaming:detectInstalledGames', () => gameProfiles.detectInstalledGames());
+  ipcMain.handle('gaming:detectInstalledGames', async () => {
+    return typeof gameProfiles.detectInstalledGamesAsync === 'function'
+      ? await gameProfiles.detectInstalledGamesAsync()
+      : gameProfiles.detectInstalledGames();
+  });
   ipcMain.handle('gaming:listRunningProcesses', async () => await gameProfiles.listRunningUserProcesses());
   ipcMain.handle('gaming:getGameWatcherStatus', () => gameProfileWatcher.getStatus());
   ipcMain.handle('gaming:configureGameWatcher', ipcValidator.guard('gaming:configureGameWatcher', (_e, patch) => {

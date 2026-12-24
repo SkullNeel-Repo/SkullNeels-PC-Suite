@@ -356,18 +356,18 @@ function renderFrame(ctx, themeId, state, t, dt, vw, vh) {
           const charIdx = Math.abs(Math.floor(col.seed + k * 7 + t * (k === 0 ? 14 : 3.2))) % MATRIX_GLYPHS.length;
           const glyph = MATRIX_GLYPHS[charIdx];
           if (k === 0) {
+            ctx.fillStyle = 'rgba(34, 255, 102, 0.22)';
+            ctx.beginPath();
+            ctx.arc(x, y - rect.w * 0.0035, rect.w * 0.0085, 0, Math.PI * 2);
+            ctx.fill();
             ctx.fillStyle = 'rgba(230, 255, 240, 0.96)';
-            ctx.shadowColor = '#22ff66';
-            ctx.shadowBlur = 10;
           } else {
             const fade = Math.max(0, 1 - k / col.len);
             ctx.fillStyle = `rgba(34, 255, 102, ${(fade * 0.72).toFixed(2)})`;
-            ctx.shadowBlur = 0;
           }
           ctx.fillText(glyph, x, y);
         }
       }
-      ctx.shadowBlur = 0;
 
       // 2) Live animated CENTER CRT MONITOR (clipped strictly inside the painted CRT bezel)
       const crtL = rect.ox + 0.228 * rect.w;

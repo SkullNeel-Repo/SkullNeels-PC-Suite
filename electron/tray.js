@@ -37,6 +37,14 @@ const {
   resolveAppIconPaths,
   getAppNativeIcon
 } = require('./hud-layout');
+const {
+  TELEMETRY_DECK_MODES,
+  TELEMETRY_DECK_LABELS,
+  DEFAULT_TELEMETRY_DECK_HOTKEY,
+  DEFAULT_HUD_SCALE,
+  normalizeTelemetryDeckMode,
+  normalizeHudScale
+} = require('./hud-telemetry-deck');
 const telemetryService = require('./engines/telemetry-service');
 
 let cachedSettings = null;
@@ -60,16 +68,18 @@ const DEFAULT_SETTINGS = {
   startMinimized: false,
   showTraySpeedWidget: true,
   showStatsOverlay: false,
+  statsHudMode: 'off',
+  statsHudScale: DEFAULT_HUD_SCALE,
   hudFontSize: 'medium',
-  statsHudCorner: 'top-right',
+  statsHudCorner: 'top-left',
   statsHudLayout: DEFAULT_STATS_HUD_LAYOUT,
   statsHudOffsetX: 0,
   statsHudOffsetY: 0,
   netHudCorner: 'bottom-left',
   netHudOffsetX: 0,
   netHudOffsetY: 0,
-  hudOpacity: DEFAULT_HUD_OPACITY,
-  hudToggleHotkey: DEFAULT_HUD_TOGGLE_HOTKEY,
+  hudOpacity: 0.85,
+  hudToggleHotkey: DEFAULT_TELEMETRY_DECK_HOTKEY,
   statsHudMetrics: { ...DEFAULT_STATS_HUD_METRICS },
   netHudMetrics: { ...DEFAULT_NET_HUD_METRICS },
   enablePerAppBandwidth: false,
@@ -197,6 +207,11 @@ function normalizeSettingsObject(raw = {}) {
     startMinimized: typeof merged.startMinimized === 'boolean' ? merged.startMinimized : DEFAULT_SETTINGS.startMinimized,
     showTraySpeedWidget: typeof merged.showTraySpeedWidget === 'boolean' ? merged.showTraySpeedWidget : DEFAULT_SETTINGS.showTraySpeedWidget,
     showStatsOverlay: typeof merged.showStatsOverlay === 'boolean' ? merged.showStatsOverlay : DEFAULT_SETTINGS.showStatsOverlay,
+    statsHudMode: (() => {
+      const m = normalizeTelemetryDeckMode(merged.statsHudMode, merged.showStatsOverlay ? 'compact' : 'off');
+      return m;
+    })(),
+    statsHudScale: normalizeHudScale(merged.statsHudScale, DEFAULT_HUD_SCALE),
     hudFontSize: normalizeHudFontSize(merged.hudFontSize, DEFAULT_SETTINGS.hudFontSize),
     statsHudCorner: normalizeHudCorner(merged.statsHudCorner, DEFAULT_SETTINGS.statsHudCorner),
     statsHudLayout: normalizeHudLayout(merged.statsHudLayout, DEFAULT_SETTINGS.statsHudLayout),
@@ -274,12 +289,24 @@ function saveSettings(partial = {}, options = {}) {
     if (hv.valid) nextHotkey = hv.hotkey;
   }
 
+  let nextMode = current.statsHudMode;
+  let nextShowOverlay = current.showStatsOverlay;
+  if (partial.statsHudMode !== undefined) {
+    nextMode = normalizeTelemetryDeckMode(partial.statsHudMode, current.statsHudMode);
+    nextShowOverlay = nextMode !== 'off';
+  } else if (typeof partial.showStatsOverlay === 'boolean') {
+    nextShowOverlay = partial.showStatsOverlay;
+    nextMode = partial.showStatsOverlay ? (current.statsHudMode !== 'off' ? current.statsHudMode : 'compact') : 'off';
+  }
+
   const next = {
     closeToTray: typeof partial.closeToTray === 'boolean' ? partial.closeToTray : current.closeToTray,
     runAtStartup: typeof partial.runAtStartup === 'boolean' ? partial.runAtStartup : current.runAtStartup,
     startMinimized: typeof partial.startMinimized === 'boolean' ? partial.startMinimized : current.startMinimized,
     showTraySpeedWidget: typeof partial.showTraySpeedWidget === 'boolean' ? partial.showTraySpeedWidget : current.showTraySpeedWidget,
-    showStatsOverlay: typeof partial.showStatsOverlay === 'boolean' ? partial.showStatsOverlay : current.showStatsOverlay,
+    showStatsOverlay: nextShowOverlay,
+    statsHudMode: nextMode,
+    statsHudScale: partial.statsHudScale !== undefined ? normalizeHudScale(partial.statsHudScale, current.statsHudScale) : current.statsHudScale,
     hudFontSize: normalizeHudFontSize(partial.hudFontSize, current.hudFontSize),
     statsHudCorner: normalizeHudCorner(partial.statsHudCorner, current.statsHudCorner),
     statsHudLayout: normalizeHudLayout(partial.statsHudLayout, current.statsHudLayout),
@@ -1099,32 +1126,24 @@ function createTrayManager({
         label: 'HUD & Overlay Controls',
         submenu: [
           {
-            label: `In-Game Stats HUD (${CORNER_LABELS[settings.statsHudCorner] || 'Top-Right'})`,
-            type: 'checkbox',
-            checked: settings.showStatsOverlay,
-            click: (item) => {
-              onToggleStatsOverlay?.(item.checked);
-            }
-          },
-          {
-            label: 'Stats HUD Metrics',
-            submenu: STATS_METRIC_LABELS.map(([key, label]) => ({
-              label,
-              type: 'checkbox',
-              checked: Boolean(settings.statsHudMetrics?.[key]),
-              click: (item) => {
-                applySettingUpdate({ statsHudMetrics: { [key]: item.checked } });
+            label: `Telemetry Deck HUD (${TELEMETRY_DECK_LABELS[settings.statsHudMode] || 'Off'} · ${CORNER_LABELS[settings.statsHudCorner] || 'Top-Left'})`,
+            submenu: TELEMETRY_DECK_MODES.map((m) => ({
+              label: TELEMETRY_DECK_LABELS[m],
+              type: 'radio',
+              checked: normalizeTelemetryDeckMode(settings.statsHudMode, settings.showStatsOverlay ? 'compact' : 'off') === m,
+              click: () => {
+                applySettingUpdate({ statsHudMode: m, showStatsOverlay: m !== 'off' });
               }
             }))
           },
           {
-            label: 'Stats HUD Layout',
-            submenu: VALID_HUD_LAYOUTS.map((layout) => ({
-              label: LAYOUT_LABELS[layout] || layout,
+            label: `Stats HUD Size (${Math.round((settings.statsHudScale || 1) * 100)}%)`,
+            submenu: [0.85, 1.0, 1.15, 1.3, 1.45].map((sc) => ({
+              label: `${Math.round(sc * 100)}%`,
               type: 'radio',
-              checked: normalizeHudLayout(settings.statsHudLayout, DEFAULT_STATS_HUD_LAYOUT) === layout,
+              checked: Math.abs((settings.statsHudScale || 1) - sc) < 0.04,
               click: () => {
-                applySettingUpdate({ statsHudLayout: layout });
+                applySettingUpdate({ statsHudScale: sc });
               }
             }))
           },

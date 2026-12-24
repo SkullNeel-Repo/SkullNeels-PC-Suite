@@ -149,9 +149,11 @@ export function createWebElectronAPI() {
     startMinimized: false,
     showTraySpeedWidget: true,
     showStatsOverlay: false,
+    statsHudMode: 'compact',
+    statsHudScale: 1.0,
     hudFontSize: 'medium',
-    statsHudCorner: 'middle-right',
-    statsHudLayout: 'side-stack',
+    statsHudCorner: 'top-left',
+    statsHudLayout: 'horizontal',
     themeMotionMode: (() => {
       try {
         const stored = globalThis.localStorage?.getItem('skullneel_theme_motion');
@@ -165,8 +167,8 @@ export function createWebElectronAPI() {
     netHudCorner: 'middle-left',
     netHudOffsetX: 0,
     netHudOffsetY: 0,
-    hudOpacity: 1.0,
-    hudToggleHotkey: 'Alt+Shift+O',
+    hudOpacity: 0.85,
+    hudToggleHotkey: 'Alt+Shift+P',
     statsHudMetrics: {
       fps: true,
       fps1Low: true,
@@ -651,12 +653,17 @@ export function createWebElectronAPI() {
       const match = catList.find((t) => t.id === target?.id) || target;
       const bytes = match?.mockBytes ?? 64 * 1024 * 1024;
       const files = match?.mockFiles ?? 42;
+      const formatted = formatBytesHuman(bytes);
       return {
         success: true,
         id: match?.id,
+        size: bytes,
+        count: files,
+        exists: files > 0 || bytes > 0,
+        sizeFormatted: formatted,
         bytes,
         sizeBytes: bytes,
-        formattedSize: formatBytesHuman(bytes),
+        formattedSize: formatted,
         fileCount: files,
         filesCount: files,
         skippedLocked: 0
@@ -668,6 +675,7 @@ export function createWebElectronAPI() {
       const match = catList.find((t) => t.id === target?.id) || target;
       const bytes = match?.mockBytes ?? 48 * 1024 * 1024;
       const files = match?.mockFiles ?? 35;
+      const formatted = formatBytesHuman(bytes);
       if (match) {
         match.mockBytes = 0;
         match.mockFiles = 0;
@@ -675,11 +683,14 @@ export function createWebElectronAPI() {
       return {
         success: true,
         id: match?.id,
+        freedSize: bytes,
+        freedSizeFormatted: formatted,
         freedBytes: bytes,
         bytesFreed: bytes,
-        formattedFreed: formatBytesHuman(bytes),
+        formattedFreed: formatted,
         filesDeleted: files,
         deletedCount: files,
+        lockedCount: 0,
         skippedLocked: 0
       };
     },
@@ -1693,17 +1704,32 @@ export function createWebElectronAPI() {
     getGameProfiles: async () => {
       if (!window.__snGameProfiles) {
         window.__snGameProfiles = [
-          { id: 'gp-cs2', name: 'Counter-Strike 2', processName: 'cs2.exe', enabled: true, powerPlan: 'ultimate_performance', priorityMode: 'high_foreground', hudCorner: 'top-left', dnsPresetId: 'cloudflare', autoShowHud: true, notes: 'Low-latency esports setup' },
-          { id: 'gp-cp2077', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', enabled: true, powerPlan: 'high_performance', priorityMode: 'high_foreground', hudCorner: 'top-right', dnsPresetId: 'unchanged', autoShowHud: true, notes: 'Frame-time HUD monitoring' }
+          { id: 'gp-cs2', name: 'Counter-Strike 2', processName: 'cs2.exe', enabled: true, powerPlan: 'ultimate_performance', priorityMode: 'high_foreground', gamingUltraMode: true, hudCorner: 'top-left', dnsPresetId: 'cloudflare', autoShowHud: true, notes: 'Low-latency esports setup' },
+          { id: 'gp-cp2077', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', enabled: true, powerPlan: 'high_performance', priorityMode: 'high_foreground', gamingUltraMode: false, hudCorner: 'top-right', dnsPresetId: 'unchanged', autoShowHud: true, notes: 'Frame-time HUD monitoring' }
         ];
       }
-      return window.__snGameProfiles.map((p) => ({ priorityMode: 'high_foreground', ...p }));
+      return window.__snGameProfiles.map((p) => ({
+        priorityMode: 'high_foreground',
+        gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
+        ...p
+      }));
     },
     saveGameProfiles: async (profiles) => {
       window.__snGameProfiles = Array.isArray(profiles)
-        ? profiles.map((p) => ({ priorityMode: 'high_foreground', ...p }))
+        ? profiles.map((p) => ({
+            priorityMode: 'high_foreground',
+            gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
+            ...p
+          }))
         : [];
-      return { success: true, profiles: window.__snGameProfiles };
+      return {
+        success: true,
+        profiles: window.__snGameProfiles,
+        status: {
+          ...(window.__snGameWatcherState || { watcherEnabled: true, postGameDigestEnabled: true, activeProfile: null, lastTransitionAt: '' }),
+          enabledProfilesCount: window.__snGameProfiles.filter((p) => p && p.enabled !== false).length
+        }
+      };
     },
     browseGameExecutable: async () => ({
       canceled: false,
@@ -2152,16 +2178,23 @@ export function createWebElectronAPI() {
       const found = profiles.find((p) => p.id === profileId);
       if (!found) return { success: false, error: 'Profile not found.' };
       const priorityMode = found.priorityMode || 'high_foreground';
+      const wantsUltra = found.gamingUltraMode !== undefined
+        ? Boolean(found.gamingUltraMode)
+        : found.powerPlan === 'ultimate_performance';
       const appliedActions = [];
       if (!previousHudSnapshot) {
         previousHudSnapshot = {
           showStatsOverlay: overlayEnabled,
-          statsHudCorner: traySettings.statsHudCorner
+          statsHudCorner: traySettings.statsHudCorner,
+          gamingUltraActive: Boolean(gamingStatus?.active)
         };
       }
-      if (found.powerPlan === 'ultimate_performance') {
+      if (wantsUltra) {
         gamingStatus = buildGamingUltraSnapshot(true);
+        appliedActions.push('Gaming Ultra Mode: ON');
         appliedActions.push('Power: Ultimate Performance (OS-verified)');
+      } else if (found.powerPlan === 'ultimate_performance') {
+        appliedActions.push('Power: Ultimate Performance');
       } else if (found.powerPlan === 'high_performance') {
         appliedActions.push('Power: High Performance (AC Min CPU 100%)');
       } else if (found.powerPlan === 'balanced') {
@@ -2194,12 +2227,14 @@ export function createWebElectronAPI() {
       window.__snGameWatcherState = {
         watcherEnabled: window.__snGameWatcherState?.watcherEnabled ?? true,
         postGameDigestEnabled: window.__snGameWatcherState?.postGameDigestEnabled ?? true,
+        transitionState: 'idle',
         activeProfile: {
           id: found.id,
           name: found.name,
           processName: found.processName,
           powerPlan: found.powerPlan,
           priorityMode,
+          gamingUltraMode: wantsUltra,
           hudCorner: found.hudCorner,
           autoShowHud: found.autoShowHud !== false,
           detectionSource: 'manual',
@@ -2214,7 +2249,7 @@ export function createWebElectronAPI() {
     disengageActiveGameProfile: async () => {
       const active = window.__snGameWatcherState?.activeProfile;
       if (!active) return { success: false, error: 'No active game session.' };
-      if (active.powerPlan === 'ultimate_performance') {
+      if (active.gamingUltraMode && !(previousHudSnapshot?.gamingUltraActive)) {
         gamingStatus = buildGamingUltraSnapshot(false);
       }
       if (previousHudSnapshot) {

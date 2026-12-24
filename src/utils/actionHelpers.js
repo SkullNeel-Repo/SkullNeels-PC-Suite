@@ -60,26 +60,72 @@ export function normalizeCleanError(target, err) {
   };
 }
 
+function withTargetTimeout(promise, timeoutMs, targetName) {
+  const limit = Number(timeoutMs);
+  if (!Number.isFinite(limit) || limit <= 0) return promise;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Scan timed out for "${targetName}" after ${Math.round(limit / 1000)}s.`));
+    }, limit);
+    if (typeof timer.unref === 'function') timer.unref();
+    Promise.resolve(promise).then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function analyzeTargetsConcurrently({
   targets = [],
   selectedIds,
+  onTargetDone,
   onTargetError,
-  concurrency = 4
+  concurrency = 4,
+  timeoutMs = 0,
+  dismTimeoutMs = 210000,
+  isStale
 }) {
   const results = {};
   const list = (Array.isArray(targets) ? targets : []).filter(t => t && selectedIds?.has?.(t.id));
   if (list.length === 0) return results;
 
+  const total = list.length;
+  let completed = 0;
   let idx = 0;
   const workerCount = Math.min(concurrency, list.length);
   await Promise.all(Array.from({ length: workerCount }, async () => {
     while (idx < list.length) {
+      if (typeof isStale === 'function' && isStale()) return;
       const target = list[idx++];
+      const isDismTarget = target.id === 'dism_cleanup' || target.id === 'dism_reset_base' || /^special_dism/i.test(String(target.type || ''));
+      const effectiveTimeout = timeoutMs > 0
+        ? (isDismTarget ? Math.max(timeoutMs, dismTimeoutMs) : timeoutMs)
+        : 0;
       try {
-        const res = await window.electronAPI.analyzeTarget(target);
-        if (res) results[target.id] = res;
+        const res = await withTargetTimeout(
+          window.electronAPI.analyzeTarget(target),
+          effectiveTimeout,
+          target.name || target.id
+        );
+        if (typeof isStale === 'function' && isStale()) return;
+        completed += 1;
+        if (res) {
+          results[target.id] = res;
+          onTargetDone?.(target, res, { completed, total, results: { ...results } });
+        } else {
+          onTargetDone?.(target, null, { completed, total, results: { ...results } });
+        }
       } catch (e) {
-        onTargetError?.(target, e);
+        if (typeof isStale === 'function' && isStale()) return;
+        completed += 1;
+        onTargetError?.(target, e, { completed, total });
+        onTargetDone?.(target, null, { completed, total, error: e, results: { ...results } });
       }
     }
   }));

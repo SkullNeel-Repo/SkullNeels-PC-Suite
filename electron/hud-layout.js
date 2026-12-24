@@ -883,10 +883,12 @@ function createHudWindowController({
             ? win.getBounds()
             : { width: defaultSize.width || 260, height: defaultSize.height || 39 };
           const display = resolveDisplayForWindow(null, scr, win);
+          const maxH = hudKey === 'net' ? 96 : 680;
+          const maxW = hudKey === 'net' ? 960 : 1080;
           const fitted = computeFittedHudSize(cur, size, {
             minWidth: 80,
-            maxWidth: 960,
-            maxHeight: hudKey === 'stats' ? 260 : 96,
+            maxWidth: maxW,
+            maxHeight: maxH,
             marginX: margins.marginX,
             display,
             force: Boolean(size && size.force)
@@ -922,7 +924,7 @@ function createHudWindowController({
               ...margins,
               minWidth: 80,
               maxWidth: 960,
-              maxHeight: hudKey === 'stats' ? 260 : 96,
+              maxHeight: maxH,
               force: Boolean(size && size.force)
             });
           }

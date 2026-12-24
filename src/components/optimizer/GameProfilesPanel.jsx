@@ -28,6 +28,7 @@ const EMPTY_FORM = {
   processName: '',
   powerPlan: 'ultimate_performance',
   priorityMode: 'high_foreground',
+  gamingUltraMode: true,
   hudCorner: 'middle-left',
   dnsPresetId: 'unchanged',
   autoShowHud: true,
@@ -81,6 +82,7 @@ export default function GameProfilesPanel({ onLog }) {
     postGameDigestEnabled: true,
     enabledProfilesCount: 0,
     pollingActive: false,
+    transitionState: 'idle',
     activeProfile: null,
     lastTransitionAt: '',
     lastError: ''
@@ -259,29 +261,49 @@ export default function GameProfilesPanel({ onLog }) {
     });
   };
 
-  const persistProfiles = async (nextList, toastTitle) => {
+  const persistProfiles = async (nextList, toastTitle, { optimistic = true } = {}) => {
+    const previousList = profiles;
+    if (optimistic) {
+      setProfiles(nextList);
+    }
     setSaving(true);
     try {
       const res = await window.electronAPI?.saveGameProfiles?.(nextList);
       if (res?.success) {
-        setProfiles(Array.isArray(res.profiles) ? res.profiles : nextList);
-        const status = await window.electronAPI?.getGameWatcherStatus?.().catch(() => null);
-        if (status) setWatcherStatus((prev) => ({ ...prev, ...status }));
+        const savedList = Array.isArray(res.profiles) ? res.profiles : nextList;
+        setProfiles(savedList);
+        if (res.status && typeof res.status === 'object') {
+          setWatcherStatus((prev) => ({ ...prev, ...res.status }));
+        } else {
+          const status = await window.electronAPI?.getGameWatcherStatus?.().catch(() => null);
+          if (status) setWatcherStatus((prev) => ({ ...prev, ...status }));
+        }
         showToast?.({
           title: toastTitle,
-          message: `Saved ${nextList.length} per-game profile(s).`,
+          message: `Saved ${savedList.length} per-game profile(s).`,
           type: 'success',
           statusLabel: 'SAVED'
         });
-        onLog?.({ title: toastTitle, type: 'success', message: `Updated per-game profile rules (${nextList.length} total).` });
-      } else {
-        showToast?.({
-          title: 'Profile Rejected',
-          message: res?.error || 'Could not save game profile (anti-cheat or invalid process name blocked).',
-          type: 'error',
-          statusLabel: 'BLOCKED'
-        });
+        onLog?.({ title: toastTitle, type: 'success', message: `Updated per-game profile rules (${savedList.length} total).` });
+        return true;
       }
+      if (optimistic) setProfiles(previousList);
+      showToast?.({
+        title: 'Profile Rejected',
+        message: res?.error || 'Could not save game profile (anti-cheat or invalid process name blocked).',
+        type: 'error',
+        statusLabel: 'BLOCKED'
+      });
+      return false;
+    } catch (err) {
+      if (optimistic) setProfiles(previousList);
+      showToast?.({
+        title: 'Profile Save Failed',
+        message: err?.message || 'Unexpected error saving profile.',
+        type: 'error',
+        statusLabel: 'ERROR'
+      });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -300,18 +322,28 @@ export default function GameProfilesPanel({ onLog }) {
       enabled: true,
       powerPlan: form.powerPlan,
       priorityMode: form.priorityMode,
+      gamingUltraMode: Boolean(form.gamingUltraMode),
       hudCorner: form.hudCorner,
       dnsPresetId: form.dnsPresetId,
       autoShowHud: Boolean(form.autoShowHud),
       notes: form.notes.trim()
     };
-    await persistProfiles([...profiles, newProfile], 'Game Profile Added');
-    setForm(EMPTY_FORM);
+    const ok = await persistProfiles([...profiles, newProfile], 'Game Profile Added');
+    if (ok) setForm(EMPTY_FORM);
   };
 
   const handleToggleEnabled = async (id) => {
     const next = profiles.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p));
     await persistProfiles(next, 'Game Profile Toggled');
+  };
+
+  const handleToggleGamingUltraMode = async (id) => {
+    const next = profiles.map((p) => {
+      if (p.id !== id) return p;
+      const cur = p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance';
+      return { ...p, gamingUltraMode: !cur };
+    });
+    await persistProfiles(next, 'Gaming Ultra Auto-Switch Updated');
   };
 
   const handleToggleAutoShowHud = async (id) => {
@@ -370,13 +402,19 @@ export default function GameProfilesPanel({ onLog }) {
               <div className="text-white font-bold flex items-center gap-2 flex-wrap">
                 <span>Live Auto-Switch Watcher</span>
                 <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                  activeProf
+                  watcherStatus.transitionState === 'engaging' || watcherStatus.transitionState === 'reverting'
+                    ? 'bg-amber-950/70 text-amber-300 border-amber-500/45'
+                    : activeProf
                     ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/45'
                     : watcherStatus.watcherEnabled
                       ? 'bg-cyan-950/60 text-cyan-300 border-cyan-500/40'
                       : 'bg-slate-900/60 text-slate-400 border-white/15'
                 }`}>
-                  {activeProf
+                  {watcherStatus.transitionState === 'engaging'
+                    ? 'SWITCHING PROFILE...'
+                    : watcherStatus.transitionState === 'reverting'
+                      ? 'REVERTING TO ORIGINAL...'
+                      : activeProf
                     ? `ENGAGED: ${activeProf.name}`
                     : watcherStatus.watcherEnabled
                       ? `ARMED (${profiles.filter((p) => p.enabled).length} ACTIVE RULES)`
@@ -748,23 +786,43 @@ export default function GameProfilesPanel({ onLog }) {
           </div>
         </div>
 
-        {/* Auto-Show HUD Option Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
-          <label className="inline-flex items-center gap-2 text-[11px] font-sans text-slate-200 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={form.hudCorner !== 'hidden' && Boolean(form.autoShowHud)}
-              disabled={form.hudCorner === 'hidden'}
-              onChange={(e) => setForm((f) => ({ ...f, autoShowHud: e.target.checked }))}
-              className="accent-[#ff5500] w-3.5 h-3.5 rounded cursor-pointer"
-            />
-            <span>
-              <strong className="text-white">Auto-Turn On &amp; Show Performance HUD</strong> when this game launches (restores prior HUD state on exit)
+        {/* Gaming Ultra Mode & Auto-Show HUD Option Rows */}
+        <div className="space-y-2 pt-2 border-t border-white/[0.06]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-[11px] font-sans text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={Boolean(form.gamingUltraMode)}
+                onChange={(e) => setForm((f) => ({ ...f, gamingUltraMode: e.target.checked }))}
+                className="accent-[#ff5500] w-3.5 h-3.5 rounded cursor-pointer"
+              />
+              <Flame className={`w-3.5 h-3.5 shrink-0 ${form.gamingUltraMode ? 'text-[#ff7029]' : 'text-slate-500'}`} />
+              <span>
+                <strong className="text-white">Turn On Gaming Ultra Mode</strong> when this game launches (auto-reverts to original/default on close)
+              </span>
+            </label>
+            <span className={`text-[10px] font-mono ${form.gamingUltraMode ? 'text-[#ff7029]' : 'text-slate-400'}`}>
+              {form.gamingUltraMode ? 'Ultra Mode armed' : 'Plan & Priority only'}
             </span>
-          </label>
-          <span className="text-[10px] font-mono text-cyan-300/90">
-            {form.hudCorner === 'hidden' ? 'HUD hidden during match' : form.autoShowHud ? 'Auto-HUD armed' : 'Keeps HUD manual'}
-          </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-[11px] font-sans text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.hudCorner !== 'hidden' && Boolean(form.autoShowHud)}
+                disabled={form.hudCorner === 'hidden'}
+                onChange={(e) => setForm((f) => ({ ...f, autoShowHud: e.target.checked }))}
+                className="accent-[#ff5500] w-3.5 h-3.5 rounded cursor-pointer"
+              />
+              <span>
+                <strong className="text-white">Auto-Turn On &amp; Show Performance HUD</strong> when this game launches (restores prior HUD state on exit)
+              </span>
+            </label>
+            <span className="text-[10px] font-mono text-cyan-300/90">
+              {form.hudCorner === 'hidden' ? 'HUD hidden during match' : form.autoShowHud ? 'Auto-HUD armed' : 'Keeps HUD manual'}
+            </span>
+          </div>
         </div>
       </form>
 
@@ -801,7 +859,8 @@ export default function GameProfilesPanel({ onLog }) {
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-400">
-                    <span>Plan: <strong className="text-slate-200">{POWER_PLAN_LABELS[prof.powerPlan] || prof.powerPlan}</strong></span>
+                    <span>Ultra Mode: <strong className={(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance') ? 'text-[#ff7029]' : 'text-slate-400'}>{(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance') ? 'ON (Auto-Revert)' : 'OFF'}</strong></span>
+                    <span>• Plan: <strong className="text-slate-200">{POWER_PLAN_LABELS[prof.powerPlan] || prof.powerPlan}</strong></span>
                     <span>• Priority: <strong className="text-cyan-300">{PRIORITY_MODE_LABELS[prof.priorityMode || (prof.powerPlan !== 'unchanged' ? 'high_foreground' : 'unchanged')]}</strong></span>
                     <span>• HUD: <strong className="text-slate-200">{prof.hudCorner}</strong></span>
                     <span>• Auto-HUD: <strong className={prof.hudCorner !== 'hidden' && prof.autoShowHud !== false ? 'text-emerald-300' : 'text-slate-400'}>{prof.hudCorner === 'hidden' ? 'Hidden' : prof.autoShowHud !== false ? 'Auto-Show ON' : 'Manual'}</strong></span>
@@ -809,6 +868,21 @@ export default function GameProfilesPanel({ onLog }) {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleGamingUltraMode(prof.id)}
+                    disabled={saving}
+                    aria-pressed={Boolean(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance')}
+                    title="Toggle Gaming Ultra Mode for this game (automatically reverts to original on game close)"
+                    className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border cursor-pointer transition whitespace-nowrap inline-flex items-center gap-1 ${
+                      (prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance')
+                        ? 'bg-[#ff5500]/20 border-[#ff5500]/55 text-[#ff8a4c] hover:bg-[#ff5500]/30'
+                        : 'bg-slate-900/60 border-white/15 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Flame className="w-3 h-3" />
+                    <span>ULTRA: {(prof.gamingUltraMode !== undefined ? prof.gamingUltraMode : prof.powerPlan === 'ultimate_performance') ? 'ON' : 'OFF'}</span>
+                  </button>
                   {prof.hudCorner !== 'hidden' && (
                     <button
                       type="button"

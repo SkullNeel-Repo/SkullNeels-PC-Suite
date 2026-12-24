@@ -2480,12 +2480,16 @@ async function setGamingUltraMode(enable = true, options = {}) {
       ? restore.gameDvrEnabled
       : null;
 
+    const restoreAcMin = (restore && Number.isFinite(Number(restore.acMinCpu)) && Number(restore.acMinCpu) >= 0 && Number(restore.acMinCpu) <= 95)
+      ? Math.trunc(Number(restore.acMinCpu))
+      : null;
+
     script = `
       $errors = @()
       $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
       $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
       $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
-      $prevAcMin = if ($marker -and $null -ne $marker.PrevAcMinCpu) { [int]$marker.PrevAcMinCpu } else { 5 }
+      $prevAcMin = ${restoreAcMin !== null ? restoreAcMin : 'if ($marker -and $null -ne $marker.PrevAcMinCpu) { [int]$marker.PrevAcMinCpu } else { 5 }'}
       if ($prevAcMin -lt 0 -or $prevAcMin -gt 95) { $prevAcMin = 5 }
 
       $explicitGuid = '${restoreGuid}'
@@ -2603,6 +2607,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
     checks: Array.isArray(after.checks) ? after.checks : [],
     verifiedCount: after.verifiedCount ?? 0,
     totalChecks: after.totalChecks ?? 0,
+    beforeState: beforeState || null,
     note: psNotes || '',
     error: success ? null : (psErrors || res?.stderr || "OS read-back verification failed — run SkullNeel's PC Suite as Administrator to apply Power Plan, PriorityControl & HKLM MMCSS tuning.")
   };

@@ -1,12 +1,22 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Check, Monitor, Layers, Gauge } from 'lucide-react';
+import { Monitor, Layers, Gauge, RotateCcw } from 'lucide-react';
 import { useActionModal } from '../../context/ActionModalContext';
 
-const FONT_SIZE_OPTIONS = [
-  { id: 'medium', label: 'Medium' },
-  { id: 'large', label: 'Large' },
-  { id: 'xlarge', label: 'X-Large' }
+const DEFAULT_HOTKEY = 'Alt+Shift+P';
+
+const MODE_OPTIONS = [
+  { id: 'compact', step: '1st Press', label: 'Compact', sub: 'Enigma × Vodka slim glass pill' },
+  { id: 'important', step: '2nd Press', label: 'Important', sub: 'LMB × Vodka tactical glass card' },
+  { id: 'detailed', step: '3rd Press', label: 'Detailed', sub: 'Vodka × LMB × Enigma full deck' },
+  { id: 'off', step: '4th Press', label: 'Off', sub: '5th press turns back on to Compact' }
 ];
+
+const NEXT_MODE_MAP = {
+  off: 'compact',
+  compact: 'important',
+  important: 'detailed',
+  detailed: 'off'
+};
 
 const CORNER_OPTIONS = [
   { id: 'top-left', short: 'TL', label: 'Top-Left' },
@@ -25,27 +35,6 @@ const HUD_GRID_CELLS = [
   'bottom-left', 'bottom-center', 'bottom-right'
 ];
 
-const HUD_LAYOUT_OPTIONS = [
-  { id: 'horizontal', label: 'Horizontal' },
-  { id: 'vertical', label: 'Vertical' },
-  { id: 'side-stack', label: 'Side-Edge' }
-];
-
-const STATS_METRIC_CONTROLS = [
-  { key: 'fps', label: 'FPS' },
-  { key: 'fps1Low', label: '1% Low FPS' },
-  { key: 'fps01Low', label: '0.1% Low FPS' },
-  { key: 'frameTimeMs', label: 'Frame Time (ms)' },
-  { key: 'sparkline', label: 'Sparkline Graph' },
-  { key: 'microBars', label: 'CPU/GPU Micro-Bars' },
-  { key: 'cpuUsage', label: 'CPU Usage (%)' },
-  { key: 'cpuTemp', label: 'CPU Temp (°C)' },
-  { key: 'gpuUsage', label: 'GPU Usage (%)' },
-  { key: 'gpuTemp', label: 'GPU Temp (°C)' },
-  { key: 'ram', label: 'RAM Usage (%)' },
-  { key: 'gameProfile', label: 'Game Profile Badge' }
-];
-
 const NET_METRIC_CONTROLS = [
   { key: 'download', label: 'Download (↓)' },
   { key: 'upload', label: 'Upload (↑)' },
@@ -57,21 +46,6 @@ const NET_METRIC_CONTROLS = [
 
 const VISUAL_ONLY_HUD_KEYS = new Set(['sparkline', 'microBars', 'autoDimIdle']);
 
-const DEFAULT_STATS_METRICS = {
-  fps: true,
-  fps1Low: true,
-  fps01Low: false,
-  frameTimeMs: true,
-  cpuUsage: true,
-  cpuTemp: true,
-  gpuUsage: true,
-  gpuTemp: true,
-  ram: true,
-  gameProfile: true,
-  sparkline: true,
-  microBars: true
-};
-
 const DEFAULT_NET_METRICS = {
   download: true,
   upload: true,
@@ -79,6 +53,113 @@ const DEFAULT_NET_METRICS = {
   sparkline: true,
   autoDimIdle: true,
   ping: false
+};
+
+const PREVIEW_SCENARIOS = {
+  online: {
+    label: 'Online FPS (CS2)',
+    gameName: 'Counter-Strike 2',
+    fps: 184,
+    ft: 5.4,
+    low1: 146,
+    low01: 121,
+    longest: 9.8,
+    gpu: 72,
+    cpu: 54,
+    whole: 63,
+    busiest: 78,
+    ramPct: 44,
+    ramGb: 14.1,
+    ramTotalGb: 32,
+    vramUsed: 5.4,
+    vramTotal: 12,
+    cpuTemp: 62,
+    gpuTemp: 61,
+    pingMs: 14,
+    source: 'ETW',
+    advTone: 'good',
+    advTitle: 'Balanced frame pacing',
+    advHint: 'CPU & GPU headroom healthy for competitive play',
+    spark: [5.2, 5.5, 5.4, 5.3, 5.8, 5.4, 5.2, 5.6, 5.4, 5.3, 5.5, 5.4, 5.2, 5.4]
+  },
+  story: {
+    label: 'Story (Cyberpunk)',
+    gameName: 'Cyberpunk 2077',
+    fps: 54,
+    ft: 18.5,
+    low1: 43,
+    low01: 35,
+    longest: 28.4,
+    gpu: 98,
+    cpu: 41,
+    whole: 70,
+    busiest: 56,
+    ramPct: 58,
+    ramGb: 18.6,
+    ramTotalGb: 32,
+    vramUsed: 10.6,
+    vramTotal: 12,
+    cpuTemp: 68,
+    gpuTemp: 79,
+    pingMs: null,
+    source: 'ETW',
+    advTone: 'amber',
+    advTitle: 'GPU is the limit',
+    advHint: 'Lower upscaling, shadows, or ray tracing',
+    spark: [17.4, 18.2, 19.8, 17.9, 21.2, 18.1, 18.9, 22.1, 18.5, 17.8, 19.4, 18.3, 18.6, 18.5]
+  },
+  drop: {
+    label: 'Heavy Drop (GTA VI)',
+    gameName: 'GTA VI',
+    fps: 26,
+    ft: 38.5,
+    low1: 19,
+    low01: 15,
+    longest: 52.1,
+    gpu: 99,
+    cpu: 91,
+    whole: 95,
+    busiest: 97,
+    ramPct: 89,
+    ramGb: 28.5,
+    ramTotalGb: 32,
+    vramUsed: 11.7,
+    vramTotal: 12,
+    cpuTemp: 87,
+    gpuTemp: 88,
+    pingMs: null,
+    source: 'ETW',
+    advTone: 'danger',
+    advTitle: 'High system pressure',
+    advHint: 'Close background apps or lower draw distance',
+    spark: [34.2, 39.4, 37.1, 44.8, 36.5, 41.2, 38.8, 49.0, 39.2, 37.6, 42.5, 38.1, 39.0, 38.5]
+  },
+  idle: {
+    label: 'Idle / Desktop (Blank)',
+    gameName: '',
+    fps: 0,
+    ft: 0,
+    low1: 0,
+    low01: 0,
+    longest: 0,
+    gpu: 6,
+    cpu: 12,
+    whole: 9,
+    busiest: 18,
+    ramPct: 31,
+    ramGb: 9.9,
+    ramTotalGb: 32,
+    vramUsed: 0,
+    vramTotal: 0,
+    cpuTemp: 41,
+    gpuTemp: 38,
+    pingMs: null,
+    source: 'ETW',
+    advTone: 'neutral',
+    advTitle: 'System telemetry ready',
+    advHint: 'Launch a game to capture live frame pacing',
+    spark: [0, 0, 0, 0, 0, 0, 0, 0]
+  }
 };
 
 function mapKeyEventToAccelerator(e) {
@@ -112,295 +193,308 @@ function mapKeyEventToAccelerator(e) {
 }
 
 function getLoadColor(pct) {
-  if (pct >= 85) return { fill: '#ef4444', text: '#fca5a5', label: 'High Load' };
-  if (pct >= 60) return { fill: '#f59e0b', text: '#fcd34d', label: 'Moderate' };
-  return { fill: '#22c55e', text: '#86efac', label: 'Optimal' };
+  const n = Number(pct) || 0;
+  if (n >= 85) return '#ef4444';
+  if (n >= 60) return '#f59e0b';
+  return '#22c55e';
 }
 
-function CapacityMicroBar({ label, pct, temp, extraText, widthClass = 'w-20' }) {
-  const safePct = Math.max(0, Math.min(100, Math.round(pct)));
-  const freePct = 100 - safePct;
-  const tone = getLoadColor(safePct);
+function getFpsColor(fps) {
+  if (!fps) return '#cbd5e1';
+  if (fps < 30) return '#f87171';
+  if (fps < 60) return '#fbbf24';
+  if (fps >= 120) return '#4ade80';
+  return '#f8fafc';
+}
 
+function getFtColor(ms) {
+  if (!ms) return '#cbd5e1';
+  if (ms > 33.4) return '#f87171';
+  if (ms > 16.8) return '#fbbf24';
+  if (ms <= 8.5) return '#4ade80';
+  return '#f8fafc';
+}
+
+function getTempColor(t) {
+  if (!t) return '#cbd5e1';
+  if (t >= 85) return '#fca5a5';
+  if (t >= 70) return '#fde68a';
+  return '#86efac';
+}
+
+function getPingColor(ms) {
+  if (!ms) return '#cbd5e1';
+  if (ms >= 80) return '#fca5a5';
+  if (ms >= 40) return '#fde68a';
+  return '#86efac';
+}
+
+function getRailColor(tone, ft) {
+  if (tone === 'danger' || (ft > 33.4)) return '#ef4444';
+  if (tone === 'amber' || (ft > 16.8)) return '#f59e0b';
+  if (tone === 'good') return '#22c55e';
+  return '#22d3ee';
+}
+
+function SparkArea({ samples, w, h, ft }) {
+  const active = samples && samples.some((v) => v > 0);
+  const stroke = !active ? '#64748b' : ft > 33.4 ? '#f87171' : ft > 16.8 ? '#fb923c' : ft <= 8.5 ? '#4ade80' : '#22d3ee';
+  const fill = !active ? 'rgba(100,116,139,0.12)' : ft > 33.4 ? 'rgba(248,113,113,0.24)' : ft > 16.8 ? 'rgba(249,115,22,0.26)' : ft <= 8.5 ? 'rgba(74,222,128,0.22)' : 'rgba(34,211,238,0.22)';
+  const maxVal = active ? Math.max(16, Math.ceil(Math.max(...samples) * 1.15)) : 33;
+  const step = w / Math.max(1, samples.length - 1);
+  const pts = active
+    ? samples.map((v, i) => `${(i * step).toFixed(1)},${((h - 3) - Math.max(0, Math.min(1, v / maxVal)) * (h - 6)).toFixed(1)}`).join(' ')
+    : `0,${h - 3} ${w},${h - 3}`;
+  const area = `0,${h} ${pts} ${w},${h}`;
   return (
-    <div className="flex flex-col gap-0.5 font-mono tabular-nums" title={`${label} ${safePct}% used · ${freePct}% available`}>
-      <div className="flex items-baseline justify-between gap-1.5 text-[10px] leading-none">
-        <span className="font-bold text-slate-200 tracking-wide">{label}</span>
-        <span className="font-black" style={{ color: tone.text }}>{safePct}%</span>
-        {temp && <span className="text-[9.5px] font-bold text-amber-300">{temp}</span>}
-        {extraText && <span className="text-[9px] font-bold text-cyan-200">{extraText}</span>}
-      </div>
-      <div
-        className={`relative h-[6px] ${widthClass} rounded-full border border-white/35 overflow-hidden`}
-        style={{
-          background: 'repeating-linear-gradient(90deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.12) 5px, rgba(6,10,18,0.86) 5px, rgba(6,10,18,0.86) 7px)'
-        }}
-        role="progressbar"
-        aria-label={`${label} usage`}
-        aria-valuenow={safePct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div
-          className="h-full transition-[width] duration-200"
-          style={{
-            width: `${safePct}%`,
-            backgroundColor: tone.fill,
-            borderRight: safePct > 0 && safePct < 100 ? '1.5px solid rgba(255,255,255,0.9)' : 'none',
-            boxShadow: `0 0 6px ${tone.fill}88`
-          }}
-        />
-      </div>
-    </div>
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block w-full h-full rounded bg-white/[0.04]">
+      <polygon points={area} fill={fill} />
+      <polyline points={pts} fill="none" stroke={stroke} strokeWidth="1.7" />
+    </svg>
   );
 }
 
-const HUD_STYLE_OPTIONS = [
-  {
-    id: 'side-stack',
-    code: 'OPTION C',
-    name: 'Vertical Side-Edge Minimal Stack',
-    summary: 'Razor-thin theme rail docked to the Middle-Right screen edge. Keeps all 4 game corners 100% clear with % capacity bars.',
-    patch: {
-      statsHudLayout: 'side-stack',
-      statsHudCorner: 'middle-right',
-      netHudCorner: 'middle-left',
-      statsHudOffsetX: 6,
-      statsHudOffsetY: 0,
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        fps01Low: false,
-        frameTimeMs: true,
-        cpuUsage: true,
-        cpuTemp: true,
-        gpuUsage: true,
-        gpuTemp: true,
-        ram: true,
-        sparkline: true,
-        microBars: true,
-        gameProfile: true
-      }
-    }
-  },
-  {
-    id: 'horizontal-pro',
-    code: 'OPTION A',
-    name: 'Horizontal Single-Line Pro Telemetry',
-    summary: 'Classic top-right boxless strip with FPS, 1% Low, live frame-time sparkline, and color-coded % filled CPU/GPU/RAM bars.',
-    patch: {
-      statsHudLayout: 'horizontal',
-      statsHudCorner: 'top-right',
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        fps01Low: false,
-        frameTimeMs: true,
-        cpuUsage: true,
-        cpuTemp: true,
-        gpuUsage: true,
-        gpuTemp: true,
-        ram: true,
-        sparkline: true,
-        microBars: true,
-        gameProfile: true
-      }
-    }
-  },
-  {
-    id: 'esports-framepacing',
-    code: 'OPTION B',
-    name: 'Esports Frame-Pacing & 0.1% Lows',
-    summary: 'Full competitive telemetry strip showing FPS, 1% Low, 0.1% Low, frame-time waveform, and live CPU/GPU load capacity bars.',
-    patch: {
-      statsHudLayout: 'horizontal',
-      statsHudCorner: 'top-left',
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        fps01Low: true,
-        frameTimeMs: true,
-        cpuUsage: true,
-        cpuTemp: false,
-        gpuUsage: true,
-        gpuTemp: false,
-        ram: false,
-        sparkline: true,
-        microBars: true,
-        gameProfile: true
-      }
-    }
-  },
-  {
-    id: 'vertical-corner',
-    code: 'OPTION D',
-    name: 'Compact Vertical Corner Stack',
-    summary: 'Boxless vertical readout in Top-Left corner with crisp drop-shadow halo text and stacked % capacity bars.',
-    patch: {
-      statsHudLayout: 'vertical',
-      statsHudCorner: 'top-left',
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        fps01Low: false,
-        frameTimeMs: false,
-        cpuUsage: true,
-        cpuTemp: true,
-        gpuUsage: true,
-        gpuTemp: true,
-        ram: true,
-        sparkline: false,
-        microBars: true,
-        gameProfile: false
-      }
-    }
-  },
-  {
-    id: 'minimal-fps',
-    code: 'OPTION E',
-    name: 'Ultra-Minimal FPS + Frame Time Only',
-    summary: 'Zero-clutter minimalist counter displaying only live FPS, 1% Low, and frame time (ms) in the top corner.',
-    patch: {
-      statsHudLayout: 'horizontal',
-      statsHudCorner: 'top-right',
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        fps01Low: false,
-        frameTimeMs: true,
-        cpuUsage: false,
-        cpuTemp: false,
-        gpuUsage: false,
-        gpuTemp: false,
-        ram: false,
-        sparkline: false,
-        microBars: false,
-        gameProfile: false
-      }
-    }
+function DeckCardPreview({ mode, scenario, scale, opacity, activeHotkey }) {
+  const s = PREVIEW_SCENARIOS[scenario] || PREVIEW_SCENARIOS.online;
+  const hasFps = s.fps > 0;
+  const hasGame = Boolean(s.gameName);
+  const rail = getRailColor(s.advTone, s.ft);
+  const hasVram = s.vramTotal > 0;
+  const vramPct = hasVram ? Math.round((s.vramUsed / s.vramTotal) * 100) : 0;
+
+  if (mode === 'off') {
+    return (
+      <div
+        data-testid="hud-deck-preview"
+        data-hud-preview-mode="off"
+        className="px-3.5 py-2 rounded-lg border border-dashed border-white/25 bg-black/55 font-mono text-[11px] text-slate-300"
+      >
+        HUD OFF — press <strong className="text-cyan-300">{activeHotkey || 'button'}</strong> to turn ON (Compact)
+      </div>
+    );
   }
-];
 
-const SIMULATED_LOAD_PRESETS = {
-  low: { label: 'Low Load', fps: 240, low1: 224, low01: 206, ms: '4.2ms', cpu: 28, cpuTemp: '46°C', gpu: 42, gpuTemp: '51°C', ram: 34, ramText: '10.9G' },
-  gaming: { label: 'Gaming', fps: 164, low1: 141, low01: 122, ms: '6.1ms', cpu: 44, cpuTemp: '56°C', gpu: 76, gpuTemp: '65°C', ram: 54, ramText: '17.3G' },
-  heavy: { label: 'Heavy 4K', fps: 112, low1: 89, low01: 74, ms: '8.9ms', cpu: 86, cpuTemp: '74°C', gpu: 95, gpuTemp: '78°C', ram: 88, ramText: '28.2G' }
-};
+  if (mode === 'compact') {
+    return (
+      <div
+        data-testid="hud-deck-preview"
+        data-hud-preview-mode="compact"
+        className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-white/20 whitespace-nowrap font-mono shadow-lg"
+        style={{
+          background: 'linear-gradient(90deg, rgba(8,11,16,0.72) 0%, rgba(12,16,23,0.64) 100%)',
+          borderLeft: `2.5px solid ${rail}`,
+          textShadow: '0 1px 2px rgba(0,0,0,0.85)',
+          opacity,
+          zoom: scale
+        }}
+      >
+        <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 shrink-0 ring-1 ring-white/20" />
+        {hasGame && <span className="font-sans font-extrabold text-[11.5px] text-slate-50 tracking-wide">{s.gameName}</span>}
+        {hasGame && <span className="w-px h-3.5 bg-white/20" />}
+        <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 inline-block shrink-0" />
+        <span className="inline-flex items-baseline gap-1">
+          <span className="italic font-black text-[14px]" style={{ color: getFpsColor(s.fps) }}>{hasFps ? s.fps : '--'}</span>
+          <span className="text-[9.5px] text-slate-300/80">FPS</span>
+        </span>
+        <span className="text-[11px] font-bold">
+          <span style={{ color: getFtColor(s.ft) }}>{hasFps ? s.ft.toFixed(1) : '--'}</span>
+          <span className="text-[9.5px] text-slate-300/75 ml-0.5">ms</span>
+        </span>
+        <span className="text-[11px] font-bold">
+          <span className="text-[9.5px] text-slate-300/75 mr-0.5">1%</span>
+          <span style={{ color: getFpsColor(s.low1) }}>{hasFps ? s.low1 : '--'}</span>
+        </span>
+        <span className="w-px h-3.5 bg-white/20" />
+        <span className="text-[11px] font-bold">
+          <span className="text-[9.5px] text-slate-300/75 mr-0.5">GPU</span>
+          <span style={{ color: getLoadColor(s.gpu) }}>{s.gpu}%</span>
+        </span>
+        {s.pingMs !== null && (
+          <span className="text-[11px] font-bold">
+            <span className="text-[9.5px] text-slate-300/75 mr-0.5">PING</span>
+            <span style={{ color: getPingColor(s.pingMs) }}>{s.pingMs}ms</span>
+          </span>
+        )}
+      </div>
+    );
+  }
 
-function HudPreviewStage({ styleId, simLoad }) {
-  const s = SIMULATED_LOAD_PRESETS[simLoad] || SIMULATED_LOAD_PRESETS.gaming;
-  const captionPos =
-    styleId === 'side-stack'
-      ? 'top-2.5 left-2.5 text-left'
-      : styleId === 'vertical-corner'
-        ? 'top-2.5 right-2.5 text-right'
-        : styleId === 'esports-framepacing'
-          ? 'bottom-2 right-2.5 text-right'
-          : 'bottom-2 left-2.5 text-left';
+  if (mode === 'important') {
+    return (
+      <div
+        data-testid="hud-deck-preview"
+        data-hud-preview-mode="important"
+        className="relative w-[274px] rounded-[10px] border border-white/20 overflow-hidden shadow-xl"
+        style={{
+          background: 'linear-gradient(165deg, rgba(10,14,21,0.74) 0%, rgba(7,10,15,0.66) 100%)',
+          borderTop: `2px solid ${rail}`,
+          textShadow: '0 1px 2px rgba(0,0,0,0.85)',
+          opacity,
+          zoom: scale
+        }}
+      >
+        <img src="/logo.png" alt="" className="pointer-events-none absolute -right-3 -bottom-4 w-28 h-28 object-contain opacity-[0.06]" />
+        <div className="relative z-10">
+          <div className="flex items-center gap-2 px-3 pt-2.5 pb-1">
+            <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 ring-1 ring-white/20 shrink-0" />
+            {hasGame && <span className="text-[11.5px] font-extrabold text-white truncate">{s.gameName}</span>}
+            <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 shrink-0" />
+            <span className="ml-auto text-[10px] font-mono text-slate-300/70">{s.source}</span>
+          </div>
+          <div className="flex items-end justify-between px-3 pb-2 gap-2">
+            <div className="flex items-baseline gap-1">
+              <span className="text-[36px] font-black italic leading-none tracking-tight" style={{ color: getFpsColor(s.fps) }}>
+                {hasFps ? s.fps : '--'}
+              </span>
+              <span className="text-[11.5px] font-extrabold italic text-slate-300">FPS</span>
+            </div>
+            <div className="flex gap-1.5 font-mono">
+              <div className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 leading-tight">
+                <div className="text-[8px] text-slate-400">1% LOW</div>
+                <div className="text-[11px] font-bold" style={{ color: getFpsColor(s.low1) }}>{hasFps ? s.low1 : '--'}</div>
+              </div>
+              <div className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 leading-tight">
+                <div className="text-[8px] text-slate-400">FRAME</div>
+                <div className="text-[11px] font-bold" style={{ color: getFtColor(s.ft) }}>{hasFps ? `${s.ft.toFixed(1)}ms` : '--'}</div>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 px-3 py-1.5 border-t border-white/10 font-mono text-[9.5px]">
+            {[['GPU', s.gpu], ['CPU', s.cpu], ['RAM', s.ramPct]].map(([lbl, pct]) => (
+              <div key={lbl} className="space-y-1">
+                <div className="flex justify-between text-slate-300/80">
+                  <span>{lbl}</span>
+                  <strong style={{ color: getLoadColor(pct) }}>{pct}%</strong>
+                </div>
+                <div className="h-1 rounded-full bg-white/15 overflow-hidden">
+                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: getLoadColor(pct) }} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="h-[22px]">
+            <SparkArea samples={s.spark} w={274} h={22} ft={s.ft} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="relative h-[156px] w-full rounded-xl overflow-hidden border border-white/10 select-none"
+      data-testid="hud-deck-preview"
+      data-hud-preview-mode="detailed"
+      className="relative w-[300px] rounded-[11px] border border-white/20 p-2.5 overflow-hidden shadow-2xl"
       style={{
-        background: 'radial-gradient(circle at 24% 32%, rgba(30,58,138,0.42), rgba(7,10,18,0.96) 66%), linear-gradient(135deg, #0b1120 0%, #05070e 100%)'
+        background: 'linear-gradient(175deg, rgba(10,13,19,0.75) 0%, rgba(7,9,14,0.68) 100%)',
+        borderTop: `2px solid ${rail}`,
+        textShadow: '0 1px 2px rgba(0,0,0,0.85)',
+        opacity,
+        zoom: scale
       }}
     >
-      {/* Subtle simulated gameplay horizon grid so HUD legibility is clear */}
-      <div
-        className="absolute inset-0 opacity-20"
-        style={{
-          backgroundImage: 'linear-gradient(rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.16) 1px, transparent 1px)',
-          backgroundSize: '24px 24px'
-        }}
-      />
-      <div
-        className={`absolute ${captionPos} text-[9px] font-mono text-slate-400/75 pointer-events-none`}
-      >
-        1440p · 0% Blur
+      <img src="/logo.png" alt="" className="pointer-events-none absolute -right-3 -bottom-4 w-32 h-32 object-contain opacity-[0.06]" />
+      <div className="relative z-10 space-y-1.5">
+        <div className="flex items-center gap-2">
+          <img src="/logo.png" alt="Suite" className="w-5 h-5 rounded object-cover opacity-95 ring-1 ring-white/20 shrink-0" />
+          {hasGame && <span className="text-[12px] font-extrabold text-white truncate">{s.gameName}</span>}
+          <span className="w-1.5 h-1.5 rotate-45 bg-emerald-400 shrink-0" />
+        </div>
+        <div className="flex items-end justify-between">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[38px] font-black italic leading-none tracking-tight" style={{ color: getFpsColor(s.fps) }}>
+              {hasFps ? s.fps : '--'}
+            </span>
+            <span className="text-[12px] font-extrabold italic text-slate-300">FPS</span>
+          </div>
+          <div className="text-right font-mono leading-tight">
+            <div className="text-[9.5px] font-bold text-cyan-300">{s.source} · 0-HOOK</div>
+            <div className="text-[10.5px] text-slate-200">{hasFps ? `${s.fps} real FPS` : '-- real FPS'}</div>
+          </div>
+        </div>
+        <div className="h-px bg-white/10" />
+        <div className="flex justify-between text-[10.5px] text-slate-300">
+          <span>Real frame time</span>
+          <strong className="font-mono" style={{ color: getFtColor(s.ft) }}>{hasFps ? `${s.ft.toFixed(1)} ms` : '-- ms'}</strong>
+        </div>
+        <div className="h-[46px]">
+          <SparkArea samples={s.spark} w={274} h={46} ft={s.ft} />
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 font-mono">
+          <div className="px-1.5 py-1 rounded bg-white/[0.06] border border-white/10">
+            <div className="text-[8px] text-slate-400">1% LOW</div>
+            <div className="text-[11.5px] font-bold" style={{ color: getFpsColor(s.low1) }}>{hasFps ? s.low1 : '--'}</div>
+          </div>
+          <div className="px-1.5 py-1 rounded bg-white/[0.06] border border-white/10">
+            <div className="text-[8px] text-slate-400">0.1% LOW</div>
+            <div className="text-[11.5px] font-bold" style={{ color: getFpsColor(s.low01) }}>{hasFps ? s.low01 : '--'}</div>
+          </div>
+          <div className="px-1.5 py-1 rounded bg-white/[0.06] border border-white/10">
+            <div className="text-[8px] text-slate-400">MAX 60S</div>
+            <div className="text-[11.5px] font-bold" style={{ color: getFtColor(s.longest) }}>{hasFps ? `${s.longest.toFixed(1)}ms` : '--'}</div>
+          </div>
+        </div>
+        <div className="px-2 py-1.5 rounded-md bg-white/[0.05] border-l-2" style={{ borderLeftColor: rail }}>
+          <div className="text-[11px] font-extrabold" style={{ color: s.advTone === 'danger' ? '#fca5a5' : s.advTone === 'amber' ? '#fde68a' : s.advTone === 'good' ? '#86efac' : '#f8fafc' }}>
+            {s.advTitle}
+          </div>
+          <div className="text-[9.5px] text-slate-300/80">{s.advHint}</div>
+        </div>
+        <div className="space-y-1 text-[10.5px]">
+          {[
+            ['GPU', s.gpu, `${s.gpu}%`],
+            ['CPU', s.cpu, `${s.cpu}%`],
+            ['Whole PC', s.whole, `${s.whole}%`],
+            ['Busiest thread', s.busiest, `${s.busiest}%`],
+            ['RAM', s.ramPct, `${s.ramGb.toFixed(1)} GB`]
+          ].map(([lbl, pct, val]) => (
+            <div key={lbl} className="grid grid-cols-[80px_1fr_50px] items-center gap-2">
+              <span className="text-slate-300/80 truncate">{lbl}</span>
+              <div className="h-[5px] rounded-full bg-white/15 overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: `${pct}%`, background: getLoadColor(pct) }} />
+              </div>
+              <span className="font-mono font-bold text-right" style={{ color: getLoadColor(pct) }}>{val}</span>
+            </div>
+          ))}
+        </div>
+        <div className="h-px bg-white/10" />
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">VRAM</span>
+          <span className="font-mono font-bold" style={{ color: hasVram ? getLoadColor(vramPct) : '#cbd5e1' }}>
+            {hasVram ? `${s.vramUsed.toFixed(1)} of ${s.vramTotal} GB` : 'Driver-managed'}
+          </span>
+        </div>
+        {hasVram && (
+          <div className="h-1.5 rounded bg-white/10 overflow-hidden">
+            <div className="h-full rounded" style={{ width: `${vramPct}%`, background: getLoadColor(vramPct) }} />
+          </div>
+        )}
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">Temps (CPU / GPU)</span>
+          <span className="font-mono font-bold">
+            <span style={{ color: getTempColor(s.cpuTemp) }}>{s.cpuTemp}°C</span>
+            <span className="text-slate-500"> / </span>
+            <span style={{ color: getTempColor(s.gpuTemp) }}>{s.gpuTemp}°C</span>
+          </span>
+        </div>
+        <div className="flex justify-between text-[10.5px]">
+          <span className="text-slate-300/80">RAM Pool</span>
+          <span className="font-mono font-bold text-slate-100">{s.ramGb.toFixed(1)} / {s.ramTotalGb} GB</span>
+        </div>
+        {s.pingMs !== null && (
+          <div className="flex justify-between text-[10.5px]">
+            <span className="text-slate-300/80">Game Server Ping</span>
+            <span className="font-mono font-bold" style={{ color: getPingColor(s.pingMs) }}>{s.pingMs} ms</span>
+          </div>
+        )}
+        <div className="h-px bg-white/10" />
+        <div className="flex justify-between text-[9.5px] font-mono text-slate-400">
+          <span>{hasFps ? 'ETW Live · 0-Hook' : 'Standby · 0-Hook'}</span>
+          <span>{activeHotkey ? `Cycle: ${activeHotkey}` : 'Hotkey disabled'}</span>
+        </div>
       </div>
-
-      {styleId === 'side-stack' && (
-        <div
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2.5 py-2 flex flex-col items-end gap-1.5 rounded-l-md border-r-2 border-cyan-300"
-          style={{ background: 'linear-gradient(270deg, rgba(4,6,12,0.72) 0%, rgba(4,6,12,0.16) 100%)' }}
-        >
-          <div className="flex items-baseline gap-1 font-mono tabular-nums leading-none">
-            <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
-          </div>
-          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp} widthClass="w-24" />
-          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp} widthClass="w-24" />
-          <CapacityMicroBar label="RAM" pct={s.ram} extraText={s.ramText} widthClass="w-24" />
-        </div>
-      )}
-
-      {styleId === 'horizontal-pro' && (
-        <div className="absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-end gap-2.5 px-2 py-1 font-mono tabular-nums">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
-            <svg viewBox="0 0 42 12" className="w-9 h-3 self-center">
-              <polyline fill="none" stroke="#22f3c4" strokeWidth="1.5" points="0,8 6,7 12,8 18,5 24,8 30,7 36,6 42,7" />
-            </svg>
-            <span className="text-[9.5px] font-bold text-cyan-200">{s.ms}</span>
-          </div>
-          <span className="w-px h-4 bg-white/25" />
-          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp.replace('C', '')} widthClass="w-16" />
-          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp.replace('C', '')} widthClass="w-16" />
-          <CapacityMicroBar label="RAM" pct={s.ram} widthClass="w-14" />
-        </div>
-      )}
-
-      {styleId === 'esports-framepacing' && (
-        <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center gap-2.5 px-2 py-1 font-mono tabular-nums">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[9px] font-bold text-amber-300">★ VALORANT</span>
-            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
-            <span className="text-[9px] font-bold text-amber-300">0.1% {s.low01}</span>
-          </div>
-          <svg viewBox="0 0 54 14" className="w-12 h-3.5">
-            <polyline fill="none" stroke="#22f3c4" strokeWidth="1.6" points="0,9 9,8 18,9 27,8 36,6 45,8 54,8" />
-          </svg>
-          <CapacityMicroBar label="CPU" pct={s.cpu} widthClass="w-16" />
-          <CapacityMicroBar label="GPU" pct={s.gpu} widthClass="w-16" />
-        </div>
-      )}
-
-      {styleId === 'vertical-corner' && (
-        <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1.5 px-1.5 py-1">
-          <div className="flex items-baseline gap-1.5 font-mono tabular-nums leading-none">
-            <span className="text-[9px] font-bold text-slate-300">FPS</span>
-            <span className="text-sm font-black text-[#22f3c4]">{s.fps}</span>
-            <span className="text-[9px] font-bold text-cyan-200">1% {s.low1}</span>
-          </div>
-          <CapacityMicroBar label="CPU" pct={s.cpu} temp={s.cpuTemp} widthClass="w-24" />
-          <CapacityMicroBar label="GPU" pct={s.gpu} temp={s.gpuTemp} widthClass="w-24" />
-          <CapacityMicroBar label="RAM" pct={s.ram} extraText={s.ramText} widthClass="w-24" />
-        </div>
-      )}
-
-      {styleId === 'minimal-fps' && (
-        <div className="absolute top-3 right-3 flex items-baseline gap-2.5 font-mono tabular-nums px-2 py-1">
-          <span className="text-[10px] font-bold text-slate-300">FPS</span>
-          <span className="text-base font-black text-[#22f3c4]">{s.fps}</span>
-          <span className="text-[10px] font-bold text-cyan-200">1% {s.low1}</span>
-          <span className="text-[10px] font-bold text-slate-300">{s.ms}</span>
-        </div>
-      )}
     </div>
   );
-}
-
-function resolveActiveStyleId(s) {
-  if (!s) return 'side-stack';
-  if (s.statsHudLayout === 'side-stack') return 'side-stack';
-  if (s.statsHudLayout === 'vertical') return 'vertical-corner';
-  if (s.statsHudMetrics?.fps01Low) return 'esports-framepacing';
-  if (s.statsHudMetrics && s.statsHudMetrics.cpuUsage === false && s.statsHudMetrics.gpuUsage === false) {
-    return 'minimal-fps';
-  }
-  return 'horizontal-pro';
 }
 
 export default function HudStyleGallery({
@@ -418,25 +512,27 @@ export default function HudStyleGallery({
   const [localOverlayEnabled, setLocalOverlayEnabled] = useState(false);
   const [hwStats, setHwStats] = useState(null);
   const [hotkeyError, setHotkeyError] = useState('');
-  const [applyingId, setApplyingId] = useState('');
-  const [simLoad, setSimLoad] = useState('gaming');
+  const [scenario, setScenario] = useState('online');
+  const hotkeyInputRef = useRef(null);
 
   const traySettings = propTraySettings || localSettings || {
-    hudFontSize: 'medium',
-    statsHudCorner: 'top-right',
-    statsHudLayout: 'horizontal',
+    statsHudMode: 'compact',
+    statsHudScale: 1.0,
+    statsHudCorner: 'top-left',
     netHudCorner: 'bottom-left',
-    hudOpacity: 1.0,
-    hudToggleHotkey: 'Alt+Shift+O',
-    statsHudMetrics: DEFAULT_STATS_METRICS,
+    hudOpacity: 0.85,
+    hudToggleHotkey: DEFAULT_HOTKEY,
     netHudMetrics: DEFAULT_NET_METRICS,
     showTraySpeedWidget: true
   };
-  const isOverlayEnabled = typeof propOverlayEnabled === 'boolean' ? propOverlayEnabled : localOverlayEnabled;
+
+  const activeMode = ['off', 'compact', 'important', 'detailed'].includes(traySettings.statsHudMode)
+    ? traySettings.statsHudMode
+    : (propOverlayEnabled ? 'compact' : 'off');
+  const isOverlayEnabled = activeMode !== 'off' || (typeof propOverlayEnabled === 'boolean' ? propOverlayEnabled : localOverlayEnabled);
   const isNetOverlayEnabled = typeof propNetOverlayEnabled === 'boolean'
     ? propNetOverlayEnabled
     : traySettings.showTraySpeedWidget !== false;
-  const selectedStyleId = resolveActiveStyleId(traySettings);
 
   useEffect(() => {
     let active = true;
@@ -463,21 +559,36 @@ export default function HudStyleGallery({
     setLocalSettings((prev) => ({
       ...(prev || {}),
       ...partial,
-      ...(partial.statsHudMetrics ? { statsHudMetrics: { ...(prev?.statsHudMetrics || DEFAULT_STATS_METRICS), ...partial.statsHudMetrics } } : {}),
       ...(partial.netHudMetrics ? { netHudMetrics: { ...(prev?.netHudMetrics || DEFAULT_NET_METRICS), ...partial.netHudMetrics } } : {})
     }));
     return await window.electronAPI?.updateTraySettings?.(partial);
   }, [onUpdateTraySetting]);
+
+  const handleSetMode = useCallback(async (mode) => {
+    await applySettingPatch({ statsHudMode: mode, showStatsOverlay: mode !== 'off' });
+    setLocalOverlayEnabled(mode !== 'off');
+    showToast?.({
+      title: mode === 'off' ? 'Telemetry HUD Disabled' : `Telemetry HUD: ${mode.toUpperCase()}`,
+      message: mode === 'off'
+        ? 'Overlay hidden. Press your cycle hotkey anytime to turn back on to Compact.'
+        : 'Unified Vodka × LMB × Enigma translucent glass HUD updated.',
+      type: 'success',
+      statusLabel: 'HUD UPDATED'
+    });
+  }, [applySettingPatch, showToast]);
+
+  const handleCycleMode = useCallback(async () => {
+    const next = NEXT_MODE_MAP[activeMode] || 'compact';
+    await handleSetMode(next);
+  }, [activeMode, handleSetMode]);
 
   const handleToggleStatsHud = useCallback(async () => {
     if (onToggleOverlay) {
       await onToggleOverlay();
       return;
     }
-    const next = !isOverlayEnabled;
-    const res = await window.electronAPI?.toggleStatsOverlay?.(next);
-    setLocalOverlayEnabled(typeof res === 'boolean' ? res : next);
-  }, [onToggleOverlay, isOverlayEnabled]);
+    await handleSetMode(isOverlayEnabled ? 'off' : 'compact');
+  }, [onToggleOverlay, isOverlayEnabled, handleSetMode]);
 
   const handleToggleNetHud = useCallback(async () => {
     if (onToggleNetOverlay) {
@@ -487,41 +598,12 @@ export default function HudStyleGallery({
     await applySettingPatch({ showTraySpeedWidget: !isNetOverlayEnabled });
   }, [onToggleNetOverlay, applySettingPatch, isNetOverlayEnabled]);
 
-  const handleApplyStyle = useCallback(async (option) => {
-    setApplyingId(option.id);
-    try {
-      await applySettingPatch({
-        showStatsOverlay: true,
-        ...option.patch
-      });
-      if (typeof propOverlayEnabled !== 'boolean') {
-        setLocalOverlayEnabled(true);
-      }
-      showToast?.({
-        title: `HUD Style Applied: ${option.name}`,
-        message: 'Live in-game overlay updated with zero-blur rendering and % filled CPU/GPU capacity bars.',
-        type: 'success',
-        statusLabel: 'HUD UPDATED'
-      });
-      onLog?.({
-        title: 'HUD Style Updated',
-        type: 'success',
-        message: `Switched overlay preset to ${option.name} (${option.patch.statsHudLayout} · ${option.patch.statsHudCorner}).`
-      });
-    } finally {
-      setApplyingId('');
-    }
-  }, [applySettingPatch, propOverlayEnabled, onLog, showToast]);
-
-  const activeFontSize = ['medium', 'large', 'xlarge'].includes(traySettings.hudFontSize)
-    ? traySettings.hudFontSize
-    : 'medium';
+  const activeScale = Number.isFinite(Number(traySettings.statsHudScale))
+    ? Math.min(1.5, Math.max(0.75, Number(traySettings.statsHudScale)))
+    : 1.0;
   const activeStatsCorner = VALID_CORNER_IDS.includes(traySettings.statsHudCorner)
     ? traySettings.statsHudCorner
-    : 'top-right';
-  const activeStatsLayout = (traySettings.statsHudLayout === 'vertical' || traySettings.statsHudLayout === 'side-stack')
-    ? traySettings.statsHudLayout
-    : 'horizontal';
+    : 'top-left';
   const activeStatsOffsetX = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetX) || 0));
   const activeStatsOffsetY = Math.max(0, Math.min(320, Number(traySettings.statsHudOffsetY) || 0));
   const activeNetCorner = VALID_CORNER_IDS.includes(traySettings.netHudCorner)
@@ -531,22 +613,12 @@ export default function HudStyleGallery({
   const activeNetOffsetY = Math.max(0, Math.min(320, Number(traySettings.netHudOffsetY) || 0));
   const activeOpacity = (typeof traySettings.hudOpacity === 'number' && Number.isFinite(traySettings.hudOpacity))
     ? Math.min(1, Math.max(0.4, traySettings.hudOpacity))
-    : 1.0;
-  const activeStatsMetrics = { ...DEFAULT_STATS_METRICS, ...(traySettings.statsHudMetrics || {}) };
+    : 0.85;
   const activeNetMetrics = { ...DEFAULT_NET_METRICS, ...(traySettings.netHudMetrics || {}) };
-  const statsMetricsRef = useRef(activeStatsMetrics);
   const netMetricsRef = useRef(activeNetMetrics);
-  statsMetricsRef.current = activeStatsMetrics;
   netMetricsRef.current = activeNetMetrics;
-  const anyStatsMetricTicked = Object.entries(activeStatsMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
   const anyNetMetricTicked = Object.entries(activeNetMetrics).some(([k, v]) => !VISUAL_ONLY_HUD_KEYS.has(k) && Boolean(v));
-  const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : 'Alt+Shift+O';
-
-  const handleToggleStatsMetric = (key, checked) => {
-    const nextStats = { ...statsMetricsRef.current, [key]: checked };
-    statsMetricsRef.current = nextStats;
-    applySettingPatch({ statsHudMetrics: nextStats });
-  };
+  const activeHotkey = typeof traySettings.hudToggleHotkey === 'string' ? traySettings.hudToggleHotkey : DEFAULT_HOTKEY;
 
   const handleToggleNetMetric = (key, checked) => {
     const nextNet = { ...netMetricsRef.current, [key]: checked };
@@ -572,156 +644,160 @@ export default function HudStyleGallery({
       return;
     }
     handleApplyHotkey(mapped.accelerator);
+    hotkeyInputRef.current?.blur?.();
   };
+
+  const anchorPosClass = {
+    'top-left': 'top-4 left-4',
+    'top-center': 'top-4 left-1/2 -translate-x-1/2',
+    'top-right': 'top-4 right-4',
+    'middle-left': 'top-1/2 left-4 -translate-y-1/2',
+    'middle-right': 'top-1/2 right-4 -translate-y-1/2',
+    'bottom-left': 'bottom-4 left-4',
+    'bottom-center': 'bottom-4 left-1/2 -translate-x-1/2',
+    'bottom-right': 'bottom-4 right-4'
+  }[activeStatsCorner] || 'top-4 left-4';
+
+  const nextLabel = MODE_OPTIONS.find((m) => m.id === (NEXT_MODE_MAP[activeMode] || 'compact'))?.label || 'Compact';
 
   return (
     <div className="space-y-5">
-      <div data-hud-style-gallery="true" data-search-target="gaming-hud-studio" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-emerald-400/35">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+      {/* Unified 3-in-1 Telemetry Deck Studio */}
+      <div data-hud-style-gallery="true" data-search-target="gaming-hud-studio" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-cyan-400/35">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-cyan-300 shrink-0" />
               <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
-                Interactive In-Game HUD Style Chooser
+                Unified Telemetry Deck HUD (Vodka × LMB × Enigma)
               </h3>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Compare live browser-rendered HUD layouts below — every CPU, GPU, and RAM micro-bar shows exact % color-coded load against remaining available capacity. Click any style to apply.
+              One translucent glass HUD with real app logo watermark, accurate active game title (blank when idle), online-only game ping, dynamic color coding, and customizable single-hotkey cycling.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <div className="chrono-well p-1 rounded-xl border border-white/10 flex items-center gap-1" role="group" aria-label="Simulate hardware load">
-              {Object.entries(SIMULATED_LOAD_PRESETS).map(([key, cfg]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setSimLoad(key)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
-                    simLoad === key ? 'chrono-btn' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {cfg.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2.5 text-[10px] font-mono text-slate-300">
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-emerald-500 inline-block" /> &lt;60%</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-amber-500 inline-block" /> 60–84%</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-full bg-rose-500 inline-block" /> 85%+</span>
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Preview game scenario">
+            {Object.entries(PREVIEW_SCENARIOS).map(([key, cfg]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={scenario === key}
+                onClick={() => setScenario(key)}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition-colors duration-100 cursor-pointer ${
+                  scenario === key
+                    ? 'bg-[#ff5500] border-[#ff7a33] text-white shadow-[0_0_16px_rgba(255,85,0,0.28)]'
+                    : 'bg-[#10141d] border-white/15 text-slate-200 hover:bg-[#182030] hover:text-white hover:border-white/30'
+                }`}
+              >
+                {cfg.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {HUD_STYLE_OPTIONS.map((option) => {
-            const isActive = selectedStyleId === option.id;
+        {/* Live Glass Viewport Stage */}
+        <div
+          className="relative min-h-[590px] rounded-2xl border border-white/10 overflow-hidden flex items-center justify-center"
+          style={{
+            background:
+              'radial-gradient(ellipse at 65% 25%, rgba(255,148,77,0.32), transparent 45%), ' +
+              'radial-gradient(ellipse at 25% 75%, rgba(34,211,238,0.22), transparent 45%), ' +
+              'linear-gradient(155deg, #1b2434 0%, #2a222b 42%, #131823 75%, #0b0e14 100%)'
+          }}
+        >
+          <div className="pointer-events-none text-center text-white/15 font-mono text-[11px] uppercase tracking-[0.18em]">
+            Simulated Game Frame · Translucent Glass · 0% Hook
+          </div>
+          <div className={`absolute z-10 transition-all duration-150 ${anchorPosClass}`}>
+            <DeckCardPreview
+              mode={activeMode}
+              scenario={scenario}
+              scale={Math.min(1.15, activeScale)}
+              opacity={activeOpacity}
+              activeHotkey={activeHotkey}
+            />
+          </div>
+        </div>
+
+        {/* 4-Step Mode Selector */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {MODE_OPTIONS.map((opt) => {
+            const isActive = activeMode === opt.id;
             return (
-              <div
-                key={option.id}
-                data-hud-style-card={option.id}
-                data-hud-active={isActive ? 'true' : 'false'}
-                onClick={() => handleApplyStyle(option)}
-                className={`rounded-2xl p-3 flex flex-col justify-between gap-3 border transition-colors cursor-pointer ${
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => handleSetMode(opt.id)}
+                className={`text-left rounded-xl p-3 border transition cursor-pointer ${
                   isActive
-                    ? 'border-cyan-400/70 bg-cyan-950/20 shadow-[0_0_24px_rgba(34,211,238,0.14)]'
+                    ? 'border-cyan-400/70 bg-cyan-950/25 shadow-[0_0_20px_rgba(34,211,238,0.14)]'
                     : 'border-white/10 bg-black/30 hover:border-white/25'
                 }`}
               >
-                <div className="space-y-2.5">
-                  <HudPreviewStage styleId={option.id} simLoad={simLoad} />
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono font-bold text-cyan-300 tracking-wider">{option.code}</span>
-                      {isActive && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-emerald-300">
-                          <Check className="w-3 h-3" /> ACTIVE
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-xs font-extrabold text-white mt-0.5">{option.name}</h4>
-                    <p className="text-[11px] text-slate-400 leading-relaxed mt-1">{option.summary}</p>
-                  </div>
+                <div className="flex items-center justify-between text-[10px] font-mono">
+                  <span className="text-cyan-300 font-bold">{opt.step}</span>
+                  {isActive && <span className="text-emerald-300 font-bold">ACTIVE</span>}
                 </div>
-
-                <button
-                  type="button"
-                  aria-pressed={isActive}
-                  disabled={applyingId === option.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleApplyStyle(option);
-                  }}
-                  className={`w-full py-2 px-3 rounded-xl text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                    isActive
-                      ? 'chrono-btn text-white'
-                      : 'chrono-btn-subtle border border-white/15 text-slate-200 hover:text-white'
-                  }`}
-                >
-                  <Monitor className="w-3.5 h-3.5" />
-                  <span>{isActive ? 'ACTIVE HUD STYLE' : 'APPLY THIS HUD STYLE'}</span>
-                </button>
-              </div>
+                <div className="text-xs font-extrabold text-white mt-1">{opt.label}</div>
+                <div className="text-[10.5px] text-slate-400 mt-0.5 leading-snug">{opt.sub}</div>
+              </button>
             );
           })}
         </div>
       </div>
 
-      {/* Unified Live HUD Placement, Metrics, Opacity, Font Size & Hotkey Controls */}
+      {/* Placement, Resize Scale, Opacity, Customizable Hotkey & Live Net HUD */}
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border border-white/[0.08]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
-              Overlay Placement, Metrics, Font Size &amp; Hotkey Controls
+              Sizing, Glass Opacity, Customizable Hotkey &amp; 8-Zone Placement
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Fine-tune screen zone anchoring, edge nudges, visible metrics, opacity, font scale, and global toggle shortcut — 100% user-mode and anti-cheat safe.
+              Resize smoothly from 75% to 150%, rebind the single 1→2→3→4→5 cycle hotkey, and position both HUDs independently across all 8 perimeter anchors.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => applySettingPatch({ statsHudCorner: 'top-right', netHudCorner: 'bottom-left', statsHudOffsetX: 0, statsHudOffsetY: 96, netHudOffsetX: 0, netHudOffsetY: 64 })}
-              className="text-[10.5px] font-mono font-bold px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/15 text-slate-200 hover:text-white cursor-pointer"
-              title="Offsets HUDs cleanly below/above typical corner minimaps & kill feeds"
-            >
-              Clear Minimap Safe-Zone
-            </button>
-            <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border bg-emerald-950/75 text-emerald-300 border-emerald-500/45">
-              ANTI-CHEAT SAFE · 0 INJECTION
-            </span>
-          </div>
+          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border bg-emerald-950/75 text-emerald-300 border-emerald-500/45">
+            ANTI-CHEAT SAFE · 0 INJECTION
+          </span>
         </div>
 
-        {/* Font Size, Opacity & Global Hotkey Strip */}
+        {/* Size Scale, Glass Opacity & Customizable Hotkey Strip */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
           <div className="chrono-well rounded-xl p-3 space-y-2 border border-white/10">
-            <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-300 uppercase tracking-wider">
-              <span>Overlay Font Size</span>
-              <span className="text-[9.5px] text-slate-400 font-normal">FPS &amp; Net HUDs</span>
+            <div className="flex items-center justify-between text-[10px] font-mono">
+              <label htmlFor="hud-scale-slider" className="text-slate-300 font-bold uppercase tracking-wider">
+                Stats HUD Size (Resize)
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-cyan-300 font-bold">{Math.round(activeScale * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => applySettingPatch({ statsHudScale: 1.0 })}
+                  className="text-[9.5px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer inline-flex items-center gap-0.5"
+                  title="Reset size to 100%"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" /> 100%
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-1.5 bg-black/45 p-1 rounded-xl border border-white/10" role="group" aria-label="Overlay font size">
-              {FONT_SIZE_OPTIONS.map((opt) => {
-                const active = activeFontSize === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => applySettingPatch({ hudFontSize: opt.id })}
-                    className={`py-1.5 rounded-lg text-[10.5px] font-mono font-bold transition cursor-pointer ${
-                      active ? 'chrono-btn' : 'text-slate-400 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            <input
+              id="hud-scale-slider"
+              type="range"
+              min="0.75"
+              max="1.5"
+              step="0.05"
+              value={activeScale}
+              onChange={(e) => applySettingPatch({ statsHudScale: Number(e.target.value) })}
+              className="w-full accent-cyan-400 cursor-pointer"
+            />
           </div>
 
           <div className="chrono-well rounded-xl p-3 space-y-2 border border-white/10">
             <div className="flex items-center justify-between text-[10px] font-mono">
               <label htmlFor="hud-opacity-slider" className="text-slate-300 font-bold uppercase tracking-wider">
-                HUD Opacity
+                Glass Opacity
               </label>
               <span className="text-[#ff7029] font-bold">{Math.round(activeOpacity * 100)}%</span>
             </div>
@@ -740,12 +816,12 @@ export default function HudStyleGallery({
           <div className="chrono-well rounded-xl p-3 space-y-2 border border-white/10">
             <div className="flex items-center justify-between text-[10px] font-mono">
               <label htmlFor="hud-hotkey-input" className="text-slate-300 font-bold uppercase tracking-wider">
-                Stats HUD Global Hotkey
+                Cycle Hotkey (Customizable)
               </label>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => handleApplyHotkey('Alt+Shift+O')}
+                  onClick={() => handleApplyHotkey(DEFAULT_HOTKEY)}
                   className="text-[9.5px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
                 >
                   Reset
@@ -759,42 +835,52 @@ export default function HudStyleGallery({
                 </button>
               </div>
             </div>
-            <input
-              id="hud-hotkey-input"
-              type="text"
-              readOnly
-              value={activeHotkey || 'Disabled'}
-              onKeyDown={handleHotkeyKeyDown}
-              title="Focus and press a modifier + key combination (e.g. Alt+Shift+O), or Backspace to disable"
-              className="w-full bg-[#07090e] border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-cyan-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-[#ff5500] cursor-pointer"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                ref={hotkeyInputRef}
+                id="hud-hotkey-input"
+                type="text"
+                readOnly
+                value={activeHotkey || 'Disabled'}
+                onKeyDown={handleHotkeyKeyDown}
+                title="Focus and press any modifier + key combination (e.g. Ctrl+Shift+H), or Backspace to disable"
+                className="flex-1 min-w-0 bg-[#07090e] border border-white/15 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-cyan-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-[#ff5500] cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={handleCycleMode}
+                className="px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold bg-[#ff5500] hover:bg-[#ff6a1f] text-white cursor-pointer whitespace-nowrap"
+              >
+                → {nextLabel}
+              </button>
+            </div>
             {hotkeyError && (
               <div className="text-[9.5px] font-mono text-amber-300 leading-snug">{hotkeyError}</div>
             )}
           </div>
         </div>
 
-        {/* Stats HUD & Net HUD Split Panels */}
+        {/* Stats HUD & Live Net Traffic HUD Split Panels */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {/* Stats HUD Block */}
+          {/* Stats HUD 8-Zone Anchor Block */}
           <div data-testid="stats-hud-settings-block" className="chrono-well border border-white/10 rounded-xl p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={handleToggleStatsHud}
-                title="Anti-cheat safe desktop & Borderless Fullscreen HUD"
+                title="Anti-cheat safe translucent glass Telemetry Deck HUD"
                 className="flex-1 flex items-center justify-between hover:bg-white/[0.04] p-1.5 rounded-lg transition cursor-pointer"
               >
                 <span className="flex items-center space-x-2 text-slate-100 text-xs font-bold">
                   <Monitor className="w-4 h-4 text-[#22f3c4]" />
-                  <span>In-Game Stats HUD</span>
+                  <span>In-Game Telemetry HUD</span>
                 </span>
                 <span className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded border ${
                   isOverlayEnabled
                     ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/45'
                     : 'bg-black/40 text-slate-400 border-white/10'
                 }`}>
-                  {isOverlayEnabled ? 'ON' : 'OFF'}
+                  {isOverlayEnabled ? activeMode.toUpperCase() : 'OFF'}
                 </span>
               </button>
             </div>
@@ -860,54 +946,14 @@ export default function HudStyleGallery({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                OSD Layout
-              </span>
-              <div className="grid grid-cols-3 gap-1 bg-black/50 p-0.5 rounded-lg border border-white/10" role="group" aria-label="Stats HUD layout">
-                {HUD_LAYOUT_OPTIONS.map((opt) => {
-                  const active = activeStatsLayout === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => applySettingPatch({ statsHudLayout: opt.id })}
-                      className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold cursor-pointer transition ${
-                        active ? 'bg-[#ff5500] text-white' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="pt-2 border-t border-white/[0.06] flex flex-wrap gap-2 text-[10px] font-mono text-slate-400">
+              <span>• Logo watermark across all 3 variants</span>
+              <span>• Blank game title when idle</span>
+              <span>• Online-only contextual ping (0-hook)</span>
             </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 gap-y-0.5 pt-2 border-t border-white/[0.06]">
-              {STATS_METRIC_CONTROLS.map((m) => (
-                <label
-                  key={m.key}
-                  className="flex items-center gap-2 min-h-[30px] px-1.5 rounded-lg hover:bg-white/[0.04] cursor-pointer text-[10.5px] font-mono text-slate-200 select-none"
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeStatsMetrics[m.key])}
-                    onChange={(e) => handleToggleStatsMetric(m.key, e.target.checked)}
-                    className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ff5500] focus-visible:outline-offset-2"
-                  />
-                  <span className="truncate">{m.label}</span>
-                </label>
-              ))}
-            </div>
-            {isOverlayEnabled && !anyStatsMetricTicked && (
-              <div className="text-[10px] font-mono text-amber-300">
-                All Stats HUD metrics unticked — window auto-hidden until a metric is checked.
-              </div>
-            )}
           </div>
 
-          {/* Live Net Traffic HUD Block */}
+          {/* Live Net Traffic HUD Block (UNTOUCHED) */}
           <div data-testid="net-hud-settings-block" className="chrono-well border border-white/10 rounded-xl p-3.5 space-y-3 flex flex-col justify-between">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">

@@ -1,38 +1,28 @@
 const path = require('path');
 const {
   DEFAULT_HUD_OPACITY,
-  DEFAULT_STATS_HUD_LAYOUT,
-  DEFAULT_STATS_HUD_METRICS,
   normalizeHudCorner,
-  normalizeHudLayout,
-  normalizeHudFontSize,
   normalizeHudOpacity,
   normalizeHudOffset,
-  normalizeStatsHudMetrics,
-  hasAnyHudMetricEnabled,
-  buildDisplayMeta,
+  validateHudHotkey,
   createHudWindowController
 } = require('./hud-layout');
+const {
+  DEFAULT_TELEMETRY_DECK_CORNER,
+  DEFAULT_TELEMETRY_DECK_HOTKEY,
+  DEFAULT_HUD_SCALE,
+  normalizeTelemetryDeckMode,
+  normalizeHudScale,
+  resolveActiveGameName,
+  resolveGamePingForHud,
+  computeRollingLongestFrameMs,
+  analyzeHudBottleneck,
+  getTelemetryDeckWindowSize
+} = require('./hud-telemetry-deck');
 const telemetryService = require('./engines/telemetry-service');
 
-function buildStatsSig(themeId, fontSize, corner, stats, metrics, layout = DEFAULT_STATS_HUD_LAYOUT) {
-  const m = normalizeStatsHudMetrics(metrics);
-  const mKey = [
-    m.fps ? 1 : 0,
-    m.fps1Low ? 1 : 0,
-    m.fps01Low ? 1 : 0,
-    m.frameTimeMs ? 1 : 0,
-    m.cpuUsage ? 1 : 0,
-    m.cpuTemp ? 1 : 0,
-    m.gpuUsage ? 1 : 0,
-    m.gpuTemp ? 1 : 0,
-    m.ram ? 1 : 0,
-    m.gameProfile ? 1 : 0,
-    m.sparkline ? 1 : 0,
-    m.microBars ? 1 : 0
-  ].join('');
-  const resolvedLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
-  const base = `${themeId}|${fontSize}|${corner}|${resolvedLayout}|${mKey}`;
+function buildStatsSig(mode, scale, corner, opacity, hotkey, activeGameName, gamePingMs, stats) {
+  const base = `${mode}|${scale}|${corner}|${opacity}|${hotkey}|${activeGameName}|${gamePingMs ?? ''}`;
   if (!stats || typeof stats !== 'object') return `${base}|none`;
   return [
     base,
@@ -47,182 +37,180 @@ function buildStatsSig(themeId, fontSize, corner, stats, metrics, layout = DEFAU
     stats.gpuTemp ?? '',
     stats.ramUsage ?? '',
     stats.usedMemGB ?? '',
-    stats.activeGameProfile || ''
+    stats.busiestThreadPct ?? '',
+    stats.vramUsedGB ?? '',
+    stats.vramTotalGB ?? ''
   ].join('|');
 }
 
 function createOverlayController(deps = {}) {
   const telSvc = deps.telemetryService || telemetryService;
-  let activeTheme = 'forged-carbon';
-  let activeFontSize = 'medium';
-  let activeCorner = 'top-right';
-  let activeLayout = DEFAULT_STATS_HUD_LAYOUT;
-  let activeOpacity = DEFAULT_HUD_OPACITY;
+  let activeMode = 'off';
+  let activeScale = DEFAULT_HUD_SCALE;
+  let activeCorner = DEFAULT_TELEMETRY_DECK_CORNER;
+  let activeOpacity = 0.85;
   let activeOffsetX = 0;
   let activeOffsetY = 0;
-  let activeMetrics = { ...DEFAULT_STATS_HUD_METRICS };
+  let activeHotkey = DEFAULT_TELEMETRY_DECK_HOTKEY;
+  let appVersion = '';
   let latestStats = null;
-  let lastSentTheme = null;
-  let lastSentFont = null;
-  let lastSentCorner = null;
-  let lastSentLayout = null;
-  let lastSentOpacity = null;
-  let lastSentMetricsSig = '';
-  let wasD3dFullscreen = false;
-  let overlayWanted = false;
+  let ftHistory = [];
   let lastPushedSig = '';
+  let wasD3dFullscreen = false;
   let lastTopmostBumpAt = 0;
 
   const getMarginsForCorner = () => ({ marginX: 14, marginY: 12, offsetX: activeOffsetX, offsetY: activeOffsetY });
 
-  const buildFullPayload = ({ remeasure = true, display = null } = {}) => ({
-    ...(remeasure ? { remeasure: true } : {}),
-    themeId: activeTheme || 'forged-carbon',
-    fontSize: activeFontSize || 'medium',
-    corner: activeCorner || 'top-right',
-    layout: activeLayout || DEFAULT_STATS_HUD_LAYOUT,
-    opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
-    metrics: { ...activeMetrics },
-    ...(display ? { displayMeta: buildDisplayMeta(display) } : {}),
-    ...(latestStats ? { stats: latestStats } : {})
-  });
+  const recordSample = (stats) => {
+    if (!stats || typeof stats !== 'object') return;
+    const now = Date.now();
+    const fps = Number(stats.fps);
+    const ms = Number.isFinite(Number(stats.avgFrameTimeMs)) && Number(stats.avgFrameTimeMs) > 0
+      ? Number(stats.avgFrameTimeMs)
+      : (Number.isFinite(fps) && fps > 0 ? 1000 / fps : 0);
+    if (ms > 0) {
+      ftHistory.push({ ts: now, ms });
+      const cutoff = now - 60000;
+      while (ftHistory.length > 0 && ftHistory[0].ts < cutoff) {
+        ftHistory.shift();
+      }
+      if (ftHistory.length > 180) {
+        ftHistory.splice(0, ftHistory.length - 180);
+      }
+    }
+  };
 
-  const resetSentTracking = () => {
-    lastSentTheme = null;
-    lastSentFont = null;
-    lastSentCorner = null;
-    lastSentLayout = null;
-    lastSentOpacity = null;
-    lastSentMetricsSig = '';
-    lastPushedSig = '';
+  const buildFullPayload = () => {
+    const activeGameName = resolveActiveGameName(latestStats || {});
+    const gamePingMs = resolveGamePingForHud(latestStats || {}, activeGameName);
+    return {
+      mode: activeMode,
+      scale: normalizeHudScale(activeScale, DEFAULT_HUD_SCALE),
+      opacity: normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY),
+      hotkey: activeHotkey,
+      appVersion,
+      activeGameName,
+      gamePingMs,
+      longestFrameMs: computeRollingLongestFrameMs(ftHistory, 60000),
+      bottleneck: analyzeHudBottleneck(latestStats || {}),
+      stats: latestStats || {}
+    };
   };
 
   let hudWinCtrl = null;
 
-  const pushOverlayData = (forceMeta = false, { remeasure = false } = {}) => {
-    if (!hasAnyHudMetricEnabled(activeMetrics)) {
+  const pushOverlayData = (force = false) => {
+    if (activeMode === 'off') {
       hudWinCtrl.hide();
       return;
     }
     if (!hudWinCtrl.isDomReady()) return;
-
-    const resolvedTheme = activeTheme || 'forged-carbon';
-    const resolvedFont = activeFontSize || 'medium';
-    const resolvedCorner = activeCorner || 'top-right';
-    const resolvedLayout = normalizeHudLayout(activeLayout, DEFAULT_STATS_HUD_LAYOUT);
-    const resolvedOpacity = normalizeHudOpacity(activeOpacity, DEFAULT_HUD_OPACITY);
-    const resolvedMetrics = normalizeStatsHudMetrics(activeMetrics);
-    const metricsSig = JSON.stringify(resolvedMetrics);
-    const nextSig = `${buildStatsSig(resolvedTheme, resolvedFont, resolvedCorner, latestStats, resolvedMetrics, resolvedLayout)}|${resolvedOpacity}`;
-
-    if (!forceMeta && !remeasure && nextSig === lastPushedSig) {
-      return;
-    }
+    const payload = buildFullPayload();
+    const nextSig = buildStatsSig(
+      payload.mode,
+      payload.scale,
+      activeCorner,
+      payload.opacity,
+      payload.hotkey,
+      payload.activeGameName,
+      payload.gamePingMs,
+      latestStats
+    );
+    if (!force && nextSig === lastPushedSig) return;
     lastPushedSig = nextSig;
-
-    const payload = {};
-    if (remeasure) payload.remeasure = true;
-    if (forceMeta || resolvedTheme !== lastSentTheme) {
-      payload.themeId = resolvedTheme;
-      lastSentTheme = resolvedTheme;
-    }
-    if (forceMeta || resolvedFont !== lastSentFont) {
-      payload.fontSize = resolvedFont;
-      lastSentFont = resolvedFont;
-    }
-    if (forceMeta || resolvedCorner !== lastSentCorner) {
-      payload.corner = resolvedCorner;
-      lastSentCorner = resolvedCorner;
-    }
-    if (forceMeta || resolvedLayout !== lastSentLayout) {
-      payload.layout = resolvedLayout;
-      lastSentLayout = resolvedLayout;
-    }
-    if (forceMeta || resolvedOpacity !== lastSentOpacity) {
-      payload.opacity = resolvedOpacity;
-      lastSentOpacity = resolvedOpacity;
-    }
-    if (forceMeta || metricsSig !== lastSentMetricsSig) {
-      payload.metrics = { ...resolvedMetrics };
-      lastSentMetricsSig = metricsSig;
-    }
-    if (latestStats) {
-      payload.stats = latestStats;
-    }
-    if (Object.keys(payload).length > 0) {
-      hudWinCtrl.sendPayload(payload);
-    }
+    hudWinCtrl.sendPayload(payload);
   };
 
   hudWinCtrl = createHudWindowController({
     hudKey: 'stats',
     channel: 'hud:payload',
     htmlPath: path.join(__dirname, 'overlay.html'),
-    defaultCorner: 'top-right',
-    defaultSize: { width: 380, height: 40 },
+    defaultCorner: DEFAULT_TELEMETRY_DECK_CORNER,
+    defaultSize: getTelemetryDeckWindowSize('compact', DEFAULT_HUD_SCALE),
     getCorner: () => activeCorner,
     getOpacity: () => activeOpacity,
     getMargins: getMarginsForCorner,
-    shouldBeVisible: () => overlayWanted && hasAnyHudMetricEnabled(activeMetrics),
-    onDomReady: () => pushOverlayData(true, { remeasure: true }),
-    onVisible: () => pushOverlayData(true, { remeasure: true }),
-    onResetState: resetSentTracking,
+    shouldBeVisible: () => activeMode !== 'off',
+    onDomReady: () => pushOverlayData(true),
+    onVisible: () => pushOverlayData(true),
+    onResetState: () => { lastPushedSig = ''; },
     onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
-    getDisplayPayload: ({ remeasure, display }) => buildFullPayload({ remeasure, display }),
+    getDisplayPayload: () => buildFullPayload(),
     deps
   });
 
   const createOrShowOverlay = ({
-    themeId,
-    fontSize,
+    mode,
+    scale,
     corner,
-    layout,
     opacity,
     offsetX,
     offsetY,
-    metrics,
+    hotkey,
+    version,
     stats
   } = {}) => {
-    overlayWanted = true;
-    if (themeId) activeTheme = themeId;
-    if (fontSize) activeFontSize = normalizeHudFontSize(fontSize, 'medium');
-    if (corner) activeCorner = normalizeHudCorner(corner, 'top-right');
-    if (layout) activeLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
+    if (mode !== undefined) {
+      const next = normalizeTelemetryDeckMode(mode, 'compact');
+      activeMode = next === 'off' ? 'compact' : next;
+    } else if (activeMode === 'off') {
+      activeMode = 'compact';
+    }
+    if (scale !== undefined && scale !== null) activeScale = normalizeHudScale(scale, DEFAULT_HUD_SCALE);
+    if (corner) activeCorner = normalizeHudCorner(corner, DEFAULT_TELEMETRY_DECK_CORNER);
     if (opacity !== undefined && opacity !== null) activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
     if (offsetX !== undefined && offsetX !== null) activeOffsetX = normalizeHudOffset(offsetX, 0);
     if (offsetY !== undefined && offsetY !== null) activeOffsetY = normalizeHudOffset(offsetY, 0);
-    if (metrics && typeof metrics === 'object') activeMetrics = normalizeStatsHudMetrics(metrics);
-    if (stats) latestStats = stats;
-
-    if (!hasAnyHudMetricEnabled(activeMetrics)) {
-      hudWinCtrl.hide();
-      return hudWinCtrl.getWindow();
+    if (hotkey !== undefined) {
+      const hv = validateHudHotkey(hotkey);
+      if (hv.valid) activeHotkey = hv.hotkey;
+    }
+    if (version !== undefined) appVersion = String(version || '');
+    if (stats) {
+      latestStats = stats;
+      recordSample(stats);
     }
 
     const win = hudWinCtrl.createOrShow();
     if (win && hudWinCtrl.isDomReady()) {
       hudWinCtrl.reanchor({ remeasure: true });
-      pushOverlayData(true, { remeasure: true });
+      pushOverlayData(true);
     }
     return win;
   };
 
   const destroyOverlay = () => {
-    overlayWanted = false;
+    activeMode = 'off';
+    lastPushedSig = '';
     hudWinCtrl.destroy();
   };
 
-  const bumpTopmostIfVisible = () => {
-    if (!overlayWanted || !hasAnyHudMetricEnabled(activeMetrics)) {
-      hudWinCtrl.hide();
-      return;
+  const updateOverlayMode = (mode) => {
+    activeMode = normalizeTelemetryDeckMode(mode, 'off');
+    if (activeMode === 'off') {
+      hudWinCtrl.destroy();
+      return null;
     }
-    hudWinCtrl.bumpTopmostIfVisible();
+    const win = hudWinCtrl.createOrShow();
+    if (win && hudWinCtrl.isDomReady()) {
+      hudWinCtrl.reanchor({ remeasure: true });
+      pushOverlayData(true);
+    }
+    return win;
+  };
+
+  const updateOverlayScale = (scale) => {
+    activeScale = normalizeHudScale(scale, DEFAULT_HUD_SCALE);
+    if (hudWinCtrl.getWindow() && activeMode !== 'off') {
+      hudWinCtrl.reanchor({ remeasure: true });
+      pushOverlayData(true);
+    }
   };
 
   const updateOverlayStats = (stats) => {
     latestStats = stats;
-    if (!overlayWanted || !hasAnyHudMetricEnabled(activeMetrics)) return;
+    recordSample(stats);
+    if (activeMode === 'off') return;
     const win = hudWinCtrl.getWindow();
     if (!win || win.isDestroyed() || !hudWinCtrl.isDomReady()) return;
 
@@ -240,94 +228,78 @@ function createOverlayController(deps = {}) {
     wasD3dFullscreen = isFs;
   };
 
-  const updateOverlayTheme = (themeId) => {
-    activeTheme = themeId || 'forged-carbon';
-    if (hudWinCtrl.getWindow()) {
-      pushOverlayData(false);
-    }
-  };
-
-  const updateOverlayFontSize = (fontSize) => {
-    activeFontSize = normalizeHudFontSize(fontSize, 'medium');
-    if (hudWinCtrl.getWindow()) {
-      pushOverlayData(false, { remeasure: true });
-    }
-  };
-
   const updateOverlayCorner = (corner) => {
-    activeCorner = normalizeHudCorner(corner, 'top-right');
-    if (hudWinCtrl.getWindow()) {
+    activeCorner = normalizeHudCorner(corner, DEFAULT_TELEMETRY_DECK_CORNER);
+    if (hudWinCtrl.getWindow() && activeMode !== 'off') {
       hudWinCtrl.reanchor({ remeasure: true });
-      pushOverlayData(true, { remeasure: true });
-    }
-  };
-
-  const updateOverlayLayout = (layout) => {
-    activeLayout = normalizeHudLayout(layout, DEFAULT_STATS_HUD_LAYOUT);
-    if (hudWinCtrl.getWindow()) {
-      hudWinCtrl.reanchor({ remeasure: true });
-      pushOverlayData(true, { remeasure: true });
+      pushOverlayData(true);
     }
   };
 
   const updateOverlayOpacity = (opacity) => {
     activeOpacity = normalizeHudOpacity(opacity, DEFAULT_HUD_OPACITY);
-    if (hudWinCtrl.getWindow()) {
-      pushOverlayData(false);
+    if (hudWinCtrl.getWindow() && activeMode !== 'off') {
+      pushOverlayData(true);
     }
   };
 
   const updateOverlayOffsets = (offsetX, offsetY) => {
     if (offsetX !== undefined && offsetX !== null) activeOffsetX = normalizeHudOffset(offsetX, activeOffsetX);
     if (offsetY !== undefined && offsetY !== null) activeOffsetY = normalizeHudOffset(offsetY, activeOffsetY);
-    if (hudWinCtrl.getWindow()) {
+    if (hudWinCtrl.getWindow() && activeMode !== 'off') {
       hudWinCtrl.reanchor({ remeasure: false });
     }
   };
 
-  const updateOverlayMetrics = (metrics) => {
-    activeMetrics = normalizeStatsHudMetrics(metrics);
-    if (!hasAnyHudMetricEnabled(activeMetrics)) {
-      hudWinCtrl.hide();
-      return;
-    }
-    if (overlayWanted) {
-      if (!hudWinCtrl.getWindow()) {
-        createOrShowOverlay({});
-        return;
+  const updateOverlayHotkey = (hotkey) => {
+    const hv = validateHudHotkey(hotkey);
+    if (hv.valid) {
+      activeHotkey = hv.hotkey;
+      if (hudWinCtrl.getWindow() && activeMode !== 'off') {
+        pushOverlayData(true);
       }
-      const becameVisible = hudWinCtrl.showInactiveAndTrack();
-      pushOverlayData(becameVisible || true, { remeasure: true });
     }
   };
 
-  const isOverlayVisible = () => hudWinCtrl.isVisible();
+  // Compatibility no-ops for legacy call sites until all tests migrate
+  const bumpTopmostIfVisible = () => {
+    if (activeMode === 'off') {
+      hudWinCtrl.hide();
+      return;
+    }
+    hudWinCtrl.bumpTopmostIfVisible();
+  };
+
+  const isOverlayVisible = () => activeMode !== 'off' && hudWinCtrl.isVisible();
 
   return {
     createOrShowOverlay,
     destroyOverlay,
+    updateOverlayMode,
+    updateOverlayScale,
     updateOverlayStats,
-    updateOverlayTheme,
-    updateOverlayFontSize,
     updateOverlayCorner,
-    updateOverlayLayout,
     updateOverlayOpacity,
     updateOverlayOffsets,
-    updateOverlayMetrics,
+    updateOverlayHotkey,
+    updateOverlayTheme: () => {},
+    updateOverlayFontSize: () => {},
+    updateOverlayLayout: () => {},
+    updateOverlayMetrics: () => {},
     bumpTopmostIfVisible,
     isOverlayVisible,
     getWindow: () => hudWinCtrl.getWindow(),
     getCoordinator: () => hudWinCtrl.getCoordinator(),
     getState: () => ({
-      overlayWanted,
-      activeTheme,
-      activeFontSize,
+      activeMode,
+      overlayWanted: activeMode !== 'off',
+      activeScale,
       activeCorner,
-      activeLayout,
       activeOpacity,
       activeOffsetX,
       activeOffsetY,
-      activeMetrics: { ...activeMetrics },
+      activeHotkey,
+      longestFrameMs: computeRollingLongestFrameMs(ftHistory, 60000),
       lastPushedSig
     })
   };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Trash2, 
   Search, 
@@ -22,7 +22,7 @@ import {
   executeCleanWithModal,
   formatBytes
 } from '../utils/actionHelpers';
-import { getTabCache, setTabCache } from '../utils/tabDataCache';
+import { getTabCache, patchTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function BrowserCleanTab({ onLog, embedded = false }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
@@ -38,10 +38,19 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
   // Conflict modal state
   const [conflictingApps, setConflictingApps] = useState([]);
   const [isConflictModalOpen, setIsConflictModalOpen] = useState(false);
+  const mountedRef = useRef(true);
+  const isScanningRef = useRef(false);
+  const scanSeqRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
     loadTargets();
     checkRunningProcesses();
+    return () => {
+      mountedRef.current = false;
+      isScanningRef.current = false;
+      scanSeqRef.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -119,7 +128,10 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
   const deselectAll = () => setSelectedIds(new Set());
 
   const handleAnalyze = async (options = {}) => {
-    if (targets.length === 0 || selectedIds.size === 0) return;
+    if (targets.length === 0 || selectedIds.size === 0 || isScanningRef.current) return;
+    const seq = ++scanSeqRef.current;
+    const targetIds = new Set(selectedIds);
+    isScanningRef.current = true;
     setIsScanning(true);
     if (!options?.preserveSummary) {
       setLastActionMap({});
@@ -134,11 +146,28 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
     try {
       const results = await analyzeTargetsConcurrently({
         targets,
-        selectedIds,
+        selectedIds: targetIds,
+        timeoutMs: 30000,
+        isStale: () => scanSeqRef.current !== seq,
+        onTargetDone: (target, res) => {
+          if (scanSeqRef.current !== seq || !res) return;
+          patchTabCache('clean:browser', (prev) => ({
+            ...(prev || {}),
+            targets,
+            selectedIds: Array.from(targetIds),
+            analyzedData: { ...(prev?.analyzedData || {}), [target.id]: res }
+          }));
+          if (mountedRef.current) {
+            setAnalyzedData((prev) => ({ ...prev, [target.id]: res }));
+          }
+        },
         onTargetError: (_target, e) => console.error(e)
       });
 
-      setAnalyzedData(results);
+      if (scanSeqRef.current !== seq) return;
+      if (mountedRef.current) {
+        setAnalyzedData((prev) => ({ ...prev, ...results }));
+      }
       const totalBytes = Object.values(results).reduce((acc, cur) => acc + (cur?.size || 0), 0);
       onLog({
         title: 'Browser Analysis Finished',
@@ -146,7 +175,12 @@ export default function BrowserCleanTab({ onLog, embedded = false }) {
         message: `Found ${formatBytes(totalBytes)} of temporary browser data across installed browsers.`
       });
     } finally {
-      setIsScanning(false);
+      if (scanSeqRef.current === seq) {
+        isScanningRef.current = false;
+        if (mountedRef.current) {
+          setIsScanning(false);
+        }
+      }
     }
   };
 

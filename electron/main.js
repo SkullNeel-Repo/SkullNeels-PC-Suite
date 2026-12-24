@@ -73,6 +73,7 @@ const {
   hasAnyHudMetricEnabled,
   validateHudHotkey
 } = require('./hud-layout');
+const { getNextTelemetryDeckMode, normalizeTelemetryDeckMode } = require('./hud-telemetry-deck');
 const { applyMainWindowBranding, ensureWindowsAppBrandingAndShortcuts, cleanupDevElectronShortcut } = require('./win-branding');
 
 const TRAY_HIBERNATE_DELAY_MS = 60000;
@@ -499,7 +500,7 @@ function syncBackgroundMonitors() {
     }
     const winVisible = isMainWindowVisible();
     const s = trayModule.loadSettings();
-    const statsHudActive = Boolean(s.showStatsOverlay) && hasAnyHudMetricEnabled(s.statsHudMetrics);
+    const statsHudActive = normalizeTelemetryDeckMode(s.statsHudMode, s.showStatsOverlay ? 'compact' : 'off') !== 'off';
     const netHudActive = Boolean(s.showTraySpeedWidget) && hasAnyHudMetricEnabled(s.netHudMetrics);
     const gameSessionActive = Boolean(activeGameProfileWatcher?.getStatus?.()?.activeProfile);
     activeGameProfileWatcher?.setBackgroundActive?.(true);
@@ -543,31 +544,57 @@ function enrichStatsForOverlay(hw) {
   };
 }
 
-function applyStatsOverlaySettings(settings) {
-  if (!settings) return;
-  overlay.updateOverlayTheme(settings.theme);
-  overlay.updateOverlayFontSize(settings.hudFontSize);
-  overlay.updateOverlayCorner(settings.statsHudCorner);
-  overlay.updateOverlayLayout(settings.statsHudLayout);
-  overlay.updateOverlayOffsets?.(settings.statsHudOffsetX ?? 0, settings.statsHudOffsetY ?? 0);
-  overlay.updateOverlayOpacity(settings.hudOpacity);
-  overlay.updateOverlayMetrics(settings.statsHudMetrics);
+function getAppVersionShort() {
+  try {
+    const v = String(app.getVersion() || '').trim().replace(/^v/i, '');
+    return v ? `v${v}` : '';
+  } catch {
+    return '';
+  }
 }
 
-function setStatsOverlayEnabled(enabled) {
-  const nextFlag = Boolean(enabled);
-  const nextSettings = trayModule.saveSettings({ showStatsOverlay: nextFlag });
-  if (nextFlag) {
-    hardware.setOverlayActive(hasAnyHudMetricEnabled(nextSettings.statsHudMetrics));
+function applyStatsOverlaySettings(settings) {
+  if (!settings) return;
+  const mode = normalizeTelemetryDeckMode(settings.statsHudMode, settings.showStatsOverlay ? 'compact' : 'off');
+  overlay.updateOverlayCorner(settings.statsHudCorner);
+  overlay.updateOverlayScale?.(settings.statsHudScale ?? 1.0);
+  overlay.updateOverlayOffsets?.(settings.statsHudOffsetX ?? 0, settings.statsHudOffsetY ?? 0);
+  overlay.updateOverlayOpacity(settings.hudOpacity);
+  overlay.updateOverlayHotkey?.(settings.hudToggleHotkey);
+  if (mode === 'off') {
+    hardware.setOverlayActive(false);
+    overlay.destroyOverlay();
+  } else {
+    hardware.setOverlayActive(true);
     overlay.createOrShowOverlay({
-      themeId: nextSettings.theme || 'forged-carbon',
-      fontSize: nextSettings.hudFontSize || 'medium',
-      corner: nextSettings.statsHudCorner || 'top-right',
-      layout: nextSettings.statsHudLayout || 'horizontal',
-      opacity: nextSettings.hudOpacity ?? 1.0,
+      mode,
+      scale: settings.statsHudScale ?? 1.0,
+      corner: settings.statsHudCorner || 'top-left',
+      opacity: settings.hudOpacity ?? 0.85,
+      offsetX: settings.statsHudOffsetX ?? 0,
+      offsetY: settings.statsHudOffsetY ?? 0,
+      hotkey: settings.hudToggleHotkey,
+      version: getAppVersionShort(),
+      stats: enrichStatsForOverlay(hardware.getLatest())
+    });
+  }
+}
+
+function setStatsOverlayMode(mode) {
+  const nextMode = normalizeTelemetryDeckMode(mode, 'off');
+  const nextFlag = nextMode !== 'off';
+  const nextSettings = trayModule.saveSettings({ showStatsOverlay: nextFlag, statsHudMode: nextMode });
+  if (nextFlag) {
+    hardware.setOverlayActive(true);
+    overlay.createOrShowOverlay({
+      mode: nextMode,
+      scale: nextSettings.statsHudScale ?? 1.0,
+      corner: nextSettings.statsHudCorner || 'top-left',
+      opacity: nextSettings.hudOpacity ?? 0.85,
       offsetX: nextSettings.statsHudOffsetX ?? 0,
       offsetY: nextSettings.statsHudOffsetY ?? 0,
-      metrics: nextSettings.statsHudMetrics,
+      hotkey: nextSettings.hudToggleHotkey,
+      version: getAppVersionShort(),
       stats: enrichStatsForOverlay(hardware.getLatest())
     });
   } else {
@@ -580,7 +607,21 @@ function setStatsOverlayEnabled(enabled) {
     mainWindow?.webContents?.send('app:traySettingsChanged', nextSettings);
   } catch {}
   trayManager?.rebuildMenu();
-  return nextFlag;
+  return nextMode;
+}
+
+function setStatsOverlayEnabled(enabled) {
+  const nextFlag = Boolean(enabled);
+  const current = trayModule.loadSettings();
+  const targetMode = nextFlag ? (current.statsHudMode && current.statsHudMode !== 'off' ? current.statsHudMode : 'compact') : 'off';
+  return setStatsOverlayMode(targetMode) !== 'off';
+}
+
+function cycleStatsOverlayMode() {
+  const current = trayModule.loadSettings();
+  const curMode = normalizeTelemetryDeckMode(current.statsHudMode, current.showStatsOverlay ? 'compact' : 'off');
+  const nextMode = getNextTelemetryDeckMode(curMode);
+  return setStatsOverlayMode(nextMode);
 }
 
 function registerHudToggleHotkey(hotkey) {
@@ -597,8 +638,7 @@ function registerHudToggleHotkey(hotkey) {
   }
   try {
     const ok = globalShortcut.register(validation.hotkey, () => {
-      const current = trayModule.loadSettings();
-      setStatsOverlayEnabled(!current.showStatsOverlay);
+      cycleStatsOverlayMode();
     });
     if (!ok) {
       return {
@@ -870,7 +910,25 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let quitRevertStarted = false;
+app.on('before-quit', (event) => {
+  const hasActiveProfile = Boolean(activeGameProfileWatcher?.getStatus?.()?.activeProfile);
+  if (hasActiveProfile && !quitRevertStarted && !shutdownRan) {
+    quitRevertStarted = true;
+    event.preventDefault();
+    const timeout = new Promise((resolve) => {
+      const t = setTimeout(resolve, 2500);
+      t.unref?.();
+    });
+    Promise.race([
+      Promise.resolve(activeGameProfileWatcher.revertActiveSession?.('app-quit')).catch(() => {}),
+      timeout
+    ]).finally(() => {
+      shutdownApp();
+      app.quit();
+    });
+    return;
+  }
   shutdownApp();
 });
 
@@ -934,17 +992,19 @@ function setupIpc() {
       startupSync = await trayModule.syncWindowsLogonStartup(next);
     }
     if (safePartial?.hudFontSize) {
-      overlay.updateOverlayFontSize(next.hudFontSize);
       trayManager?.updateFontSize?.(next.hudFontSize);
+    }
+    if (safePartial?.statsHudMode !== undefined || typeof safePartial?.showStatsOverlay === 'boolean') {
+      applyStatsOverlaySettings(next);
+    }
+    if (safePartial?.statsHudScale !== undefined) {
+      overlay.updateOverlayScale?.(next.statsHudScale);
     }
     if (safePartial?.statsHudCorner) {
       overlay.updateOverlayCorner(next.statsHudCorner);
     }
     if (safePartial?.statsHudOffsetX !== undefined || safePartial?.statsHudOffsetY !== undefined) {
       overlay.updateOverlayOffsets?.(next.statsHudOffsetX, next.statsHudOffsetY);
-    }
-    if (safePartial?.statsHudLayout) {
-      overlay.updateOverlayLayout(next.statsHudLayout);
     }
     if (safePartial?.netHudCorner) {
       trayManager?.updateCorner?.(next.netHudCorner);
@@ -953,13 +1013,11 @@ function setupIpc() {
       overlay.updateOverlayOpacity(next.hudOpacity);
       trayManager?.updateOpacity?.(next.hudOpacity);
     }
-    if (safePartial?.statsHudMetrics) {
-      overlay.updateOverlayMetrics(next.statsHudMetrics);
-    }
     if (safePartial?.netHudMetrics) {
       trayManager?.updateMetrics?.(next.netHudMetrics);
     }
     if (safePartial?.hudToggleHotkey !== undefined) {
+      overlay.updateOverlayHotkey?.(next.hudToggleHotkey);
       const regRes = registerHudToggleHotkey(next.hudToggleHotkey);
       if (!regRes.registered && regRes.error) {
         hotkeyError = regRes.error;

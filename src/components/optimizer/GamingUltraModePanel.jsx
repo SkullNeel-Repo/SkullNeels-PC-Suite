@@ -76,6 +76,14 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
 
   useEffect(() => {
     loadGamingStatus(false);
+    const unsub = window.electronAPI?.onGameWatcherStatus?.((next) => {
+      if (next && next.transitionState === 'idle') {
+        void loadGamingStatus(false);
+      }
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
   }, []);
 
   const handleToggleGamingMode = async () => {
@@ -93,9 +101,12 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
 
     try {
       const res = await window.electronAPI?.setGamingUltraMode?.(targetState);
-      const status = await window.electronAPI?.getGamingUltraModeStatus?.();
+      const hasInlineStatus = res && typeof res === 'object' && Array.isArray(res.checks) && res.checks.length > 0;
+      const status = hasInlineStatus
+        ? res
+        : await window.electronAPI?.getGamingUltraModeStatus?.();
       const mergedStatus = (status && typeof status === 'object')
-        ? status
+        ? { ...gamingMode, ...status }
         : (res && typeof res === 'object' ? { ...gamingMode, ...res } : gamingMode);
 
       setGamingMode(mergedStatus);

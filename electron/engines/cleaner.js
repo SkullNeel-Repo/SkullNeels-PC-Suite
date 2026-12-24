@@ -676,38 +676,64 @@ async function analyzeTarget(target, options = {}) {
         }
       }
     } else if (target.type === 'special_windows_logs') {
-      const script = `
-        $logs = Get-ChildItem -Path "$env:SystemRoot\\Logs" -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-        [PSCustomObject]@{
-          Size = if ($logs.Sum) { $logs.Sum } else { 0 }
-          Count = if ($logs.Count) { $logs.Count } else { 0 }
-        } | ConvertTo-Json
-      `;
-      const res = await runPs(script);
-      if (res.stdout) {
-        const p = parseLastJsonPayload(res.stdout, null);
-        if (p && typeof p === 'object') {
-          size = p.Size || 0;
-          count = p.Count || 0;
-          exists = count > 0;
+      const logsDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Logs');
+      if (typeof options.runPowerShellFn === 'function') {
+        const script = `
+          $logs = Get-ChildItem -Path "$env:SystemRoot\\Logs" -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+          [PSCustomObject]@{
+            Size = if ($logs.Sum) { $logs.Sum } else { 0 }
+            Count = if ($logs.Count) { $logs.Count } else { 0 }
+          } | ConvertTo-Json
+        `;
+        const res = await runPs(script);
+        if (res.stdout) {
+          const p = parseLastJsonPayload(res.stdout, null);
+          if (p && typeof p === 'object') {
+            size = p.Size || 0;
+            count = p.Count || 0;
+            exists = count > 0;
+          }
         }
+      } else if (logsDir && fs.existsSync(logsDir)) {
+        const res = await getDirSizeAsync(logsDir);
+        size = res.size;
+        count = res.count;
+        exists = count > 0;
       }
     } else if (target.type === 'special_prefetch') {
-      const script = `
-        $pf = Get-ChildItem -Path "$env:SystemRoot\\Prefetch\\*.pf" -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-        [PSCustomObject]@{
-          Size = if ($pf.Sum) { $pf.Sum } else { 0 }
-          Count = if ($pf.Count) { $pf.Count } else { 0 }
-        } | ConvertTo-Json
-      `;
-      const res = await runPs(script);
-      if (res.stdout) {
-        const p = parseLastJsonPayload(res.stdout, null);
-        if (p && typeof p === 'object') {
-          size = p.Size || 0;
-          count = p.Count || 0;
-          exists = count > 0;
+      const prefetchDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Prefetch');
+      if (typeof options.runPowerShellFn === 'function') {
+        const script = `
+          $pf = Get-ChildItem -Path "$env:SystemRoot\\Prefetch\\*.pf" -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+          [PSCustomObject]@{
+            Size = if ($pf.Sum) { $pf.Sum } else { 0 }
+            Count = if ($pf.Count) { $pf.Count } else { 0 }
+          } | ConvertTo-Json
+        `;
+        const res = await runPs(script);
+        if (res.stdout) {
+          const p = parseLastJsonPayload(res.stdout, null);
+          if (p && typeof p === 'object') {
+            size = p.Size || 0;
+            count = p.Count || 0;
+            exists = count > 0;
+          }
         }
+      } else if (prefetchDir && fs.existsSync(prefetchDir)) {
+        try {
+          const entries = await fs.promises.readdir(prefetchDir);
+          for (const f of entries) {
+            if (!/\.pf$/i.test(f)) continue;
+            try {
+              const s = await fs.promises.lstat(path.join(prefetchDir, f));
+              if (!s.isSymbolicLink() && s.isFile()) {
+                size += s.size;
+                count += 1;
+              }
+            } catch {}
+          }
+          exists = count > 0;
+        } catch {}
       }
     } else if (target.type === 'special_event_logs') {
       // Check actual event log records rather than empty .evtx shell file size
@@ -733,7 +759,7 @@ async function analyzeTarget(target, options = {}) {
         }
       }
     } else if (target.type === 'special_defender') {
-      const p = path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows Defender', 'Scans', 'History');
+      const p = target.path || path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'Microsoft', 'Windows Defender', 'Scans', 'History');
       if (fs.existsSync(p)) {
         const res = await getDirSizeAsync(p);
         size = res.size;
@@ -747,23 +773,49 @@ async function analyzeTarget(target, options = {}) {
       exists = size > 0;
       extraFields.dismBreakdown = dism;
     } else if (target.type === 'special_panther_logs') {
-      const script = `
-        $pantherDir = "$env:SystemRoot\\Panther"
-        if (Test-Path -LiteralPath $pantherDir) {
-          $m = Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
-          [PSCustomObject]@{ Size = if ($m.Sum) { $m.Sum } else { 0 }; Count = if ($m.Count) { $m.Count } else { 0 } } | ConvertTo-Json
-        } else {
-          [PSCustomObject]@{ Size = 0; Count = 0 } | ConvertTo-Json
+      const pantherDir = target.path || path.join(process.env.SystemRoot || 'C:\\Windows', 'Panther');
+      if (typeof options.runPowerShellFn === 'function') {
+        const script = `
+          $pantherDir = "$env:SystemRoot\\Panther"
+          if (Test-Path -LiteralPath $pantherDir) {
+            $m = Get-ChildItem -LiteralPath $pantherDir -Recurse -File -Include *.log,*.etl -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum
+            [PSCustomObject]@{ Size = if ($m.Sum) { $m.Sum } else { 0 }; Count = if ($m.Count) { $m.Count } else { 0 } } | ConvertTo-Json
+          } else {
+            [PSCustomObject]@{ Size = 0; Count = 0 } | ConvertTo-Json
+          }
+        `;
+        const res = await runPs(script);
+        if (res.stdout) {
+          const p = parseLastJsonPayload(res.stdout, null);
+          if (p && typeof p === 'object') {
+            size = p.Size || 0;
+            count = p.Count || 0;
+            exists = count > 0;
+          }
         }
-      `;
-      const res = await runPs(script);
-      if (res.stdout) {
-        const p = parseLastJsonPayload(res.stdout, null);
-        if (p && typeof p === 'object') {
-          size = p.Size || 0;
-          count = p.Count || 0;
-          exists = count > 0;
-        }
+      } else if (pantherDir && fs.existsSync(pantherDir)) {
+        const scanPanther = async (dir, depth = 0) => {
+          if (depth > 8) return;
+          let ents = [];
+          try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+          for (const ent of ents) {
+            if (ent.isSymbolicLink()) continue;
+            const full = path.join(dir, ent.name);
+            if (ent.isDirectory()) {
+              await scanPanther(full, depth + 1);
+            } else if (/\.(log|etl)$/i.test(ent.name)) {
+              try {
+                const st = await fs.promises.lstat(full);
+                if (!st.isSymbolicLink() && st.isFile()) {
+                  size += st.size;
+                  count += 1;
+                }
+              } catch {}
+            }
+          }
+        };
+        await scanPanther(pantherDir);
+        exists = count > 0;
       }
     } else if (target.type === 'special_dns_cache') {
       const res = await runPs(`
@@ -1078,8 +1130,14 @@ function parseDismError(err, stdout = '', stderr = '') {
   };
 }
 
+const DISM_ANALYZE_CACHE_TTL_MS = 45000;
+let dismAnalyzeInFlight = null;
+let dismAnalyzeCached = { value: null, at: 0 };
+
 /**
  * Analyzes the Windows WinSxS Component Store via `dism.exe /online /Cleanup-Image /AnalyzeComponentStore`.
+ * Deduplicates concurrent in-flight runs and briefly caches successful snapshots so scanning both
+ * `dism_cleanup` and `dism_reset_base` never spawns competing DISM processes against CBS/TrustedInstaller.
  */
 async function analyzeDismComponentStore(options = {}) {
   const isAdmin = typeof options.isAdmin === 'boolean' ? options.isAdmin : await checkIsAdmin();
@@ -1092,11 +1150,23 @@ async function analyzeDismComponentStore(options = {}) {
     };
   }
 
-  const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : execFile;
+  const isCustomTestExec = typeof options.execFileFn === 'function';
+  const forceRefresh = Boolean(options.forceRefresh);
+  const useCache = !isCustomTestExec && !forceRefresh;
+  const now = Date.now();
+  if (useCache && dismAnalyzeCached.value && (now - dismAnalyzeCached.at) < DISM_ANALYZE_CACHE_TTL_MS) {
+    return { ...dismAnalyzeCached.value, cached: true };
+  }
+  if (!forceRefresh && !isCustomTestExec && dismAnalyzeInFlight) {
+    return await dismAnalyzeInFlight;
+  }
+
+  const execFileFn = isCustomTestExec ? options.execFileFn : execFile;
   const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
     ? Number(options.timeoutMs)
     : DEFAULT_DISM_TIMEOUT_MS;
-  return await new Promise((resolve) => {
+
+  const runDism = () => new Promise((resolve) => {
     try {
       execFileFn(
         'dism.exe',
@@ -1136,6 +1206,26 @@ async function analyzeDismComponentStore(options = {}) {
       });
     }
   });
+
+  if (isCustomTestExec) {
+    return await runDism();
+  }
+
+  const promise = runDism().then((result) => {
+    if (result?.success) {
+      dismAnalyzeCached = { value: result, at: Date.now() };
+    }
+    return result;
+  }).finally(() => {
+    if (dismAnalyzeInFlight === promise) {
+      dismAnalyzeInFlight = null;
+    }
+  });
+
+  if (!forceRefresh) {
+    dismAnalyzeInFlight = promise;
+  }
+  return await promise;
 }
 
 async function checkWindowsUpdateLock(options = {}) {
@@ -1778,6 +1868,7 @@ async function cleanTarget(target, options = {}) {
       }
       message = `Windows Defender scan history processed (${deletedCount} files purged, ${formatBytes(freedSize)}). Active shield files remain protected by Tamper Protection.`;
     } else if (target.type === 'special_dism' || target.type === 'special_dism_reset_base') {
+      dismAnalyzeCached = { value: null, at: 0 };
       const isResetBase = target.type === 'special_dism_reset_base';
       const isAdmin = await resolveIsAdmin();
       if (!isAdmin) {

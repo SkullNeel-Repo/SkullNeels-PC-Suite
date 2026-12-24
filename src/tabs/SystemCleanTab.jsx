@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Trash2, 
   Search, 
@@ -23,7 +23,7 @@ import {
   executeCleanWithModal,
   formatBytes
 } from '../utils/actionHelpers';
-import { getTabCache, setTabCache } from '../utils/tabDataCache';
+import { getTabCache, patchTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
   const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
@@ -34,15 +34,25 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
   const [dismStore, setDismStore] = useState(() => getTabCache('clean:system')?.dismStore || null);
   const [isAnalyzingDism, setIsAnalyzingDism] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState({ completed: 0, total: 0 });
   const [isCleaning, setIsCleaning] = useState(false);
   const [lastActionMap, setLastActionMap] = useState(() => getTabCache('clean:system')?.lastActionMap || {});
+  const mountedRef = useRef(true);
+  const isScanningRef = useRef(false);
+  const scanSeqRef = useRef(0);
 
   // Safety Checkpoint Modal state
   const [isSafetyModalOpen, setIsSafetyModalOpen] = useState(false);
   const [isCreatingCheckpoint, setIsCreatingCheckpoint] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     loadTargets();
+    return () => {
+      mountedRef.current = false;
+      isScanningRef.current = false;
+      scanSeqRef.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -142,21 +152,49 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
   const deselectAll = () => setSelectedIds(new Set());
 
   const handleAnalyze = async (options = {}) => {
-    if (targets.length === 0 || selectedIds.size === 0) return;
+    if (targets.length === 0 || selectedIds.size === 0 || isScanningRef.current) return;
+    const seq = ++scanSeqRef.current;
+    const targetIds = new Set(selectedIds);
+    const totalToScan = targets.filter((t) => t && targetIds.has(t.id)).length;
+    isScanningRef.current = true;
     setIsScanning(true);
+    setScanProgress({ completed: 0, total: totalToScan });
     if (!options?.preserveSummary) {
       setLastActionMap({});
     }
     onLog?.({
       title: 'Windows System Scan',
       type: 'info',
-      message: 'Scanning Windows update cache, Event logs, Prefetch, and DISM store...'
+      message: `Scanning ${totalToScan} Windows system target(s)...`
     });
 
     try {
       const results = await analyzeTargetsConcurrently({
         targets,
-        selectedIds,
+        selectedIds: targetIds,
+        timeoutMs: 30000,
+        dismTimeoutMs: 210000,
+        isStale: () => scanSeqRef.current !== seq,
+        onTargetDone: (target, res, meta) => {
+          if (scanSeqRef.current !== seq) return;
+          if (res) {
+            patchTabCache('clean:system', (prev) => ({
+              ...(prev || {}),
+              targets,
+              selectedIds: Array.from(targetIds),
+              analyzedData: { ...(prev?.analyzedData || {}), [target.id]: res },
+              ...(res.dismBreakdown ? { dismStore: res.dismBreakdown } : {})
+            }));
+          }
+          if (!mountedRef.current) return;
+          setScanProgress({ completed: meta.completed, total: meta.total });
+          if (res) {
+            setAnalyzedData((prev) => ({ ...prev, [target.id]: res }));
+            if (res.dismBreakdown && typeof res.dismBreakdown === 'object') {
+              setDismStore(res.dismBreakdown);
+            }
+          }
+        },
         onTargetError: (target, e) => {
           onLog?.({
             title: `Scan Warning: ${target.name}`,
@@ -166,19 +204,35 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
         }
       });
 
-      setAnalyzedData(results);
-      const dismBreakdown = results.dism_cleanup?.dismBreakdown || results.dism_reset_base?.dismBreakdown;
-      if (dismBreakdown && typeof dismBreakdown === 'object') {
-        setDismStore(dismBreakdown);
+      if (scanSeqRef.current !== seq) return;
+      const mergedFinal = { ...results };
+      patchTabCache('clean:system', (prev) => ({
+        ...(prev || {}),
+        targets,
+        selectedIds: Array.from(targetIds),
+        analyzedData: { ...(prev?.analyzedData || {}), ...mergedFinal }
+      }));
+      if (mountedRef.current) {
+        setAnalyzedData((prev) => ({ ...prev, ...mergedFinal }));
+        const dismBreakdown = mergedFinal.dism_cleanup?.dismBreakdown || mergedFinal.dism_reset_base?.dismBreakdown;
+        if (dismBreakdown && typeof dismBreakdown === 'object') {
+          setDismStore(dismBreakdown);
+        }
       }
-      const totalBytes = Object.values(results).reduce((acc, cur) => acc + (cur?.size || 0), 0);
+      const totalBytes = Object.values(mergedFinal).reduce((acc, cur) => acc + (cur?.size || 0), 0);
       onLog?.({
         title: 'System Scan Finished',
         type: 'success',
         message: `Found ${formatBytes(totalBytes)} of recoverable Windows system data.`
       });
     } finally {
-      setIsScanning(false);
+      if (scanSeqRef.current === seq) {
+        isScanningRef.current = false;
+        if (mountedRef.current) {
+          setIsScanning(false);
+          setScanProgress({ completed: 0, total: 0 });
+        }
+      }
     }
   };
 
@@ -328,7 +382,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
             className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-200 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
             {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />}
-            <span>{isScanning ? 'SCANNING...' : 'ANALYZE'}</span>
+            <span>{isScanning ? (scanProgress.total > 0 ? `SCANNING ${scanProgress.completed}/${scanProgress.total}...` : 'SCANNING...') : 'ANALYZE'}</span>
           </button>
 
           <button
@@ -589,7 +643,7 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
         onSelectAll={selectAll}
         onClear={deselectAll}
         secondaryAction={{
-          label: isScanning ? 'SCANNING...' : 'ANALYZE',
+          label: isScanning ? (scanProgress.total > 0 ? `SCANNING ${scanProgress.completed}/${scanProgress.total}...` : 'SCANNING...') : 'ANALYZE',
           onClick: () => handleAnalyze(),
           disabled: isScanning || isCleaning || selectedIds.size === 0,
           icon: isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff5500]" /> : <Search className="w-3.5 h-3.5" />

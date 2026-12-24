@@ -10,325 +10,598 @@
     height: 100%;
     background: transparent;
     overflow: hidden;
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     pointer-events: none;
-    display: flex;
-    align-items: flex-start;
-    justify-content: flex-end;
   }
-  .hud {
-    display: inline-flex;
-    flex-direction: row;
+  .deck-root {
+    display: inline-block;
     width: max-content;
-    min-height: var(--hud-height, 28px);
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    align-items: center;
-    padding: 2px 6px 2px 10px;
-    color: var(--hud-label, #f8fafc);
-    gap: var(--hud-gap, 8px);
-    white-space: nowrap;
-    text-shadow:
-      0 1px 1.5px rgba(0, 0, 0, 1),
-      0 0 3px rgba(0, 0, 0, 0.98),
-      0 0 6px rgba(0, 0, 0, 0.82);
-    transition: opacity 220ms ease;
+    color: #f8fafc;
+    transform-origin: top left;
+    transition: opacity 150ms ease;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   }
-  .hud[data-layout="vertical"] {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    min-height: auto;
-  }
-  .hud[data-layout="vertical"][data-align="right"] {
-    align-items: flex-end;
-  }
-  .hud[data-layout="vertical"] .div,
-  .hud[data-layout="side-stack"] .div {
-    display: none !important;
-  }
-  /* Option C: Vertical Side-Edge Minimal Stack (zero frosted card blur, razor-thin theme rail) */
-  .hud[data-layout="side-stack"] {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 5px;
-    min-height: auto;
-    border-left: 2px solid var(--hud-fps, #22f3c4);
-    border-right: none;
-    background: linear-gradient(90deg, rgba(4, 6, 12, 0.56) 0%, rgba(4, 6, 12, 0.12) 100%);
-    border-radius: 0 6px 6px 0;
-  }
-  .hud[data-layout="side-stack"][data-align="right"] {
-    align-items: flex-end;
-    border-left: none;
-    border-right: 2px solid var(--hud-fps, #22f3c4);
-    background: linear-gradient(270deg, rgba(4, 6, 12, 0.56) 0%, rgba(4, 6, 12, 0.12) 100%);
-    border-radius: 6px 0 0 6px;
-  }
-  .hud[data-layout="side-stack"] .metric,
-  .hud[data-layout="side-stack"] .metric-col {
-    flex-direction: column;
-    align-items: inherit;
-    gap: 2px;
-  }
-  .metric {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
-  }
-  .metric-col {
-    display: inline-flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 2px;
-    white-space: nowrap;
-  }
-  .metric-row {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    line-height: 1.08;
-    white-space: nowrap;
-  }
-  .part {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 3px;
-    line-height: 1.08;
-    white-space: nowrap;
-  }
-  .lbl {
-    font-size: var(--hud-lbl-size, 10.5px);
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: var(--hud-label, #f8fafc);
-  }
-  .sub-lbl {
-    opacity: 0.88;
-  }
-  .val {
-    font-size: var(--hud-val-size, 14px);
-    font-weight: 900;
-    font-variant-numeric: tabular-nums;
-  }
-  .sub-val {
-    font-size: var(--hud-temp-size, 13px);
-    font-weight: 900;
-    color: var(--hud-fps, #22f3c4);
-    text-shadow:
-      0 1px 1.5px rgba(0, 0, 0, 1),
-      0 0 3px rgba(0, 0, 0, 0.98),
-      0 0 6px rgba(0, 0, 0, 0.78);
-  }
-  .unit {
-    font-size: var(--hud-unit-size, 10px);
-    font-weight: 800;
-    color: var(--hud-unit, #e2e8f0);
-  }
-  .fps .val {
-    color: var(--hud-fps, #22f3c4);
-    text-shadow:
-      0 1px 1.5px rgba(0, 0, 0, 1),
-      0 0 3px rgba(0, 0, 0, 0.98),
-      0 0 8px rgba(0, 0, 0, 0.82);
-  }
-  .fps-warn {
-    font-size: 9px;
-    font-weight: 800;
-    color: #fbbf24;
-    letter-spacing: 0.04em;
-    opacity: 0.95;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 1), 0 0 4px rgba(0, 0, 0, 0.95);
+  .deck-root[data-mode="off"] {
     display: none;
-    align-self: center;
-    padding-left: 2px;
   }
-  .temp {
-    font-size: var(--hud-temp-size, 13px);
-    font-weight: 900;
-    font-variant-numeric: tabular-nums;
+
+  /* Real app logo mark + subtle glass watermark */
+  .app-logo-mark {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    object-fit: cover;
+    flex-shrink: 0;
+    opacity: 0.92;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2), 0 2px 6px rgba(0, 0, 0, 0.55);
   }
-  .ram-gb {
-    font-size: var(--hud-unit-size, 10px);
+  .card-watermark {
+    position: absolute;
+    right: -12px;
+    bottom: -14px;
+    width: 112px;
+    height: 112px;
+    object-fit: contain;
+    opacity: 0.055;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .card-inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .game-title {
     font-weight: 800;
-    color: var(--hud-ram, #a5f3fc);
-    opacity: 0.94;
-  }
-  .profile-badge {
-    display: none;
-    align-items: baseline;
-    gap: 3px;
-    white-space: nowrap;
-  }
-  .profile-star {
-    font-size: var(--hud-lbl-size, 10.5px);
-    font-weight: 900;
-    color: var(--hud-badge, #ff9654);
-  }
-  .profile-name {
-    font-size: var(--hud-lbl-size, 10.5px);
-    font-weight: 900;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--hud-badge, #ff9654);
-    max-width: 140px;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    color: #f8fafc;
+    max-width: 175px;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .spark-wrap {
-    display: inline-flex;
-    align-items: center;
-    height: var(--hud-spark-h, 14px);
-    flex-shrink: 0;
-  }
-  .spark-svg {
-    width: var(--hud-spark-w, 52px);
-    height: var(--hud-spark-h, 14px);
-    overflow: visible;
-    display: block;
-  }
-  .spark-halo {
-    fill: none;
-    stroke: rgba(0, 0, 0, 0.95);
-    stroke-width: 3.1;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .spark-line {
-    fill: none;
-    stroke: var(--hud-spark, #38f8d2);
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .spark-baseline {
-    stroke: rgba(255, 255, 255, 0.24);
-    stroke-width: 0.7;
-    stroke-dasharray: 2 2;
-  }
-  .spark-spike {
-    fill: #ff123d;
-    stroke: rgba(0, 0, 0, 0.95);
-    stroke-width: 0.9;
+  .game-title:empty {
     display: none;
   }
-  .micro-bar-track {
-    position: relative;
-    width: 100%;
-    min-width: 58px;
-    height: var(--hud-bar-h, 5px);
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.34);
-    background: repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.12) 0px,
-      rgba(255, 255, 255, 0.12) 5px,
-      rgba(6, 10, 18, 0.78) 5px,
-      rgba(6, 10, 18, 0.78) 7px
-    );
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.96), inset 0 1px 1px rgba(0, 0, 0, 0.85);
-    overflow: hidden;
-    contain: strict;
+  .enigma-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 1.5px;
+    transform: rotate(45deg);
+    background: #22c55e;
+    box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
+    flex-shrink: 0;
   }
-  .micro-bar-fill {
+  .brand-ver {
+    font-size: 10px;
+    color: rgba(226, 232, 240, 0.65);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .is-hidden {
+    display: none !important;
+  }
+
+  /* ── 1) COMPACT — Enigma CS2 Stealth Pill × Vodka Slanted FPS ── */
+  .compact-bar {
+    display: none;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 12px 5px 8px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(8, 11, 16, 0.68) 0%, rgba(12, 16, 23, 0.60) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-left: 2.5px solid var(--hud-rail, #22d3ee);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    white-space: nowrap;
+  }
+  .deck-root[data-mode="compact"] .compact-bar {
+    display: inline-flex;
+  }
+  .c-sep {
+    width: 1px;
+    height: 13px;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .c-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: #f1f5f9;
+  }
+  .c-lbl {
+    font-size: 9.5px;
+    color: rgba(203, 213, 225, 0.78);
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .c-fps {
+    font-style: italic;
+    font-weight: 900;
+    font-size: 14px;
+    color: #ffffff;
+  }
+  .c-accent {
+    color: #fb923c;
+  }
+  .c-ping {
+    color: #86efac;
+  }
+
+  /* ── 2) IMPORTANT — LMB Tactical Carbon × Vodka Clean Glass ── */
+  .imp-card {
+    position: relative;
+    display: none;
+    flex-direction: column;
+    width: 274px;
+    border-radius: 10px;
+    background: linear-gradient(165deg, rgba(10, 14, 21, 0.70) 0%, rgba(7, 10, 15, 0.62) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-top: 2px solid var(--hud-rail, #22d3ee);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .deck-root[data-mode="important"] .imp-card {
+    display: flex;
+  }
+  .imp-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 11px 2px;
+  }
+  .imp-hero-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 11px 6px;
+    gap: 8px;
+  }
+  .hero-fps-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+  }
+  .hero-fps {
+    font-size: 38px;
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.94;
+    letter-spacing: -0.04em;
+    color: #ffffff;
+  }
+  .hero-unit {
+    font-size: 12px;
+    font-weight: 800;
+    font-style: italic;
+    color: rgba(226, 232, 240, 0.85);
+  }
+  .lmb-chips {
+    display: flex;
+    gap: 5px;
+  }
+  .lmb-chip {
+    display: flex;
+    flex-direction: column;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    line-height: 1.15;
+  }
+  .lmb-chip-lbl {
+    font-size: 8px;
+    color: rgba(203, 213, 225, 0.72);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .lmb-chip-val {
+    font-size: 11px;
+    font-weight: 800;
+    color: #f8fafc;
+  }
+  .imp-bars {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 5px 11px 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .mini-bar-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 9.5px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  .mini-bar-top {
+    display: flex;
+    justify-content: space-between;
+    color: rgba(203, 213, 225, 0.8);
+  }
+  .mini-bar-top strong {
+    color: #f8fafc;
+  }
+  .mini-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .mini-fill {
     height: 100%;
     width: 0%;
-    border-radius: 999px 0 0 999px;
-    background: #22c55e;
-    border-right: 1.5px solid rgba(255, 255, 255, 0.88);
-    box-shadow: 0 0 5px rgba(34, 197, 94, 0.55);
-    will-change: width;
-    transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 220ms ease;
-  }
-  .micro-bar-fill[data-pct="0"] {
-    border-right-color: transparent;
-  }
-  .micro-bar-fill[data-pct="100"] {
     border-radius: 999px;
-    border-right-color: transparent;
+    background: #22d3ee;
+    transition: width 160ms ease;
   }
-  .div {
-    width: 1px;
-    height: var(--hud-div-h, 12px);
-    align-self: center;
-    background: var(--hud-div, rgba(255, 255, 255, 0.42));
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.98), 0 0 2px rgba(0, 0, 0, 0.9);
-    flex-shrink: 0;
+  .imp-spark {
+    width: 100%;
+    height: 22px;
+    display: block;
+    background: rgba(4, 9, 14, 0.35);
+  }
+
+  /* ── 3) DETAILED — Vodka 0.9.2 Layout × LMB Stat Chips × Enigma Restraint ── */
+  .det-card {
+    position: relative;
+    display: none;
+    flex-direction: column;
+    width: 300px;
+    border-radius: 11px;
+    background: linear-gradient(175deg, rgba(10, 13, 19, 0.72) 0%, rgba(7, 9, 14, 0.66) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-top: 2px solid var(--hud-rail, #22d3ee);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    padding: 10px 12px 11px;
+    overflow: hidden;
+  }
+  .deck-root[data-mode="detailed"] .det-card {
+    display: flex;
+  }
+  .det-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .det-hero-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .det-real-col {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    padding-bottom: 3px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  .det-src-tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #67e8f9;
+    letter-spacing: 0.05em;
+  }
+  .det-real-val {
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(241, 245, 249, 0.9);
+  }
+  .det-divider {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.11);
+  }
+  .det-graph-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: rgba(203, 213, 225, 0.85);
+  }
+  .det-graph-head strong {
+    color: #ffffff;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  .det-graph-wrap {
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    align-items: stretch;
+    gap: 4px;
+    height: 54px;
+  }
+  .det-y-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 8.5px;
+    color: rgba(203, 213, 225, 0.72);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    line-height: 1;
+    text-align: right;
+  }
+  .det-graph-svg {
+    width: 100%;
+    height: 54px;
+    display: block;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .det-lows-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .det-adv {
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border-left: 2px solid #94a3b8;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .det-adv[data-tone="amber"] { border-left-color: #f59e0b; }
+  .det-adv[data-tone="danger"] { border-left-color: #ef4444; }
+  .det-adv[data-tone="good"] { border-left-color: #22c55e; }
+  .det-adv-head {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #f8fafc;
+  }
+  .det-adv-head[data-tone="amber"] { color: #fde68a; }
+  .det-adv-head[data-tone="danger"] { color: #fca5a5; }
+  .det-adv-head[data-tone="good"] { color: #86efac; }
+  .det-adv-hint {
+    font-size: 10px;
+    color: rgba(203, 213, 225, 0.8);
+    line-height: 1.25;
+  }
+  .det-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .det-bar-row {
+    display: grid;
+    grid-template-columns: 78px 1fr 50px;
+    align-items: center;
+    gap: 8px;
+    font-size: 10.5px;
+  }
+  .det-bar-lbl {
+    color: rgba(203, 213, 225, 0.82);
+    white-space: nowrap;
+  }
+  .det-bar-track {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .det-bar-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: #fafafa;
+    transition: width 160ms ease;
+  }
+  .det-bar-val {
+    text-align: right;
+    font-weight: 700;
+    color: #f8fafc;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    white-space: nowrap;
+  }
+  .det-kv {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+  }
+  .det-kv-lbl {
+    color: rgba(203, 213, 225, 0.8);
+  }
+  .det-kv-val {
+    color: #f8fafc;
+    font-weight: 700;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  .det-vram-seg {
+    display: flex;
+    height: 6px;
+    gap: 2px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 3px;
+    overflow: hidden;
+    padding: 1px;
+  }
+  .det-vram-seg > span {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+  }
+  .det-vram-seg > span.v-primary { background: #fafafa; }
+  .det-vram-seg > span.v-mid { background: #94a3b8; }
+  .det-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.5px;
+    color: rgba(148, 163, 184, 0.9);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
   }
 </style>
 </head>
 <body>
-  <div class="hud" id="hudRoot" data-layout="horizontal" data-align="right">
-    <div class="profile-badge" id="grpProfile">
-      <span class="profile-star">&#9733;</span>
-      <span class="profile-name" id="profileNameVal"></span>
+  <div class="deck-root" id="deckRoot" data-mode="compact">
+    <!-- 1) COMPACT: Enigma CS2 Stealth Pill × Vodka Slanted FPS -->
+    <div class="compact-bar" id="compactView">
+      <img class="app-logo-mark" src="../public/logo.png" alt="" />
+      <span class="game-title" id="cGameName"></span>
+      <span class="c-sep" id="cGameSep"></span>
+      <span class="enigma-dot" id="cLiveDot"></span>
+      <span class="c-item"><span class="c-fps" id="cFps">--</span><span class="c-lbl">FPS</span></span>
+      <span class="c-item"><span id="cFt">--</span><span class="c-lbl">ms</span></span>
+      <span class="c-item"><span class="c-lbl">1%</span><span class="c-accent" id="c1Low">--</span></span>
+      <span class="c-sep"></span>
+      <span class="c-item"><span class="c-lbl">GPU</span><span id="cGpu">--%</span></span>
+      <span class="c-item is-hidden" id="cPingWrap"><span class="c-lbl">PING</span><span class="c-ping" id="cPing">--ms</span></span>
     </div>
-    <span class="div" id="divProfileFps"></span>
-    <div class="metric fps" id="grpFps">
-      <span class="part" id="partFps">
-        <span class="lbl">FPS</span>
-        <span class="val" id="fpsVal">--</span>
-        <span class="fps-warn" id="fpsWarn" title="Run as Administrator for standalone ETW FPS">ADM</span>
-      </span>
-      <span class="spark-wrap" id="partSparkline" aria-hidden="true">
-        <svg class="spark-svg" id="fpsSparkSvg" viewBox="0 0 56 14" preserveAspectRatio="none">
-          <line class="spark-baseline" x1="0" y1="12" x2="56" y2="12"></line>
-          <polyline class="spark-halo" id="fpsSparkHalo" points="0,11 56,11"></polyline>
-          <polyline class="spark-line" id="fpsSparkLine" points="0,11 56,11"></polyline>
-          <circle class="spark-spike" id="fpsSparkSpike" cx="0" cy="2" r="1.8"></circle>
+
+    <!-- 2) IMPORTANT: LMB Tactical Carbon × Vodka Clean Glass -->
+    <div class="imp-card" id="importantView">
+      <img class="card-watermark" src="../public/logo.png" alt="" />
+      <div class="card-inner" style="gap:0;">
+        <div class="imp-head">
+          <img class="app-logo-mark" src="../public/logo.png" alt="" />
+          <span class="game-title" id="iGameName"></span>
+          <span class="enigma-dot"></span>
+          <span class="brand-ver" id="iSrcTag">ETW</span>
+        </div>
+        <div class="imp-hero-row">
+          <div class="hero-fps-wrap">
+            <span class="hero-fps" id="iFps">--</span>
+            <span class="hero-unit">FPS</span>
+          </div>
+          <div class="lmb-chips">
+            <div class="lmb-chip"><span class="lmb-chip-lbl">1% LOW</span><span class="lmb-chip-val" id="i1Low" style="color:#fde68a;">--</span></div>
+            <div class="lmb-chip"><span class="lmb-chip-lbl">FRAME</span><span class="lmb-chip-val" id="iFt">-- ms</span></div>
+          </div>
+        </div>
+        <div class="imp-bars">
+          <div class="mini-bar-item">
+            <div class="mini-bar-top"><span>GPU</span><strong id="iGpu">--%</strong></div>
+            <div class="mini-track"><div class="mini-fill" id="iGpuBar"></div></div>
+          </div>
+          <div class="mini-bar-item">
+            <div class="mini-bar-top"><span>CPU</span><strong id="iCpu">--%</strong></div>
+            <div class="mini-track"><div class="mini-fill" id="iCpuBar"></div></div>
+          </div>
+          <div class="mini-bar-item">
+            <div class="mini-bar-top"><span>RAM</span><strong id="iRam">--%</strong></div>
+            <div class="mini-track"><div class="mini-fill" id="iRamBar"></div></div>
+          </div>
+        </div>
+        <svg class="imp-spark" id="impSparkSvg" viewBox="0 0 274 22" preserveAspectRatio="none">
+          <polygon id="impSparkArea" fill="rgba(34,211,238,0.22)" points="0,22 274,22"></polygon>
+          <polyline id="impSparkLine" fill="none" stroke="#22d3ee" stroke-width="1.6" points="0,20 274,20"></polyline>
         </svg>
-      </span>
-      <span class="part sub" id="partFrameTime">
-        <span class="val sub-val" id="frameTimeVal">--</span><span class="unit">ms</span>
-      </span>
-      <span class="part sub" id="partFps1Low">
-        <span class="lbl sub-lbl">1%</span>
-        <span class="val sub-val" id="fps1LowVal">--</span>
-      </span>
-      <span class="part sub" id="partFps01Low">
-        <span class="lbl sub-lbl">0.1%</span>
-        <span class="val sub-val" id="fps01LowVal">--</span>
-      </span>
-    </div>
-    <span class="div" id="divFpsCpu"></span>
-    <div class="metric-col cpu" id="grpCpu">
-      <div class="metric-row">
-        <span class="lbl">CPU</span>
-        <span class="val" id="cpuUsageVal">0%</span>
-        <span class="temp" id="cpuTempVal"></span>
-      </div>
-      <div class="micro-bar-track" id="cpuBarTrack">
-        <div class="micro-bar-fill" id="cpuBarFill"></div>
       </div>
     </div>
-    <span class="div" id="divCpuGpu"></span>
-    <div class="metric-col gpu" id="grpGpu">
-      <div class="metric-row">
-        <span class="lbl">GPU</span>
-        <span class="val" id="gpuUsageVal">0%</span>
-        <span class="temp" id="gpuTempVal"></span>
-      </div>
-      <div class="micro-bar-track" id="gpuBarTrack">
-        <div class="micro-bar-fill" id="gpuBarFill"></div>
-      </div>
-    </div>
-    <span class="div" id="divGpuRam"></span>
-    <div class="metric-col ram" id="grpRam">
-      <div class="metric-row">
-        <span class="lbl">RAM</span>
-        <span class="val" id="ramUsageVal">0%</span>
-        <span class="ram-gb" id="ramGbVal"></span>
-      </div>
-      <div class="micro-bar-track" id="ramBarTrack">
-        <div class="micro-bar-fill" id="ramBarFill"></div>
+
+    <!-- 3) DETAILED: Vodka 0.9.2 × LMB Stat Chips × Enigma Restraint -->
+    <div class="det-card" id="detailedView">
+      <img class="card-watermark" src="../public/logo.png" alt="" />
+      <div class="card-inner">
+        <div class="det-head">
+          <img class="app-logo-mark" src="../public/logo.png" alt="" />
+          <span class="game-title" id="dGameName"></span>
+          <span class="enigma-dot"></span>
+        </div>
+        <div class="det-hero-row">
+          <div class="hero-fps-wrap">
+            <span class="hero-fps" id="dFps">--</span>
+            <span class="hero-unit">FPS</span>
+          </div>
+          <div class="det-real-col">
+            <span class="det-src-tag" id="dSrc">ETW · 0-HOOK</span>
+            <span class="det-real-val" id="dRealSub">-- real FPS</span>
+          </div>
+        </div>
+        <div class="det-divider"></div>
+        <div class="det-graph-head">
+          <span>Real frame time</span>
+          <strong id="dFt">-- ms</strong>
+        </div>
+        <div class="det-graph-wrap">
+          <div class="det-y-axis">
+            <span id="dYMax">33</span>
+            <span id="dYMid">17</span>
+            <span>ms</span>
+          </div>
+          <svg class="det-graph-svg" id="detSparkSvg" viewBox="0 0 250 54" preserveAspectRatio="none">
+            <polygon id="detSparkArea" fill="rgba(249,115,22,0.28)" points="0,54 250,54"></polygon>
+            <polyline id="detSparkLine" fill="none" stroke="#ff8a1f" stroke-width="1.8" points="0,50 250,50"></polyline>
+          </svg>
+        </div>
+        <div class="det-lows-grid">
+          <div class="lmb-chip"><span class="lmb-chip-lbl">1% LOW</span><span class="lmb-chip-val" id="d1Low" style="color:#fde68a;">--</span></div>
+          <div class="lmb-chip"><span class="lmb-chip-lbl">0.1% LOW</span><span class="lmb-chip-val" id="d01Low" style="color:#fca5a5;">--</span></div>
+          <div class="lmb-chip"><span class="lmb-chip-lbl">MAX 60S</span><span class="lmb-chip-val" id="dLongest">-- ms</span></div>
+        </div>
+        <div class="det-adv" id="dAdvWrap" data-tone="neutral">
+          <span class="det-adv-head" id="dAdvTitle" data-tone="neutral">System telemetry ready</span>
+          <span class="det-adv-hint" id="dAdvHint">Launch a game to capture live frame pacing</span>
+        </div>
+        <div class="det-bars">
+          <div class="det-bar-row">
+            <span class="det-bar-lbl">GPU</span>
+            <div class="det-bar-track"><div class="det-bar-fill" id="dGpuBar"></div></div>
+            <span class="det-bar-val" id="dGpuVal">--%</span>
+          </div>
+          <div class="det-bar-row">
+            <span class="det-bar-lbl">CPU</span>
+            <div class="det-bar-track"><div class="det-bar-fill" id="dCpuBar"></div></div>
+            <span class="det-bar-val" id="dCpuVal">--%</span>
+          </div>
+          <div class="det-bar-row">
+            <span class="det-bar-lbl">Whole PC</span>
+            <div class="det-bar-track"><div class="det-bar-fill" id="dWholeBar"></div></div>
+            <span class="det-bar-val" id="dWholeVal">--%</span>
+          </div>
+          <div class="det-bar-row is-hidden" id="dBusiestRow">
+            <span class="det-bar-lbl">Busiest thread</span>
+            <div class="det-bar-track"><div class="det-bar-fill" id="dBusiestBar"></div></div>
+            <span class="det-bar-val" id="dBusiestVal">--%</span>
+          </div>
+          <div class="det-bar-row">
+            <span class="det-bar-lbl">RAM</span>
+            <div class="det-bar-track"><div class="det-bar-fill" id="dRamBar"></div></div>
+            <span class="det-bar-val" id="dRamVal">-- GB</span>
+          </div>
+        </div>
+        <div class="det-divider"></div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">VRAM</span>
+          <span class="det-kv-val" id="dVramText">Driver-managed</span>
+        </div>
+        <div class="det-vram-seg is-hidden" id="dVramSeg">
+          <span class="v-primary" id="dVramUsed" style="width:0%"></span>
+          <span class="v-mid" id="dVramOther" style="width:0%"></span>
+        </div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">Temps (CPU / GPU)</span>
+          <span class="det-kv-val"><span id="dCpuTemp">--</span> / <span id="dGpuTemp">--</span></span>
+        </div>
+        <div class="det-kv">
+          <span class="det-kv-lbl">RAM Pool</span>
+          <span class="det-kv-val" id="dRamPool">-- / -- GB</span>
+        </div>
+        <div class="det-kv is-hidden" id="dPingRow">
+          <span class="det-kv-lbl">Game Server Ping</span>
+          <span class="det-kv-val" id="dPing" style="color:#86efac;">-- ms</span>
+        </div>
+        <div class="det-divider"></div>
+        <div class="det-foot">
+          <span id="dPipe">0-Hook User-Mode</span>
+          <span id="dHotkeyHint">Cycle: Alt+Shift+P</span>
+        </div>
       </div>
     </div>
   </div>
-  <script src="./hud-theme.js"></script>
   <script src="./overlay-renderer.js"></script>
 </body>
 </html>

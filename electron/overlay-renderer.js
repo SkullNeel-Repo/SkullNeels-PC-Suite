@@ -1,526 +1,368 @@
 (function () {
-  var MAX_SPARK_SAMPLES = 28;
-  var _ftHistory = [];
-  var _lastHudState = {
-    fps: '', ft: '', fps1: '', fps01: '', warn: '',
-    cpuU: '', cpuT: '', gpuU: '', gpuT: '',
-    ramU: '', ramGb: '', profile: '',
-    theme: '', font: '', corner: '', layout: '', opacity: '', metricsSig: '', displaySig: '',
-    w: 0, h: 0
-  };
-  var _activeMetrics = {
-    fps: true,
-    fps1Low: true,
-    fps01Low: false,
-    frameTimeMs: true,
-    cpuUsage: true,
-    cpuTemp: true,
-    gpuUsage: true,
-    gpuTemp: true,
-    ram: true,
-    gameProfile: true,
-    sparkline: true,
-    microBars: true
-  };
-  var _lastStatsData = {};
+  var MAX_SAMPLES = 40;
+  var _ftSamples = [];
+  var _mode = 'compact';
+  var _scale = 1.0;
 
-  function computeFrameTimeSparkline(samples, width, height) {
-    var w = width || 56;
-    var h = height || 14;
+  function setText(id, text) {
+    var el = document.getElementById(id);
+    if (el && el.textContent !== String(text)) {
+      el.textContent = String(text);
+    }
+  }
+
+  function setColor(id, color) {
+    var el = document.getElementById(id);
+    if (el && color && el.style.color !== color) {
+      el.style.color = color;
+    }
+  }
+
+  function setHidden(id, hidden) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (hidden) el.classList.add('is-hidden');
+    else el.classList.remove('is-hidden');
+  }
+
+  function loadColor(pct) {
+    var n = Number(pct);
+    if (!Number.isFinite(n) || n < 0) return '#94a3b8';
+    if (n >= 85) return '#ef4444';
+    if (n >= 60) return '#f59e0b';
+    return '#22c55e';
+  }
+
+  function fpsColor(fps) {
+    var n = Number(fps);
+    if (!Number.isFinite(n) || n <= 0) return '#cbd5e1';
+    if (n < 30) return '#f87171';
+    if (n < 60) return '#fbbf24';
+    if (n >= 120) return '#4ade80';
+    return '#f8fafc';
+  }
+
+  function ftColor(ms) {
+    var n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '#cbd5e1';
+    if (n > 33.4) return '#f87171';
+    if (n > 16.8) return '#fbbf24';
+    if (n <= 8.5) return '#4ade80';
+    return '#f8fafc';
+  }
+
+  function tempColor(t) {
+    var n = Number(t);
+    if (!Number.isFinite(n) || n <= 0) return '#cbd5e1';
+    if (n >= 85) return '#fca5a5';
+    if (n >= 70) return '#fde68a';
+    return '#86efac';
+  }
+
+  function pingColor(ms) {
+    var n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '#cbd5e1';
+    if (n >= 80) return '#fca5a5';
+    if (n >= 40) return '#fde68a';
+    return '#86efac';
+  }
+
+  function railColorForHealth(advTone, ftVal) {
+    if (advTone === 'danger' || (ftVal !== null && ftVal > 33.4)) return '#ef4444';
+    if (advTone === 'amber' || (ftVal !== null && ftVal > 16.8)) return '#f59e0b';
+    if (advTone === 'good') return '#22c55e';
+    return '#22d3ee';
+  }
+
+  function graphColors(ftVal) {
+    if (ftVal !== null && ftVal > 33.4) return { stroke: '#f87171', fill: 'rgba(248,113,113,0.24)' };
+    if (ftVal !== null && ftVal > 16.8) return { stroke: '#fb923c', fill: 'rgba(249,115,22,0.26)' };
+    if (ftVal !== null && ftVal <= 8.5) return { stroke: '#4ade80', fill: 'rgba(74,222,128,0.22)' };
+    return { stroke: '#22d3ee', fill: 'rgba(34,211,238,0.22)' };
+  }
+
+  function setBar(id, pct, colorOverride) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var safe = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    el.style.width = safe + '%';
+    if (colorOverride) el.style.background = colorOverride;
+  }
+
+  function buildAreaGraph(samples, w, h) {
     if (!Array.isArray(samples) || samples.length < 2) {
-      var flatY = (h - 2.5).toFixed(1);
       return {
-        points: '0,' + flatY + ' ' + w + ',' + flatY,
-        hasSpike: false,
-        spikeX: 0,
-        spikeY: 0
+        line: '0,' + (h - 4) + ' ' + w + ',' + (h - 4),
+        area: '0,' + h + ' 0,' + (h - 4) + ' ' + w + ',' + (h - 4) + ' ' + w + ',' + h,
+        yMax: 33,
+        yMid: 17
       };
     }
-    var minVal = Infinity;
-    var maxVal = -Infinity;
-    var sum = 0;
+    var maxVal = 16.6;
     for (var i = 0; i < samples.length; i++) {
-      var v = samples[i];
-      if (v < minVal) minVal = v;
-      if (v > maxVal) maxVal = v;
-      sum += v;
+      if (samples[i] > maxVal) maxVal = samples[i];
     }
-    var avg = sum / samples.length;
-    var lo = Math.max(1, Math.min(minVal * 0.85, avg * 0.65));
-    var hi = Math.max(lo + 6, maxVal * 1.12, avg * 1.45);
-    var span = hi - lo;
-    var padTop = 1.8;
-    var padBottom = 1.8;
-    var usableH = Math.max(4, h - padTop - padBottom);
-    var stepX = samples.length > 1 ? (w / (samples.length - 1)) : w;
-    var pts = [];
-    var spikeThreshold = Math.max(20, avg * 1.65);
-    var spikeIdx = -1;
-    var spikeVal = -1;
-
+    var ceiling = Math.max(16, Math.ceil(maxVal * 1.15));
+    var step = w / Math.max(1, samples.length - 1);
+    var linePts = [];
     for (var j = 0; j < samples.length; j++) {
-      var sVal = samples[j];
-      var norm = Math.max(0, Math.min(1, (sVal - lo) / span));
-      var x = Number((j * stepX).toFixed(1));
-      var y = Number((h - padBottom - norm * usableH).toFixed(1));
-      pts.push(x + ',' + y);
-      if (sVal >= spikeThreshold && sVal >= spikeVal) {
-        spikeVal = sVal;
-        spikeIdx = j;
-      }
+      var x = Number((j * step).toFixed(1));
+      var norm = Math.max(0, Math.min(1, samples[j] / ceiling));
+      var y = Number(((h - 3) - norm * (h - 6)).toFixed(1));
+      linePts.push(x + ',' + y);
     }
-
-    var spikeX = 0;
-    var spikeY = 0;
-    if (spikeIdx >= 0) {
-      var spNorm = Math.max(0, Math.min(1, (samples[spikeIdx] - lo) / span));
-      spikeX = Number((spikeIdx * stepX).toFixed(1));
-      spikeY = Number((h - padBottom - spNorm * usableH).toFixed(1));
-    }
-
     return {
-      points: pts.join(' '),
-      hasSpike: spikeIdx >= 0,
-      spikeX: spikeX,
-      spikeY: spikeY
+      line: linePts.join(' '),
+      area: '0,' + h + ' ' + linePts.join(' ') + ' ' + w + ',' + h,
+      yMax: ceiling,
+      yMid: Math.round(ceiling / 2)
     };
   }
 
-  function updateFrameTimeSparkline(data, hasLiveFps) {
-    var haloEl = document.getElementById('fpsSparkHalo');
-    var lineEl = document.getElementById('fpsSparkLine');
-    var spikeEl = document.getElementById('fpsSparkSpike');
-    if (!haloEl || !lineEl) return;
+  function applyMode(mode) {
+    var valid = (mode === 'off' || mode === 'compact' || mode === 'important' || mode === 'detailed')
+      ? mode
+      : 'compact';
+    _mode = valid;
+    var root = document.getElementById('deckRoot');
+    if (root) root.dataset.mode = valid;
+  }
 
-    if (hasLiveFps) {
-      var ftMs = (data && Number.isFinite(Number(data.avgFrameTimeMs)) && Number(data.avgFrameTimeMs) > 0)
-        ? Number(data.avgFrameTimeMs)
-        : (1000 / Math.max(1, Number(data.fps)));
-      var clampedFt = Math.max(1, Math.min(200, ftMs));
-      _ftHistory.push(clampedFt);
-      if (_ftHistory.length > MAX_SPARK_SAMPLES) {
-        _ftHistory.shift();
-      }
-    } else if (_ftHistory.length > 0) {
-      _ftHistory.length = 0;
-    }
-
-    var graph = computeFrameTimeSparkline(_ftHistory, 56, 14);
-    haloEl.setAttribute('points', graph.points);
-    lineEl.setAttribute('points', graph.points);
-    if (spikeEl) {
-      if (graph.hasSpike) {
-        spikeEl.setAttribute('cx', String(graph.spikeX));
-        spikeEl.setAttribute('cy', String(graph.spikeY));
-        spikeEl.style.display = 'inline';
-      } else {
-        spikeEl.style.display = 'none';
-      }
+  function applyScale(scale) {
+    var s = Number(scale);
+    if (!Number.isFinite(s)) return;
+    _scale = Math.max(0.75, Math.min(1.5, Math.round(s * 100) / 100));
+    var root = document.getElementById('deckRoot');
+    if (root) {
+      root.style.zoom = String(_scale);
     }
   }
 
-  function resolveSeverityRank(tier) {
-    if (tier === 'high') return 3;
-    if (tier === 'moderate') return 2;
-    return 1;
-  }
-
-  function updateMicroBar(fillEl, usageVal, tempVal, kind) {
-    if (!fillEl) return;
-    var hasUsage = usageVal !== null && usageVal !== undefined && Number.isFinite(Number(usageVal));
-    var hasTemp = tempVal !== null && tempVal !== undefined && Number.isFinite(Number(tempVal));
-    var pct = 0;
-    if (hasUsage) {
-      pct = Math.max(0, Math.min(100, Number(usageVal)));
-    } else if (hasTemp) {
-      // Map 30C..95C smoothly into 0..100% when usage is unticked
-      pct = Math.max(0, Math.min(100, ((Number(tempVal) - 30) / 65) * 100));
+  function updatePayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.mode) applyMode(payload.mode);
+    if (payload.scale !== undefined && payload.scale !== null) {
+      applyScale(payload.scale);
+    }
+    var root = document.getElementById('deckRoot');
+    if (payload.opacity !== undefined && payload.opacity !== null && root) {
+      root.style.opacity = String(Math.max(0.4, Math.min(1, Number(payload.opacity) || 1)));
+    }
+    if (payload.hotkey !== undefined) {
+      setText('dHotkeyHint', payload.hotkey ? ('Cycle: ' + payload.hotkey) : 'Hotkey disabled');
     }
 
-    var uTone = hasUsage ? window.getMetricLevelTone(usageVal, kind || 'usage') : null;
-    var tTone = hasTemp ? window.getMetricLevelTone(tempVal, 'temp') : null;
-    var bestTone = uTone || tTone || window.getMetricLevelTone(0, 'usage');
-    if (uTone && tTone && resolveSeverityRank(tTone.tier) > resolveSeverityRank(uTone.tier)) {
-      bestTone = tTone;
-    }
+    var stats = payload.stats || {};
+    var activeGame = typeof payload.activeGameName === 'string' ? payload.activeGameName.trim() : '';
+    var hasGame = activeGame.length > 0;
 
-    var roundedPct = Math.round(pct);
-    var freePct = Math.max(0, 100 - roundedPct);
-    fillEl.style.width = Math.max(pct > 0 ? 4 : 0, roundedPct) + '%';
-    fillEl.style.backgroundColor = bestTone.color;
-    fillEl.style.boxShadow = '0 0 5px ' + bestTone.glow;
-    fillEl.dataset.tier = bestTone.tier;
-    fillEl.dataset.pct = String(roundedPct);
-    fillEl.dataset.freePct = String(freePct);
-    if (fillEl.parentElement) {
-      fillEl.parentElement.dataset.pct = String(roundedPct);
-      fillEl.parentElement.dataset.freePct = String(freePct);
-      fillEl.parentElement.title = roundedPct + '% used · ' + freePct + '% available';
-    }
-  }
+    setText('cGameName', activeGame);
+    setHidden('cGameSep', !hasGame);
+    setText('iGameName', activeGame);
+    setText('dGameName', activeGame);
 
-  function applyMetricVisibility(data) {
-    var hudRoot = document.getElementById('hudRoot');
-    var grpProfile = document.getElementById('grpProfile');
-    var divProfileFps = document.getElementById('divProfileFps');
-    var grpFps = document.getElementById('grpFps');
-    var partFps = document.getElementById('partFps');
-    var partSpark = document.getElementById('partSparkline');
-    var partFt = document.getElementById('partFrameTime');
-    var part1 = document.getElementById('partFps1Low');
-    var part01 = document.getElementById('partFps01Low');
-    var grpCpu = document.getElementById('grpCpu');
-    var cpuU = document.getElementById('cpuUsageVal');
-    var cpuT = document.getElementById('cpuTempVal');
-    var cpuBarTrack = document.getElementById('cpuBarTrack');
-    var grpGpu = document.getElementById('grpGpu');
-    var gpuU = document.getElementById('gpuUsageVal');
-    var gpuT = document.getElementById('gpuTempVal');
-    var gpuBarTrack = document.getElementById('gpuBarTrack');
-    var grpRam = document.getElementById('grpRam');
-    var ramBarTrack = document.getElementById('ramBarTrack');
-    var divFpsCpu = document.getElementById('divFpsCpu');
-    var divCpuGpu = document.getElementById('divCpuGpu');
-    var divGpuRam = document.getElementById('divGpuRam');
-
-    var showFps = _activeMetrics.fps !== false;
-    var showFt = _activeMetrics.frameTimeMs !== false;
-    var show1 = _activeMetrics.fps1Low !== false;
-    var show01 = Boolean(_activeMetrics.fps01Low);
-    var showCpuU = _activeMetrics.cpuUsage !== false;
-    var showCpuT = _activeMetrics.cpuTemp !== false;
-    var showGpuU = _activeMetrics.gpuUsage !== false;
-    var showGpuT = _activeMetrics.gpuTemp !== false;
-    var showRam = _activeMetrics.ram !== false;
-    var showProfileOpt = _activeMetrics.gameProfile !== false;
-    var showSpark = _activeMetrics.sparkline !== false;
-    var showBars = _activeMetrics.microBars !== false;
-
-    var profileName = (data && typeof data.activeGameProfile === 'string') ? data.activeGameProfile.trim() : '';
-    var hasProfileGrp = Boolean(showProfileOpt && profileName);
-    var hasFpsGrp = showFps || showFt || show1 || show01;
-    var hasCpuGrp = showCpuU || showCpuT;
-    var hasGpuGrp = showGpuU || showGpuT;
-    var hasRamGrp = showRam;
-    var hasAny = hasProfileGrp || hasFpsGrp || hasCpuGrp || hasGpuGrp || hasRamGrp;
-
-    if (hudRoot) hudRoot.style.display = hasAny ? 'inline-flex' : 'none';
-    if (grpProfile) grpProfile.style.display = hasProfileGrp ? 'inline-flex' : 'none';
-    if (grpFps) grpFps.style.display = hasFpsGrp ? 'inline-flex' : 'none';
-    if (partFps) partFps.style.display = showFps ? 'inline-flex' : 'none';
-    if (partSpark) partSpark.style.display = (showSpark && hasFpsGrp) ? 'inline-flex' : 'none';
-    if (partFt) partFt.style.display = showFt ? 'inline-flex' : 'none';
-    if (part1) part1.style.display = show1 ? 'inline-flex' : 'none';
-    if (part01) part01.style.display = show01 ? 'inline-flex' : 'none';
-    if (grpCpu) grpCpu.style.display = hasCpuGrp ? 'inline-flex' : 'none';
-    if (cpuU) cpuU.style.display = showCpuU ? '' : 'none';
-    if (cpuBarTrack) cpuBarTrack.style.display = (showBars && hasCpuGrp) ? 'block' : 'none';
-    if (grpGpu) grpGpu.style.display = hasGpuGrp ? 'inline-flex' : 'none';
-    if (gpuU) gpuU.style.display = showGpuU ? '' : 'none';
-    if (gpuBarTrack) gpuBarTrack.style.display = (showBars && hasGpuGrp) ? 'block' : 'none';
-    if (grpRam) grpRam.style.display = hasRamGrp ? 'inline-flex' : 'none';
-    if (ramBarTrack) ramBarTrack.style.display = (showBars && hasRamGrp) ? 'block' : 'none';
-
-    var hasCpuTempVal = data && data.cpuTemp !== null && data.cpuTemp !== undefined;
-    if (cpuT) {
-      if (!showCpuT) {
-        cpuT.style.display = 'none';
-      } else if (hasCpuTempVal) {
-        cpuT.style.display = '';
-      } else if (!showCpuU) {
-        cpuT.textContent = '--°C';
-        cpuT.style.color = 'var(--hud-unit, #e2e8f0)';
-        cpuT.style.display = '';
-        _lastHudState.cpuT = '--°C';
-      } else {
-        cpuT.style.display = 'none';
-      }
-    }
-
-    var hasGpuTempVal = data && data.gpuTemp !== null && data.gpuTemp !== undefined;
-    if (gpuT) {
-      if (!showGpuT) {
-        gpuT.style.display = 'none';
-      } else if (hasGpuTempVal) {
-        gpuT.style.display = '';
-      } else if (!showGpuU) {
-        gpuT.textContent = '--°C';
-        gpuT.style.color = 'var(--hud-unit, #e2e8f0)';
-        gpuT.style.display = '';
-        _lastHudState.gpuT = '--°C';
-      } else {
-        gpuT.style.display = 'none';
-      }
-    }
-
-    if (divProfileFps) divProfileFps.style.display = (hasProfileGrp && (hasFpsGrp || hasCpuGrp || hasGpuGrp || hasRamGrp)) ? '' : 'none';
-    if (divFpsCpu) divFpsCpu.style.display = (hasFpsGrp && (hasCpuGrp || hasGpuGrp || hasRamGrp)) ? '' : 'none';
-    if (divCpuGpu) divCpuGpu.style.display = (hasCpuGrp && (hasGpuGrp || hasRamGrp)) ? '' : 'none';
-    if (divGpuRam) divGpuRam.style.display = (hasGpuGrp && hasRamGrp) ? '' : 'none';
-  }
-
-  window._hudOverlayHelpers = {
-    computeFrameTimeSparkline: computeFrameTimeSparkline
-  };
-
-  window.updateHudStats = function (data) {
-    if (!data) data = _lastStatsData || {};
-    var profileEl = document.getElementById('profileNameVal');
-    var fpsEl = document.getElementById('fpsVal');
-    var ftEl = document.getElementById('frameTimeVal');
-    var fps1El = document.getElementById('fps1LowVal');
-    var fps01El = document.getElementById('fps01LowVal');
-    var cpuU = document.getElementById('cpuUsageVal');
-    var cpuT = document.getElementById('cpuTempVal');
-    var cpuBarFill = document.getElementById('cpuBarFill');
-    var gpuU = document.getElementById('gpuUsageVal');
-    var gpuT = document.getElementById('gpuTempVal');
-    var gpuBarFill = document.getElementById('gpuBarFill');
-    var ramU = document.getElementById('ramUsageVal');
-    var ramGb = document.getElementById('ramGbVal');
-    var ramBarFill = document.getElementById('ramBarFill');
-
-    var nextProfile = (typeof data.activeGameProfile === 'string') ? data.activeGameProfile.trim() : '';
-    if (profileEl && _lastHudState.profile !== nextProfile) {
-      profileEl.textContent = nextProfile;
-      _lastHudState.profile = nextProfile;
-    }
-
-    var hasLiveFps = data.fps !== null && data.fps !== undefined && Number(data.fps) > 0;
-    var nextFps = hasLiveFps ? String(Math.round(Number(data.fps))) : '--';
-    if (fpsEl && _lastHudState.fps !== nextFps) {
-      fpsEl.textContent = nextFps;
-      _lastHudState.fps = nextFps;
-    }
-
-    var nextFt = (hasLiveFps && data.avgFrameTimeMs !== null && data.avgFrameTimeMs !== undefined && Number(data.avgFrameTimeMs) > 0)
-      ? Number(data.avgFrameTimeMs).toFixed(1)
-      : '--';
-    if (ftEl && _lastHudState.ft !== nextFt) {
-      ftEl.textContent = nextFt;
-      _lastHudState.ft = nextFt;
-    }
-
-    var next1Low = (hasLiveFps && data.fps1Low !== null && data.fps1Low !== undefined && Number(data.fps1Low) > 0)
-      ? String(Math.round(Number(data.fps1Low)))
-      : '--';
-    if (fps1El && _lastHudState.fps1 !== next1Low) {
-      fps1El.textContent = next1Low;
-      _lastHudState.fps1 = next1Low;
-    }
-
-    var next01Low = (hasLiveFps && data.fps01Low !== null && data.fps01Low !== undefined && Number(data.fps01Low) > 0)
-      ? String(Math.round(Number(data.fps01Low)))
-      : '--';
-    if (fps01El && _lastHudState.fps01 !== next01Low) {
-      fps01El.textContent = next01Low;
-      _lastHudState.fps01 = next01Low;
-    }
-
-    if (_activeMetrics.sparkline !== false) {
-      updateFrameTimeSparkline(data, hasLiveFps);
-    }
-
-    var warnEl = document.getElementById('fpsWarn');
-    if (warnEl) {
-      var nextWarn = (nextFps === '--' && data.fpsAdvisory === 'needs-admin') ? 'ADM' : '';
-      if (_lastHudState.warn !== nextWarn) {
-        warnEl.style.display = nextWarn ? 'inline' : 'none';
-        if (nextWarn) {
-          warnEl.textContent = nextWarn;
-          warnEl.title = 'Run as Administrator for standalone ETW FPS tracing';
-        }
-        _lastHudState.warn = nextWarn;
-      }
-    }
-
-    var cpuVal = (data.cpuUsage !== null && data.cpuUsage !== undefined) ? data.cpuUsage : 0;
-    var nextCpuU = cpuVal + '%';
-    if (cpuU && _lastHudState.cpuU !== nextCpuU) {
-      cpuU.textContent = nextCpuU;
-      window.applyMetricTone(cpuU, cpuVal, 'usage');
-      _lastHudState.cpuU = nextCpuU;
-    }
-
-    var nextCpuT = (data.cpuTemp !== null && data.cpuTemp !== undefined) ? (data.cpuTemp + '°C') : '';
-    if (cpuT && nextCpuT && _lastHudState.cpuT !== nextCpuT) {
-      cpuT.textContent = nextCpuT;
-      window.applyMetricTone(cpuT, data.cpuTemp, 'temp');
-      _lastHudState.cpuT = nextCpuT;
-    } else if (cpuT && !nextCpuT && _activeMetrics.cpuUsage !== false) {
-      _lastHudState.cpuT = '';
-    }
-    updateMicroBar(
-      cpuBarFill,
-      _activeMetrics.cpuUsage !== false ? cpuVal : null,
-      _activeMetrics.cpuTemp !== false ? data.cpuTemp : null,
-      'usage'
-    );
-
-    var gpuVal = (data.gpuUsage !== null && data.gpuUsage !== undefined) ? data.gpuUsage : 0;
-    var nextGpuU = gpuVal + '%';
-    if (gpuU && _lastHudState.gpuU !== nextGpuU) {
-      gpuU.textContent = nextGpuU;
-      window.applyMetricTone(gpuU, gpuVal, 'usage');
-      _lastHudState.gpuU = nextGpuU;
-    }
-
-    var nextGpuT = (data.gpuTemp !== null && data.gpuTemp !== undefined) ? (data.gpuTemp + '°C') : '';
-    if (gpuT && nextGpuT && _lastHudState.gpuT !== nextGpuT) {
-      gpuT.textContent = nextGpuT;
-      window.applyMetricTone(gpuT, data.gpuTemp, 'temp');
-      _lastHudState.gpuT = nextGpuT;
-    } else if (gpuT && !nextGpuT && _activeMetrics.gpuUsage !== false) {
-      _lastHudState.gpuT = '';
-    }
-    updateMicroBar(
-      gpuBarFill,
-      _activeMetrics.gpuUsage !== false ? gpuVal : null,
-      _activeMetrics.gpuTemp !== false ? data.gpuTemp : null,
-      'usage'
-    );
-
-    var ramPct = (data.ramUsage !== null && data.ramUsage !== undefined && Number.isFinite(Number(data.ramUsage)))
-      ? Math.max(0, Math.min(100, Math.round(Number(data.ramUsage))))
+    var hasFps = stats.fps !== null && stats.fps !== undefined && Number(stats.fps) > 0;
+    var fpsVal = hasFps ? Math.round(Number(stats.fps)) : null;
+    var ftVal = (hasFps && Number.isFinite(Number(stats.avgFrameTimeMs)) && Number(stats.avgFrameTimeMs) > 0)
+      ? Number(stats.avgFrameTimeMs)
+      : (hasFps ? (1000 / Math.max(1, fpsVal)) : null);
+    var low1 = (hasFps && Number.isFinite(Number(stats.fps1Low)) && Number(stats.fps1Low) > 0)
+      ? Math.round(Number(stats.fps1Low))
       : null;
-    var nextRamU = ramPct !== null ? (ramPct + '%') : '--%';
-    if (ramU && _lastHudState.ramU !== nextRamU) {
-      ramU.textContent = nextRamU;
-      if (ramPct !== null) {
-        window.applyMetricTone(ramU, ramPct, 'ram');
-      } else {
-        ramU.style.color = 'var(--hud-ram, #a5f3fc)';
-      }
-      _lastHudState.ramU = nextRamU;
-    }
-    var usedGbNum = Number(data.usedMemGB);
-    var nextRamGb = (Number.isFinite(usedGbNum) && usedGbNum > 0) ? (usedGbNum.toFixed(1) + 'G') : '';
-    if (ramGb && _lastHudState.ramGb !== nextRamGb) {
-      ramGb.textContent = nextRamGb;
-      ramGb.style.display = nextRamGb ? '' : 'none';
-      _lastHudState.ramGb = nextRamGb;
-    }
-    updateMicroBar(ramBarFill, ramPct !== null ? ramPct : 0, null, 'ram');
+    var low01 = (hasFps && Number.isFinite(Number(stats.fps01Low)) && Number(stats.fps01Low) > 0)
+      ? Math.round(Number(stats.fps01Low))
+      : null;
+    var longest = Number.isFinite(Number(payload.longestFrameMs)) && Number(payload.longestFrameMs) > 0
+      ? Number(payload.longestFrameMs)
+      : (ftVal !== null ? ftVal : null);
 
-    applyMetricVisibility(data);
-  };
+    if (ftVal !== null) {
+      _ftSamples.push(Math.max(1, Math.min(200, ftVal)));
+      if (_ftSamples.length > MAX_SAMPLES) _ftSamples.shift();
+    } else if (_ftSamples.length > 0 && payload.clearHistory) {
+      _ftSamples.length = 0;
+    }
 
-  var _ovResizeRaf = 0;
-  var _pendingForceMeasure = false;
-  function scheduleHudMeasure(force) {
-    if (!window.measureHudRoot || !window.hudBridge || !window.hudBridge.notifySize) return;
-    if (force) _pendingForceMeasure = true;
-    var runMeasure = function (isFinal) {
-      var useForce = Boolean(force || _pendingForceMeasure);
-      var size = window.measureHudRoot();
-      if (!size || size.width <= 0 || size.height <= 0) {
-        if (isFinal) _pendingForceMeasure = false;
-        return;
+    var cpu = (stats.cpuUsage !== null && stats.cpuUsage !== undefined && Number.isFinite(Number(stats.cpuUsage)))
+      ? Math.round(Number(stats.cpuUsage))
+      : null;
+    var gpu = (stats.gpuUsage !== null && stats.gpuUsage !== undefined && Number.isFinite(Number(stats.gpuUsage)))
+      ? Math.round(Number(stats.gpuUsage))
+      : null;
+    var ramPct = (stats.ramUsage !== null && stats.ramUsage !== undefined && Number.isFinite(Number(stats.ramUsage)))
+      ? Math.round(Number(stats.ramUsage))
+      : null;
+    var wholePc = (cpu !== null && gpu !== null) ? Math.round((cpu + gpu) / 2) : (cpu !== null ? cpu : gpu);
+    var busiest = (stats.busiestThreadPct !== null && stats.busiestThreadPct !== undefined && Number.isFinite(Number(stats.busiestThreadPct)))
+      ? Math.round(Number(stats.busiestThreadPct))
+      : null;
+    var usedMemGB = Number(stats.usedMemGB);
+    var totalMemGB = Number(stats.totalMemGB);
+    var hasRamGb = Number.isFinite(usedMemGB) && usedMemGB > 0;
+    var hasTotalGb = Number.isFinite(totalMemGB) && totalMemGB > 0;
+    var srcName = stats.fpsSource ? String(stats.fpsSource).toUpperCase() : 'ETW';
+    var pingVal = (payload.gamePingMs !== null && payload.gamePingMs !== undefined && Number.isFinite(Number(payload.gamePingMs)) && Number(payload.gamePingMs) > 0)
+      ? Math.round(Number(payload.gamePingMs))
+      : null;
+    var cpuTempNum = Number.isFinite(Number(stats.cpuTemp)) && Number(stats.cpuTemp) > 0 ? Math.round(Number(stats.cpuTemp)) : null;
+    var gpuTempNum = Number.isFinite(Number(stats.gpuTemp)) && Number(stats.gpuTemp) > 0 ? Math.round(Number(stats.gpuTemp)) : null;
+
+    var adv = payload.bottleneck || { headline: 'System telemetry ready', hint: 'Launch a game to capture live frame pacing', tone: 'neutral' };
+    var railHex = railColorForHealth(adv.tone, ftVal);
+    if (root) {
+      root.style.setProperty('--hud-rail', railHex);
+    }
+    var gColors = graphColors(ftVal);
+
+    // 1) Compact view (Enigma × Vodka)
+    setText('cFps', fpsVal !== null ? fpsVal : '--');
+    setColor('cFps', fpsColor(fpsVal));
+    setText('cFt', ftVal !== null ? ftVal.toFixed(1) : '--');
+    setColor('cFt', ftColor(ftVal));
+    setText('c1Low', low1 !== null ? low1 : '--');
+    setColor('c1Low', fpsColor(low1));
+    setText('cGpu', gpu !== null ? (gpu + '%') : '--%');
+    setColor('cGpu', gpu !== null ? loadColor(gpu) : '#cbd5e1');
+    setText('cPing', pingVal !== null ? (pingVal + 'ms') : '--ms');
+    setColor('cPing', pingColor(pingVal));
+    setHidden('cPingWrap', pingVal === null);
+
+    // 2) Important view (LMB × Vodka)
+    setText('iFps', fpsVal !== null ? fpsVal : '--');
+    setColor('iFps', fpsColor(fpsVal));
+    setText('iSrcTag', srcName);
+    setText('iFt', ftVal !== null ? (ftVal.toFixed(1) + ' ms') : '-- ms');
+    setColor('iFt', ftColor(ftVal));
+    setText('i1Low', low1 !== null ? low1 : '--');
+    setColor('i1Low', fpsColor(low1));
+    setText('iGpu', gpu !== null ? (gpu + '%') : '--%');
+    setText('iCpu', cpu !== null ? (cpu + '%') : '--%');
+    setText('iRam', ramPct !== null ? (ramPct + '%') : '--%');
+    setColor('iGpu', gpu !== null ? loadColor(gpu) : '#cbd5e1');
+    setColor('iCpu', cpu !== null ? loadColor(cpu) : '#cbd5e1');
+    setColor('iRam', ramPct !== null ? loadColor(ramPct) : '#cbd5e1');
+    setBar('iGpuBar', gpu || 0, loadColor(gpu));
+    setBar('iCpuBar', cpu || 0, loadColor(cpu));
+    setBar('iRamBar', ramPct || 0, loadColor(ramPct));
+    var impGraph = buildAreaGraph(_ftSamples, 274, 22);
+    var impLine = document.getElementById('impSparkLine');
+    var impArea = document.getElementById('impSparkArea');
+    if (impLine) {
+      impLine.setAttribute('points', impGraph.line);
+      impLine.setAttribute('stroke', gColors.stroke);
+    }
+    if (impArea) {
+      impArea.setAttribute('points', impGraph.area);
+      impArea.setAttribute('fill', gColors.fill);
+    }
+
+    // 3) Detailed view (Vodka × LMB × Enigma)
+    setText('dFps', fpsVal !== null ? fpsVal : '--');
+    setColor('dFps', fpsColor(fpsVal));
+    setText('dSrc', srcName + ' · 0-HOOK');
+    setText('dRealSub', (fpsVal !== null ? fpsVal : '--') + ' real FPS');
+    setText('dFt', ftVal !== null ? (ftVal.toFixed(1) + ' ms') : '-- ms');
+    setColor('dFt', ftColor(ftVal));
+    setText('d1Low', low1 !== null ? low1 : '--');
+    setColor('d1Low', fpsColor(low1));
+    setText('d01Low', low01 !== null ? low01 : '--');
+    setColor('d01Low', fpsColor(low01));
+    setText('dLongest', longest !== null ? (longest.toFixed(1) + ' ms') : '-- ms');
+    setColor('dLongest', ftColor(longest));
+    var detGraph = buildAreaGraph(_ftSamples, 250, 54);
+    var detLine = document.getElementById('detSparkLine');
+    var detArea = document.getElementById('detSparkArea');
+    if (detLine) {
+      detLine.setAttribute('points', detGraph.line);
+      detLine.setAttribute('stroke', gColors.stroke);
+    }
+    if (detArea) {
+      detArea.setAttribute('points', detGraph.area);
+      detArea.setAttribute('fill', gColors.fill);
+    }
+    setText('dYMax', detGraph.yMax);
+    setText('dYMid', detGraph.yMid);
+
+    var advWrap = document.getElementById('dAdvWrap');
+    var advEl = document.getElementById('dAdvTitle');
+    if (advWrap) advWrap.dataset.tone = adv.tone || 'neutral';
+    if (advEl) {
+      advEl.textContent = adv.headline || '';
+      advEl.dataset.tone = adv.tone || 'neutral';
+    }
+    setText('dAdvHint', adv.hint || '');
+
+    setBar('dGpuBar', gpu || 0, gpu !== null ? loadColor(gpu) : '#94a3b8');
+    setText('dGpuVal', gpu !== null ? (gpu + '%') : '--%');
+    setColor('dGpuVal', gpu !== null ? loadColor(gpu) : '#cbd5e1');
+    setBar('dCpuBar', cpu || 0, cpu !== null ? loadColor(cpu) : '#94a3b8');
+    setText('dCpuVal', cpu !== null ? (cpu + '%') : '--%');
+    setColor('dCpuVal', cpu !== null ? loadColor(cpu) : '#cbd5e1');
+    setBar('dWholeBar', wholePc || 0, wholePc !== null ? loadColor(wholePc) : '#94a3b8');
+    setText('dWholeVal', wholePc !== null ? (wholePc + '%') : '--%');
+    setColor('dWholeVal', wholePc !== null ? loadColor(wholePc) : '#cbd5e1');
+    setHidden('dBusiestRow', busiest === null);
+    if (busiest !== null) {
+      setBar('dBusiestBar', busiest, loadColor(busiest));
+      setText('dBusiestVal', busiest + '%');
+      setColor('dBusiestVal', loadColor(busiest));
+    }
+    setBar('dRamBar', ramPct || 0, ramPct !== null ? loadColor(ramPct) : '#94a3b8');
+    setText('dRamVal', hasRamGb ? (usedMemGB.toFixed(1) + ' GB') : (ramPct !== null ? (ramPct + '%') : '--'));
+    setColor('dRamVal', ramPct !== null ? loadColor(ramPct) : '#cbd5e1');
+
+    var vramUsed = Number(stats.vramUsedGB);
+    var vramTotal = Number(stats.vramTotalGB);
+    if (Number.isFinite(vramUsed) && vramUsed >= 0 && Number.isFinite(vramTotal) && vramTotal > 0) {
+      var vPct = Math.max(0, Math.min(100, (vramUsed / vramTotal) * 100));
+      setText('dVramText', vramUsed.toFixed(1) + ' of ' + vramTotal.toFixed(1) + ' GB');
+      setColor('dVramText', loadColor(vPct));
+      setHidden('dVramSeg', false);
+      setBar('dVramUsed', vPct, loadColor(vPct));
+      setBar('dVramOther', 0, '#94a3b8');
+    } else {
+      setText('dVramText', 'Driver-managed');
+      setColor('dVramText', '#cbd5e1');
+      setHidden('dVramSeg', true);
+    }
+
+    setText('dCpuTemp', cpuTempNum !== null ? (cpuTempNum + '°C') : '--');
+    setColor('dCpuTemp', tempColor(cpuTempNum));
+    setText('dGpuTemp', gpuTempNum !== null ? (gpuTempNum + '°C') : '--');
+    setColor('dGpuTemp', tempColor(gpuTempNum));
+    setText('dRamPool', hasRamGb && hasTotalGb ? (usedMemGB.toFixed(1) + ' / ' + totalMemGB.toFixed(1) + ' GB') : '--');
+    setHidden('dPingRow', pingVal === null);
+    if (pingVal !== null) {
+      setText('dPing', pingVal + ' ms');
+      setColor('dPing', pingColor(pingVal));
+    }
+    setText('dPipe', hasFps ? 'ETW Live · 0-Hook' : 'Standby · 0-Hook');
+
+    scheduleMeasure();
+  }
+
+  var _raf = 0;
+  function scheduleMeasure() {
+    if (!window.hudBridge || !window.hudBridge.notifySize) return;
+    if (_raf) cancelAnimationFrame(_raf);
+    _raf = requestAnimationFrame(function () {
+      _raf = 0;
+      var root = document.getElementById('deckRoot');
+      if (!root || _mode === 'off') return;
+      var rect = root.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        window.hudBridge.notifySize({
+          width: Math.ceil(rect.width * _scale) + 4,
+          height: Math.ceil(rect.height * _scale) + 4,
+          force: true
+        });
       }
-      if (useForce || Math.abs(size.width - _lastHudState.w) > 0 || Math.abs(size.height - _lastHudState.h) > 0) {
-        _lastHudState.w = size.width;
-        _lastHudState.h = size.height;
-        window.hudBridge.notifySize({ width: size.width, height: size.height, force: useForce });
-      }
-      if (isFinal) _pendingForceMeasure = false;
-    };
-    runMeasure(false);
-    if (_ovResizeRaf) cancelAnimationFrame(_ovResizeRaf);
-    _ovResizeRaf = requestAnimationFrame(function () {
-      _ovResizeRaf = 0;
-      runMeasure(true);
     });
   }
 
   if (window.hudBridge && window.hudBridge.onOverlayPayload) {
-    window.hudBridge.onOverlayPayload(function (payload) {
-      if (!payload) return;
-      var forceMeasure = Boolean(payload.remeasure);
-      var layoutDirty = forceMeasure;
-      if (payload.themeId && payload.themeId !== _lastHudState.theme) {
-        _lastHudState.theme = payload.themeId;
-        window.setOverlayTheme && window.setOverlayTheme(payload.themeId);
-      }
-      if (payload.fontSize && payload.fontSize !== _lastHudState.font) {
-        _lastHudState.font = payload.fontSize;
-        window.setOverlayFontSize && window.setOverlayFontSize(payload.fontSize);
-        layoutDirty = true;
-        forceMeasure = true;
-      }
-      if (payload.displayMeta && typeof payload.displayMeta === 'object') {
-        var nextDispSig = JSON.stringify(payload.displayMeta);
-        if (nextDispSig !== _lastHudState.displaySig) {
-          _lastHudState.displaySig = nextDispSig;
-          window.setOverlayDisplayContext && window.setOverlayDisplayContext(payload.displayMeta);
-          layoutDirty = true;
-          forceMeasure = true;
-        }
-      }
-      if (payload.corner && payload.corner !== _lastHudState.corner) {
-        _lastHudState.corner = payload.corner;
-        window.setOverlayCorner && window.setOverlayCorner(payload.corner);
-        layoutDirty = true;
-        forceMeasure = true;
-      }
-      if (payload.layout && payload.layout !== _lastHudState.layout) {
-        _lastHudState.layout = payload.layout;
-        window.setOverlayLayout && window.setOverlayLayout(payload.layout);
-        layoutDirty = true;
-        forceMeasure = true;
-      }
-      if (payload.opacity !== undefined && payload.opacity !== null) {
-        var nextOpacity = Math.min(1, Math.max(0.4, Number(payload.opacity) || 1));
-        var nextOpStr = String(nextOpacity);
-        if (nextOpStr !== _lastHudState.opacity) {
-          _lastHudState.opacity = nextOpStr;
-          var hudRootEl = document.getElementById('hudRoot');
-          if (hudRootEl) hudRootEl.style.opacity = nextOpStr;
-        }
-      }
-      var metricsChanged = false;
-      if (payload.metrics && typeof payload.metrics === 'object') {
-        var nextSig = JSON.stringify(payload.metrics);
-        if (nextSig !== _lastHudState.metricsSig) {
-          _lastHudState.metricsSig = nextSig;
-          _activeMetrics = {
-            fps: payload.metrics.fps !== false,
-            fps1Low: payload.metrics.fps1Low !== false,
-            fps01Low: Boolean(payload.metrics.fps01Low),
-            frameTimeMs: payload.metrics.frameTimeMs !== false,
-            cpuUsage: payload.metrics.cpuUsage !== false,
-            cpuTemp: payload.metrics.cpuTemp !== false,
-            gpuUsage: payload.metrics.gpuUsage !== false,
-            gpuTemp: payload.metrics.gpuTemp !== false,
-            ram: payload.metrics.ram !== false,
-            gameProfile: payload.metrics.gameProfile !== false,
-            sparkline: payload.metrics.sparkline !== false,
-            microBars: payload.metrics.microBars !== false
-          };
-          metricsChanged = true;
-          layoutDirty = true;
-          forceMeasure = true;
-        }
-      }
-      if (payload.stats) {
-        _lastStatsData = payload.stats;
-        window.updateHudStats(payload.stats);
-        layoutDirty = true;
-      } else if (metricsChanged) {
-        window.updateHudStats(_lastStatsData);
-      }
-      if (layoutDirty) {
-        scheduleHudMeasure(forceMeasure);
-      }
-    });
+    window.hudBridge.onOverlayPayload(updatePayload);
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
-    applyMetricVisibility(_lastStatsData);
-    scheduleHudMeasure(true);
-  });
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(function () {
-      scheduleHudMeasure(true);
-    }).catch(function () {});
-  }
+  document.addEventListener('DOMContentLoaded', scheduleMeasure);
 })();

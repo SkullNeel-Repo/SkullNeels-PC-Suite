@@ -901,6 +901,17 @@ const CHANNEL_VALIDATORS = {
         }
       }
     }
+    if (partial.statsHudMode !== undefined) {
+      if (typeof partial.statsHudMode !== 'string' || !['off', 'compact', 'important', 'detailed'].includes(partial.statsHudMode)) {
+        return fail('statsHudMode must be off, compact, important, or detailed.');
+      }
+    }
+    if (partial.statsHudScale !== undefined) {
+      const sc = Number(partial.statsHudScale);
+      if (!Number.isFinite(sc) || sc < 0.75 || sc > 1.5) {
+        return fail('statsHudScale must be a finite number between 0.75 and 1.5.');
+      }
+    }
     if (partial.statsHudLayout !== undefined) {
       if (typeof partial.statsHudLayout !== 'string' || !['horizontal', 'vertical', 'side-stack'].includes(partial.statsHudLayout)) {
         return fail('statsHudLayout must be horizontal, vertical, or side-stack.');
