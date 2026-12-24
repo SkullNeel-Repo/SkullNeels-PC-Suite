@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { execFile } = require('child_process');
+const { StringDecoder } = require('string_decoder');
 const {
   isProtectedProcessName,
   isProtectedPath,
@@ -12,7 +13,8 @@ const { getRigProfile } = require('./rig-profile');
 const { getSafetyMetadata } = require('./safety-metadata');
 
 const WINGET_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{1,127}$/;
-const UNSTABLE_RELEASE_REGEX = /\b(alpha|beta|rc\d*|preview|canary|nightly|dev|insiders|ptb|pre)\b/i;
+const WINGET_SOURCE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,31}$/;
+const UNSTABLE_RELEASE_REGEX = /(?:^|[\s\-_.])(alpha|beta|rc\d*|preview|canary|nightly|dev|insiders|ptb|pre)(?:$|[\s.\-_0-9])/i;
 const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07/g;
 const SEPARATOR_LINE_REGEX = /^-{10,}\s*$/;
 const SPINNER_OR_BAR_REGEX = /^(?:[\s\\|/=]{1,16}|[\s\-\\|/]{1,10}|[\s█▓▒░▄▀■]+(?:\d{1,3}%\s*)?)$/;
@@ -348,6 +350,7 @@ async function loadAdvisories(options = {}) {
     ? Math.min(ADVISORY_FETCH_TIMEOUT_MS, Math.max(100, options.advisoryTimeoutMs))
     : ADVISORY_FETCH_TIMEOUT_MS;
 
+  let timeoutId = null;
   try {
     const remotePromise = typeof options.httpsGetFn === 'function'
       ? Promise.resolve(options.httpsGetFn(targetUrl, timeoutMs))
@@ -355,7 +358,9 @@ async function loadAdvisories(options = {}) {
 
     const remoteData = await Promise.race([
       remotePromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Advisory refresh timeout')), timeoutMs))
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Advisory refresh timeout')), timeoutMs);
+      })
     ]);
 
     if (isValidAdvisoriesPayload(remoteData)) {
@@ -364,7 +369,9 @@ async function loadAdvisories(options = {}) {
       }
       return { ...remoteData, source: 'remote' };
     }
-  } catch {}
+  } catch {} finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 
   return { ...bundled, source: 'bundled' };
 }
@@ -1031,6 +1038,18 @@ function parseProgressChunk(chunkText) {
   return { line: latestLine, percent, stage };
 }
 
+function killChildProcessTree(child) {
+  if (!child) return;
+  const pid = Number(child.pid);
+  if (process.platform === 'win32' && Number.isInteger(pid) && pid > 0) {
+    try {
+      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 4000 }, () => {});
+      return;
+    } catch {}
+  }
+  try { child.kill?.(); } catch {}
+}
+
 /**
  * Aborts any active Winget package update process cleanly.
  */
@@ -1218,7 +1237,7 @@ async function updateWingetPackage(id, options = {}, onProgress) {
   const pkgVersion = typeof options?.version === 'string' ? options.version : '';
   const pkgAvailable = typeof options?.available === 'string' ? options.available : '';
   const rawSource = typeof options?.source === 'string' ? options.source.trim() : '';
-  const safeSource = /^[a-zA-Z0-9._-]{2,32}$/.test(rawSource) ? rawSource : '';
+  const safeSource = WINGET_SOURCE_REGEX.test(rawSource) ? rawSource : '';
 
   if (isProtectedWingetPackage(id, pkgName)) {
     return {
@@ -1240,7 +1259,7 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     };
   }
 
-  const diskInfo = checkSystemDriveFreeSpaceSync(options);
+  const diskInfo = await checkSystemDriveFreeSpace(options);
   if (diskInfo.lowDiskSpace) {
     return {
       success: false,
@@ -1254,7 +1273,12 @@ async function updateWingetPackage(id, options = {}, onProgress) {
 
   const advisoriesData = options.advisoriesData && isValidAdvisoriesPayload(options.advisoriesData)
     ? options.advisoriesData
-    : loadBundledAdvisories(options.bundledPath || BUNDLED_ADVISORIES_PATH);
+    : (remoteAdvisoryCache && (Date.now() - remoteAdvisoryCache.fetchedAt) < ADVISORY_CACHE_TTL_MS && isValidAdvisoriesPayload(remoteAdvisoryCache.data)
+      ? remoteAdvisoryCache.data
+      : await loadAdvisories({
+          ...options,
+          skipNetwork: options.skipNetwork ?? (typeof options.execFileFn === 'function' && !options.advisoryUrl && !options.httpsGetFn && !options.refreshAdvisories)
+        }));
   const classified = classifyWingetPackage(
     { id, name: pkgName, version: pkgVersion, available: pkgAvailable, source: safeSource || 'winget' },
     options.rigProfile || null,
@@ -1348,7 +1372,7 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     };
 
     const onAbort = () => {
-      try { child?.kill?.(); } catch {}
+      killChildProcessTree(child);
       emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted update for ${id}.` });
       finish({
         success: false,
@@ -1360,6 +1384,8 @@ async function updateWingetPackage(id, options = {}, onProgress) {
     controller.signal.addEventListener('abort', onAbort, { once: true });
 
     try {
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
       child = execFileFn(
         'winget.exe',
         args,
@@ -1372,13 +1398,23 @@ async function updateWingetPackage(id, options = {}, onProgress) {
         async (err, stdout, stderr) => {
           const outText = String(stdout || '');
           const errText = String(stderr || '');
-          if (controller.signal.aborted || err?.name === 'AbortError' || err?.killed) {
+          if (controller.signal.aborted || err?.name === 'AbortError') {
             emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted update for ${id}.` });
             return finish({
               success: false,
               aborted: true,
               id,
               error: 'Package update aborted by user.'
+            });
+          }
+          if (err?.killed) {
+            const msg = 'Package update timed out waiting for winget.exe to finish.';
+            emitProgress({ id, stage: 'failed', percent: null, line: msg });
+            return finish({
+              success: false,
+              timedOut: true,
+              id,
+              error: msg
             });
           }
           if (err) {
@@ -1430,7 +1466,8 @@ async function updateWingetPackage(id, options = {}, onProgress) {
       if (child && child.stdout && typeof child.stdout.on === 'function') {
         child.stdout.on('data', (chunk) => {
           if (controller.signal.aborted) return;
-          const info = parseProgressChunk(chunk.toString('utf8'));
+          const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : String(chunk || '');
+          const info = parseProgressChunk(text);
           if (info.line || info.percent !== null) {
             emitProgress({
               id,
@@ -1444,7 +1481,8 @@ async function updateWingetPackage(id, options = {}, onProgress) {
       if (child && child.stderr && typeof child.stderr.on === 'function') {
         child.stderr.on('data', (chunk) => {
           if (controller.signal.aborted) return;
-          const info = parseProgressChunk(chunk.toString('utf8'));
+          const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : String(chunk || '');
+          const info = parseProgressChunk(text);
           if (info.line) {
             emitProgress({
               id,
@@ -1506,8 +1544,11 @@ function validateCustomInstallPath(rawPath) {
   if (/^[a-z]:$/.test(lower) || /^[a-z]:\\$/.test(lower)) {
     return { valid: false, normalized: '', error: 'Choose a dedicated subfolder rather than a bare drive root.' };
   }
-  if (PROTECTED_INSTALL_ROOTS.has(lower) || /^[a-z]:\\windows(?:\\|$)/.test(lower)) {
+  if (PROTECTED_INSTALL_ROOTS.has(lower) || /^[a-z]:\\(?:windows|program files|program files \(x86\)|programdata|users)(?:\\|$)/.test(lower)) {
     return { valid: false, normalized: '', error: 'Choose a dedicated subfolder inside Program Files or another drive, not an OS root folder.' };
+  }
+  if (/[\\/](?:[^\\/]*~\d+)(?:[\\/]|$)/.test(normalized)) {
+    return { valid: false, normalized: '', error: 'Short 8.3 path aliases are not allowed for custom install paths.' };
   }
   if (INSTALL_DISALLOWED_SYSTEM_OR_AC_REGEX.test(normalized)) {
     return { valid: false, normalized: '', error: 'Install path overlaps a protected Windows system or anti-cheat directory.' };
@@ -1516,7 +1557,7 @@ function validateCustomInstallPath(rawPath) {
 }
 
 function buildWingetInstallArgs(id, options = {}) {
-  const safeSource = /^[a-zA-Z0-9._-]{2,32}$/.test(String(options.source || '').trim())
+  const safeSource = WINGET_SOURCE_REGEX.test(String(options.source || '').trim())
     ? String(options.source).trim()
     : '';
   const interactive = Boolean(options.interactive);
@@ -1556,13 +1597,13 @@ async function installWingetPackage(id, options = {}, onProgress) {
   }
 
   const pkgName = typeof options?.name === 'string' ? options.name : id;
-  if (isKernelAntiCheatInstallBlock(id, pkgName)) {
+  if (isKernelAntiCheatInstallBlock(id, pkgName) || isProtectedWingetPackage(id, pkgName)) {
     return {
       success: false,
       protected: true,
       refused: true,
       id,
-      error: `Refused: "${pkgName}" cannot be installed standalone because kernel anti-cheat modules must only be managed by official game clients.`
+      error: `Refused: "${pkgName}" is protected by anti-cheat, game launcher, or security policy.`
     };
   }
 
@@ -1586,7 +1627,7 @@ async function installWingetPackage(id, options = {}, onProgress) {
     };
   }
 
-  const diskInfo = checkSystemDriveFreeSpaceSync(options);
+  const diskInfo = await checkSystemDriveFreeSpace(options);
   if (diskInfo.lowDiskSpace && !options.ignoreLowDisk) {
     return {
       success: false,
@@ -1658,7 +1699,7 @@ async function installWingetPackage(id, options = {}, onProgress) {
       };
 
       const onAbort = () => {
-        try { child?.kill?.(); } catch {}
+        killChildProcessTree(child);
         emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted install for ${pkgName}.` });
         finish({
           success: false,
@@ -1670,6 +1711,8 @@ async function installWingetPackage(id, options = {}, onProgress) {
       controller.signal.addEventListener('abort', onAbort, { once: true });
 
       try {
+        const stdoutDecoder = new StringDecoder('utf8');
+        const stderrDecoder = new StringDecoder('utf8');
         child = execFileFn(
           'winget.exe',
           args,
@@ -1683,13 +1726,23 @@ async function installWingetPackage(id, options = {}, onProgress) {
             const outText = String(stdout || '');
             const errText = String(stderr || '');
             const combined = `${outText}\n${errText}`;
-            if (controller.signal.aborted || err?.name === 'AbortError' || err?.killed) {
+            if (controller.signal.aborted || err?.name === 'AbortError') {
               emitProgress({ id, stage: 'aborted', percent: null, line: `Aborted install for ${pkgName}.` });
               return finish({
                 success: false,
                 aborted: true,
                 id,
                 error: 'Package installation aborted by user.'
+              });
+            }
+            if (err?.killed) {
+              const msg = 'Package installation timed out waiting for winget.exe to finish.';
+              emitProgress({ id, stage: 'failed', percent: null, line: msg });
+              return finish({
+                success: false,
+                timedOut: true,
+                id,
+                error: msg
               });
             }
 
@@ -1700,8 +1753,7 @@ async function installWingetPackage(id, options = {}, onProgress) {
               // Already installed or newer version present -> treat cleanly as installed
               if (
                 decoded.hexCode === '0x8A15010D' ||
-                decoded.hexCode === '0x8A15002B' ||
-                /found an existing package already installed|already installed|no available upgrade found/i.test(combined)
+                /found an existing package already installed|already installed/i.test(combined)
               ) {
                 const msg = `${pkgName} is already installed.`;
                 emitProgress({ id, stage: 'completed', percent: 100, line: msg });
@@ -1763,7 +1815,8 @@ async function installWingetPackage(id, options = {}, onProgress) {
         if (child && child.stdout && typeof child.stdout.on === 'function') {
           child.stdout.on('data', (chunk) => {
             if (controller.signal.aborted) return;
-            const info = parseProgressChunk(chunk.toString('utf8'));
+            const text = Buffer.isBuffer(chunk) ? stdoutDecoder.write(chunk) : String(chunk || '');
+            const info = parseProgressChunk(text);
             if (info.line || info.percent !== null) {
               emitProgress({
                 id,
@@ -1777,7 +1830,8 @@ async function installWingetPackage(id, options = {}, onProgress) {
         if (child && child.stderr && typeof child.stderr.on === 'function') {
           child.stderr.on('data', (chunk) => {
             if (controller.signal.aborted) return;
-            const info = parseProgressChunk(chunk.toString('utf8'));
+            const text = Buffer.isBuffer(chunk) ? stderrDecoder.write(chunk) : String(chunk || '');
+            const info = parseProgressChunk(text);
             if (info.line) {
               emitProgress({
                 id,
@@ -1811,7 +1865,7 @@ async function installWingetPackage(id, options = {}, onProgress) {
     (
       res.hexCode === '0x8A150010' ||
       res.hexCode === '0x8A150006' ||
-      /location|directory|not support|argument/i.test(`${res.error || ''} ${res.stdout || ''} ${res.stderr || ''}`)
+      /(?:--location|custom\s+(?:location|install(?:ation)?\s+(?:path|dir|directory|folder))).*(?:not\s+support|unrecognized|unknown|invalid|cannot|ignored)|(?:does\s+not\s+support|unsupported)\s+(?:custom\s+)?(?:location|install(?:ation)?\s+(?:path|dir|directory|folder))/i.test(`${res.error || ''} ${res.stdout || ''} ${res.stderr || ''}`)
     )
   ) {
     emitProgress({

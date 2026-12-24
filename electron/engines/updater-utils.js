@@ -1,6 +1,9 @@
 const path = require('path');
 const { isPrivateOrRestrictedHost } = require('./system-info');
 
+const REPO_SLUG = 'SkullNeel-Repo/SkullNeels-PC-Suite';
+const REPO_SLUG_LOWER = REPO_SLUG.toLowerCase();
+
 const ALLOWED_RELEASE_HOSTS = new Set([
   'api.github.com',
   'github.com',
@@ -84,7 +87,15 @@ function isAllowedReleaseUrl(rawUrl) {
     if (parsed.port && parsed.port !== '443') return false;
     const host = parsed.hostname.toLowerCase();
     if (!host || isPrivateOrRestrictedHost(host)) return false;
-    return ALLOWED_RELEASE_HOSTS.has(host);
+    if (!ALLOWED_RELEASE_HOSTS.has(host)) return false;
+    const pathnameLower = parsed.pathname.toLowerCase();
+    if (host === 'api.github.com') {
+      return pathnameLower.startsWith(`/repos/${REPO_SLUG_LOWER}/`);
+    }
+    if (host === 'github.com') {
+      return pathnameLower.startsWith(`/${REPO_SLUG_LOWER}/`);
+    }
+    return true;
   } catch {
     return false;
   }
@@ -92,6 +103,8 @@ function isAllowedReleaseUrl(rawUrl) {
 
 function parseSha256Sums(sumsText, expectedFilename) {
   const map = {};
+  const seenLower = new Set();
+  const duplicateLower = new Set();
   if (typeof sumsText === 'string' && sumsText.trim()) {
     for (const rawLine of sumsText.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -103,6 +116,17 @@ function parseSha256Sums(sumsText, expectedFilename) {
       const rawName = match[2].trim();
       const baseName = path.posix.basename(rawName.replace(/\\/g, '/').replace(/^\.\//, ''));
       if (baseName) {
+        const lowerKey = baseName.toLowerCase();
+        if (seenLower.has(lowerKey)) {
+          duplicateLower.add(lowerKey);
+          for (const existingKey of Object.keys(map)) {
+            if (existingKey.toLowerCase() === lowerKey) {
+              delete map[existingKey];
+            }
+          }
+          continue;
+        }
+        seenLower.add(lowerKey);
         map[baseName] = digest;
       }
     }
@@ -111,8 +135,9 @@ function parseSha256Sums(sumsText, expectedFilename) {
   if (expectedFilename !== undefined) {
     const target = path.posix.basename(String(expectedFilename || '').replace(/\\/g, '/').trim());
     if (!target) return null;
-    if (map[target]) return map[target];
     const lowerTarget = target.toLowerCase();
+    if (duplicateLower.has(lowerTarget)) return null;
+    if (map[target]) return map[target];
     for (const [k, v] of Object.entries(map)) {
       if (k.toLowerCase() === lowerTarget) return v;
     }
@@ -202,6 +227,7 @@ function parseReleaseNotes(markdownBody) {
 }
 
 module.exports = {
+  REPO_SLUG,
   ALLOWED_RELEASE_HOSTS,
   parseSemver,
   normalizeVersionString,

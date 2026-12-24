@@ -62,7 +62,75 @@ function redactWifiKeys(text) {
   if (typeof text !== 'string') return text;
   let out = text;
   out = out.replace(/<keyMaterial>[\s\S]*?<\/keyMaterial>/gi, '<keyMaterial><REDACTED_WIFI_KEY></keyMaterial>');
-  out = out.replace(/(Key\s*Content\s*:\s*)([^\r\n"]+)/gi, '$1<REDACTED_WIFI_KEY>');
+  out = out.replace(
+    /((?:\b(?:Key\s*Content|Schlüsselinhalt|Contenu\s+de\s+la\s+clé|Contenido\s+de\s+la\s+clave|Conteúdo\s+da\s+chave|Contenuto\s+chiave|Содержимое\s+ключа|Zawartość\s+klucza|Sleutelinhoud|Anahtar\s+İçeriği))\s*[:=]\s*)([^\r\n"]+)/gi,
+    '$1<REDACTED_WIFI_KEY>'
+  );
+  return out;
+}
+
+const WELL_KNOWN_DOH_HOSTS = new Set([
+  'cloudflare-dns.com',
+  'security.cloudflare-dns.com',
+  'family.cloudflare-dns.com',
+  'dns.google',
+  'dns.quad9.net',
+  'dns.adguard-dns.com',
+  'doh.opendns.com',
+  'freedns.controld.com',
+  'dns.nextdns.io'
+]);
+
+function redactPrivateDohTokens(text) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/https?:\/\/([a-z0-9.-]+)(\/[^\s"'`<>)]+)/gi, (match, host, rest) => {
+    const h = String(host || '').toLowerCase();
+    if (WELL_KNOWN_DOH_HOSTS.has(h) || h === 'link-ip.nextdns.io') return match;
+    if (/dns|doh|dns-query/i.test(h) || /\/dns-query\//i.test(rest)) {
+      return match.replace(rest, '/<REDACTED_DOH_TOKEN>');
+    }
+    return match;
+  });
+}
+
+function redactCredentialsAndTokens(text) {
+  if (typeof text !== 'string') return text;
+  let out = text;
+  // URL userinfo (scheme://user:pass@host)
+  out = out.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^@\s/"'<>:]+:[^@\s/"'<>]+)@/g, '$1<REDACTED>@');
+  // Bearer tokens
+  out = out.replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1<REDACTED>');
+  // CLI flags (--token=, --api-key=, --password=, --secret=)
+  out = out.replace(/(--(?:token|api[-_]?key|auth[-_]?token|password|secret)\s*[=:]\s*["']?)([^\s"'`<>]+)/gi, '$1<REDACTED>');
+  // Key-value credentials (apiKey=, password=, access_token=, etc.)
+  out = out.replace(
+    /(\b(?:api[-_]?key|auth[-_]?token|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passphrase|pwd|secret)\s*[:=]\s*["']?)([^\s"'`,;&<>)]+)/gi,
+    '$1<REDACTED>'
+  );
+  return out;
+}
+
+function redactEmails(text) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<REDACTED_EMAIL>');
+}
+
+function redactHostname(text, extraHostnames = []) {
+  if (typeof text !== 'string') return text;
+  let out = text;
+  const hosts = new Set();
+  try {
+    const h = os.hostname();
+    if (h) hosts.add(h);
+  } catch {}
+  for (const raw of extraHostnames) {
+    if (typeof raw === 'string' && raw.trim()) hosts.add(raw.trim());
+  }
+  for (const h of hosts) {
+    if (h.length < 2 || h.toLowerCase() === 'localhost') continue;
+    const escaped = h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, 'gi'), '<REDACTED_HOST>');
+  }
   return out;
 }
 
@@ -94,7 +162,7 @@ function redactKnownPublicIps(text, knownPublicIps = []) {
     const ip = typeof rawIp === 'string' ? rawIp.trim() : '';
     if (!ip || ip === 'Unknown' || ip === 'Unavailable' || ip === 'Offline / Unreachable') continue;
     const escaped = ip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(escaped, 'g'), '<REDACTED>');
+    out = out.replace(new RegExp(`(?<![0-9A-Za-z:.])${escaped}(?![0-9A-Za-z:.])`, 'g'), '<REDACTED>');
   }
   out = out.replace(/(\bip\s*=\s*)([^\s\r\n"'\\]+)/gi, '$1<REDACTED>');
   return out;
@@ -114,7 +182,11 @@ function sanitizeDiagnosticText(rawText, options = {}) {
   let out = rawText;
   out = redactWifiKeys(out);
   out = redactNextDnsSecrets(out);
+  out = redactPrivateDohTokens(out);
+  out = redactCredentialsAndTokens(out);
+  out = redactEmails(out);
   out = redactWindowsUsernames(out, extraUsers);
+  out = redactHostname(out, options.extraHostnames || []);
   out = redactMacAddress(out);
   if (!options.includePublicIp) {
     out = redactKnownPublicIps(out, options.knownPublicIps || []);
@@ -126,7 +198,7 @@ function sanitizeValue(value, options = {}, keyName = '') {
   if (value === null || value === undefined) return value;
 
   if (keyName) {
-    if (/^(?:keyMaterial|wifiKey|password|passphrase|psk|preSharedKey|keyContent)$/i.test(keyName)) {
+    if (/^(?:keyMaterial|wifiKey|password|passphrase|psk|preSharedKey|keyContent|secret|clientSecret|apiKey|api_key|accessToken|refreshToken|authToken|bearerToken|token|authorization|cookie|setCookie|privateKey|sessionId|pwd)$/i.test(keyName)) {
       return '<REDACTED_WIFI_KEY>';
     }
     if (/^(?:linkIpUrl|linkedIpUrl|nextdnsSecret|nextdnsLinkedIpUrl)$/i.test(keyName)) {
@@ -135,11 +207,17 @@ function sanitizeValue(value, options = {}, keyName = '') {
     if (/^(?:profileId|nextdnsProfile|nextdnsProfileId)$/i.test(keyName)) {
       return value ? '<REDACTED_NEXTDNS_ID>' : value;
     }
-    if (/^(?:publicIp|clientIp|externalIp)$/i.test(keyName) && !options.includePublicIp) {
+    if (/^(?:publicIp|clientIp|externalIp|srcIp|srcIP)$/i.test(keyName) && !options.includePublicIp) {
       return '<REDACTED>';
     }
     if (/^(?:username|userName|accountName)$/i.test(keyName)) {
       return '<REDACTED>';
+    }
+    if (/^(?:hostname|hostName|computerName|machineName)$/i.test(keyName)) {
+      return '<REDACTED_HOST>';
+    }
+    if (/^(?:email|userEmail|emailAddress)$/i.test(keyName)) {
+      return '<REDACTED_EMAIL>';
     }
     if (/^(?:mac|macAddress|bssid|physicalAddress)$/i.test(keyName) && typeof value === 'string') {
       return redactMacAddress(value);
@@ -366,17 +444,27 @@ async function generateDiagnosticReport(options = {}) {
       osRelease: sysStats?.osRelease || os.release(),
       uptimeHours: sysStats?.uptimeHours || (os.uptime() / 3600).toFixed(1)
     },
-    antiCheatPolicy: {
-      policyDocument: 'ANTI_CHEAT_POLICY.md',
-      userModeOnly: true,
-      zeroKernelDrivers: true,
-      zeroInjectionOrHooks: true,
-      overlayIsolation: true,
-      antiCheatGuardActive: true,
-      driverFreeTelemetry: hwLatest?.driverFree !== false,
-      sha256VerifiedHelper: shaStatus.valid64Hex,
-      etwStatus: hwLatest?.etwStatus ?? -1
-    },
+    antiCheatPolicy: (() => {
+      const policyDocPath = path.join(__dirname, '..', '..', 'ANTI_CHEAT_POLICY.md');
+      const policyDocPresent = fs.existsSync(policyDocPath);
+      let guardActive = false;
+      try {
+        const acg = require('./anticheat-guard');
+        guardActive = typeof acg.isProtectedProcessName === 'function' && typeof acg.isProtectedPath === 'function';
+      } catch {}
+      const driverFree = hwLatest ? hwLatest.driverFree !== false : null;
+      return {
+        policyDocument: policyDocPresent ? 'ANTI_CHEAT_POLICY.md' : null,
+        userModeOnly: Boolean(driverFree !== false && guardActive),
+        zeroKernelDrivers: driverFree !== false,
+        zeroInjectionOrHooks: Boolean(policyDocPresent && guardActive),
+        overlayIsolation: Boolean(policyDocPresent),
+        antiCheatGuardActive: guardActive,
+        driverFreeTelemetry: driverFree !== false,
+        sha256VerifiedHelper: shaStatus.valid64Hex,
+        etwStatus: hwLatest?.etwStatus ?? -1
+      };
+    })(),
     hardware: rig || {
       cpu: { name: sysStats?.cpuModel || 'Unknown CPU', cores: 0, logicalProcessors: sysStats?.cpuCores || 0, architecture: os.arch() },
       ram: { totalGB: Number(sysStats?.totalMemGB) || 0, speedMHz: null, memoryType: 'Unknown', moduleCount: 0 },

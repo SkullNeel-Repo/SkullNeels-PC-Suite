@@ -4,7 +4,8 @@ const https = require('https');
 const dns = require('dns');
 const crypto = require('crypto');
 const net = require('net');
-const { runPowerShell, escapePsSingle, classifyIpScope, safeStr, safeStrArray } = require('./system-info');
+const { runPowerShell, escapePsSingle, classifyIpScope, isPrivateOrRestrictedHost, safeStr, safeStrArray } = require('./system-info');
+const { parseLastJsonPayload, writeJsonAtomicSync, readJsonResilientSync, readPackageVersionSafe } = require('./engine-utils');
 const { loadCustomProfiles } = require('./dns');
 const appPaths = require('./app-paths');
 
@@ -31,11 +32,27 @@ const PROVIDER_LABELS = {
   isp_dhcp: 'Router / ISP Default'
 };
 
+function safeDnsLookup(hostname, opts, callback) {
+  const cb = typeof opts === 'function' ? opts : callback;
+  const lookupOpts = typeof opts === 'object' && opts ? opts : {};
+  dns.lookup(hostname, lookupOpts, (err, address, family) => {
+    if (err) return cb(err);
+    const addrs = Array.isArray(address) ? address.map(a => (a && typeof a === 'object' ? a.address : a)) : [address];
+    for (const addr of addrs) {
+      if (!addr || isPrivateOrRestrictedHost(String(addr))) {
+        return cb(new Error(`Blocked DNS rebinding to restricted/private address: ${addr}`));
+      }
+    }
+    cb(null, address, family);
+  });
+}
+
 /**
- * Performs an HTTPS GET request with strict socket timeout and clean abort.
+ * Performs an HTTPS GET request with strict socket timeout, DNS-rebinding guard, body cap, and clean abort.
  */
 function httpsGet(url, options = {}) {
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 4500;
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 256 * 1024;
   return new Promise((resolve) => {
     let settled = false;
     const done = (payload) => {
@@ -45,15 +62,33 @@ function httpsGet(url, options = {}) {
       }
     };
 
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || isPrivateOrRestrictedHost(parsed.hostname)) {
+        return done({ success: false, error: 'Blocked non-HTTPS or restricted/private URL', data: '' });
+      }
+    } catch {
+      return done({ success: false, error: 'Invalid URL', data: '' });
+    }
+
     const req = https.get(url, {
       timeout: timeoutMs,
+      lookup: safeDnsLookup,
       headers: {
-        'User-Agent': `SkullNeelsPCSuite/${require('./engine-utils').readPackageVersionSafe()} (Windows NT 10.0; Win64; x64)`,
+        'User-Agent': `SkullNeelsPCSuite/${readPackageVersionSafe()} (Windows NT 10.0; Win64; x64)`,
         ...(options.headers || {})
       }
     }, (res) => {
       let data = '';
-      res.on('data', chunk => { data += chunk; });
+      let bytes = 0;
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > maxBytes) {
+          req.destroy(new Error('Response body exceeded safety cap'));
+          return done({ success: false, error: 'Response body exceeded safety cap', data: '' });
+        }
+        data += chunk;
+      });
       res.on('end', () => {
         done({ success: res.statusCode >= 200 && res.statusCode < 300, statusCode: res.statusCode, data });
       });
@@ -170,7 +205,7 @@ function detectExpectedProvider({ activeIpv4 = [], activeIpv6 = [], dohTemplate 
   if (
     profileProv.includes('nextdns') ||
     tpl.includes('nextdns.io') ||
-    v4.some(ip => ip.startsWith('45.90.')) ||
+    v4.some(ip => ip.startsWith('45.90.28.') || ip.startsWith('45.90.30.')) ||
     v6.some(ip => ip.startsWith('2a07:a8c'))
   ) {
     return 'nextdns';
@@ -263,7 +298,8 @@ function parseAkahelpTxtRecords(records) {
 
 async function lookupIpAsn(ip, httpGetFn = httpsGet) {
   const cleanIp = String(ip ?? '').trim().split('%')[0];
-  if (!net.isIP(cleanIp)) return null;
+  const scope = classifyIpScope(cleanIp);
+  if (!scope.isValid || !scope.isPublic) return null;
 
   // 1. ipinfo.io
   const r1 = await httpGetFn(`https://ipinfo.io/${encodeURIComponent(cleanIp)}/json`, { timeoutMs: 3000 });
@@ -410,7 +446,8 @@ async function probeAkahelpOsResolver(deps = {}) {
   try {
     const psRes = await psRunner(script, { timeoutMs: 4500 });
     if (!psRes?.stdout) return { ok: false, resolvers: [], clientIp: null };
-    const parsed = JSON.parse(psRes.stdout);
+    const parsed = parseLastJsonPayload(psRes.stdout, null);
+    if (!parsed) return { ok: false, resolvers: [], clientIp: null };
     const { resolvers, clientIp } = parseAkahelpTxtRecords(parsed);
     return {
       ok: resolvers.length > 0,
@@ -450,15 +487,41 @@ async function getLocalDnsState(adapterName, deps = {}) {
     }
     $allIps = @($ipv4 + $ipv6)
 
-    $dohFlags = 0
+    $dohFlags = [int64]0
+    $doh4Active = $false
+    $doh6Active = $false
     $dohTemplate = ""
     if ($guid) {
-      $dohKeys = Get-ChildItem -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings" -Recurse -ErrorAction SilentlyContinue
-      foreach ($k in $dohKeys) {
-        $prop = Get-ItemProperty -LiteralPath $k.PsPath -ErrorAction SilentlyContinue
-        if ($prop.DohFlags) { $dohFlags = [int]$prop.DohFlags }
-        if ($prop.DohTemplate) { $dohTemplate = [string]$prop.DohTemplate }
+      $baseDohPath = "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$guid\\DohInterfaceSettings"
+      $doh4Count = 0
+      foreach ($ip in $ipv4) {
+        $k4 = "$baseDohPath\\Doh\\$ip"
+        if (Test-Path -LiteralPath $k4) {
+          $prop = Get-ItemProperty -LiteralPath $k4 -ErrorAction SilentlyContinue
+          $flagVal = if ($null -ne $prop.DohFlags) { [int64]$prop.DohFlags } else { [int64]0 }
+          if ($flagVal -gt 0) {
+            $doh4Count++
+            if ($flagVal -gt $dohFlags) { $dohFlags = $flagVal }
+          }
+          if (-not $dohTemplate -and $prop.DohTemplate) { $dohTemplate = [string]$prop.DohTemplate }
+        }
       }
+      if ($ipv4.Count -gt 0 -and $doh4Count -eq $ipv4.Count) { $doh4Active = $true }
+
+      $doh6Count = 0
+      foreach ($ip in $ipv6) {
+        $k6 = "$baseDohPath\\Doh6\\$ip"
+        if (Test-Path -LiteralPath $k6) {
+          $prop = Get-ItemProperty -LiteralPath $k6 -ErrorAction SilentlyContinue
+          $flagVal = if ($null -ne $prop.DohFlags) { [int64]$prop.DohFlags } else { [int64]0 }
+          if ($flagVal -gt 0) {
+            $doh6Count++
+            if ($flagVal -gt $dohFlags) { $dohFlags = $flagVal }
+          }
+          if (-not $dohTemplate -and $prop.DohTemplate) { $dohTemplate = [string]$prop.DohTemplate }
+        }
+      }
+      if ($ipv6.Count -gt 0 -and $doh6Count -eq $ipv6.Count) { $doh6Active = $true }
     }
 
     $allowFallback = $null
@@ -479,7 +542,9 @@ async function getLocalDnsState(adapterName, deps = {}) {
     [PSCustomObject]@{
       IPv4 = $ipv4
       IPv6 = $ipv6
-      DohFlags = $dohFlags
+      DohFlags = [int64]$dohFlags
+      Doh4Active = $doh4Active
+      Doh6Active = $doh6Active
       DohTemplate = $dohTemplate
       AllowFallbackToUdp = $allowFallback
       AutoUpgrade = $autoUpgrade
@@ -491,12 +556,14 @@ async function getLocalDnsState(adapterName, deps = {}) {
   try {
     const psRes = await psRunner(script, { timeoutMs: 6000 });
     if (psRes?.stdout) {
-      const parsed = JSON.parse(psRes.stdout);
+      const parsed = parseLastJsonPayload(psRes.stdout, null);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return {
           IPv4: safeStrArray(parsed.IPv4),
           IPv6: safeStrArray(parsed.IPv6),
           DohFlags: Number(parsed.DohFlags) || 0,
+          Doh4Active: typeof parsed.Doh4Active === 'boolean' ? parsed.Doh4Active : undefined,
+          Doh6Active: typeof parsed.Doh6Active === 'boolean' ? parsed.Doh6Active : undefined,
           DohTemplate: safeStr(parsed.DohTemplate),
           AllowFallbackToUdp: typeof parsed.AllowFallbackToUdp === 'boolean' ? parsed.AllowFallbackToUdp : null,
           AutoUpgrade: typeof parsed.AutoUpgrade === 'boolean' ? parsed.AutoUpgrade : null,
@@ -527,6 +594,8 @@ function classifyLeakVerdict({
   activeIpv4 = [],
   activeIpv6 = [],
   win11DohActive = false,
+  doh4Active = undefined,
+  doh6Active = undefined,
   allowFallbackToUdp = null,
   dohTemplate = '',
   matchedProfile = null,
@@ -554,6 +623,34 @@ function classifyLeakVerdict({
 
   const normalizedClientIspAsn = normalizeAsn(clientIspAsn);
 
+  if (expectedProvider === 'custom' && !normalizedClientIspAsn) {
+    return {
+      expectedProvider,
+      expectedLabel,
+      leakVerdict: 'OFFLINE_OR_INCONCLUSIVE',
+      isEncrypted: false,
+      isLeakDetected: false,
+      isZeroLeak: false,
+      protocolName: 'Inconclusive (Client ISP ASN Unknown)',
+      observedResolvers: resolvers.map(r => {
+        const mapped = mapAsnToProvider(r.asn, r.org, r.ip, r);
+        return {
+          ip: r.ip,
+          asn: mapped.asn || normalizeAsn(r.asn) || 'Unknown',
+          org: r.org || mapped.providerName || 'Unknown',
+          country: r.country || '',
+          providerId: mapped.providerId,
+          providerName: mapped.providerName,
+          sources: Array.isArray(r.sources) ? r.sources : (r.source ? [r.source] : []),
+          matchesExpected: false,
+          isClientIsp: false,
+          status: 'inconclusive'
+        };
+      }),
+      message: `Could not determine your ISP ASN to verify custom DNS provider (${expectedLabel}) against ISP leakage.`
+    };
+  }
+
   const annotated = resolvers.map((r) => {
     const mapped = mapAsnToProvider(r.asn, r.org, r.ip, r);
     const asn = mapped.asn || normalizeAsn(r.asn);
@@ -565,7 +662,7 @@ function classifyLeakVerdict({
     if (expectedProvider === 'isp_dhcp') {
       matchesExpected = false;
     } else if (expectedProvider === 'custom') {
-      matchesExpected = !isClientIsp;
+      matchesExpected = Boolean(normalizedClientIspAsn) && !isClientIsp;
     } else {
       matchesExpected = providerId === expectedProvider;
     }
@@ -647,7 +744,15 @@ function classifyLeakVerdict({
   }
 
   // matched.length > 0 && mismatched.length === 0
-  if (win11DohActive === true) {
+  const hasIpv4 = Array.isArray(activeIpv4) && activeIpv4.length > 0;
+  const hasIpv6 = Array.isArray(activeIpv6) && activeIpv6.length > 0;
+  const effDoh4 = typeof doh4Active === 'boolean' ? doh4Active : (hasIpv4 && win11DohActive);
+  const effDoh6 = typeof doh6Active === 'boolean' ? doh6Active : (hasIpv6 && win11DohActive);
+  const allFamiliesDohActive = (hasIpv4 || hasIpv6)
+    ? ((!hasIpv4 || effDoh4) && (!hasIpv6 || effDoh6))
+    : win11DohActive;
+
+  if (win11DohActive === true && allFamiliesDohActive) {
     const fallbackNote = allowFallbackToUdp === true
       ? 'AllowFallbackToUdp is Enabled (Windows may fall back to plaintext UDP 53 if the DoH server is unreachable).'
       : allowFallbackToUdp === false
@@ -804,6 +909,8 @@ async function runDnsLeakTest(adapterName, userDataPath, deps = {}) {
     activeIpv4,
     activeIpv6,
     win11DohActive,
+    doh4Active: typeof localInfo.Doh4Active === 'boolean' ? localInfo.Doh4Active : undefined,
+    doh6Active: typeof localInfo.Doh6Active === 'boolean' ? localInfo.Doh6Active : undefined,
     allowFallbackToUdp,
     dohTemplate: localInfo.DohTemplate || matchedProfile?.doh || '',
     matchedProfile,
@@ -892,7 +999,7 @@ function persistLastLeakAuditSummary(adapterName, result, userDataPath) {
       latencyMs: Number(result.latencyMs) || 0,
       timestamp: safeStr(result.timestamp, new Date().toISOString())
     };
-    fs.writeFileSync(filePath, JSON.stringify(summary, null, 2), 'utf8');
+    writeJsonAtomicSync(filePath, summary);
   } catch {}
 }
 
@@ -900,8 +1007,7 @@ function getLastDnsLeakAudit(userDataPath) {
   if (typeof userDataPath !== 'string' || !userDataPath.trim()) return null;
   try {
     const filePath = appPaths.getCanonicalFilePath(LAST_LEAK_AUDIT_FILENAME, userDataPath);
-    if (!fs.existsSync(filePath)) return null;
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const parsed = readJsonResilientSync(filePath, null);
     return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
   } catch {
     return null;

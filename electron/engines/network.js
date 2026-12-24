@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { runPowerShell, createTtlCache, checkIsAdmin, safeStr, safeStrArray, escapePsSingle, isValidHostOrIp } = require('./system-info');
+const { runPowerShell, createTtlCache, checkIsAdmin, safeStr, safeStrArray, escapePsSingle, isValidHostOrIp, classifyIpScope } = require('./system-info');
 const { resolveSystemBinary, parseLastJsonPayload } = require('./engine-utils');
 const {
   isProtectedProcessName,
@@ -13,9 +13,43 @@ const {
   PS_PROTECTED_PATH_PATTERN
 } = require('./anticheat-guard');
 
-// In-memory cache of Authenticode signature & SHA-256 metadata keyed by lowercase path + size
+// In-memory LRU cache of Authenticode signature & SHA-256 metadata keyed by lowercase path|size|mtimeMs
+const MAX_FILE_TRUST_CACHE = 512;
 const fileTrustCache = new Map();
 const bgTrustQueued = new Set();
+
+function getFileTrustCacheKey(filePath, sizeOverride, mtimeMsOverride) {
+  const pKey = normalizePathKey(filePath);
+  if (!pKey) return '';
+  if (typeof sizeOverride === 'number' && Number.isFinite(sizeOverride) && typeof mtimeMsOverride === 'number' && Number.isFinite(mtimeMsOverride)) {
+    return `${pKey}|${sizeOverride}|${Math.floor(mtimeMsOverride)}`;
+  }
+  try {
+    const st = fs.statSync(filePath);
+    if (st && st.isFile()) {
+      return `${pKey}|${st.size}|${Math.floor(st.mtimeMs)}`;
+    }
+  } catch {}
+  return pKey;
+}
+
+function getFileTrustCache(key) {
+  if (!key || !fileTrustCache.has(key)) return undefined;
+  const val = fileTrustCache.get(key);
+  fileTrustCache.delete(key);
+  fileTrustCache.set(key, val);
+  return val;
+}
+
+function setFileTrustCache(key, value) {
+  if (!key) return;
+  if (fileTrustCache.has(key)) fileTrustCache.delete(key);
+  fileTrustCache.set(key, value);
+  while (fileTrustCache.size > MAX_FILE_TRUST_CACHE) {
+    const oldestKey = fileTrustCache.keys().next().value;
+    fileTrustCache.delete(oldestKey);
+  }
+}
 const policyMemoryCache = new Map();
 const adaptersCache = createTtlCache(15000);
 const publicIpCache = createTtlCache(60000);
@@ -102,10 +136,10 @@ function normalizePathKey(p) {
 
 function isPrivateOrLoopbackIp(ip) {
   const s = safeStr(ip, '').trim().toLowerCase();
-  if (!s || s === '0.0.0.0' || s === '::' || s === '*' || s === '127.0.0.1' || s === '::1') return true;
-  if (s.startsWith('10.') || s.startsWith('192.168.') || s.startsWith('169.254.') || s.startsWith('fe80:') || s.startsWith('fc') || s.startsWith('fd')) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(s)) return true;
-  return false;
+  if (!s || s === '0.0.0.0' || s === '::' || s === '*') return true;
+  const scope = classifyIpScope(s);
+  if (!scope.isValid) return false;
+  return !scope.isPublic;
 }
 
 const WIN_ROOT_LOWER = (process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').toLowerCase().replace(/\\+$/, '');
@@ -230,12 +264,12 @@ function classifySocketProcess(conn, policy = { blocked: [], trustedFalsePositiv
 
   const matchedBlocked = blockedList.find(b =>
     (b.processPath && pathKey && normalizePathKey(b.processPath) === pathKey) ||
-    (b.sha256 && sha256 && b.sha256.toLowerCase() === sha256) ||
+    (typeof b.sha256 === 'string' && b.sha256 && sha256 && b.sha256.toLowerCase() === sha256) ||
     (!pathKey && b.processName && normalizeProcKey(b.processName) === procKey)
   );
 
   const matchedTrustedFp = trustedList.find(t =>
-    (t.sha256 && sha256 && t.sha256.toLowerCase() === sha256) ||
+    (typeof t.sha256 === 'string' && t.sha256 && sha256 && t.sha256.toLowerCase() === sha256) ||
     (t.processPath && pathKey && normalizePathKey(t.processPath) === pathKey) ||
     (!pathKey && t.processName && normalizeProcKey(t.processName) === procKey)
   );
@@ -515,15 +549,20 @@ async function runTrustInspectBatch(paths) {
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $paths = @(${escapedList})
+    $epoch = [datetime]'1970-01-01T00:00:00Z'
     $out = @()
     foreach ($p in $paths) {
       if (Test-Path -LiteralPath $p) {
         $sig = Get-AuthenticodeSignature -LiteralPath $p
-        $len = (Get-Item -LiteralPath $p).Length
-        $hash = if ($len -gt 0 -and $len -le 33554432) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { "" }
+        $fi = Get-Item -LiteralPath $p
+        $len = if ($fi) { [int64]$fi.Length } else { 0 }
+        $mtimeMs = if ($fi) { [int64][Math]::Floor(($fi.LastWriteTimeUtc - $epoch).TotalMilliseconds) } else { 0 }
+        $hash = if ($len -gt 0 -and $len -le 8388608) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { "" }
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($p)
         $out += [PSCustomObject]@{
           Path = $p
+          Size = $len
+          MtimeMs = $mtimeMs
           SigStatus = "$($sig.Status)"
           SignerSubject = if ($sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { "" }
           Hash = "$hash"
@@ -538,12 +577,14 @@ async function runTrustInspectBatch(paths) {
   const res = await runPowerShell(script, { timeoutMs: 8000 });
   if (!res.stdout) return;
   try {
-    const raw = JSON.parse(res.stdout);
+    const raw = parseLastJsonPayload(res.stdout, null);
+    if (!raw) return;
     const list = Array.isArray(raw) ? raw : [raw];
     for (const item of list) {
-      const pKey = normalizePathKey(item?.Path);
-      if (!pKey) continue;
-      fileTrustCache.set(pKey, {
+      const itemPath = safeStr(item?.Path, '');
+      const cacheKey = getFileTrustCacheKey(itemPath, Number(item?.Size), Number(item?.MtimeMs));
+      if (!cacheKey) continue;
+      setFileTrustCache(cacheKey, {
         sigStatus: safeStr(item.SigStatus, 'Unknown'),
         signerSubject: safeStr(item.SignerSubject, ''),
         sha256: safeStr(item.Hash, '').toLowerCase(),
@@ -555,25 +596,35 @@ async function runTrustInspectBatch(paths) {
 }
 
 /**
- * Inspects Authenticode signature + SHA-256 hash once per unique non-System32 executable path and caches results.
+ * Inspects Authenticode signature + SHA-256 hash once per unique non-System32 executable path (keyed by path|size|mtimeMs) and caches results.
  * Untrusted/AppData/Temp binaries are checked synchronously; standard Program Files installs populate in background.
  */
 async function inspectUncachedPaths(paths) {
   const uniquePaths = Array.from(new Set(
     (paths || [])
       .map(p => safeStr(p, '').trim())
-      .filter(p => p && !isWindowsCoreDirectory(p) && !fileTrustCache.has(p.toLowerCase()))
+      .filter(p => p && !isWindowsCoreDirectory(p) && !getFileTrustCache(getFileTrustCacheKey(p)))
   )).slice(0, 25);
 
   if (uniquePaths.length === 0) return;
 
   const untrustedPaths = uniquePaths.filter(p => !isTrustedInstallDir(p));
-  const trustedPaths = uniquePaths.filter(p => isTrustedInstallDir(p) && !bgTrustQueued.has(p.toLowerCase()));
+  const trustedPaths = uniquePaths.filter(p => {
+    if (!isTrustedInstallDir(p)) return false;
+    const key = getFileTrustCacheKey(p);
+    return key && !bgTrustQueued.has(key);
+  });
 
   if (trustedPaths.length > 0) {
-    for (const p of trustedPaths) bgTrustQueued.add(p.toLowerCase());
+    const toQueue = trustedPaths.slice(0, 16);
+    const queuedKeys = toQueue.map(p => getFileTrustCacheKey(p)).filter(Boolean);
+    for (const key of queuedKeys) bgTrustQueued.add(key);
     setTimeout(() => {
-      runTrustInspectBatch(trustedPaths.slice(0, 16)).catch(() => {});
+      runTrustInspectBatch(toQueue)
+        .catch(() => {})
+        .finally(() => {
+          for (const key of queuedKeys) bgTrustQueued.delete(key);
+        });
     }, 50).unref?.();
   }
 
@@ -834,25 +885,51 @@ async function getNetworkAdapters() {
 }
 
 function fetchPublicIpDirect() {
+  const MAX_IP_RESPONSE_BYTES = 16 * 1024;
   return new Promise((resolve) => {
+    let settled = false;
+    const done = (payload) => {
+      if (!settled) {
+        settled = true;
+        resolve(payload);
+      }
+    };
     const req = https.get('https://api.ipify.org?format=json', { timeout: 2000 }, (res) => {
+      const sc = res.statusCode || 0;
+      if (sc < 200 || sc >= 300) {
+        res.resume();
+        return done({ ip: 'Unavailable', status: 'error' });
+      }
       let data = '';
-      res.on('data', chunk => data += chunk);
+      let bytes = 0;
+      res.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > MAX_IP_RESPONSE_BYTES) {
+          req.destroy();
+          return done({ ip: 'Unavailable', status: 'error' });
+        }
+        data += chunk;
+      });
       res.on('end', () => {
         try {
           const json = JSON.parse(data);
-          resolve({ ip: safeStr(json?.ip, 'Unavailable'), status: 'success' });
+          done({ ip: safeStr(json?.ip, 'Unavailable'), status: 'success' });
         } catch {
-          resolve({ ip: 'Unavailable', status: 'error' });
+          done({ ip: 'Unavailable', status: 'error' });
         }
       });
+      res.on('error', () => done({ ip: 'Offline / Unreachable', status: 'error' }));
+    });
+    req.setTimeout?.(2000, () => {
+      req.destroy();
+      done({ ip: 'Offline / Unreachable', status: 'error' });
     });
     req.on('timeout', () => {
       req.destroy();
-      resolve({ ip: 'Offline / Unreachable', status: 'error' });
+      done({ ip: 'Offline / Unreachable', status: 'error' });
     });
     req.on('error', () => {
-      resolve({ ip: 'Offline / Unreachable', status: 'error' });
+      done({ ip: 'Offline / Unreachable', status: 'error' });
     });
   });
 }
@@ -1309,7 +1386,7 @@ async function getActiveConnections(options = {}) {
       const stateStr = safeStr(c.State, 'Unknown');
       const isLoop = Boolean(c.IsLoopback);
 
-      const trustInfo = (procPath && fileTrustCache.get(normalizePathKey(procPath))) || {};
+      const trustInfo = (procPath && getFileTrustCache(getFileTrustCacheKey(procPath))) || {};
       const cls = classifySocketProcess(
         {
           pid: pidVal,
@@ -1651,7 +1728,7 @@ async function unblockProcess(target = {}, userDataPath) {
     processName,
     fileName: processPath ? path.basename(processPath) : processName,
     processPath,
-    sha256: computeFileSha256(processPath),
+    sha256: processPath ? (await computeFileSha256(processPath)) : '',
     aclApplied: Boolean(processPath),
     firewallApplied: false,
     fwRuleOut: '',
@@ -1704,17 +1781,24 @@ async function unblockProcess(target = {}, userDataPath) {
       const rOut = escapePsSingle(safeStr(entry.fwRuleOut, ''));
       const rIn = escapePsSingle(safeStr(entry.fwRuleIn, ''));
       const fwScript = `
-        $ErrorActionPreference = 'SilentlyContinue'
-        ${rOut ? `Remove-NetFirewallRule -DisplayName '${rOut}'` : ''}
-        ${rIn ? `Remove-NetFirewallRule -DisplayName '${rIn}'` : ''}
-        "FW_REMOVED"
+        $ErrorActionPreference = 'Stop'
+        try {
+          ${rOut ? `Remove-NetFirewallRule -DisplayName '${rOut}' -ErrorAction SilentlyContinue` : ''}
+          ${rIn ? `Remove-NetFirewallRule -DisplayName '${rIn}' -ErrorAction SilentlyContinue` : ''}
+          "FW_REMOVED"
+        } catch {
+          Write-Error $_.Exception.Message
+        }
       `;
-      await runPowerShell(fwScript);
+      const fwRes = await runPowerShell(fwScript);
+      const fwOk = Boolean(fwRes && fwRes.code === 0 && typeof fwRes.stdout === 'string' && fwRes.stdout.includes('FW_REMOVED'));
       fwStep = {
-        success: true,
+        success: fwOk,
         skipped: false,
         requiresAdmin: false,
-        message: `Removed Windows Defender Firewall Inbound/Outbound block rules for "${entry.fileName || entry.processName}".`
+        message: fwOk
+          ? `Removed Windows Defender Firewall Inbound/Outbound block rules for "${entry.fileName || entry.processName}".`
+          : (fwRes?.stderr || 'Failed to remove Windows Defender Firewall block rules.')
       };
     }
   } else {
@@ -1727,10 +1811,11 @@ async function unblockProcess(target = {}, userDataPath) {
   }
 
   // Only drop from blocked list once ACL / Firewall cleanup succeeded (or wasn't blocked by missing elevation)
-  const canClearPolicy = !aclStep.requiresAdmin && !fwStep.requiresAdmin && aclStep.success;
+  const canClearPolicy = !aclStep.requiresAdmin && !fwStep.requiresAdmin && aclStep.success && fwStep.success;
   let trustedEntry = null;
   if (canClearPolicy) {
-    policy.blocked = policy.blocked.filter(b => b.id !== entry.id && normalizePathKey(b.processPath) !== normalizePathKey(targetPath));
+    const targetPathKey = normalizePathKey(targetPath);
+    policy.blocked = policy.blocked.filter(b => b.id !== entry.id && (!targetPathKey || normalizePathKey(b.processPath) !== targetPathKey));
     if (markTrusted) {
       trustedEntry = {
         id: `fp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
