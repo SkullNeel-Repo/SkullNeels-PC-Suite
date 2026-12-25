@@ -29,6 +29,7 @@ export default function BrowserExtensionsPanel({ onLog }) {
   const [audit, setAudit] = useState(null);
   const [loading, setLoading] = useState(true);
   const [riskFilter, setRiskFilter] = useState('all');
+  const [browserFilter, setBrowserFilter] = useState('all');
   const [search, setSearch] = useState('');
 
   const runAudit = useCallback(async () => {
@@ -55,7 +56,20 @@ export default function BrowserExtensionsPanel({ onLog }) {
   }, [runAudit]);
 
   const extensions = Array.isArray(audit?.extensions) ? audit.extensions : [];
-  const filtered = extensions.filter((ext) => {
+  const browserCounts = extensions.reduce((acc, ext) => {
+    const bName = String(ext.browserName || 'Unknown Browser').trim();
+    acc[bName] = (acc[bName] || 0) + 1;
+    return acc;
+  }, {});
+  const browserNames = Object.keys(browserCounts).sort((a, b) => a.localeCompare(b));
+  const browserScoped = browserFilter === 'all'
+    ? extensions
+    : extensions.filter((ext) => String(ext.browserName || 'Unknown Browser').trim() === browserFilter);
+  const scopedHigh = browserScoped.filter((e) => e.riskLevel === 'high').length;
+  const scopedMedium = browserScoped.filter((e) => e.riskLevel === 'medium').length;
+  const scopedLow = Math.max(0, browserScoped.length - scopedHigh - scopedMedium);
+
+  const filtered = browserScoped.filter((ext) => {
     if (riskFilter !== 'all' && ext.riskLevel !== riskFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -118,13 +132,44 @@ export default function BrowserExtensionsPanel({ onLog }) {
           }}
         />
 
+        {/* Browser-Specific Filter Controls */}
+        {browserNames.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs" role="group" aria-label="Filter extensions by browser">
+            <button
+              type="button"
+              onClick={() => setBrowserFilter('all')}
+              className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer transition whitespace-nowrap ${
+                browserFilter === 'all'
+                  ? 'border-cyan-400/60 bg-cyan-950/35 text-cyan-200'
+                  : 'chrono-well border-white/10 text-slate-400 hover:text-white'
+              }`}
+            >
+              ALL BROWSERS ({extensions.length})
+            </button>
+            {browserNames.map((bName) => (
+              <button
+                key={bName}
+                type="button"
+                onClick={() => setBrowserFilter(bName)}
+                className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer transition whitespace-nowrap ${
+                  browserFilter === bName
+                    ? 'border-cyan-400/60 bg-cyan-950/35 text-cyan-200'
+                    : 'chrono-well border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                {bName} ({browserCounts[bName]})
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Summary Filter Controls */}
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           {[
-            { id: 'all', label: `ALL (${audit?.totalCount || 0})`, Icon: Puzzle },
-            { id: 'high', label: `HIGH RISK (${audit?.highRiskCount || 0})`, Icon: ShieldAlert },
-            { id: 'medium', label: `MEDIUM (${audit?.mediumRiskCount || 0})`, Icon: AlertTriangle },
-            { id: 'low', label: `LOW (${Math.max(0, (audit?.totalCount || 0) - (audit?.highRiskCount || 0) - (audit?.mediumRiskCount || 0))})`, Icon: ShieldCheck }
+            { id: 'all', label: `ALL (${browserScoped.length})`, Icon: Puzzle },
+            { id: 'high', label: `HIGH RISK (${scopedHigh})`, Icon: ShieldAlert },
+            { id: 'medium', label: `MEDIUM (${scopedMedium})`, Icon: AlertTriangle },
+            { id: 'low', label: `LOW (${scopedLow})`, Icon: ShieldCheck }
           ].map(({ id, label, Icon }) => (
             <button
               key={id}
