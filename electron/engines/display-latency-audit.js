@@ -188,7 +188,9 @@ async function runDisplayLatencyAudit(options = {}) {
 
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
-$vc = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic' } | Select-Object -First 1
+$allVc = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic' })
+$vc = $allVc | Where-Object { $_.CurrentRefreshRate -gt 0 } | Sort-Object CurrentRefreshRate -Descending | Select-Object -First 1
+if (-not $vc) { $vc = $allVc | Select-Object -First 1 }
 $gb = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar'
 $gm = if ($null -ne $gb.AutoGameModeEnabled) {
   [bool]($gb.AutoGameModeEnabled -eq 1)
