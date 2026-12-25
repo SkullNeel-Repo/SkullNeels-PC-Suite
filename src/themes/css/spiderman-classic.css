@@ -1,0 +1,37 @@
+:root[data-theme="spiderman-classic"] .chrono-plate {
+  background-color: rgba(10, 14, 30, 0.74);
+  background-image:
+    linear-gradient(90deg, rgba(239, 35, 60, 0.88) 0%, rgba(239, 35, 60, 0.58) 55%, rgba(37, 99, 235, 0.88) 100%),
+    repeating-radial-gradient(circle at 100% 0%, transparent 0 11px, rgba(255, 255, 255, 0.055) 11px 12px),
+    linear-gradient(155deg, rgba(22, 14, 30, 0.76) 0%, rgba(8, 16, 38, 0.80) 100%);
+  background-size: 100% 2.5px, 90px 90px, 100% 100%;
+  background-position: top, top right, center;
+  background-repeat: no-repeat;
+  border-color: rgba(96, 165, 250, 0.36);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), 0 0 22px -10px rgba(239, 35, 60, 0.34);
+}
+
+:root[data-theme="spiderman-classic"] .glass-dock {
+  background-color: rgba(9, 14, 32, 0.78);
+  background-image:
+    linear-gradient(90deg, rgba(9, 14, 32, 0.62) 0%, rgba(10, 15, 34, 0.86) 56%, rgba(8, 12, 28, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(239, 68, 68, 0.38);
+  box-shadow: 0 20px 42px -12px rgba(0, 0, 0, 0.90), inset 2px 0 0 rgba(239, 68, 68, 0.68);
+}
+
+:root[data-theme="spiderman-classic"] .sn-app-header {
+  background-color: rgba(24, 9, 18, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(28, 9, 18, 0.56) 0%, rgba(9, 15, 36, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(239, 68, 68, 0.66);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.86), inset 0 -2px 0 rgba(239, 68, 68, 0.56);
+}
+
+:root[data-theme="spiderman-classic"] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 #ef4444, var(--shadow-nav-pill-active);
+}

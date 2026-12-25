@@ -1,0 +1,46 @@
+:root[data-theme="spiderman-spiderverse"] .chrono-plate {
+  background-color: rgba(11, 10, 22, 0.74);
+  background-image:
+    radial-gradient(rgba(0, 229, 255, 0.16) 1.2px, transparent 1.4px),
+    radial-gradient(rgba(255, 23, 68, 0.16) 1.2px, transparent 1.4px),
+    linear-gradient(160deg, rgba(20, 12, 34, 0.78) 0%, rgba(9, 10, 22, 0.82) 100%);
+  background-size: 10px 10px, 10px 10px, 100% 100%;
+  background-position: top right, bottom left, center;
+  background-repeat: no-repeat;
+  border-color: rgba(255, 23, 68, 0.46);
+  box-shadow:
+    -2px 2px 0 rgba(0, 229, 255, 0.34),
+    2px -2px 0 rgba(255, 23, 68, 0.38),
+    inset 0 2px 0 #00e5ff,
+    0 20px 44px -12px rgba(0, 0, 0, 0.92);
+}
+
+:root[data-theme="spiderman-spiderverse"] .glass-dock {
+  background-color: rgba(11, 9, 22, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(11, 9, 22, 0.56) 0%, rgba(12, 10, 24, 0.86) 54%, rgba(9, 8, 20, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(0, 229, 255, 0.44);
+  box-shadow: -2px 0 0 rgba(0, 229, 255, 0.35), inset 2px 0 0 #ff1744, 0 20px 44px -12px rgba(0, 0, 0, 0.92);
+}
+
+:root[data-theme="spiderman-spiderverse"] .sn-app-header {
+  background-color: rgba(12, 9, 22, 0.80);
+  background-image:
+    linear-gradient(180deg, rgba(12, 9, 22, 0.50) 0%, rgba(12, 9, 22, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: #ff1744;
+  box-shadow: 0 3px 0 rgba(0, 229, 255, 0.44), 0 10px 30px rgba(0, 0, 0, 0.88), inset 0 -2px 0 rgba(255, 23, 68, 0.65);
+}
+
+:root[data-theme="spiderman-spiderverse"] [role="tablist"] {
+  border-color: rgba(0, 229, 255, 0.48);
+  box-shadow: -2px 2px 0 rgba(255, 23, 68, 0.36);
+}
+
+:root[data-theme="spiderman-spiderverse"] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 #00e5ff, var(--shadow-nav-pill-active);
+}

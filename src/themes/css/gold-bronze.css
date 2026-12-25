@@ -1,0 +1,35 @@
+:root[data-theme="gold-bronze"] .chrono-plate {
+  background-color: rgba(22, 16, 11, 0.76);
+  background-image:
+    radial-gradient(circle at 10px 10px, rgba(250, 224, 195, 0.66) 0 1.8px, rgba(22, 16, 11, 0.9) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at calc(100% - 10px) 10px, rgba(250, 224, 195, 0.66) 0 1.8px, rgba(22, 16, 11, 0.9) 2.2px 3.6px, transparent 4px),
+    radial-gradient(circle at 92% 10%, rgba(217, 155, 67, 0.15) 0%, transparent 48%),
+    linear-gradient(155deg, rgba(36, 25, 16, 0.80) 0%, rgba(16, 11, 8, 0.82) 100%);
+  border-color: rgba(217, 147, 82, 0.36);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), inset 0 2px 0 rgba(250, 224, 195, 0.58), inset 0 0 0 1px rgba(217, 155, 67, 0.18);
+}
+
+:root[data-theme="gold-bronze"] .glass-dock {
+  background-color: rgba(20, 14, 9, 0.80);
+  background-image:
+    linear-gradient(90deg, rgba(20, 14, 9, 0.72) 0%, rgba(20, 14, 9, 0.88) 60%, rgba(15, 10, 7, 0.94) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(217, 147, 82, 0.34);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.88), inset 2px 0 0 rgba(217, 147, 82, 0.52);
+}
+
+:root[data-theme="gold-bronze"] .sn-app-header {
+  background-color: rgba(20, 14, 9, 0.82);
+  background-image:
+    linear-gradient(180deg, rgba(20, 14, 9, 0.62) 0%, rgba(16, 11, 8, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(217, 155, 67, 0.44);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.82), inset 0 -2px 0 rgba(250, 224, 195, 0.38);
+}
+
+:root[data-theme="gold-bronze"] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 #d99352, var(--shadow-nav-pill-active);
+}

@@ -1,0 +1,38 @@
+:root[data-theme="doomsday-volcanic"] .chrono-plate {
+  background-color: rgba(20, 9, 8, 0.74);
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(255, 87, 34, 0.30) 0%, transparent 24%),
+    radial-gradient(circle at 100% 100%, rgba(239, 68, 68, 0.24) 0%, transparent 26%),
+    linear-gradient(160deg, rgba(34, 14, 12, 0.78) 0%, rgba(14, 7, 7, 0.82) 100%);
+  border-color: rgba(251, 113, 56, 0.34);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), 0 0 24px -10px rgba(255, 87, 34, 0.38), inset 0 2px 0 rgba(249, 115, 22, 0.76);
+}
+
+:root[data-theme="doomsday-volcanic"] .glass-dock {
+  background-color: rgba(18, 8, 7, 0.76);
+  background-image:
+    linear-gradient(90deg, rgba(16, 7, 6, 0.58) 0%, rgba(20, 9, 8, 0.86) 54%, rgba(14, 6, 6, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 100%, auto 100%;
+  background-position: center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(249, 115, 22, 0.36);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(249, 115, 22, 0.68);
+}
+
+:root[data-theme="doomsday-volcanic"] .sn-app-header {
+  background-color: rgba(18, 8, 7, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(16, 6, 5, 0.52) 0%, rgba(18, 8, 7, 0.86) 100%),
+    var(--th-art-url, none);
+  border-bottom-color: rgba(249, 115, 22, 0.54);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.88), inset 0 -2px 0 rgba(249, 115, 22, 0.52);
+}
+
+:root[data-theme="doomsday-volcanic"] [role="tablist"] {
+  border-color: rgba(249, 115, 22, 0.44);
+}
+
+:root[data-theme="doomsday-volcanic"] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 #f97316, var(--shadow-nav-pill-active);
+}

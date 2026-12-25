@@ -27,9 +27,71 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
 
   const [lastCompletedReport, setLastCompletedReport] = useState(null);
   const [toasts, setToasts] = useState([]);
+  const [undoToast, setUndoToast] = useState(null);
   const runIdRef = useRef(0);
   const abortCtrlRef = useRef(null);
   const toastTimersRef = useRef(new Map());
+  const undoToastTimerRef = useRef(null);
+
+  const dismissUndoToast = useCallback(() => {
+    if (undoToastTimerRef.current) {
+      clearTimeout(undoToastTimerRef.current);
+      undoToastTimerRef.current = null;
+    }
+    setUndoToast(null);
+  }, []);
+
+  const showUndoToast = useCallback(({
+    label = 'Last action completed',
+    entryId = null,
+    onUndo = null,
+    durationMs = 6000
+  } = {}) => {
+    if (undoToastTimerRef.current) {
+      clearTimeout(undoToastTimerRef.current);
+      undoToastTimerRef.current = null;
+    }
+    const id = `undo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setUndoToast({ id, label, entryId, onUndo, isUndoing: false });
+    if (durationMs > 0) {
+      undoToastTimerRef.current = setTimeout(() => {
+        undoToastTimerRef.current = null;
+        setUndoToast((curr) => (curr?.id === id ? null : curr));
+      }, durationMs);
+    }
+    return id;
+  }, []);
+
+  const handleExecuteUndoToast = useCallback(async () => {
+    const active = undoToast;
+    if (!active || active.isUndoing) return;
+    if (undoToastTimerRef.current) {
+      clearTimeout(undoToastTimerRef.current);
+      undoToastTimerRef.current = null;
+    }
+    setUndoToast((curr) => (curr?.id === active.id ? { ...curr, isUndoing: true } : curr));
+    try {
+      if (typeof active.onUndo === 'function') {
+        await active.onUndo();
+      } else if (active.entryId && typeof window.electronAPI?.revertLedgerEntry === 'function') {
+        await window.electronAPI.revertLedgerEntry(active.entryId);
+      }
+      setUndoToast(null);
+    } catch {
+      setUndoToast((curr) => (curr?.id === active.id ? { ...curr, isUndoing: false } : curr));
+    }
+  }, [undoToast]);
+
+  useEffect(() => {
+    if (!undoToast) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        dismissUndoToast();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undoToast, dismissUndoToast]);
 
   const dismissToast = useCallback((id) => {
     const t = toastTimersRef.current.get(id);
@@ -81,6 +143,10 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
         clearTimeout(timer);
       }
       timers.clear();
+      if (undoToastTimerRef.current) {
+        clearTimeout(undoToastTimerRef.current);
+        undoToastTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -307,6 +373,9 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
     toasts,
     showToast,
     dismissToast,
+    undoToast,
+    showUndoToast,
+    dismissUndoToast,
     runActionModal,
     cancelRunningAction,
     closeModal,
@@ -323,6 +392,9 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
     toasts,
     showToast,
     dismissToast,
+    undoToast,
+    showUndoToast,
+    dismissUndoToast,
     runActionModal,
     cancelRunningAction,
     closeModal,
@@ -334,6 +406,46 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
   return (
     <ActionModalContext.Provider value={contextValue}>
       {children}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="undo-last-action-toast"
+          className="fixed bottom-5 right-5 z-[90] max-w-sm rounded-xl border px-4 py-3 shadow-2xl flex items-center gap-3 font-sans backdrop-blur-md"
+          style={{
+            backgroundColor: 'var(--surface-card)',
+            color: 'var(--text-primary)',
+            borderColor: 'color-mix(in srgb, var(--th-accent) 55%, var(--border-subtle))'
+          }}
+        >
+          <span className="text-xs font-medium leading-snug min-w-0 truncate flex-1">
+            {undoToast.label}
+          </span>
+          {(undoToast.onUndo || undoToast.entryId) && (
+            <button
+              type="button"
+              disabled={undoToast.isUndoing}
+              onClick={handleExecuteUndoToast}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-extrabold uppercase tracking-wider cursor-pointer shrink-0 border transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--th-accent)] focus-visible:outline-offset-2"
+              style={{
+                backgroundColor: 'var(--th-accent)',
+                color: 'var(--th-btn-text, #07090d)',
+                borderColor: 'transparent'
+              }}
+            >
+              {undoToast.isUndoing ? 'Undoing…' : 'Undo'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={dismissUndoToast}
+            aria-label="Dismiss undo notification (Escape)"
+            className="text-xs font-mono px-1.5 py-0.5 rounded opacity-70 hover:opacity-100 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--th-accent)]"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </ActionModalContext.Provider>
   );
 }

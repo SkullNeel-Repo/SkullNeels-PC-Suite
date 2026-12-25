@@ -1,0 +1,48 @@
+:root[data-theme="doomsday-bunker"] .chrono-plate {
+  background-color: rgba(13, 13, 22, 0.76);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.60) 0 7px, rgba(15, 23, 42, 0.88) 7px 14px),
+    linear-gradient(160deg, rgba(22, 21, 38, 0.78) 0%, rgba(10, 11, 19, 0.82) 100%);
+  background-size: 100% 3px, 100% 100%;
+  background-position: top, center;
+  background-repeat: no-repeat;
+  border-color: rgba(168, 85, 247, 0.36);
+  border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 0 2px 0 rgba(245, 158, 11, 0.64);
+}
+
+:root[data-theme="doomsday-bunker"] .glass-dock {
+  background-color: rgba(12, 12, 21, 0.78);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.52) 0 7px, rgba(15, 23, 42, 0.86) 7px 14px),
+    linear-gradient(90deg, rgba(12, 12, 21, 0.60) 0%, rgba(13, 13, 22, 0.86) 54%, rgba(10, 11, 19, 0.92) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 3px, 100% 100%, auto 100%;
+  background-position: top, center, left center;
+  background-repeat: no-repeat;
+  border-color: rgba(168, 85, 247, 0.36);
+  border-radius: 10px;
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.92), inset 2px 0 0 rgba(245, 158, 11, 0.56);
+}
+
+:root[data-theme="doomsday-bunker"] .sn-app-header {
+  background-color: rgba(12, 12, 22, 0.82);
+  background-image:
+    repeating-linear-gradient(-45deg, rgba(245, 158, 11, 0.48) 0 8px, transparent 8px 16px),
+    linear-gradient(180deg, rgba(12, 12, 22, 0.56) 0%, rgba(12, 12, 22, 0.86) 100%),
+    var(--th-art-url, none);
+  background-size: 100% 3px, 100% 100%, 100% auto;
+  background-position: bottom, center, center top;
+  background-repeat: no-repeat;
+  border-bottom-color: rgba(245, 158, 11, 0.52);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.88), inset 0 -1px 0 rgba(168, 85, 247, 0.48);
+}
+
+:root[data-theme="doomsday-bunker"] [role="tablist"] {
+  border-color: rgba(245, 158, 11, 0.44);
+  border-radius: 0.55rem;
+}
+
+:root[data-theme="doomsday-bunker"] .glass-nav-pill-active {
+  box-shadow: inset 3px 0 0 #f59e0b, var(--shadow-nav-pill-active);
+}

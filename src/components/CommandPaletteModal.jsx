@@ -14,6 +14,31 @@ import {
 } from 'lucide-react';
 import { SEARCH_CATALOG, searchCatalog } from '../utils/searchCatalog';
 import Icon3D from './Icon3D';
+import SafetyTierBadge from './SafetyTierBadge';
+
+function resolvePaletteSafetyTier(item) {
+  if (item?.safetyTier) return item.safetyTier;
+  if (item?.kind !== 'action') return null;
+  switch (item.actionId) {
+    case 'revertAllChanges':
+      return 'caution';
+    case 'toggleGamingUltra':
+      return 'optional';
+    case 'flushRam':
+    case 'quickClean':
+    case 'toggleGameHud':
+    case 'toggleNetHud':
+    case 'flushDns':
+    case 'runDnsLeakTest':
+    case 'exportDiagnostics':
+    case 'copyDiagnostics':
+    case 'checkUpdates':
+    case 'openThemePicker':
+      return 'safe_recommended';
+    default:
+      return null;
+  }
+}
 
 function resolvePaletteIcon3D(item) {
   if (item.icon) return item.icon;
@@ -137,7 +162,12 @@ export default function CommandPaletteModal({
       dialog.returnValue = '';
       if (isOpen) onClose?.();
     };
+    const handleCancel = (e) => {
+      e.preventDefault();
+      dialog.close();
+    };
     dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
 
     // Light-dismiss pointerdown+pointerup fallback where HTMLDialogElement.prototype.closedBy is unavailable
     let cleanupBackdrop = null;
@@ -171,6 +201,7 @@ export default function CommandPaletteModal({
 
     return () => {
       dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
       cleanupBackdrop?.();
     };
   }, [isOpen, onClose]);
@@ -285,6 +316,7 @@ export default function CommandPaletteModal({
                 filteredItems.map((item, idx) => {
                   const Icon = getItemIcon(item);
                   const icon3dName = resolvePaletteIcon3D(item);
+                  const safetyTier = resolvePaletteSafetyTier(item);
                   const isSelected = idx === activeIndex;
                   return (
                     <div
@@ -333,6 +365,9 @@ export default function CommandPaletteModal({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
+                        {safetyTier && (
+                          <SafetyTierBadge compact tier={safetyTier} />
+                        )}
                         {item.shortcutHint && (
                           <span className="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-slate-300">
                             {item.shortcutHint}
