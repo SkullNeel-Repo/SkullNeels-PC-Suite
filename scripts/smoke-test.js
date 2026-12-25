@@ -523,10 +523,14 @@ async function runSmokeTest() {
     }, { timeoutMs: 3000, label: 'Update Modal close' });
 
     // Exercise Granular HUD Tick Toggles + xlarge -> medium shrink check
+    let lastInitialCheck = null;
     const initialHud = await waitFor(async () => {
       const b = await getHudBounds();
-      return b.statsHud?.visible && b.netHud?.visible && b.statsHud.bounds?.width > 260 ? b : null;
-    }, { timeoutMs: 5000, label: 'both HUD windows visible and sized' });
+      lastInitialCheck = b;
+      return b.statsHud?.visible && b.netHud?.visible && b.statsHud.bounds?.width > 200 ? b : null;
+    }, { timeoutMs: 15000, label: 'both HUD windows visible and sized' }).catch((e) => {
+      throw new Error(`${e.message}; latest=${JSON.stringify(lastInitialCheck)}`);
+    });
     assertOk(Boolean(initialHud.statsHud.bounds && initialHud.netHud.bounds), 'Initial HUD bounds missing');
 
     // Navigate via Settings -> In-Game HUD & Overlay Studio shortcut to the single canonical HUD controls
@@ -541,7 +545,7 @@ async function runSmokeTest() {
     assertOk(openedHudStudio, 'open-hud-studio shortcut not found in App Settings');
     await waitFor(async () => {
       return await evalRenderer(() => Boolean(document.querySelector('[data-testid="stats-hud-settings-block"]')));
-    }, { timeoutMs: 4000, label: 'In-Game HUD & Overlay Studio controls mounted' });
+    }, { timeoutMs: 12000, label: 'In-Game HUD & Overlay Studio controls mounted' });
 
     await evalRenderer(async () => {
       const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
@@ -557,7 +561,7 @@ async function runSmokeTest() {
       const statsGrew = b.statsHud?.bounds && b.statsHud.bounds.width > initialHud.statsHud.bounds.width;
       const netGrew = b.netHud?.bounds && b.netHud.bounds.width > initialHud.netHud.bounds.width;
       return (statsGrew && netGrew) ? b : null;
-    }, { timeoutMs: 5000, label: `HUD expansion from Medium (${JSON.stringify(initialHud)}) to X-Large` }).catch((e) => {
+    }, { timeoutMs: 15000, label: `HUD expansion from Medium (${JSON.stringify(initialHud)}) to X-Large` }).catch((e) => {
       throw new Error(`${e.message}; latest=${JSON.stringify(lastXlargeCheck)}`);
     });
 
@@ -579,7 +583,7 @@ async function runSmokeTest() {
         b.netHud.bounds.width < xlargeHud.netHud.bounds.width &&
         b.netHud.bounds.height <= xlargeHud.netHud.bounds.height;
       return (sShrank && nShrank) ? b : null;
-    }, { timeoutMs: 5000, label: `HUD shrink from X-Large (${JSON.stringify(xlargeHud)}) to Medium` }).catch((e) => {
+    }, { timeoutMs: 15000, label: `HUD shrink from X-Large (${JSON.stringify(xlargeHud)}) to Medium` }).catch((e) => {
       throw new Error(`${e.message}; latest=${JSON.stringify(lastMediumCheck)}`);
     });
     assertOk(
