@@ -12,7 +12,8 @@ import {
   Power,
   Monitor,
   ArrowUpCircle,
-  ArrowDownToLine
+  ArrowDownToLine,
+  Lightbulb
 } from 'lucide-react';
 
 import { useActionModal } from '../context/ActionModalContext';
@@ -48,6 +49,7 @@ export default React.memo(function Header({
   onQuitApp,
   onOpenThemePicker,
   onOpenCommandPalette,
+  onOpenGuide,
   onOpenHudStudio,
   availableUpdate = null,
   onOpenUpdateModal,
@@ -259,6 +261,21 @@ export default React.memo(function Header({
               </span>
             </button>
           </div>
+        )}
+
+        {/* Permanent App Guide / Walkthrough Bulb Icon — always accessible & skippable */}
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            data-testid="header-guide-bulb"
+            aria-label="Open App Guide & Walkthrough"
+            aria-haspopup="dialog"
+            title="App Guide & Walkthrough (available anytime)"
+            className="w-8 h-8 flex items-center justify-center rounded-full chrono-btn-subtle border border-amber-400/30 text-amber-300 hover:text-amber-200 hover:border-amber-300/60 transition cursor-pointer shrink-0"
+          >
+            <Lightbulb className="w-4 h-4" aria-hidden="true" />
+          </button>
         )}
 
         {/* Active Theme Iconic World Crest — One-Click Theme Studio Trigger */}

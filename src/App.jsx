@@ -19,6 +19,7 @@ const UpdateModal = React.memo(RawUpdateModal);
 const SystemOverviewTab = React.memo(RawSystemOverviewTab);
 
 const loadThemePickerModal = () => import('./components/ThemePickerModal');
+const loadAppGuideModal = () => import('./components/AppGuideModal');
 const loadCleanerHub = () => import('./tabs/CleanerHub');
 const loadOptimisationTab = () => import('./tabs/OptimisationTab');
 const loadGamingHubTab = () => import('./tabs/GamingHubTab');
@@ -30,6 +31,7 @@ const loadAppStoreTab = () => import('./tabs/AppStoreTab');
 const loadSmartHealthTab = () => import('./tabs/SmartHealthTab');
 
 const ThemePickerModal = lazy(loadThemePickerModal);
+const AppGuideModal = lazy(loadAppGuideModal);
 const CleanerHub = lazy(loadCleanerHub);
 const OptimisationTab = lazy(loadOptimisationTab);
 const GamingHubTab = lazy(loadGamingHubTab);
@@ -315,6 +317,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isOneClickUpdating, setIsOneClickUpdating] = useState(false);
   const [isUpdateBannerDismissed, setIsUpdateBannerDismissed] = useState(false);
   const [isPreviewBannerDismissed, setIsPreviewBannerDismissed] = useState(false);
@@ -678,6 +681,8 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
   const handleCloseCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
   const handleOpenUpdateModal = useCallback(() => setIsUpdateModalOpen(true), []);
   const handleCloseUpdateModal = useCallback(() => setIsUpdateModalOpen(false), []);
+  const handleOpenGuide = useCallback(() => setIsGuideOpen(true), []);
+  const handleCloseGuide = useCallback(() => setIsGuideOpen(false), []);
   const handleOpenHudStudio = useCallback(() => navigateTo('gaming', 'hudstyles'), [navigateTo]);
   const handleToggleWeeklyCheck = useCallback((checked) => {
     handleUpdateTraySetting({ autoCheckUpdatesWeekly: checked });
@@ -983,6 +988,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
         onToggleNetOverlay={handleToggleNetOverlay}
         onOpenThemePicker={handleOpenThemePicker}
         onOpenCommandPalette={handleOpenCommandPalette}
+        onOpenGuide={handleOpenGuide}
         onOpenHudStudio={handleOpenHudStudio}
         availableUpdate={updaterState.availableUpdate}
         onOpenUpdateModal={handleOpenUpdateModal}
@@ -1275,6 +1281,15 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       {isThemePickerOpen && (
         <Suspense fallback={null}>
           <ThemePickerModal isOpen={isThemePickerOpen} onClose={handleCloseThemePicker} />
+        </Suspense>
+      )}
+      {isGuideOpen && (
+        <Suspense fallback={null}>
+          <AppGuideModal
+            isOpen={isGuideOpen}
+            onClose={handleCloseGuide}
+            onNavigate={navigateTo}
+          />
         </Suspense>
       )}
     </div>

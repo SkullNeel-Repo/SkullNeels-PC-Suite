@@ -22,6 +22,20 @@ const GAMING_SUBTABS = [
   { id: 'benchmark', label: 'Rig Benchmark', icon: 'overview', badge: 'BEFORE/AFTER' }
 ];
 
+const VALID_GAMING_SUBTABS = new Set(GAMING_SUBTABS.map((t) => t.id));
+
+function GamingPanelFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="chrono-plate rounded-2xl p-6 text-xs font-mono text-slate-400 animate-pulse"
+    >
+      Loading Gaming Hub panel…
+    </div>
+  );
+}
+
 export default function GamingHubTab({
   onLog,
   isAdmin,
@@ -34,11 +48,10 @@ export default function GamingHubTab({
   isNetOverlayEnabled = true,
   onToggleNetOverlay
 }) {
-  const validSubTabs = ['ultra', 'hudstyles', 'framepacing', 'profiles', 'latency', 'history', 'workprofiles', 'benchmark'];
-  const [subTab, setSubTab] = useState(validSubTabs.includes(initialSubTab) ? initialSubTab : 'ultra');
+  const [subTab, setSubTab] = useState(VALID_GAMING_SUBTABS.has(initialSubTab) ? initialSubTab : 'ultra');
 
   useEffect(() => {
-    if (validSubTabs.includes(initialSubTab)) {
+    if (VALID_GAMING_SUBTABS.has(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);
@@ -87,17 +100,17 @@ export default function GamingHubTab({
       {subTab === 'profiles' && <GameProfilesPanel onLog={onLog} />}
       {subTab === 'framepacing' && <FrameTimeAnalyticsCard onLog={onLog} />}
       {subTab === 'latency' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<GamingPanelFallback />}>
           <LatencyStackChecklist />
         </Suspense>
       )}
       {subTab === 'history' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<GamingPanelFallback />}>
           <SessionHistoryCard onLog={onLog} />
         </Suspense>
       )}
       {subTab === 'workprofiles' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<GamingPanelFallback />}>
           <WorkProfilesPanel onLog={onLog} />
         </Suspense>
       )}

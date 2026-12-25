@@ -11,13 +11,15 @@ const CLEANER_TABS = [
   { id: 'browser', label: 'Browser Cache Purge', icon: 'browser' }
 ];
 
+const VALID_CLEANER_TABS = new Set(CLEANER_TABS.map((t) => t.id));
+
 export default function CleanerHub({ onLog, isAdmin, onRestartAdmin, initialSubTab = 'general', subTabKey = 0 }) {
   const [subTab, setSubTab] = useState(
-    ['general', 'system', 'browser'].includes(initialSubTab) ? initialSubTab : 'general'
+    VALID_CLEANER_TABS.has(initialSubTab) ? initialSubTab : 'general'
   );
 
   useEffect(() => {
-    if (['general', 'system', 'browser'].includes(initialSubTab)) {
+    if (VALID_CLEANER_TABS.has(initialSubTab)) {
       setSubTab(initialSubTab);
     }
   }, [initialSubTab, subTabKey]);
