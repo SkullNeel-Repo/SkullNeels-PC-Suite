@@ -1952,6 +1952,39 @@ const CHANNEL_VALIDATORS = {
       clean.sizeMb = n;
     }
     return ok([clean]);
+  },
+
+  'progressWidget:update': (args) => {
+    const p = args[0];
+    if (!isPlainObject(p)) return fail('progressWidget payload must be a plain object.');
+    const titleRes = validateString(p.title ?? 'Action Running', { allowEmpty: true, maxLength: 160, label: 'title' });
+    if (!titleRes.valid) return titleRes;
+    const curRes = validateString(p.currentName ?? '', { allowEmpty: true, maxLength: 200, label: 'currentName' });
+    if (!curRes.valid) return curRes;
+    const nextItems = [];
+    if (Array.isArray(p.nextItems)) {
+      for (let i = 0; i < Math.min(p.nextItems.length, 5); i++) {
+        const s = validateString(String(p.nextItems[i] ?? ''), { allowEmpty: true, maxLength: 160, label: `nextItems[${i}]` });
+        if (s.valid && s.value) nextItems.push(s.value);
+      }
+    }
+    const total = Math.max(0, Math.min(5000, Math.round(Number(p.total) || 0)));
+    const completed = Math.max(0, Math.min(total || 5000, Math.round(Number(p.completed) || 0)));
+    const failed = Math.max(0, Math.min(5000, Math.round(Number(p.failed) || 0)));
+    const queuedCount = Math.max(0, Math.min(5000, Math.round(Number(p.queuedCount) || 0)));
+    const progressPct = Math.max(0, Math.min(100, Math.round(Number(p.progressPct) || 0)));
+    return ok([{
+      active: Boolean(p.active),
+      minimized: Boolean(p.minimized),
+      title: titleRes.value,
+      currentName: curRes.value,
+      total,
+      completed,
+      failed,
+      queuedCount,
+      progressPct,
+      nextItems
+    }]);
   }
 };
 

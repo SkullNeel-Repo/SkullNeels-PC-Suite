@@ -2750,7 +2750,13 @@ export function createWebElectronAPI() {
     clearNetworkScorecard: async () => ({ success: true, cleared: 0 }),
     getBootStartupImpact: async () => ({ available: false, reason: 'Preview mode (no Windows Event Log)', totalBootMs: null, entries: [] }),
     previewDebloaterChanges: async () => ({ success: true, count: 0, items: [] }),
-    benchDiskUnbuffered: async () => ({ ok: false, unbuffered: true, error: 'Unavailable in preview mode.' })
+    benchDiskUnbuffered: async () => ({ ok: false, unbuffered: true, error: 'Unavailable in preview mode.' }),
+
+    // Floating Action Progress Widget (no-op in browser preview)
+    updateProgressWidget: async () => ({ visible: false }),
+    restoreProgressWidget: async () => ({ restored: true }),
+    hideProgressWidget: async () => ({ visible: false }),
+    onProgressWidgetRestore: () => () => {}
   };
 }
 

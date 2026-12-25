@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -13,7 +13,8 @@ import {
   Loader2,
   Lightbulb,
   HelpCircle,
-  Clock
+  Clock,
+  Minimize2
 } from 'lucide-react';
 import Icon3D from './Icon3D';
 import ActionStageHost from './ActionStageHost';
@@ -116,6 +117,8 @@ export default function ActionExecutionModal() {
   const ctx = useActionModal();
   const dialogRef = useRef(null);
   const isRunningRef = useRef(false);
+  const prevPhaseRef = useRef('idle');
+  const [isMinimized, setIsMinimized] = useState(false);
   const modalState = ctx?.modalState;
   const closeModal = ctx?.closeModal;
   const isOpen = Boolean(modalState?.isOpen);
@@ -123,9 +126,23 @@ export default function ActionExecutionModal() {
   isRunningRef.current = isOpen && phase === 'running';
 
   useEffect(() => {
+    if (!isOpen) {
+      setIsMinimized(false);
+      window.electronAPI?.hideProgressWidget?.();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const unsub = window.electronAPI?.onProgressWidgetRestore?.(() => {
+      setIsMinimized(false);
+    });
+    return () => { unsub?.(); };
+  }, []);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (isOpen) {
+    if (isOpen && !isMinimized) {
       if (!dialog.open) {
         try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
       }
@@ -133,7 +150,54 @@ export default function ActionExecutionModal() {
       dialog.returnValue = '';
       dialog.close();
     }
-  }, [isOpen]);
+  }, [isOpen, isMinimized]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      prevPhaseRef.current = 'idle';
+      return;
+    }
+    const items = Array.isArray(modalState?.items) ? modalState.items : [];
+    const total = Number(modalState?.totalCount) || items.length;
+    const completed = items.filter((i) => i.state === 'done').length;
+    const failed = items.filter((i) => i.actionStatus === 'FAILED' || i.actionStatus === 'ADMIN REQUIRED').length;
+    const runningItem = items.find((i) => i.state === 'running');
+    const queuedItems = items.filter((i) => i.state === 'queued' || (!i.state && i.state !== 'done' && i.state !== 'running'));
+    const progressPct = total > 0 ? Math.round((completed / total) * 100) : (phase === 'running' ? 25 : 100);
+
+    if (prevPhaseRef.current === 'running' && phase !== 'running') {
+      if (isMinimized) {
+        if (failed > 0) {
+          // Any failure: restore main app window + re-open modal so user sees exact failures
+          window.electronAPI?.restoreProgressWidget?.();
+          setIsMinimized(false);
+        } else {
+          // Zero failures: close & clear floating widget and dismiss cleanly
+          window.electronAPI?.hideProgressWidget?.();
+          setIsMinimized(false);
+          closeModal?.();
+        }
+      } else {
+        window.electronAPI?.hideProgressWidget?.();
+      }
+    } else if (phase === 'running' && isMinimized) {
+      window.electronAPI?.updateProgressWidget?.({
+        active: true,
+        minimized: true,
+        title: String(modalState?.title || 'Updating...'),
+        currentName: String(runningItem?.name || modalState?.liveNote || 'Working...'),
+        total,
+        completed,
+        failed,
+        queuedCount: queuedItems.length,
+        progressPct,
+        nextItems: queuedItems.slice(0, 3).map((q) => String(q.name || '')).filter(Boolean)
+      });
+    } else if (!isMinimized) {
+      window.electronAPI?.hideProgressWidget?.();
+    }
+    prevPhaseRef.current = phase;
+  }, [isOpen, phase, isMinimized, modalState, closeModal]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -143,7 +207,7 @@ export default function ActionExecutionModal() {
     };
     const handleClose = () => {
       dialog.returnValue = '';
-      if (!isRunningRef.current && isOpen) closeModal?.();
+      if (!isRunningRef.current && isOpen && !isMinimized) closeModal?.();
     };
     dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
@@ -151,7 +215,7 @@ export default function ActionExecutionModal() {
       dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('close', handleClose);
     };
-  }, [isOpen, closeModal]);
+  }, [isOpen, isMinimized, closeModal]);
 
   if (!ctx) return null;
 
@@ -232,7 +296,7 @@ export default function ActionExecutionModal() {
     </div>
   ) : null;
 
-  if (!isOpen) return toastHost;
+  if (!isOpen || isMinimized) return toastHost;
 
   const isRunning = phase === 'running';
   const doneCount = items.filter(i => i.state === 'done').length;
@@ -323,20 +387,34 @@ export default function ActionExecutionModal() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={closeModal}
-            disabled={isRunning}
-            className={`p-1.5 rounded-lg transition shrink-0 ${
-              isRunning
-                ? 'text-slate-600 cursor-not-allowed'
-                : 'text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer'
-            }`}
-            aria-label="Close popup"
-            title={isRunning ? 'Operation in progress...' : 'Close window'}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {isRunning && (
+              <button
+                type="button"
+                onClick={() => setIsMinimized(true)}
+                data-testid="action-modal-minimize-widget"
+                className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-cyan-500/15 transition cursor-pointer shrink-0"
+                aria-label="Minimize to floating widget"
+                title="Minimize to small floating widget (stays visible in app or system tray)"
+              >
+                <Minimize2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={closeModal}
+              disabled={isRunning}
+              className={`p-1.5 rounded-lg transition shrink-0 ${
+                isRunning
+                  ? 'text-slate-600 cursor-not-allowed'
+                  : 'text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer'
+              }`}
+              aria-label="Close popup"
+              title={isRunning ? 'Operation in progress...' : 'Close window'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Live Progress Strip (Highlighted while running; summary strip once done) */}

@@ -340,5 +340,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearNetworkScorecard: () => ipcRenderer.invoke('network:clearScorecard'),
   getBootStartupImpact: () => ipcRenderer.invoke('optimizer:getBootStartupImpact'),
   previewDebloaterChanges: (ids) => ipcRenderer.invoke('debloater:previewChanges', ids),
-  benchDiskUnbuffered: (opts) => ipcRenderer.invoke('storage:benchDiskUnbuffered', opts)
+  benchDiskUnbuffered: (opts) => ipcRenderer.invoke('storage:benchDiskUnbuffered', opts),
+
+  // Floating Action Progress Widget (minimize running batch updates while in app or tray)
+  updateProgressWidget: (payload) => ipcRenderer.invoke('progressWidget:update', payload),
+  restoreProgressWidget: () => ipcRenderer.invoke('progressWidget:restore'),
+  hideProgressWidget: () => ipcRenderer.invoke('progressWidget:hide'),
+  onProgressWidgetRestore: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('progressWidget:restoreRequested', listener);
+    return () => ipcRenderer.removeListener('progressWidget:restoreRequested', listener);
+  }
 });

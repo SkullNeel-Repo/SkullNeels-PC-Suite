@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Action Progress</title>
+  <link rel="stylesheet" href="./progress-widget.css" />
+</head>
+<body>
+  <div class="card" id="pw-card">
+    <div class="header">
+      <div class="title-wrap">
+        <span class="dot" id="pw-dot"></span>
+        <span class="title" id="pw-title">Updating...</span>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="pw-restore" title="Restore window">Restore</button>
+        <button type="button" class="btn btn-icon" id="pw-dismiss" title="Hide widget" aria-label="Hide widget">&times;</button>
+      </div>
+    </div>
+
+    <div class="current-row">
+      <span class="current" id="pw-current">Preparing queue...</span>
+      <span class="pct" id="pw-pct">0%</span>
+    </div>
+
+    <div class="bar-track">
+      <div class="bar-fill" id="pw-bar"></div>
+    </div>
+
+    <div class="footer">
+      <span class="queue" id="pw-queue">0 remaining in queue</span>
+      <span class="fail hidden" id="pw-fail">0 failed</span>
+    </div>
+  </div>
+  <script src="./progress-widget-renderer.js"></script>
+</body>
+</html>

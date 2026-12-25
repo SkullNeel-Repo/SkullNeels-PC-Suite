@@ -96,7 +96,9 @@ process.on('unhandledRejection', (reason) => {
 });
 const { registerExtendedIpcRoutes } = require('./ipc-extended-routes');
 const overlay = require('./overlay');
+const { createProgressWidgetController } = require('./progress-widget');
 const trayModule = require('./tray');
+const progressWidget = createProgressWidgetController({ BrowserWindow, screen });
 const {
   getPreferredWindowIcon,
   getAppNativeIcon,
@@ -543,6 +545,9 @@ function shutdownApp({ releaseLock = false } = {}) {
   registeredHudHotkey = '';
   bandwidth.stop();
   hardware.stop();
+  try {
+    progressWidget.destroy();
+  } catch {}
   try {
     telemetryService.stop();
   } catch {}
@@ -1869,6 +1874,26 @@ function setupIpc() {
       mainWindow?.webContents?.send('app:traySettingsChanged', updated);
     } catch {}
     return { success: true, lastSeenAppVersion: currentVer };
+  });
+
+  // Floating Action Progress Widget (strictly sandboxed, zero idle RAM when destroyed)
+  ipcMain.handle('progressWidget:update', ipcValidator.guard('progressWidget:update', (_e, payload) => {
+    return progressWidget.update(payload);
+  }));
+  ipcMain.handle('progressWidget:restore', (e) => {
+    const allowed = (mainWindow && !mainWindow.isDestroyed() && e?.sender === mainWindow.webContents) || progressWidget.isSender(e?.sender);
+    if (!allowed) return { restored: false };
+    progressWidget.destroy();
+    showMainWindow();
+    try {
+      mainWindow?.webContents?.send('progressWidget:restoreRequested');
+    } catch {}
+    return { restored: true };
+  });
+  ipcMain.handle('progressWidget:hide', (e) => {
+    const allowed = (mainWindow && !mainWindow.isDestroyed() && e?.sender === mainWindow.webContents) || progressWidget.isSender(e?.sender);
+    if (!allowed) return { visible: false };
+    return progressWidget.destroy();
   });
 
   // Universal Suite: LAN Device Scanner, Startup Watchdog, Windows Power Plans, Quick Rig Benchmark & Game Captures Manager
