@@ -20,6 +20,8 @@
   var _lastScale = '';
   var _lastCorner = '';
   var _lastBlurAttr = '';
+  var _lastVisualModeAttr = '';
+  var _lastFullscreenAttr = '';
   var _lastAdvTone = '';
   var _lastHotkey = undefined;
   var _lastGameName = null;
@@ -128,16 +130,16 @@
   }
 
   function setBar(id, pct, colorOverride) {
-    var safe = pct > 0 ? (pct >= 100 ? 100 : Math.round(pct)) : 0;
-    var wStr = safe + '%';
-    var wChanged = _prevBarW[id] !== wStr;
+    var safe = pct > 0 ? (pct >= 100 ? 1 : pct / 100) : 0;
+    var tStr = 'scaleX(' + safe.toFixed(3) + ')';
+    var tChanged = _prevBarW[id] !== tStr;
     var cChanged = Boolean(colorOverride && _prevBarBg[id] !== colorOverride);
-    if (!wChanged && !cChanged) return;
+    if (!tChanged && !cChanged) return;
     var el = $(id);
     if (!el) return;
-    if (wChanged) {
-      _prevBarW[id] = wStr;
-      el.style.width = wStr;
+    if (tChanged) {
+      _prevBarW[id] = tStr;
+      el.style.transform = tStr;
     }
     if (cChanged) {
       _prevBarBg[id] = colorOverride;
@@ -349,14 +351,27 @@
     }
     var root = $('deckRoot');
     if (root) {
-      var blurAttr = payload.disableBlur === true ? 'off' : 'on';
+      var visualModeAttr = (typeof payload.visualMode === 'string' && payload.visualMode) ? payload.visualMode : 'full_3d';
+      if (visualModeAttr !== _lastVisualModeAttr) {
+        _lastVisualModeAttr = visualModeAttr;
+        if (root.dataset) root.dataset.visualMode = visualModeAttr;
+      }
+      var fsAttr = payload.isFullscreen === true ? 'true' : 'false';
+      if (fsAttr !== _lastFullscreenAttr) {
+        _lastFullscreenAttr = fsAttr;
+        if (root.dataset) root.dataset.fullscreen = fsAttr;
+      }
+      var blurDisabled = payload.disableBlur === true || visualModeAttr === 'lite' || visualModeAttr === 'reduced_motion' || payload.isFullscreen === true;
+      var blurAttr = blurDisabled ? 'off' : 'on';
       if (blurAttr !== _lastBlurAttr) {
         _lastBlurAttr = blurAttr;
         if (root.dataset) root.dataset.blur = blurAttr;
       }
     }
     if (payload.opacity !== undefined && payload.opacity !== null && root) {
-      var opStr = String(Math.max(0.4, Math.min(1, Number(payload.opacity) || 1)));
+      var parsedOpacity = Number(payload.opacity);
+      var clampedOpacity = Number.isFinite(parsedOpacity) ? Math.max(0, Math.min(1, parsedOpacity)) : 1;
+      var opStr = String(clampedOpacity);
       if (opStr !== _lastOpacity) {
         _lastOpacity = opStr;
         root.style.opacity = opStr;
@@ -445,7 +460,7 @@
       }
       if (modeChanged || scaleChanged || layoutKey !== _lastLayoutKey) {
         _lastLayoutKey = layoutKey;
-        scheduleMeasure();
+        scheduleMeasure(modeChanged || scaleChanged);
       }
       return;
     }
@@ -492,7 +507,7 @@
       }
       if (modeChanged || scaleChanged || layoutKey !== _lastLayoutKey) {
         _lastLayoutKey = layoutKey;
-        scheduleMeasure();
+        scheduleMeasure(modeChanged || scaleChanged);
       }
       return;
     }
@@ -616,16 +631,22 @@
     var detLayoutKey = layoutKey + '|' + (busiest !== null ? 1 : 0) + '|' + (hasVram ? 1 : 0);
     if (modeChanged || scaleChanged || detLayoutKey !== _lastLayoutKey) {
       _lastLayoutKey = detLayoutKey;
-      scheduleMeasure();
+      scheduleMeasure(modeChanged || scaleChanged);
     }
   }
 
   var _raf = 0;
-  function scheduleMeasure() {
+  var _pendingForce = false;
+  var _lastSentW = 0;
+  var _lastSentH = 0;
+  function scheduleMeasure(force) {
     if (!window.hudBridge || !window.hudBridge.notifySize) return;
+    if (force === true) _pendingForce = true;
     if (_raf) cancelAnimationFrame(_raf);
     _raf = requestAnimationFrame(function () {
       _raf = 0;
+      var useForce = _pendingForce;
+      _pendingForce = false;
       var root = $('deckRoot');
       if (!root || _mode === 'off') return;
       var rect = root.getBoundingClientRect();
@@ -635,11 +656,14 @@
       var measuredW = Math.max(rect.width || 0, (root.scrollWidth || 0) * _scale);
       var measuredH = Math.max(rect.height || 0, (root.scrollHeight || 0) * _scale);
       if (measuredW > 0 && measuredH > 0) {
-        window.hudBridge.notifySize({
-          width: Math.ceil(measuredW) + 8,
-          height: Math.ceil(measuredH) + 6,
-          force: true
-        });
+        var nextW = Math.ceil(measuredW) + 8;
+        var nextH = Math.ceil(measuredH) + 6;
+        if (!useForce && nextW === _lastSentW && nextH === _lastSentH) return;
+        _lastSentW = nextW;
+        _lastSentH = nextH;
+        var sizePayload = { width: nextW, height: nextH };
+        if (useForce) sizePayload.force = true;
+        window.hudBridge.notifySize(sizePayload);
       }
     });
   }
@@ -649,14 +673,14 @@
     if (root && typeof ResizeObserver !== 'undefined') {
       try {
         var ro = new ResizeObserver(function () {
-          scheduleMeasure();
+          scheduleMeasure(false);
         });
         ro.observe(root);
       } catch (e) {}
     }
     if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
       document.fonts.ready.then(function () {
-        scheduleMeasure();
+        scheduleMeasure(false);
       }).catch(function () {});
     }
   }
@@ -667,6 +691,6 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     installResizeWatchers();
-    scheduleMeasure();
+    scheduleMeasure(true);
   });
 })();

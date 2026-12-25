@@ -75,7 +75,6 @@ function createOverlayController(deps = {}) {
   let ftHistory = [];
   let lastPushedSig = '';
   let wasD3dFullscreen = false;
-  let lastTopmostBumpAt = 0;
 
   const isBlurDisabled = () => {
     const modeOff = activeVisualMode === 'lite' || activeVisualMode === 'reduced_motion';
@@ -186,6 +185,22 @@ function createOverlayController(deps = {}) {
     onVisible: () => pushOverlayData(true),
     onResetState: () => { lastPushedSig = ''; },
     onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
+    onCrashLoopExhausted: ({ reason, exitCode }) => {
+      activeMode = 'off';
+      lastPushedSig = '';
+      const title = 'Performance HUD Disabled';
+      const body = `Telemetry HUD stopped after repeated renderer crashes (${reason}, exit code ${exitCode}). Re-enable it from Settings or Tray when ready.`;
+      if (typeof deps.notifyUser === 'function') {
+        try { deps.notifyUser(title, body); } catch {}
+        return;
+      }
+      try {
+        const { Notification } = require('electron');
+        if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          new Notification({ title, body }).show();
+        }
+      } catch {}
+    },
     getDisplayPayload: () => buildFullPayload(),
     deps
   });
@@ -286,13 +301,8 @@ function createOverlayController(deps = {}) {
     const becameVisible = hudWinCtrl.showInactiveAndTrack();
     pushOverlayData(becameVisible);
     const isFs = Boolean(stats && stats.d3dFullscreen);
-    const now = Date.now();
-    if (wasD3dFullscreen && !isFs) {
+    if (becameVisible || isFs !== wasD3dFullscreen) {
       hudWinCtrl.bumpTopmostIfVisible();
-      lastTopmostBumpAt = now;
-    } else if (becameVisible || (now - lastTopmostBumpAt) >= 5000) {
-      hudWinCtrl.bumpTopmostIfVisible();
-      lastTopmostBumpAt = now;
     }
     wasD3dFullscreen = isFs;
   };
@@ -347,6 +357,7 @@ function createOverlayController(deps = {}) {
     if (!isOccluded && pendingOcclusionSync && activeMode !== 'off') {
       pendingOcclusionSync = false;
       pushOverlayData(true);
+      hudWinCtrl.bumpTopmostIfVisible();
     }
   };
 

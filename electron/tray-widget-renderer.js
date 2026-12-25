@@ -25,9 +25,18 @@
     ping: false
   };
 
+  var _elCache = Object.create(null);
+  function $(id) {
+    var el = _elCache[id];
+    if (el !== undefined) return el;
+    el = document.getElementById(id) || null;
+    _elCache[id] = el;
+    return el;
+  }
+
   function ensureSparkBarNodes() {
     if (_barNodes.length === SPARK_SLOTS) return _barNodes;
-    var container = document.getElementById('netSparkBars');
+    var container = $('netSparkBars');
     if (!container) return [];
     while (container.firstChild) container.removeChild(container.firstChild);
     _barNodes = [];
@@ -97,7 +106,7 @@
   }
 
   function applyEffectiveOpacity() {
-    var hudRootEl = document.getElementById('hudRoot');
+    var hudRootEl = $('hudRoot');
     if (!hudRootEl) return;
     var effective = (_activeNetMetrics.autoDimIdle !== false && _isIdleDimmed)
       ? Math.max(0.28, Number((_baseOpacity * 0.36).toFixed(2)))
@@ -122,15 +131,15 @@
   }
 
   function applyNetVisibility() {
-    var hudRoot = document.getElementById('hudRoot');
-    var grpSpark = document.getElementById('grpNetSpark');
-    var grpDl = document.getElementById('grpDl');
-    var grpUl = document.getElementById('grpUl');
-    var grpPing = document.getElementById('grpPing');
-    var grpSess = document.getElementById('grpSess');
-    var divDlUl = document.getElementById('divDlUl');
-    var divUlPing = document.getElementById('divUlPing');
-    var divPingSess = document.getElementById('divPingSess');
+    var hudRoot = $('hudRoot');
+    var grpSpark = $('grpNetSpark');
+    var grpDl = $('grpDl');
+    var grpUl = $('grpUl');
+    var grpPing = $('grpPing');
+    var grpSess = $('grpSess');
+    var divDlUl = $('divDlUl');
+    var divUlPing = $('divUlPing');
+    var divPingSess = $('divPingSess');
 
     var showDl = _activeNetMetrics.download !== false;
     var showUl = _activeNetMetrics.upload !== false;
@@ -159,12 +168,12 @@
   };
 
   window.updateNetSpeed = function (dl, dlUnit, ul, ulUnit, total, extra) {
-    var d = document.getElementById('dlVal');
-    var du = document.getElementById('dlUnit');
-    var u = document.getElementById('ulVal');
-    var uu = document.getElementById('ulUnit');
-    var tot = document.getElementById('netTotal');
-    var pingEl = document.getElementById('pingVal');
+    var d = $('dlVal');
+    var du = $('dlUnit');
+    var u = $('ulVal');
+    var uu = $('ulUnit');
+    var tot = $('netTotal');
+    var pingEl = $('pingVal');
     var changed = false;
 
     if (d && _lastNetState.dl !== dl) { d.textContent = dl; _lastNetState.dl = dl; changed = true; }
@@ -204,25 +213,18 @@
   function scheduleNetMeasure(force) {
     if (!window.measureHudRoot || !window.hudBridge || !window.hudBridge.notifySize) return;
     if (force) _pendingForceMeasure = true;
-    var runMeasure = function (isFinal) {
-      var useForce = Boolean(force || _pendingForceMeasure);
+    if (_resizeRaf) cancelAnimationFrame(_resizeRaf);
+    _resizeRaf = requestAnimationFrame(function () {
+      _resizeRaf = 0;
+      var useForce = Boolean(_pendingForceMeasure);
+      _pendingForceMeasure = false;
       var size = window.measureHudRoot();
-      if (!size || size.width <= 0 || size.height <= 0) {
-        if (isFinal) _pendingForceMeasure = false;
-        return;
-      }
-      if (useForce || Math.abs(size.width - _lastNetState.w) > 0 || Math.abs(size.height - _lastNetState.h) > 0) {
+      if (!size || size.width <= 0 || size.height <= 0) return;
+      if (useForce || size.width !== _lastNetState.w || size.height !== _lastNetState.h) {
         _lastNetState.w = size.width;
         _lastNetState.h = size.height;
         window.hudBridge.notifySize({ width: size.width, height: size.height, force: useForce });
       }
-      if (isFinal) _pendingForceMeasure = false;
-    };
-    runMeasure(false);
-    if (_resizeRaf) cancelAnimationFrame(_resizeRaf);
-    _resizeRaf = requestAnimationFrame(function () {
-      _resizeRaf = 0;
-      runMeasure(true);
     });
   }
 
@@ -257,7 +259,8 @@
         forceMeasure = true;
       }
       if (payload.opacity !== undefined && payload.opacity !== null) {
-        var nextOpacity = Math.min(1, Math.max(0.4, Number(payload.opacity) || 1));
+        var parsedOpacity = Number(payload.opacity);
+        var nextOpacity = Number.isFinite(parsedOpacity) ? Math.min(1, Math.max(0, parsedOpacity)) : 1;
         var nextOpStr = String(nextOpacity);
         if (nextOpStr !== _lastNetState.opacity) {
           _lastNetState.opacity = nextOpStr;

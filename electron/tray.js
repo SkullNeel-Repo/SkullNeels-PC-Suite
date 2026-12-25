@@ -430,7 +430,6 @@ function createNetHudController(deps = {}) {
   let lastSentOpacity = null;
   let lastSentMetricsSig = '';
   let lastNetHudSig = '';
-  let lastNetBumpAt = 0;
 
   const resetSentTracking = () => {
     lastSentTheme = null;
@@ -600,10 +599,8 @@ function createNetHudController(deps = {}) {
     }
 
     if (hudWinCtrl.sendPayload(payload)) {
-      const now = Date.now();
-      if (hudWinCtrl.isVisible() && (becameVisible || forceMeta || (now - lastNetBumpAt) >= 5000)) {
+      if (hudWinCtrl.isVisible() && (becameVisible || forceMeta)) {
         hudWinCtrl.bumpTopmostIfVisible();
-        lastNetBumpAt = now;
       }
     }
   };
@@ -625,6 +622,21 @@ function createNetHudController(deps = {}) {
     onVisible: () => pushTraffic(true, { remeasure: true }),
     onResetState: resetSentTracking,
     onHudHwndChange: (key, hwnd) => telSvc.setHudHwnd(key, hwnd),
+    onCrashLoopExhausted: ({ reason, exitCode }) => {
+      widgetEnabled = false;
+      stopPingTimer();
+      const title = 'Network HUD Disabled';
+      const body = `Live Internet Traffic HUD stopped after repeated renderer crashes (${reason}, exit code ${exitCode}). Re-enable it from Tray or Settings when ready.`;
+      if (typeof deps.notifyUser === 'function') {
+        try { deps.notifyUser(title, body); } catch {}
+        return;
+      }
+      try {
+        if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+          new Notification({ title, body }).show();
+        }
+      } catch {}
+    },
     getDisplayPayload: ({ remeasure, display }) => buildPayload({ remeasure, display }),
     deps
   });
@@ -742,8 +754,10 @@ function createTrayManager({
 
   const iconPath = resolveTrayIconPath();
   const iconImg = getAppNativeIcon() || (iconPath && nativeImage ? nativeImage.createFromPath(iconPath) : undefined);
+  let notifyUser = () => {};
   const netHud = createNetHudController({
     getIcon: () => iconImg,
+    notifyUser: (title, body) => notifyUser(title, body),
     ...(hudCoordinator ? { hudCoordinator } : {})
   });
 
@@ -765,7 +779,7 @@ function createTrayManager({
     activeBalloonClose = null;
   };
 
-  const notifyUser = (title, body, onClick) => {
+  notifyUser = (title, body, onClick) => {
     if (isDestroyed) return;
     // When running unpackaged (`electron .`), Windows Chromium NotificationPlatformBridge creates a fake `Electron.lnk`
     // in Start Menu; prefer the native tray balloon in dev so Start Menu stays clean while showing our exact title/icon.

@@ -38,7 +38,6 @@ app.setPath('userData', userDataDir);
 const isElevatedLaunch = process.argv.includes('--as-admin');
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 app.commandLine.appendSwitch('disable-gpu-program-cache');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.commandLine.appendSwitch('disk-cache-dir', path.join(userDataDir, isElevatedLaunch ? 'HttpCacheAdmin' : 'HttpCache'));
 
 const systemInfo = require('./engines/system-info');

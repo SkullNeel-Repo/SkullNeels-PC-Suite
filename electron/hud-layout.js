@@ -3,7 +3,7 @@ try {
   electronMod = require('electron');
 } catch {}
 const electronApi = (electronMod && typeof electronMod === 'object') ? electronMod : {};
-const { screen, nativeImage, BrowserWindow, ipcMain } = electronApi;
+const { screen, nativeImage, BrowserWindow, ipcMain, powerMonitor } = electronApi;
 const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
@@ -803,6 +803,25 @@ function getNativeHwndString(win) {
   }
 }
 
+const HUD_CRASH_WINDOW_MS = 30000;
+const HUD_MAX_CRASH_RETRIES = 3;
+const HUD_CRASH_BACKOFF_MS = [500, 1500, 4000];
+const HUD_RESIZE_THROTTLE_MS = 80;
+
+function logHudWarning(deps, msg) {
+  if (deps && deps.logger && typeof deps.logger.warn === 'function') {
+    try { deps.logger.warn('hud', msg); return; } catch {}
+  }
+  try {
+    const { suiteLogger } = require('./engines/engine-utils');
+    if (suiteLogger && typeof suiteLogger.warn === 'function') {
+      suiteLogger.warn('hud', msg);
+      return;
+    }
+  } catch {}
+  try { console.warn(`[HUD] ${msg}`); } catch {}
+}
+
 /**
  * Shared standalone HUD BrowserWindow lifecycle controller:
  * manages window creation (sandbox: true, focusable: false, setIgnoreMouseEvents(true)),
@@ -823,12 +842,14 @@ function createHudWindowController({
   onVisible = () => {},
   onResetState = () => {},
   onHudHwndChange = () => {},
+  onCrashLoopExhausted = () => {},
   getDisplayPayload = () => null,
   deps = {}
 } = {}) {
   const WinCtor = deps.BrowserWindow || BrowserWindow;
   const ipc = deps.ipcMain || ipcMain;
   const scr = deps.screen || screen;
+  const pm = deps.powerMonitor || powerMonitor;
   const existsFn = deps.existsSync || fs.existsSync;
   const coordinator = deps.hudCoordinator || deps.stackCoordinator || defaultHudStackCoordinator;
   const ownerToken = Symbol(`hud-ctrl-${hudKey || 'unknown'}`);
@@ -838,7 +859,12 @@ function createHudWindowController({
   let resizeListener = null;
   let displayMetricsListener = null;
   let displayTopologyListener = null;
+  let powerResumeListener = null;
   let recoverTimer = null;
+  let crashTimestamps = [];
+  let lastResizeAt = 0;
+  let pendingResizeSize = null;
+  let resizeThrottleTimer = null;
 
   const syncCoordinator = (patch = {}, { reposition = false, display = null } = {}) => {
     if (!coordinator || !hudKey) return null;
@@ -864,6 +890,72 @@ function createHudWindowController({
     }, { reposition, display });
   };
 
+  const applyHudResize = (size) => {
+    const w = Number(size?.width);
+    const h = Number(size?.height);
+    if (
+      !win ||
+      win.isDestroyed() ||
+      !Number.isFinite(w) ||
+      !Number.isFinite(h) ||
+      w <= 0 ||
+      h <= 0
+    ) {
+      return;
+    }
+    const corner = normalizeHudCorner(getCorner(), defaultCorner);
+    const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
+    const cur = typeof win.getBounds === 'function'
+      ? win.getBounds()
+      : { width: defaultSize.width || 260, height: defaultSize.height || 39 };
+    const display = resolveDisplayForWindow(null, scr, win);
+    const maxH = hudKey === 'net' ? 96 : 680;
+    const maxW = hudKey === 'net' ? 960 : 1080;
+    const fitted = computeFittedHudSize(cur, size, {
+      minWidth: 80,
+      maxWidth: maxW,
+      maxHeight: maxH,
+      marginX: margins.marginX,
+      display,
+      force: Boolean(size && size.force)
+    });
+    const currentlyVisible = Boolean(typeof win.isVisible === 'function' && win.isVisible());
+    if (coordinator && hudKey) {
+      syncCoordinator({
+        corner,
+        marginX: margins.marginX,
+        marginY: margins.marginY,
+        offsetX: normalizeHudOffset(margins.offsetX, 0),
+        offsetY: normalizeHudOffset(margins.offsetY, 0),
+        width: fitted.width,
+        height: fitted.height,
+        visible: currentlyVisible
+      }, { reposition: currentlyVisible });
+      if (!currentlyVisible) {
+        const projected = coordinator.getProjectedPosition(hudKey, {
+          corner,
+          width: fitted.width,
+          height: fitted.height,
+          marginX: margins.marginX,
+          marginY: margins.marginY,
+          offsetX: normalizeHudOffset(margins.offsetX, 0),
+          offsetY: normalizeHudOffset(margins.offsetY, 0),
+          visible: true,
+          screen: scr
+        });
+        applyWindowBoundsExact(win, projected);
+      }
+    } else {
+      fitHudWindowToSize(win, size, corner, {
+        ...margins,
+        minWidth: 80,
+        maxWidth: 960,
+        maxHeight: maxH,
+        force: Boolean(size && size.force)
+      });
+    }
+  };
+
   const attachListeners = () => {
     if (!resizeListener && ipc) {
       resizeListener = (event, size) => {
@@ -878,56 +970,35 @@ function createHudWindowController({
           w > 0 &&
           h > 0
         ) {
-          const corner = normalizeHudCorner(getCorner(), defaultCorner);
-          const margins = getMargins(corner) || { marginX: 14, marginY: 12 };
-          const cur = typeof win.getBounds === 'function'
-            ? win.getBounds()
-            : { width: defaultSize.width || 260, height: defaultSize.height || 39 };
-          const display = resolveDisplayForWindow(null, scr, win);
-          const maxH = hudKey === 'net' ? 96 : 680;
-          const maxW = hudKey === 'net' ? 960 : 1080;
-          const fitted = computeFittedHudSize(cur, size, {
-            minWidth: 80,
-            maxWidth: maxW,
-            maxHeight: maxH,
-            marginX: margins.marginX,
-            display,
-            force: Boolean(size && size.force)
-          });
-          const currentlyVisible = Boolean(typeof win.isVisible === 'function' && win.isVisible());
-          if (coordinator && hudKey) {
-            syncCoordinator({
-              corner,
-              marginX: margins.marginX,
-              marginY: margins.marginY,
-              offsetX: normalizeHudOffset(margins.offsetX, 0),
-              offsetY: normalizeHudOffset(margins.offsetY, 0),
-              width: fitted.width,
-              height: fitted.height,
-              visible: currentlyVisible
-            }, { reposition: currentlyVisible });
-            if (!currentlyVisible) {
-              const projected = coordinator.getProjectedPosition(hudKey, {
-                corner,
-                width: fitted.width,
-                height: fitted.height,
-                marginX: margins.marginX,
-                marginY: margins.marginY,
-                offsetX: normalizeHudOffset(margins.offsetX, 0),
-                offsetY: normalizeHudOffset(margins.offsetY, 0),
-                visible: true,
-                screen: scr
-              });
-              applyWindowBoundsExact(win, projected);
+          if (size && size.force) {
+            if (resizeThrottleTimer) {
+              clearTimeout(resizeThrottleTimer);
+              resizeThrottleTimer = null;
             }
+            pendingResizeSize = null;
+            lastResizeAt = Date.now();
+            applyHudResize(size);
+            return;
+          }
+          const now = Date.now();
+          const elapsed = now - lastResizeAt;
+          if (elapsed >= HUD_RESIZE_THROTTLE_MS && !resizeThrottleTimer) {
+            lastResizeAt = now;
+            applyHudResize(size);
           } else {
-            fitHudWindowToSize(win, size, corner, {
-              ...margins,
-              minWidth: 80,
-              maxWidth: 960,
-              maxHeight: maxH,
-              force: Boolean(size && size.force)
-            });
+            pendingResizeSize = size;
+            if (!resizeThrottleTimer) {
+              resizeThrottleTimer = setTimeout(() => {
+                resizeThrottleTimer = null;
+                const trailing = pendingResizeSize;
+                pendingResizeSize = null;
+                if (trailing && win && !win.isDestroyed()) {
+                  lastResizeAt = Date.now();
+                  applyHudResize(trailing);
+                }
+              }, Math.max(0, HUD_RESIZE_THROTTLE_MS - elapsed));
+              if (typeof resizeThrottleTimer.unref === 'function') resizeThrottleTimer.unref();
+            }
           }
         }
       };
@@ -951,6 +1022,17 @@ function createHudWindowController({
       scr.on('display-added', displayTopologyListener);
       scr.on('display-removed', displayTopologyListener);
     }
+
+    if (!powerResumeListener && pm && typeof pm.on === 'function') {
+      powerResumeListener = () => {
+        if (win && !win.isDestroyed() && shouldBeVisible()) {
+          reanchor({ remeasure: false });
+          bumpTopmostIfVisible();
+        }
+      };
+      pm.on('resume', powerResumeListener);
+      pm.on('unlock-screen', powerResumeListener);
+    }
   };
 
   const detachListeners = () => {
@@ -958,6 +1040,11 @@ function createHudWindowController({
       ipc.removeListener('hud:resize', resizeListener);
       resizeListener = null;
     }
+    if (resizeThrottleTimer) {
+      clearTimeout(resizeThrottleTimer);
+      resizeThrottleTimer = null;
+    }
+    pendingResizeSize = null;
     if (scr) {
       if (displayMetricsListener) {
         scr.removeListener('display-metrics-changed', displayMetricsListener);
@@ -968,6 +1055,11 @@ function createHudWindowController({
         scr.removeListener('display-removed', displayTopologyListener);
         displayTopologyListener = null;
       }
+    }
+    if (powerResumeListener && pm && typeof pm.removeListener === 'function') {
+      pm.removeListener('resume', powerResumeListener);
+      pm.removeListener('unlock-screen', powerResumeListener);
+      powerResumeListener = null;
     }
     if (recoverTimer) {
       clearTimeout(recoverTimer);
@@ -1146,19 +1238,48 @@ function createHudWindowController({
       onDomReady();
     });
 
-    win.webContents.on('render-process-gone', () => {
+    win.webContents.on('render-process-gone', (_event, details) => {
+      const reason = details && details.reason ? String(details.reason) : 'unknown';
+      const exitCode = details && details.exitCode !== undefined ? details.exitCode : 'unknown';
+      logHudWarning(deps, `HUD "${hudKey}" render-process-gone (reason=${reason}, exitCode=${exitCode})`);
       domReady = false;
       onResetState();
       onHudHwndChange(hudKey, '0');
       coordinator?.removeHud(hudKey, ownerToken);
+      detachListeners();
       try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
       win = null;
-      if (recoverTimer) clearTimeout(recoverTimer);
+
+      const now = Date.now();
+      crashTimestamps = crashTimestamps.filter((ts) => (now - ts) <= HUD_CRASH_WINDOW_MS);
+      crashTimestamps.push(now);
+
+      if (crashTimestamps.length > HUD_MAX_CRASH_RETRIES) {
+        const attempts = crashTimestamps.length;
+        crashTimestamps = [];
+        logHudWarning(
+          deps,
+          `HUD "${hudKey}" disabled after exceeding ${HUD_MAX_CRASH_RETRIES} crash retries in ${HUD_CRASH_WINDOW_MS / 1000}s (last reason=${reason}, exitCode=${exitCode}).`
+        );
+        try {
+          onCrashLoopExhausted({ hudKey, reason, exitCode, attempts });
+        } catch {}
+        return;
+      }
+
+      const retryIndex = crashTimestamps.length - 1;
+      const delayMs = HUD_CRASH_BACKOFF_MS[retryIndex] ?? HUD_CRASH_BACKOFF_MS[HUD_CRASH_BACKOFF_MS.length - 1];
       recoverTimer = setTimeout(() => {
         recoverTimer = null;
         if (shouldBeVisible()) createOrShow();
-      }, 400);
+      }, delayMs);
       if (typeof recoverTimer.unref === 'function') recoverTimer.unref();
+    });
+
+    win.on?.('show', () => {
+      if (win && !win.isDestroyed() && win.isVisible()) {
+        bumpOverlayTopmost(win);
+      }
     });
 
     win.once('ready-to-show', () => {
@@ -1262,7 +1383,8 @@ function createHudWindowController({
     isDomReady: () => domReady,
     isVisible: () => Boolean(win && !win.isDestroyed() && win.isVisible()),
     getWindow: () => win,
-    getCoordinator: () => coordinator
+    getCoordinator: () => coordinator,
+    getCrashState: () => ({ recentCrashes: crashTimestamps.length, maxRetries: HUD_MAX_CRASH_RETRIES, windowMs: HUD_CRASH_WINDOW_MS })
   };
 }
 
