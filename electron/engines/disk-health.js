@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { runPowerShell, createTtlCache, safeStr } = require('./system-info');
 const { parseLastJsonPayload } = require('./engine-utils');
+const scanWorker = require('./scan-worker');
 
 const smartCache = createTtlCache(60000);
 let activeTreeAbortController = null;
@@ -393,14 +394,23 @@ async function analyzeDiskSpaceTree(rootPath, options = {}) {
   }
 
   try {
-    const [rawTree, volumeStats] = await Promise.all([
-      walk(targetRoot, 0),
+    const [scanRes, volumeStats] = await Promise.all([
+      options.useWorker === false
+        ? walk(targetRoot, 0).then((rawTree) => ({ rawTree, scannedEntries, truncated, aborted: isAborted() }))
+        : scanWorker.runWorkerTask(
+          'diskSpaceTree',
+          { targetRoot, maxDepth, maxChildrenPerNode, maxEntriesBudget },
+          { signal }
+        ),
       readVolumeStats(targetRoot)
     ]);
+    const rawTree = scanRes.rawTree;
+    scannedEntries = scanRes.scannedEntries;
+    truncated = Boolean(scanRes.truncated);
     const rootNode = attachShares(rawTree, rawTree.sizeBytes || 1, rawTree.sizeBytes || 1, truncated);
     return {
       success: true,
-      aborted: isAborted(),
+      aborted: Boolean(scanRes.aborted || isAborted()),
       truncated,
       shareBasis: truncated ? 'partial_scan' : 'full_scan',
       scannedEntries,

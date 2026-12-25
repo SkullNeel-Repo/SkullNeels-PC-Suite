@@ -857,6 +857,93 @@ class NativeTelemetryService extends EventEmitter {
     }
   }
 
+  /**
+   * Opt-in unbuffered direct I/O storage benchmark via sn_telemetry.exe (--bench-disk-unbuffered).
+   * Uses FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH + CREATE_NEW so RAM page cache is bypassed
+   * and there is zero symlink clobber risk.
+   */
+  async runUnbufferedDiskBenchmark(options = {}) {
+    if (process.platform !== 'win32') {
+      return { ok: false, unbuffered: true, error: 'Unsupported platform' };
+    }
+    const rawSize = Number(options.sizeMb);
+    const sizeMb = Number.isFinite(rawSize) ? Math.max(16, Math.min(256, Math.round(rawSize))) : 64;
+    const args = ['--bench-disk-unbuffered', '--size-mb', String(sizeMb)];
+    if (typeof options.targetDir === 'string' && options.targetDir.trim()) {
+      args.push('--path', options.targetDir.trim());
+    }
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 60000;
+    const res = await this.runOneShot(args, { timeoutMs });
+    if (!res || !res.stdout) {
+      return { ok: false, unbuffered: true, error: res?.stderr || 'Native benchmark returned no output' };
+    }
+    try {
+      const parsed = JSON.parse(String(res.stdout).trim().split(/\r?\n/).pop());
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {}
+    return { ok: false, unbuffered: true, error: 'Failed to parse native benchmark output' };
+  }
+
+  /**
+   * Fast read-only check for running processes and services using sn_telemetry.exe (no PowerShell spawn).
+   */
+  async checkProcsAndServicesNative(options = {}) {
+    if (process.platform !== 'win32') {
+      return { ok: false, activeProcesses: [], activeServices: [] };
+    }
+    const procs = Array.isArray(options.processes) ? options.processes.filter((p) => typeof p === 'string' && p.trim()) : [];
+    const svcs = Array.isArray(options.services) ? options.services.filter((s) => typeof s === 'string' && s.trim()) : [];
+    const args = [];
+    if (procs.length > 0) args.push('--check-procs', procs.join(','));
+    if (svcs.length > 0) args.push('--check-services', svcs.join(','));
+    if (args.length === 0) return { ok: true, activeProcesses: [], activeServices: [] };
+
+    const res = await this.runOneShot(args, { timeoutMs: options.timeoutMs || 4000 });
+    if (!res || !res.ok || !res.stdout) {
+      return { ok: false, activeProcesses: [], activeServices: [] };
+    }
+    try {
+      const parsed = JSON.parse(String(res.stdout).trim().split(/\r?\n/).pop());
+      if (parsed && parsed.ok) {
+        return {
+          ok: true,
+          activeProcesses: Array.isArray(parsed.activeProcesses)
+            ? parsed.activeProcesses
+            : (procs.length > 0 && Array.isArray(parsed.running) ? parsed.running : []),
+          activeServices: Array.isArray(parsed.activeServices)
+            ? parsed.activeServices
+            : (procs.length === 0 && svcs.length > 0 && Array.isArray(parsed.running) ? parsed.running : [])
+        };
+      }
+    } catch {}
+    return { ok: false, activeProcesses: [], activeServices: [] };
+  }
+
+  /**
+   * Fast read-only Windows Update lock check (processes, services, HKLM reboot flags) via sn_telemetry.exe.
+   */
+  async checkWindowsUpdateLockNative(options = {}) {
+    if (process.platform !== 'win32') {
+      return { ok: false, activeProcesses: [], activeServices: [], rebootPending: false };
+    }
+    const res = await this.runOneShot(['--check-wu-lock'], { timeoutMs: options.timeoutMs || 4000 });
+    if (!res || !res.ok || !res.stdout) {
+      return { ok: false, activeProcesses: [], activeServices: [], rebootPending: false };
+    }
+    try {
+      const parsed = JSON.parse(String(res.stdout).trim().split(/\r?\n/).pop());
+      if (parsed && parsed.ok) {
+        return {
+          ok: true,
+          activeProcesses: Array.isArray(parsed.activeProcesses) ? parsed.activeProcesses.filter(Boolean) : [],
+          activeServices: Array.isArray(parsed.activeServices) ? parsed.activeServices.filter(Boolean) : [],
+          rebootPending: Boolean(parsed.rebootPending)
+        };
+      }
+    } catch {}
+    return { ok: false, activeProcesses: [], activeServices: [], rebootPending: false };
+  }
+
   stop() {
     this.isStopping = true;
     this.wantHw = false;
@@ -872,6 +959,16 @@ if (require.main === module && process.argv.includes('--precompile')) {
   if (process.platform !== 'win32') {
     console.log('PREBUILT_TELEMETRY_EXE: SKIPPED (non-Windows host — run npm run build:native on Windows x64 to recompile sn_telemetry.exe)');
     process.exit(0);
+  }
+  const genScript = path.join(__dirname, '..', '..', 'scripts', 'gen-shared-contracts.mjs');
+  if (fs.existsSync(genScript)) {
+    try {
+      const { execFileSync } = require('child_process');
+      execFileSync(process.execPath, [genScript, '--write'], { stdio: 'inherit' });
+    } catch (err) {
+      console.error('SHARED_CONTRACTS_GEN_FAILED:', err?.message || err);
+      process.exit(1);
+    }
   }
   serviceInstance.ensureCompiledBinary({ writePrebuilt: true }).then((exe) => {
     console.log('PREBUILT_TELEMETRY_EXE:', exe || 'FAILED');

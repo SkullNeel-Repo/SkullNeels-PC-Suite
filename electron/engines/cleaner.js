@@ -6,6 +6,7 @@ const { runPowerShell, checkIsAdmin, escapePsSingle } = require('./system-info')
 const { isProtectedProcessName, isProtectedPath, PS_PROTECTED_PATH_PATTERN } = require('./anticheat-guard');
 const { getSafetyMetadata } = require('./safety-metadata');
 const { parseLastJsonPayload, resolveSystemBinary } = require('./engine-utils');
+const scanWorker = require('./scan-worker');
 const {
   KNOWN_CONFLICTING_APPS,
   discoverChromiumProfiles,
@@ -266,10 +267,23 @@ async function runPool(items, concurrency, worker, shouldAbort) {
  * or blocking Electron's Main Process event loop. Supports AbortSignal & progress callbacks.
  */
 async function getDirSizeAsync(dirPath, depth = 0, options = {}) {
-  let totalSize = 0;
-  let fileCount = 0;
   const isAborted = () => Boolean(options.signal?.aborted);
   if (depth > 25 || !dirPath || isAborted()) return { size: 0, count: 0, aborted: isAborted() };
+
+  if (depth === 0 && !options._inWorker && options.useWorker !== false) {
+    try {
+      return await scanWorker.runWorkerTask(
+        'dirSize',
+        { dirPath, maxDepth: 25 },
+        { signal: options.signal, onProgress: options.onProgress }
+      );
+    } catch {
+      // Fall through to inline execution below
+    }
+  }
+
+  let totalSize = 0;
+  let fileCount = 0;
 
   const progress = options._progress || (typeof options.onProgress === 'function'
     ? { cb: options.onProgress, scanned: 0, bytes: 0, lastEmit: 0 }
@@ -1369,7 +1383,40 @@ async function analyzeDismComponentStore(options = {}) {
   return await promise;
 }
 
+function buildWuLockResult(activeServices, activeProcesses, rebootPending) {
+  const svcs = Array.isArray(activeServices) ? activeServices.filter(Boolean) : [];
+  const procs = Array.isArray(activeProcesses) ? activeProcesses.filter(Boolean) : [];
+  const pending = Boolean(rebootPending);
+  const locked = procs.length > 0 || svcs.length > 0 || pending;
+  const reasons = [];
+  if (procs.length > 0) reasons.push(`active Windows Update installer process(es): ${procs.join(', ')}`);
+  if (svcs.length > 0) reasons.push(`active Windows Update service(s): ${svcs.join(', ')}`);
+  if (pending) reasons.push('pending Windows Update reboot');
+  return {
+    locked,
+    activeServices: svcs,
+    activeProcesses: procs,
+    rebootPending: pending,
+    reason: reasons.join(' and ')
+  };
+}
+
 async function checkWindowsUpdateLock(options = {}) {
+  // Fast native read-only path (zero PowerShell spawn) when no mock runner is injected
+  if (typeof options.runPowerShellFn !== 'function' && process.platform === 'win32' && options.useNative !== false) {
+    try {
+      const telemetryService = require('./telemetry-service');
+      if (telemetryService && typeof telemetryService.checkWindowsUpdateLockNative === 'function') {
+        const nativeRes = await telemetryService.checkWindowsUpdateLockNative({ timeoutMs: 4000 });
+        if (nativeRes && nativeRes.ok) {
+          return buildWuLockResult(nativeRes.activeServices, nativeRes.activeProcesses, nativeRes.rebootPending);
+        }
+      }
+    } catch {
+      // Fall back gracefully to PowerShell below
+    }
+  }
+
   const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
@@ -1397,19 +1444,7 @@ async function checkWindowsUpdateLock(options = {}) {
         const activeProcesses = Array.isArray(parsed.ActiveProcesses)
           ? parsed.ActiveProcesses.filter(Boolean)
           : (parsed.ActiveProcesses ? [String(parsed.ActiveProcesses)] : []);
-        const rebootPending = Boolean(parsed.RebootPending);
-        const locked = activeProcesses.length > 0 || activeServices.length > 0 || rebootPending;
-        const reasons = [];
-        if (activeProcesses.length > 0) reasons.push(`active Windows Update installer process(es): ${activeProcesses.join(', ')}`);
-        if (activeServices.length > 0) reasons.push(`active Windows Update service(s): ${activeServices.join(', ')}`);
-        if (rebootPending) reasons.push('pending Windows Update reboot');
-        return {
-          locked,
-          activeServices,
-          activeProcesses,
-          rebootPending,
-          reason: reasons.join(' and ')
-        };
+        return buildWuLockResult(activeServices, activeProcesses, Boolean(parsed.RebootPending));
       }
     }
   } catch {}

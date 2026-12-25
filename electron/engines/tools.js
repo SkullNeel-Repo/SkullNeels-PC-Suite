@@ -3,6 +3,7 @@ const { runPowerShell, createTtlCache, safeStr, escapePsSingle } = require('./sy
 const { resolveSystemBinary, parseLastJsonPayload } = require('./engine-utils');
 const { isProtectedPath } = require('./anticheat-guard');
 const uninstaller = require('./uninstaller');
+const scanWorker = require('./scan-worker');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -535,6 +536,14 @@ async function findDuplicateFiles(targetFolderName = 'Downloads', options = {}) 
   }
 
   try {
+    if (options.useWorker !== false) {
+      return await scanWorker.runWorkerTask(
+        'findDuplicates',
+        { targetDir, minBytes, maxDepth, concurrency },
+        { signal, onProgress: options.onProgress }
+      );
+    }
+
     await walkFiles(targetDir, 0);
 
     const candidateBuckets = [];

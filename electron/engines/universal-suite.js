@@ -5,10 +5,10 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { Worker } = require('worker_threads');
 const { getCanonicalUserDataDir } = require('./app-paths');
 const { resolveSystemBinary } = require('./engine-utils');
 const anticheatGuard = require('./anticheat-guard');
+const scanWorker = require('./scan-worker');
 
 const execFileAsync = promisify(execFile);
 
@@ -671,119 +671,9 @@ function clearRigBenchmarkHistory() {
   return { ok: true, baseline: saved.baseline || null, history: [], delta: null };
 }
 
-const BENCHMARK_WORKER_SOURCE = `
-const { parentPort, workerData } = require('worker_threads');
-const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-
-(function run() {
-  const cpuStart = process.hrtime.bigint();
-  let hashIterations = 0;
-  let digestBuf = Buffer.from('skullneel-pc-suite-rig-benchmark-seed-v2');
-  const cpuDeadline = Date.now() + 650;
-  while (Date.now() < cpuDeadline) {
-    for (let i = 0; i < 600; i++) {
-      digestBuf = crypto.createHash('sha256').update(digestBuf).digest();
-    }
-    hashIterations += 600;
-  }
-  const cpuSec = Math.max(0.05, Number(process.hrtime.bigint() - cpuStart) / 1e9);
-  const cpuOpsPerSec = Math.round(hashIterations / cpuSec);
-  const cpuScore = Math.max(100, Math.round((cpuOpsPerSec / 180) * Math.max(1, Math.min(32, os.cpus()?.length || 4)) * 0.25));
-
-  const chunkBytes = 16 * 1024 * 1024;
-  const srcBuf = Buffer.allocUnsafe(chunkBytes);
-  const dstBuf = Buffer.allocUnsafe(chunkBytes);
-  srcBuf.fill(0x5a);
-  const ramStart = process.hrtime.bigint();
-  let ramPasses = 0;
-  const ramDeadline = Date.now() + 550;
-  while (Date.now() < ramDeadline) {
-    srcBuf.copy(dstBuf, 0, 0, chunkBytes);
-    ramPasses += 1;
-  }
-  const ramSec = Math.max(0.02, Number(process.hrtime.bigint() - ramStart) / 1e9);
-  const ramBandwidthMBs = Math.round((ramPasses * (chunkBytes * 2)) / (1024 * 1024) / ramSec);
-  const ramScore = Math.max(100, Math.round(ramBandwidthMBs / 8));
-
-  const benchFile = path.join(workerData.tmpDir || os.tmpdir(), 'sn_rig_bench_' + workerData.nonce + '.tmp');
-  const ioBlock = Buffer.alloc(4 * 1024 * 1024, 0x3c);
-  const totalBlocks = 16;
-  let seqWriteMBs = 0;
-  let seqReadMBs = 0;
-  let random4kIops = 0;
-
-  try {
-    const wStart = process.hrtime.bigint();
-    const wFd = fs.openSync(benchFile, 'wx', 0o600);
-    try {
-      for (let i = 0; i < totalBlocks; i++) {
-        fs.writeSync(wFd, ioBlock, 0, ioBlock.length, i * ioBlock.length);
-      }
-      fs.fsyncSync(wFd);
-    } finally {
-      fs.closeSync(wFd);
-    }
-    const wSec = Math.max(0.01, Number(process.hrtime.bigint() - wStart) / 1e9);
-    seqWriteMBs = Math.round(((totalBlocks * ioBlock.length) / (1024 * 1024)) / wSec);
-
-    const readBuf = Buffer.allocUnsafe(ioBlock.length);
-    const rStart = process.hrtime.bigint();
-    const rFd = fs.openSync(benchFile, 'r');
-    try {
-      for (let i = 0; i < totalBlocks; i++) {
-        fs.readSync(rFd, readBuf, 0, readBuf.length, i * readBuf.length);
-      }
-      const smallBuf = Buffer.allocUnsafe(4096);
-      const maxOffset = (totalBlocks * ioBlock.length) - 4096;
-      const randStart = process.hrtime.bigint();
-      const randOps = 512;
-      for (let i = 0; i < randOps; i++) {
-        const pos = ((i * 7919 * 4096) % maxOffset);
-        fs.readSync(rFd, smallBuf, 0, 4096, pos);
-      }
-      const randSec = Math.max(0.002, Number(process.hrtime.bigint() - randStart) / 1e9);
-      random4kIops = Math.round(randOps / randSec);
-    } finally {
-      fs.closeSync(rFd);
-    }
-    const rSec = Math.max(0.01, Number(process.hrtime.bigint() - rStart) / 1e9);
-    seqReadMBs = Math.round(((totalBlocks * ioBlock.length) / (1024 * 1024)) / rSec);
-  } finally {
-    try { if (fs.existsSync(benchFile)) fs.unlinkSync(benchFile); } catch {}
-  }
-
-  parentPort.postMessage({ cpuScore, cpuOpsPerSec, ramScore, ramBandwidthMBs, seqWriteMBs, seqReadMBs, random4kIops });
-})();
-`;
-
 function runBenchmarkInWorker() {
-  return new Promise((resolve, reject) => {
-    const nonce = crypto.randomBytes(8).toString('hex');
-    const worker = new Worker(BENCHMARK_WORKER_SOURCE, {
-      eval: true,
-      workerData: { tmpDir: os.tmpdir(), nonce }
-    });
-    let settled = false;
-    worker.once('message', (msg) => {
-      settled = true;
-      resolve(msg);
-    });
-    worker.once('error', (err) => {
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    });
-    worker.once('exit', (code) => {
-      if (!settled && code !== 0) {
-        settled = true;
-        reject(new Error(`Benchmark worker exited with code ${code}`));
-      }
-    });
-  });
+  const nonce = crypto.randomBytes(8).toString('hex');
+  return scanWorker.runWorkerTask('rigBenchmark', { tmpDir: os.tmpdir(), nonce });
 }
 
 async function runQuickRigBenchmark(options = {}) {
