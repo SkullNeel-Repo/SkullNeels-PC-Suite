@@ -175,7 +175,7 @@ function createSmokeController({
     let dom = null;
     try {
       dom = await win.webContents.executeJavaScript(`(() => {
-        const root = document.getElementById('hudRoot');
+        const root = document.getElementById('hudRoot') || document.getElementById('deckRoot');
         if (!root) {
           return {
             hasBridge: Boolean(window.hudBridge),

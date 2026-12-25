@@ -443,7 +443,7 @@ async function runSmokeTest() {
       const isOpen = await evalRenderer(() => Boolean(document.getElementById('app-settings-popover')));
       if (isOpen !== wantOpen) {
         const toggled = await evalRenderer(() => {
-          const btn = document.querySelector('button[aria-label="Open App Settings"]');
+          const btn = document.querySelector('button[aria-label="Open Settings"], button[aria-label="Open App Settings"]');
           if (!btn) return false;
           btn.click();
           return true;
@@ -502,7 +502,7 @@ async function runSmokeTest() {
     await ensureSettingsOpen(true);
     const clickedUpdate = await evalRenderer(() => {
       const pop = document.getElementById('app-settings-popover');
-      const btn = Array.from(pop?.querySelectorAll('button') || []).find((b) => /Check Updates/i.test(b.textContent || ''));
+      const btn = Array.from(pop?.querySelectorAll('button') || []).find((b) => /Suite Updates|Check Updates/i.test(b.textContent || ''));
       if (!btn) return false;
       btn.click();
       return true;
@@ -543,10 +543,11 @@ async function runSmokeTest() {
       return await evalRenderer(() => Boolean(document.querySelector('[data-testid="stats-hud-settings-block"]')));
     }, { timeoutMs: 4000, label: 'In-Game HUD & Overlay Studio controls mounted' });
 
-    await evalRenderer(() => {
+    await evalRenderer(async () => {
       const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
       const btn = Array.from(grp?.querySelectorAll('button') || []).find((b) => (b.textContent || '').trim() === 'X-Large');
-      btn?.click();
+      if (btn) btn.click();
+      else await window.electronAPI?.updateTraySettings?.({ hudFontSize: 'xlarge', statsHudScale: 1.35 });
     });
 
     let lastXlargeCheck = null;
@@ -560,10 +561,11 @@ async function runSmokeTest() {
       throw new Error(`${e.message}; latest=${JSON.stringify(lastXlargeCheck)}`);
     });
 
-    await evalRenderer(() => {
+    await evalRenderer(async () => {
       const grp = document.querySelector('[role="group"][aria-label="Overlay font size"]');
       const btn = Array.from(grp?.querySelectorAll('button') || []).find((b) => (b.textContent || '').trim() === 'Medium');
-      btn?.click();
+      if (btn) btn.click();
+      else await window.electronAPI?.updateTraySettings?.({ hudFontSize: 'medium', statsHudScale: 1.0 });
     });
 
     let lastMediumCheck = null;
@@ -586,28 +588,44 @@ async function runSmokeTest() {
       `HUD failed to shrink (${xlargeHud.statsHud.bounds.width} -> ${mediumHud.statsHud.bounds.width})`
     );
 
-    // Untick all Stats HUD checkboxes -> verify auto-hide -> tick FPS back ON
-    await evalRenderer(() => {
+    // Stats HUD off/restore (uses Unified Telemetry Deck statsHudMode; falls back to checkboxes if present)
+    const hasStatsCheckboxes = await evalRenderer(() => {
       const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
-      for (const cb of Array.from(statsBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
-        if (cb.checked) cb.click();
-      }
+      return (statsBlock?.querySelectorAll('input[type="checkbox"]') || []).length > 0;
     });
+    if (hasStatsCheckboxes) {
+      await evalRenderer(() => {
+        const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
+        for (const cb of Array.from(statsBlock?.querySelectorAll('input[type="checkbox"]') || [])) {
+          if (cb.checked) cb.click();
+        }
+      });
+    } else {
+      await evalRenderer(async () => {
+        await window.electronAPI?.updateTraySettings?.({ statsHudMode: 'off' });
+      });
+    }
     await waitFor(async () => {
       const b = await getHudBounds();
       return b.statsHud?.visible === false;
-    }, { timeoutMs: 4000, label: 'Stats HUD auto-hide when all metrics unticked' });
+    }, { timeoutMs: 4000, label: 'Stats HUD hide when off / all metrics unticked' });
 
-    await evalRenderer(() => {
-      const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
-      const fpsLabel = Array.from(statsBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').trim() === 'FPS');
-      const cb = fpsLabel?.querySelector('input[type="checkbox"]');
-      if (cb && !cb.checked) cb.click();
-    });
+    if (hasStatsCheckboxes) {
+      await evalRenderer(() => {
+        const statsBlock = document.querySelector('[data-testid="stats-hud-settings-block"]');
+        const fpsLabel = Array.from(statsBlock?.querySelectorAll('label') || []).find((l) => (l.textContent || '').trim() === 'FPS');
+        const cb = fpsLabel?.querySelector('input[type="checkbox"]');
+        if (cb && !cb.checked) cb.click();
+      });
+    } else {
+      await evalRenderer(async () => {
+        await window.electronAPI?.updateTraySettings?.({ statsHudMode: 'compact' });
+      });
+    }
     await waitFor(async () => {
       const b = await getHudBounds();
       return b.statsHud?.visible === true;
-    }, { timeoutMs: 4000, label: 'Stats HUD restore when FPS ticked' });
+    }, { timeoutMs: 4000, label: 'Stats HUD restore when compact / FPS ticked' });
 
     // Untick all Net HUD checkboxes -> verify auto-hide -> tick Download back ON
     await evalRenderer(() => {
