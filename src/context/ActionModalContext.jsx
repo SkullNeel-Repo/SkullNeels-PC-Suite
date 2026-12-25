@@ -28,6 +28,8 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
   const [lastCompletedReport, setLastCompletedReport] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [undoToast, setUndoToast] = useState(null);
+  const [backgroundTasks, setBackgroundTasks] = useState({});
+  const bgTasksRef = useRef(new Set());
   const runIdRef = useRef(0);
   const abortCtrlRef = useRef(null);
   const toastTimersRef = useRef(new Map());
@@ -360,6 +362,61 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
   const totalLocked = modalState.items.reduce((s, i) => s + (i.lockedCount || 0), 0);
   const totalLockedSize = modalState.items.reduce((s, i) => s + (i.lockedSize || 0), 0);
 
+  const runBackgroundTask = useCallback(async ({
+    id,
+    title = 'Background Task',
+    currentName = 'Working...',
+    run,
+    onSuccessToast,
+    onErrorToast
+  }) => {
+    if (!id || typeof run !== 'function' || bgTasksRef.current.has(id)) return null;
+    bgTasksRef.current.add(id);
+    setBackgroundTasks((prev) => ({
+      ...prev,
+      [id]: { running: true, result: prev[id]?.result || null, error: null, title, currentName }
+    }));
+    window.electronAPI?.updateProgressWidget?.({
+      active: true,
+      minimized: true,
+      title,
+      currentName,
+      total: 1,
+      completed: 0,
+      failed: 0,
+      queuedCount: 0,
+      progressPct: 35,
+      nextItems: []
+    });
+    try {
+      const result = await run();
+      setBackgroundTasks((prev) => ({
+        ...prev,
+        [id]: { running: false, result, error: null, title, currentName: 'Completed' }
+      }));
+      window.electronAPI?.hideProgressWidget?.();
+      const toastInfo = typeof onSuccessToast === 'function' ? onSuccessToast(result) : null;
+      if (toastInfo) {
+        showToast(toastInfo);
+      } else {
+        showToast({ title: `${title} Complete`, message: 'Results are ready in the app.', type: 'success' });
+      }
+      return result;
+    } catch (err) {
+      const msg = err?.message || 'Task failed.';
+      setBackgroundTasks((prev) => ({
+        ...prev,
+        [id]: { running: false, result: prev[id]?.result || null, error: msg, title, currentName: 'Failed' }
+      }));
+      window.electronAPI?.hideProgressWidget?.();
+      const toastInfo = typeof onErrorToast === 'function' ? onErrorToast(err) : null;
+      showToast(toastInfo || { title: `${title} Failed`, message: msg, type: 'error' });
+      return null;
+    } finally {
+      bgTasksRef.current.delete(id);
+    }
+  }, [showToast]);
+
   const contextValue = useMemo(() => ({
     modalState: {
       ...modalState,
@@ -376,6 +433,8 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
     undoToast,
     showUndoToast,
     dismissUndoToast,
+    backgroundTasks,
+    runBackgroundTask,
     runActionModal,
     cancelRunningAction,
     closeModal,
@@ -395,6 +454,8 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
     undoToast,
     showUndoToast,
     dismissUndoToast,
+    backgroundTasks,
+    runBackgroundTask,
     runActionModal,
     cancelRunningAction,
     closeModal,

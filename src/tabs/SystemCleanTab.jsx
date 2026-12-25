@@ -26,13 +26,20 @@ import {
 import { getTabCache, patchTabCache, setTabCache } from '../utils/tabDataCache';
 
 export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
-  const { runActionModal, showToast, hasLastReport, reopenLastReport } = useActionModal();
+  const { runActionModal, showToast, hasLastReport, reopenLastReport, backgroundTasks, runBackgroundTask } = useActionModal();
   const { resolveSafety } = useSafetyAndRig();
   const [targets, setTargets] = useState(() => getTabCache('clean:system')?.targets || []);
   const [selectedIds, setSelectedIds] = useState(() => new Set(getTabCache('clean:system')?.selectedIds || []));
   const [analyzedData, setAnalyzedData] = useState(() => getTabCache('clean:system')?.analyzedData || {});
-  const [dismStore, setDismStore] = useState(() => getTabCache('clean:system')?.dismStore || null);
-  const [isAnalyzingDism, setIsAnalyzingDism] = useState(false);
+  const dismTask = backgroundTasks?.['dism-analyze-winsxs'];
+  const [dismStore, setDismStore] = useState(() => dismTask?.result || getTabCache('clean:system')?.dismStore || null);
+  const isAnalyzingDism = Boolean(dismTask?.running);
+
+  useEffect(() => {
+    if (dismTask?.result && typeof dismTask.result === 'object') {
+      setDismStore(dismTask.result);
+    }
+  }, [dismTask?.result]);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState({ completed: 0, total: 0 });
   const [isCleaning, setIsCleaning] = useState(false);
@@ -91,40 +98,45 @@ export default function SystemCleanTab({ onLog, isAdmin, embedded = false }) {
 
   const handleAnalyzeDismStore = async () => {
     if (isAnalyzingDism) return;
-    setIsAnalyzingDism(true);
     onLog?.({
       title: 'Analyzing WinSxS Component Store',
       type: 'info',
-      message: 'Running DISM /Online /Cleanup-Image /AnalyzeComponentStore...'
+      message: 'Running DISM /Online /Cleanup-Image /AnalyzeComponentStore (continues in floating widget if you switch tabs)...'
     });
-    try {
-      const res = await window.electronAPI?.analyzeDismStore?.();
-      if (res && typeof res === 'object') {
-        setDismStore(res);
-        if (res.success) {
-          onLog?.({
+    const res = await runBackgroundTask({
+      id: 'dism-analyze-winsxs',
+      title: 'WinSxS DISM Analysis',
+      currentName: 'Running /AnalyzeComponentStore...',
+      run: async () => {
+        const out = await window.electronAPI?.analyzeDismStore?.();
+        if (out && typeof out === 'object') return out;
+        return {
+          success: false,
+          requiresAdmin: !isAdmin,
+          error: 'DISM Component Store analyzer returned an empty response. Try running as Administrator.'
+        };
+      },
+      onSuccessToast: (r) => r?.success
+        ? {
             title: 'WinSxS Store Analyzed',
             type: 'success',
-            message: `Actual Size: ${res.actualSize || 'N/A'} • Shared (Not Reclaimable): ${res.sharedWithWindows || 'N/A'} • Reclaimable: ${formatBytes(res.estimatedReclaimableBytes || 0)}`
-          });
-        } else {
-          onLog?.({
+            message: `Actual Size: ${r.actualSize || 'N/A'} • Reclaimable: ${formatBytes(r.estimatedReclaimableBytes || 0)}`
+          }
+        : {
             title: 'DISM Store Notice',
             type: 'warning',
-            message: res.error || 'Administrator rights required to run DISM /AnalyzeComponentStore.'
-          });
-        }
-      } else {
-        const fallbackMsg = 'DISM Component Store analyzer returned an empty response. Try running as Administrator.';
-        setDismStore({ success: false, requiresAdmin: !isAdmin, error: fallbackMsg });
-        onLog?.({ title: 'DISM Store Notice', type: 'warning', message: fallbackMsg });
-      }
-    } catch (e) {
-      const msg = e?.message || 'Failed to analyze DISM component store.';
-      setDismStore({ success: false, requiresAdmin: !isAdmin, error: msg });
-      onLog?.({ title: 'DISM Store Error', type: 'error', message: msg });
-    } finally {
-      setIsAnalyzingDism(false);
+            message: r?.error || 'Administrator rights required to run DISM /AnalyzeComponentStore.'
+          }
+    });
+    if (res && typeof res === 'object' && mountedRef.current) {
+      setDismStore(res);
+      onLog?.({
+        title: res.success ? 'WinSxS Store Analyzed' : 'DISM Store Notice',
+        type: res.success ? 'success' : 'warning',
+        message: res.success
+          ? `Actual Size: ${res.actualSize || 'N/A'} • Shared (Not Reclaimable): ${res.sharedWithWindows || 'N/A'} • Reclaimable: ${formatBytes(res.estimatedReclaimableBytes || 0)}`
+          : (res.error || 'Administrator rights required to run DISM /AnalyzeComponentStore.')
+      });
     }
   };
 
