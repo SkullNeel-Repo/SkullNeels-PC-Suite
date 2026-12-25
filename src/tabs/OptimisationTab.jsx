@@ -143,7 +143,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
     }
   };
 
-  const handleToggleService = async (service) => {
+  const handleToggleService = async (service, { quiet = false } = {}) => {
     const newMode = service.isOptimized ? 'Automatic' : 'Disabled';
     setBusyService(service.name);
     onLog?.({
@@ -158,10 +158,12 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
         const msg = `Service "${service.displayName}" (${service.name}) startup mode verified as ${newMode}.`;
         showToast?.({ title: `Service Updated: ${service.name}`, message: msg, type: 'success', statusLabel: newMode === 'Disabled' ? 'DISABLED' : 'AUTOMATIC' });
         onLog?.({ title: `Service Updated: ${service.name}`, type: 'success', message: msg });
-        const svcs = await window.electronAPI?.getServicesStatus?.();
-        const safeSvcs = Array.isArray(svcs) ? svcs.filter(Boolean) : [];
-        setServices(safeSvcs);
-        patchTabCache('optimizer', { services: safeSvcs });
+        if (!quiet) {
+          const svcs = await window.electronAPI?.getServicesStatus?.();
+          const safeSvcs = Array.isArray(svcs) ? svcs.filter(Boolean) : [];
+          setServices(safeSvcs);
+          patchTabCache('optimizer', { services: safeSvcs });
+        }
       } else {
         const errMsg = res?.error || 'Requires Administrator rights to modify Windows service startup mode.';
         showToast?.({ title: 'Service Update Failed', message: errMsg, type: 'error', requiresAdmin: true, statusLabel: 'ADMIN REQUIRED' });
@@ -175,7 +177,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
     }
   };
 
-  const handleRemoveStartup = async (item) => {
+  const handleRemoveStartup = async (item, { quiet = false } = {}) => {
     setBusyStartup(item.Path || item.Name);
     onLog?.({
       title: `Removing Startup App: ${item.Name}`,
@@ -189,10 +191,12 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
         const msg = `Removed "${item.Name}" from Windows auto-start (${item.Location || 'Startup Registry'}).`;
         showToast?.({ title: `Removed Startup: ${item.Name}`, message: msg, type: 'success', statusLabel: 'REMOVED' });
         onLog?.({ title: 'Startup App Removed', type: 'success', message: msg });
-        const items = await window.electronAPI?.getStartupPrograms?.();
-        const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
-        setStartupItems(safeItems);
-        patchTabCache('optimizer', { startupItems: safeItems });
+        if (!quiet) {
+          const items = await window.electronAPI?.getStartupPrograms?.();
+          const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+          setStartupItems(safeItems);
+          patchTabCache('optimizer', { startupItems: safeItems });
+        }
       } else {
         const errMsg = res?.error || 'Could not delete startup entry (may require Administrator rights for HKLM entries).';
         showToast?.({ title: 'Remove Startup Failed', message: errMsg, type: 'error', requiresAdmin: !isAdmin, statusLabel: 'FAILED' });
@@ -279,7 +283,13 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
   const handleRemoveSelectedStartup = async () => {
     const targets = startupItems.filter((item) => selectedStartupKeys.has(item.Path || item.Name));
     for (const item of targets) {
-      await handleRemoveStartup(item);
+      await handleRemoveStartup(item, { quiet: true });
+    }
+    if (targets.length > 0) {
+      const items = await window.electronAPI?.getStartupPrograms?.();
+      const safeItems = Array.isArray(items) ? items.filter(Boolean) : [];
+      setStartupItems(safeItems);
+      patchTabCache('optimizer', { startupItems: safeItems });
     }
     setSelectedStartupKeys(new Set());
   };
@@ -287,7 +297,13 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
   const handleOptimizeSelectedServices = async () => {
     const targets = services.filter((svc) => selectedServiceNames.has(svc.name) && !svc.isOptimized);
     for (const svc of targets) {
-      await handleToggleService(svc);
+      await handleToggleService(svc, { quiet: true });
+    }
+    if (targets.length > 0) {
+      const svcs = await window.electronAPI?.getServicesStatus?.();
+      const safeSvcs = Array.isArray(svcs) ? svcs.filter(Boolean) : [];
+      setServices(safeSvcs);
+      patchTabCache('optimizer', { services: safeSvcs });
     }
     setSelectedServiceNames(new Set());
   };
