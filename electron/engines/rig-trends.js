@@ -65,6 +65,11 @@ function toFiniteOrNull(val) {
   return Number.isFinite(n) ? n : null;
 }
 
+function toNonNegativeOrNull(val) {
+  const n = toFiniteOrNull(val);
+  return n !== null && n >= 0 ? n : null;
+}
+
 function computeDeltaWarnings(current, previous) {
   const warnings = [];
   if (!current || !previous) return warnings;
@@ -93,10 +98,10 @@ function recordSmartSnapshot(snapshot, userDataPath) {
     ts: snapshot.ts ? String(snapshot.ts) : new Date().toISOString(),
     driveId,
     model: String(snapshot.model || driveId).trim().slice(0, 120),
-    wearPercent: toFiniteOrNull(snapshot.wearPercent),
-    tbwWrittenGB: toFiniteOrNull(snapshot.tbwWrittenGB),
-    powerOnHours: toFiniteOrNull(snapshot.powerOnHours),
-    mediaErrors: toFiniteOrNull(snapshot.mediaErrors),
+    wearPercent: toNonNegativeOrNull(snapshot.wearPercent),
+    tbwWrittenGB: toNonNegativeOrNull(snapshot.tbwWrittenGB),
+    powerOnHours: toNonNegativeOrNull(snapshot.powerOnHours),
+    mediaErrors: toNonNegativeOrNull(snapshot.mediaErrors),
     peakTempC: toFiniteOrNull(snapshot.peakTempC),
     healthStatus: String(snapshot.healthStatus || 'Unknown').slice(0, 40)
   };
@@ -136,10 +141,10 @@ function recordBatteryTrend(sample, userDataPath) {
 
   const entry = {
     ts: sample.ts ? String(sample.ts) : new Date().toISOString(),
-    wearPercent: toFiniteOrNull(sample.wearPercent),
-    healthPercent: toFiniteOrNull(sample.healthPercent),
-    chargePercent: toFiniteOrNull(sample.chargePercent),
-    cycleCount: toFiniteOrNull(sample.cycleCount),
+    wearPercent: toNonNegativeOrNull(sample.wearPercent),
+    healthPercent: toNonNegativeOrNull(sample.healthPercent),
+    chargePercent: toNonNegativeOrNull(sample.chargePercent),
+    cycleCount: toNonNegativeOrNull(sample.cycleCount),
     onAcPower: typeof sample.onAcPower === 'boolean' ? sample.onAcPower : null,
     sleepDrainPctPerHr: toFiniteOrNull(sample.sleepDrainPctPerHr ?? parsedSleep.sleepDrainPctPerHr),
     sleepDrainWatts: toFiniteOrNull(sample.sleepDrainWatts ?? parsedSleep.sleepDrainWatts)

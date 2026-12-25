@@ -53,7 +53,7 @@ const CONFLICT_RULES = Object.freeze([
   { id: 'defender-scan', match: /^(msmpeng|nissrv)$/i, label: 'Windows Defender Scan', severity: 'info', advice: 'Active antivirus scanning can briefly raise CPU or disk load. Never disable Defender.' },
   { id: 'steam-download', match: /^steam(?:service)?$/i, label: 'Steam Client Active', severity: 'info', advice: 'Pause active Steam downloads if you notice latency spikes or disk thrashing.' },
   { id: 'epic-download', match: /^epicgameslauncher$/i, label: 'Epic Games Launcher Active', severity: 'info', advice: 'Check Epic Games for background patch downloads during gaming or calls.' },
-  { id: 'battlenet-download', match: /^battle\.net|agent$/i, label: 'Battle.net Update Agent', severity: 'info', advice: 'Pause Battle.net downloads if game frame pacing or ping fluctuates.' }
+  { id: 'battlenet-download', match: /^(?:battle\.net|agent)$/i, label: 'Battle.net Update Agent', severity: 'info', advice: 'Pause Battle.net downloads if game frame pacing or ping fluctuates.' }
 ]);
 
 let lastTriageActive = false;
@@ -94,7 +94,7 @@ function analyzeCulpritSnapshot(rawProcesses = [], options = {}) {
       const netMBps = Number.isFinite(Number(p?.netMBps)) ? Math.max(0, Math.round(Number(p.netMBps) * 100) / 100) : null;
       return {
         pid,
-        name: base.endsWith('.exe') ? name : `${name.replace(/\.exe$/i, '')}.exe`,
+        name: `${name.replace(/\.exe$/i, '')}.exe`,
         friendlyName: getFriendlyProcessLabel(name),
         path: filePath && !isUncPath(filePath) ? filePath : '',
         hasUncPath: Boolean(filePath && isUncPath(filePath)),
@@ -263,6 +263,11 @@ async function openCulpritFileLocation(targetPath, options = {}) {
   try {
     const st = fs.lstatSync(check.path);
     if (st.isSymbolicLink()) return { ok: false, error: 'Refused: symbolic links cannot be opened.' };
+    const realPath = fs.realpathSync(check.path);
+    if (isUncPath(realPath) || anticheatGuard.isProtectedPath(realPath)) {
+      return { ok: false, error: 'Refused: resolved target path is UNC or protected.' };
+    }
+    check.path = realPath;
   } catch {
     return { ok: false, error: 'File no longer exists on disk.' };
   }
@@ -302,6 +307,27 @@ async function restartUserProcess({ pid, name, executablePath }, options = {}) {
     return { ok: false, error: 'Process restart is only supported on Windows.' };
   }
   try {
+    const psCheck = `$p = Get-Process -Id ${numPid} -ErrorAction Stop; $pth = ''; try { $pth = [string]$p.Path } catch {}; @{ name = [string]$p.ProcessName; path = $pth } | ConvertTo-Json -Compress`;
+    const enc = Buffer.from(psCheck, 'utf16le').toString('base64');
+    const { stdout } = await execFileAsync(
+      resolveSystemBinary('powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { timeout: 5000, windowsHide: true }
+    );
+    const live = parseLastJsonPayload(String(stdout || ''), null);
+    if (!live || !live.name) {
+      return { ok: false, error: 'Process is no longer running or could not be verified.' };
+    }
+    const liveBase = normalizeBaseName(live.name);
+    if (anticheatGuard.isProtectedProcessName(liveBase)) {
+      return { ok: false, error: 'Refused: live PID belongs to a protected OS, security, launcher, or anti-cheat process.' };
+    }
+    if (liveBase !== cleanName) {
+      return { ok: false, error: 'Refused: live process name no longer matches the selected PID.' };
+    }
+    if (live.path && (isUncPath(live.path) || anticheatGuard.isProtectedPath(live.path))) {
+      return { ok: false, error: 'Refused: live executable path is UNC or protected.' };
+    }
     await execFileAsync(resolveSystemBinary('taskkill.exe'), ['/PID', String(numPid), '/T'], { timeout: 6000, windowsHide: true });
     return {
       ok: true,

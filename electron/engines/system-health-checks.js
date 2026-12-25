@@ -108,11 +108,10 @@ async function runReadOnlyComponentHealthCheck(options = {}) {
   try {
     const dismBin = resolveSystemBinary('dism.exe');
     const sfcBin = resolveSystemBinary('sfc.exe');
-    const [checkRes, scanRes, sfcRes] = await Promise.all([
-      execFileAsync(dismBin, ['/Online', '/Cleanup-Image', '/CheckHealth'], { timeout: 60000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' })),
-      execFileAsync(dismBin, ['/Online', '/Cleanup-Image', '/ScanHealth'], { timeout: 180000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' })),
-      execFileAsync(sfcBin, ['/verifyonly'], { timeout: 180000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' }))
-    ]);
+    // Run sequentially: Windows CBS/TrustedInstaller takes an exclusive servicing lock.
+    const checkRes = await execFileAsync(dismBin, ['/Online', '/Cleanup-Image', '/CheckHealth'], { timeout: 60000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' }));
+    const scanRes = await execFileAsync(dismBin, ['/Online', '/Cleanup-Image', '/ScanHealth'], { timeout: 180000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' }));
+    const sfcRes = await execFileAsync(sfcBin, ['/verifyonly'], { timeout: 180000, windowsHide: true }).catch((e) => ({ stdout: e.stdout || '' }));
     return {
       ok: true,
       checkedAt: new Date().toISOString(),
@@ -209,7 +208,20 @@ async function runBackupAndDriverConfidenceCheck(options = {}) {
 $ErrorActionPreference = 'SilentlyContinue'
 $bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
 $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic' } | Select-Object -First 1
-$rp = Get-ComputerRestorePoint | Sort-Object CreationTime -Descending | Select-Object -First 1
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$srReg = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' -ErrorAction SilentlyContinue
+$rp = if ($isAdmin) { Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object CreationTime -Descending | Select-Object -First 1 } else { $null }
+$spEnabled = if ($null -ne $rp) {
+  $true
+} elseif ($srReg -and $srReg.DisableSR -eq 1) {
+  $false
+} elseif ($srReg -and $srReg.RPSessionInterval -eq 1) {
+  $true
+} elseif ($isAdmin) {
+  $false
+} else {
+  $null
+}
 $daysAgo = $null
 if ($rp -and $rp.CreationTime) {
   try {
@@ -220,7 +232,7 @@ if ($rp -and $rp.CreationTime) {
 $od = Test-Path 'HKCU:\\Software\\Microsoft\\OneDrive\\Accounts\\Personal'
 [PSCustomObject]@{
   backup = @{
-    systemProtectionEnabled = ($null -ne $rp)
+    systemProtectionEnabled = $spEnabled
     maxShadowPercent = $null
     lastRestorePointDaysAgo = $daysAgo
     fileHistoryEnabled = $null

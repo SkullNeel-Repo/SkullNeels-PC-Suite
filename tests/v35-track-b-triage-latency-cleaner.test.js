@@ -162,3 +162,31 @@ test('Track B: cleaner opt-in Downloads scanner, Dev caches guide, dry-run previ
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Track B Hardening: culprit-triage avoids false positive *agent conflicts, verifies realpath, and runs DISM/SFC sequentially', () => {
+  const snap = culpritTriage.analyzeCulpritSnapshot([
+    { pid: 1001, name: 'ssh-agent.exe', cpuPercent: 5, ramMB: 12 },
+    { pid: 1002, name: 'gpg-agent.exe', cpuPercent: 5, ramMB: 14 },
+    { pid: 1003, name: 'Agent.exe', cpuPercent: 8, ramMB: 40 }
+  ]);
+  const conflictPids = snap.conflicts.map((c) => c.pid);
+  assert.equal(conflictPids.includes(1001), false, 'ssh-agent must not trigger Battle.net conflict');
+  assert.equal(conflictPids.includes(1002), false, 'gpg-agent must not trigger Battle.net conflict');
+  assert.equal(conflictPids.includes(1003), true, 'exact Agent.exe should still match Battle.net Update Agent rule');
+
+  const triageSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'engines', 'culprit-triage.js'), 'utf8');
+  assert.match(triageSrc, /fs\.realpathSync\(check\.path\)/);
+  assert.match(triageSrc, /liveBase\s*!==\s*cleanName/);
+
+  const healthSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'engines', 'system-health-checks.js'), 'utf8');
+  assert.doesNotMatch(healthSrc, /Promise\.all\(\[\s*execFileAsync\(dismBin/);
+  assert.match(healthSrc, /SystemRestore/);
+
+  const baSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'engines', 'bottleneck-audit.js'), 'utf8');
+  assert.match(baSrc, /\$slotSum/);
+  assert.match(baSrc, /\$pfAllocSum/);
+
+  const dlaSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'engines', 'display-latency-audit.js'), 'utf8');
+  assert.match(dlaSrc, /NonPackaged/);
+  assert.match(dlaSrc, /AllowAutoGameMode/);
+});

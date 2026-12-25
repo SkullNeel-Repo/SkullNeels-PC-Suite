@@ -1,4 +1,5 @@
 const path = require('path');
+const fs = require('fs');
 const { getCanonicalUserDataDir } = require('./app-paths');
 const { writeJsonAtomicSync, readJsonResilientSync } = require('./engine-utils');
 const anticheatGuard = require('./anticheat-guard');
@@ -198,16 +199,23 @@ async function applyWorkProfile(profileId, options = {}) {
 
   const appliedActions = [];
   const advisories = [];
+  const existingActive = readJsonResilientSync(getActiveWorkStatePath(userDataPath), null);
+  const existingBaseline = existingActive && existingActive.profile && existingActive.baseline
+    ? existingActive.baseline
+    : null;
+
   let baseline = {
-    powerPlanGuid: null,
-    powerPlanName: null
+    powerPlanGuid: existingBaseline?.powerPlanGuid || null,
+    powerPlanName: existingBaseline?.powerPlanName || null
   };
 
   if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
     const resolved = await resolvePowerPlanGuid(profile.powerPlan, listPlansFn);
     if (resolved?.targetGuid) {
-      baseline.powerPlanGuid = resolved.previousGuid;
-      baseline.powerPlanName = resolved.previousName;
+      if (!baseline.powerPlanGuid) {
+        baseline.powerPlanGuid = resolved.previousGuid;
+        baseline.powerPlanName = resolved.previousName;
+      }
       const switchRes = await setPlanFn(resolved.targetGuid);
       if (!switchRes?.ok) {
         return { ok: false, error: switchRes?.error || 'Failed to switch Windows power plan.' };
@@ -280,7 +288,12 @@ async function revertWorkProfile(options = {}) {
   }
 
   if (revertedCleanly) {
-    writeJsonAtomicSync(getActiveWorkStatePath(userDataPath), null);
+    try {
+      const statePath = getActiveWorkStatePath(userDataPath);
+      if (fs.existsSync(statePath)) fs.unlinkSync(statePath);
+    } catch {
+      writeJsonAtomicSync(getActiveWorkStatePath(userDataPath), null);
+    }
     if (active.baseline?.powerPlanGuid) {
       await configLedger.recordSuiteChange({
         id: `work_profile:${active.profile.id}`,

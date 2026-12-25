@@ -233,3 +233,56 @@ test('Track A: game-profiles session digests capture peakVramMB/Percent and reve
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Track A Hardening: work-profiles preserves original baseline across profile switches & unlinks on revert; rig-trends rejects negatives', async () => {
+  const dir = makeTempDir('sn-v35-harden-a-');
+  try {
+    let currentGuid = 'orig-balanced-guid';
+    const plans = [
+      { guid: 'orig-balanced-guid', name: 'Balanced', profileType: 'balanced' },
+      { guid: 'high-perf-guid', name: 'High Performance', profileType: 'performance' },
+      { guid: 'saver-guid', name: 'Power Saver', profileType: 'saver' }
+    ];
+    const listPowerPlans = async () => ({
+      plans: plans.map((p) => ({ ...p, active: p.guid === currentGuid }))
+    });
+    const setActivePowerPlan = async (guid) => {
+      currentGuid = guid;
+      return { ok: true, activeGuid: guid };
+    };
+
+    workProfiles.saveWorkProfiles([
+      { id: 'wp-1', name: 'Heavy Work', powerPlan: 'high-performance', triggerType: 'manual', enabled: true },
+      { id: 'wp-2', name: 'Battery Mode', powerPlan: 'power-saver', triggerType: 'manual', enabled: true }
+    ], dir);
+
+    const a1 = await workProfiles.applyWorkProfile('wp-1', { userDataPath: dir, listPowerPlans, setActivePowerPlan });
+    assert.equal(a1.ok, true);
+    assert.equal(currentGuid, 'high-perf-guid');
+    assert.equal(a1.activeProfile.baseline.powerPlanGuid, 'orig-balanced-guid');
+
+    const a2 = await workProfiles.applyWorkProfile('wp-2', { userDataPath: dir, listPowerPlans, setActivePowerPlan });
+    assert.equal(a2.ok, true);
+    assert.equal(currentGuid, 'saver-guid');
+    assert.equal(a2.activeProfile.baseline.powerPlanGuid, 'orig-balanced-guid', 'must preserve original baseline across A->B switch');
+
+    const rev = await workProfiles.revertWorkProfile({ userDataPath: dir, setActivePowerPlan });
+    assert.equal(rev.ok, true);
+    assert.equal(currentGuid, 'orig-balanced-guid', 'must revert to original user power plan');
+    assert.equal(fs.existsSync(path.join(dir, 'active_work_profile.json')), false, 'active state file should be unlinked on clean revert');
+
+    const smart = rigTrends.recordSmartSnapshot({ driveId: 'nvme-0', wearPercent: -5, mediaErrors: -1, tbwWrittenGB: -10, powerOnHours: -2 }, dir);
+    assert.equal(smart.entry.wearPercent, null);
+    assert.equal(smart.entry.mediaErrors, null);
+    assert.equal(smart.entry.tbwWrittenGB, null);
+    assert.equal(smart.entry.powerOnHours, null);
+
+    const bat = rigTrends.recordBatteryTrend({ wearPercent: -3, healthPercent: -1, chargePercent: -20, cycleCount: -1 }, dir);
+    assert.equal(bat.entry.wearPercent, null);
+    assert.equal(bat.entry.healthPercent, null);
+    assert.equal(bat.entry.chargePercent, null);
+    assert.equal(bat.entry.cycleCount, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

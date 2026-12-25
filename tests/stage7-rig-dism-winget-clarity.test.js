@@ -296,6 +296,7 @@ test('cleaner.js separates /StartComponentCleanup vs advanced /ResetBase, enforc
   const cleanupRes = await cleaner.cleanTarget(dismCleanup, {
     isAdmin: true,
     winsxsTempPath: fakeNonExistentWinsxsTemp,
+    runPowerShellFn: async () => ({ stdout: '{"locked":false,"activeServices":[],"activeProcesses":[],"rebootPending":false}' }),
     runDismFn: async (args) => {
       dismInvocations.push(args);
       return { timedOut: false, aborted: false, code: 0 };
@@ -308,6 +309,7 @@ test('cleaner.js separates /StartComponentCleanup vs advanced /ResetBase, enforc
   const resetRes = await cleaner.cleanTarget(dismResetBase, {
     isAdmin: true,
     winsxsTempPath: fakeNonExistentWinsxsTemp,
+    runPowerShellFn: async () => ({ stdout: '{"locked":false,"activeServices":[],"activeProcesses":[],"rebootPending":false}' }),
     runDismFn: async (args) => {
       dismInvocations.push(args);
       return { timedOut: false, aborted: false, code: 0 };

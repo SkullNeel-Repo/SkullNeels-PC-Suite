@@ -384,8 +384,12 @@ foreach ($m in $memArr) {
     capacityBytes = if ($m.Capacity) { [int64]$m.Capacity } else { 0 }
   }
 }
-$arrInfo = Get-CimInstance Win32_PhysicalMemoryArray | Select-Object -First 1
-if ($arrInfo -and $arrInfo.MemoryDevices) { $out.ramTotalSlots = [int]$arrInfo.MemoryDevices }
+$arrList = @(Get-CimInstance Win32_PhysicalMemoryArray)
+$slotSum = 0
+foreach ($a in $arrList) {
+  if ($a.MemoryDevices -gt 0) { $slotSum += [int]$a.MemoryDevices }
+}
+if ($slotSum -gt 0) { $out.ramTotalSlots = $slotSum }
 
 # 3. Best-effort PCIe link properties (honestly $null when driver/Windows hides DEVPKEY)
 $gpuPnp = @(Get-PnpDevice -Class Display -Status OK)
@@ -417,13 +421,19 @@ foreach ($d in $disks) {
   }
 }
 
-# 5. Pagefile status
+# 5. Pagefile status (sum across all active pagefiles on all drives)
 $cs = Get-CimInstance Win32_ComputerSystem | Select-Object -First 1
-$pf = Get-CimInstance Win32_PageFileUsage | Select-Object -First 1
+$pfs = @(Get-CimInstance Win32_PageFileUsage)
+$pfAllocSum = 0
+$pfPeakSum = 0
+foreach ($pf in $pfs) {
+  if ($pf.AllocatedBaseSize -ge 0) { $pfAllocSum += [int]$pf.AllocatedBaseSize }
+  if ($pf.PeakUsage -ge 0) { $pfPeakSum += [int]$pf.PeakUsage }
+}
 $out.pagefile = [PSCustomObject]@{
   automaticManaged = if ($cs) { [bool]$cs.AutomaticManagedPagefile } else { $null }
-  allocatedMB = if ($pf -and $pf.AllocatedBaseSize -ge 0) { [int]$pf.AllocatedBaseSize } elseif ($cs -and -not $cs.AutomaticManagedPagefile) { 0 } else { $null }
-  peakUsedMB = if ($pf -and $pf.PeakUsage -ge 0) { [int]$pf.PeakUsage } else { $null }
+  allocatedMB = if ($pfs.Count -gt 0) { $pfAllocSum } elseif ($cs -and -not $cs.AutomaticManagedPagefile) { 0 } else { $null }
+  peakUsedMB = if ($pfs.Count -gt 0) { $pfPeakSum } else { $null }
 }
 
 $out | ConvertTo-Json -Depth 5 -Compress

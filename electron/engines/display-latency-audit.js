@@ -188,7 +188,13 @@ async function runDisplayLatencyAudit(options = {}) {
 $ErrorActionPreference = 'SilentlyContinue'
 $vc = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic' } | Select-Object -First 1
 $gb = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar'
-$gm = if ($null -ne $gb.AutoGameModeEnabled) { [bool]($gb.AutoGameModeEnabled -eq 1) } else { $null }
+$gm = if ($null -ne $gb.AutoGameModeEnabled) {
+  [bool]($gb.AutoGameModeEnabled -eq 1)
+} elseif ($null -ne $gb.AllowAutoGameMode) {
+  [bool]($gb.AllowAutoGameMode -ne 0)
+} else {
+  $true
+}
 $gd = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers'
 $hags = if ($null -ne $gd.HwSchMode) { [bool]($gd.HwSchMode -eq 2) } else { $null }
 $gcs = Get-ItemProperty 'HKCU:\\System\\GameConfigStore'
@@ -196,10 +202,16 @@ $fso = if ($null -ne $gcs.GameDVR_FSEBehaviorMode) {
   if ($gcs.GameDVR_FSEBehaviorMode -eq 2) { 'Disabled globally' } else { 'Enabled (Flip Model)' }
 } else { $null }
 $mouse = Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'
-$micKeys = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone' -ErrorAction SilentlyContinue |
+$micPackaged = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone' -ErrorAction SilentlyContinue |
+  Where-Object { $_.PSChildName -ne 'NonPackaged' -and (Get-ItemProperty $_.PSPath).Value -eq 'Allow' } | ForEach-Object { $_.PSChildName })
+$micDesktop = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged' -ErrorAction SilentlyContinue |
   Where-Object { (Get-ItemProperty $_.PSPath).Value -eq 'Allow' } | ForEach-Object { $_.PSChildName })
-$camKeys = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam' -ErrorAction SilentlyContinue |
+$micKeys = @($micPackaged + $micDesktop)
+$camPackaged = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam' -ErrorAction SilentlyContinue |
+  Where-Object { $_.PSChildName -ne 'NonPackaged' -and (Get-ItemProperty $_.PSPath).Value -eq 'Allow' } | ForEach-Object { $_.PSChildName })
+$camDesktop = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam\\NonPackaged' -ErrorAction SilentlyContinue |
   Where-Object { (Get-ItemProperty $_.PSPath).Value -eq 'Allow' } | ForEach-Object { $_.PSChildName })
+$camKeys = @($camPackaged + $camDesktop)
 $locVal = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location').Value
 [PSCustomObject]@{
   currentHz = if ($vc -and $vc.CurrentRefreshRate -gt 0) { [int]$vc.CurrentRefreshRate } else { $null }
