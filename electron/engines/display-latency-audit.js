@@ -216,19 +216,47 @@ $camPackaged = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVers
 $camDesktop = @(Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam\\NonPackaged' -ErrorAction SilentlyContinue |
   Where-Object { (Get-ItemProperty $_.PSPath).Value -eq 'Allow' } | ForEach-Object { $_.PSChildName })
 $camKeys = @($camPackaged + $camDesktop)
+$dxPref = [string](Get-ItemProperty 'HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences').DirectXUserGlobalSettings
+$vrr = if ($dxPref -match 'VRROptimizeEnable=1') {
+  $true
+} elseif ($dxPref -match 'VRROptimizeEnable=0') {
+  $false
+} else {
+  $null
+}
+$upNics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.Name })
+$nicPower = $null
+if ($upNics.Count -gt 0) {
+  $nicProps = @(Get-NetAdapterAdvancedProperty -Name $upNics -ErrorAction SilentlyContinue | Where-Object {
+    $_.RegistryKeyword -match 'EEE|Green|PowerSav' -or $_.DisplayName -match 'Energy[- ]Efficient|Green Ethernet|Power Saving'
+  } | Where-Object { $_.DisplayName -notmatch 'Max Support Speed' })
+  if ($nicProps.Count -gt 0) {
+    $hasEnabled = @($nicProps | Where-Object { [string]$_.DisplayValue -match '^(Enabled|On|1)$' -or (@($_.RegistryValue) -contains '1') }).Count -gt 0
+    $nicPower = [bool]$hasEnabled
+  }
+}
+$btChecked = $false
+$btHfp = $null
+try {
+  $audioEnds = @(Get-PnpDevice -Class AudioEndpoint -Status OK -ErrorAction Stop)
+  $btChecked = $true
+  $btHfp = @($audioEnds | Where-Object { $_.FriendlyName -match 'Hands-Free|HFP|AG Audio' }).Count -gt 0
+} catch {
+  if (-not $btChecked) { $btHfp = $null }
+}
 $locVal = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location').Value
 [PSCustomObject]@{
   currentHz = if ($vc -and $vc.CurrentRefreshRate -gt 0) { [int]$vc.CurrentRefreshRate } else { $null }
   maxHz = if ($vc -and $vc.MaxRefreshRate -gt 0) { [int]$vc.MaxRefreshRate } else { $null }
-  vrrEnabled = $null
+  vrrEnabled = $vrr
   gameModeEnabled = $gm
   hagsEnabled = $hags
   fsoMode = $fso
   mouseSpeed = $mouse.MouseSpeed
   mouseThreshold1 = $mouse.MouseThreshold1
   mouseThreshold2 = $mouse.MouseThreshold2
-  nicPowerSavingEnabled = $null
-  bluetoothHandsFreeActive = $null
+  nicPowerSavingEnabled = $nicPower
+  bluetoothHandsFreeActive = $btHfp
   privacy = @{
     micAllowedApps = $micKeys
     cameraAllowedApps = $camKeys
