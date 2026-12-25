@@ -2739,7 +2739,7 @@ public static class SkullNeelTelemetry {
             MahmHeader h;
             acc.Read(0, out h);
             long totalNeeded = (long)h.hsz + (long)h.num * (long)h.esz;
-            if (h.sig == 0x4D48414Du &&
+            if (h.sig == 0x4D41484Du &&
                 h.hsz >= (uint)hdrSz && h.hsz <= 65536u &&
                 h.esz >= (uint)entryStructSz && h.esz <= 8192u &&
                 h.num > 0u && h.num < 512u &&

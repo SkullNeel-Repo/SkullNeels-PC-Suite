@@ -536,3 +536,9 @@ test('Stage 5 regression: sub-0.4ms FrameGen/high-FPS bursts are preserved and t
   assert.match(cs, /eid\s*==\s*171\s*\|\|\s*eid\s*==\s*215/);
   assert.doesNotMatch(cs, /if\s*\(\s*dtMs\s*<\s*0\.4\s*\)\s*return\s*;/);
 });
+
+test('Phase 9 regression: MAHMSharedMemory signature uses 0x4D41484Du (not byte-swapped 0x4D48414Du)', () => {
+  const cs = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'telemetry_native.cs'), 'utf8');
+  assert.match(cs, /h\.sig\s*==\s*0x4D41484Du/, 'MAHMSharedMemory magic must match MSI Afterburner 0x4D41484D');
+  assert.doesNotMatch(cs, /0x4D48414Du/, 'Byte-swapped MAHM signature silently breaks CPU temp reads');
+});
