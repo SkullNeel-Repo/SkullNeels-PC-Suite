@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import ForgedIcon from './ForgedIcon';
 import { useTheme } from '../context/ThemeContext';
 import { getTheme3DProfile } from '../themes/theme3dProfiles.mjs';
@@ -212,6 +212,8 @@ export default React.memo(function Icon3D({
   const { themeId } = useTheme();
   const profile = getTheme3DProfile(themeId);
   const wrapRef = useRef(null);
+  const pointerRafRef = useRef(0);
+  const pendingPointerRef = useRef({ x: 0, y: 0 });
   const [imgFailed, setImgFailed] = useState(false);
 
   const numericSize = Number(size) || 24;
@@ -222,33 +224,57 @@ export default React.memo(function Icon3D({
     ? (useCompactTier && ICON_3D_ASSETS_128[resolvedKey] ? ICON_3D_ASSETS_128[resolvedKey] : ICON_3D_ASSETS[resolvedKey])
     : null;
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedKey, themeId, srcPair?.chassis, srcPair?.core]);
+
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = 0;
+      }
+    };
+  }, []);
+
   // Slight optical boost on compact icons (14–22px) so 3D metallic forms & luminous cores stay crystal clear
   const opticalScale = numericSize <= 18 ? 1.44 : numericSize <= 22 ? 1.36 : 1.28;
   const remSize = (numericSize * opticalScale) / 16;
   const dim = `${remSize.toFixed(3)}rem`;
 
   const handlePointerMove = useCallback((e) => {
-    const el = wrapRef.current;
-    if (!el || isTiltDisabled()) return;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    const rx = (-ny * 15).toFixed(2);
-    const ry = (nx * 15).toFixed(2);
-    const tx = (nx * 1.8).toFixed(2);
-    const ty = (ny * 1.8).toFixed(2);
-    const sx = ((nx * 0.5 + 0.5) * 100).toFixed(1);
-    const sy = ((ny * 0.5 + 0.5) * 100).toFixed(1);
-    el.style.setProperty('--icon3d-rx', `${rx}deg`);
-    el.style.setProperty('--icon3d-ry', `${ry}deg`);
-    el.style.setProperty('--icon3d-tx', `${tx}px`);
-    el.style.setProperty('--icon3d-ty', `${ty}px`);
-    el.style.setProperty('--icon3d-sx', `${sx}%`);
-    el.style.setProperty('--icon3d-sy', `${sy}%`);
+    if (!wrapRef.current || isTiltDisabled()) return;
+    pendingPointerRef.current.x = e.clientX;
+    pendingPointerRef.current.y = e.clientY;
+    if (pointerRafRef.current) return;
+    pointerRafRef.current = window.requestAnimationFrame(() => {
+      pointerRafRef.current = 0;
+      const el = wrapRef.current;
+      if (!el || isTiltDisabled()) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = ((pendingPointerRef.current.x - rect.left) / rect.width - 0.5) * 2;
+      const ny = ((pendingPointerRef.current.y - rect.top) / rect.height - 0.5) * 2;
+      const rx = (-ny * 15).toFixed(2);
+      const ry = (nx * 15).toFixed(2);
+      const tx = (nx * 1.8).toFixed(2);
+      const ty = (ny * 1.8).toFixed(2);
+      const sx = ((nx * 0.5 + 0.5) * 100).toFixed(1);
+      const sy = ((ny * 0.5 + 0.5) * 100).toFixed(1);
+      el.style.setProperty('--icon3d-rx', `${rx}deg`);
+      el.style.setProperty('--icon3d-ry', `${ry}deg`);
+      el.style.setProperty('--icon3d-tx', `${tx}px`);
+      el.style.setProperty('--icon3d-ty', `${ty}px`);
+      el.style.setProperty('--icon3d-sx', `${sx}%`);
+      el.style.setProperty('--icon3d-sy', `${sy}%`);
+    });
   }, []);
 
   const handlePointerLeave = useCallback(() => {
+    if (pointerRafRef.current) {
+      window.cancelAnimationFrame(pointerRafRef.current);
+      pointerRafRef.current = 0;
+    }
     const el = wrapRef.current;
     if (!el) return;
     el.style.setProperty('--icon3d-rx', '0deg');
@@ -388,23 +414,25 @@ export default React.memo(function Icon3D({
             }}
             aria-hidden="true"
           />
-          <span
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background: chassisGradient,
-              WebkitMaskImage: `url("${srcPair.chassis}")`,
-              maskImage: `url("${srcPair.chassis}")`,
-              WebkitMaskSize: 'contain',
-              maskSize: 'contain',
-              WebkitMaskRepeat: 'no-repeat',
-              maskRepeat: 'no-repeat',
-              WebkitMaskPosition: 'center',
-              maskPosition: 'center',
-              mixBlendMode: 'color',
-              opacity: profile.isLight ? 0.34 : (active ? 0.56 : 0.44)
-            }}
-            aria-hidden="true"
-          />
+          {!isCompact && (
+            <span
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background: chassisGradient,
+                WebkitMaskImage: `url("${srcPair.chassis}")`,
+                maskImage: `url("${srcPair.chassis}")`,
+                WebkitMaskSize: 'contain',
+                maskSize: 'contain',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                WebkitMaskPosition: 'center',
+                maskPosition: 'center',
+                mixBlendMode: 'color',
+                opacity: profile.isLight ? 0.34 : (active ? 0.56 : 0.44)
+              }}
+              aria-hidden="true"
+            />
+          )}
         </span>
 
         {/* Layer 2: Distinguishing 3D Inner Drawing composited with Dynamic Tri-Color Contrast Gradient */}

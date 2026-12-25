@@ -1,116 +1,190 @@
-import artForgedCarbon from '../assets/images/theme_art_forged_carbon_1797248475488.avif';
-import artWhiteRuby from '../assets/images/theme_art_white_ruby_1797251724839.avif';
-import artGoldBronze from '../assets/images/preview_theme_goldbronze_static_1797245635412.avif';
-import artGoldSovereign from '../assets/images/theme_art_gold_sovereign_1797248478470.avif';
-import artGlassFrosted from '../assets/images/theme_art_glass_frosted_prism_1797251725967.avif';
-import artGlassSmoked from '../assets/images/theme_art_glass_smoked_satin_1797251726265.avif';
-import artGlassMicaMilk from '../assets/images/glass_mica_milk_plate_1798150531449.avif';
-import artDoom from '../assets/images/preview_theme_doom_static_1797245635993.avif';
-import artDoomVolcanic from '../assets/images/theme_art_doomsday_volcanic_1797248476951.avif';
-import artDoomBunker from '../assets/images/theme_art_doomsday_bunker_1797251723742.avif';
-import artMatrix from '../assets/images/preview_theme_matrix_animated_1797245636414.avif';
-import artCyberpunk from '../assets/images/theme_art_cyberpunk_1797248474540.avif';
-import artSpiderClassic from '../assets/images/theme_art_spiderman_classic_1797248476575.avif';
-import artSpiderSymbiote from '../assets/images/theme_art_spiderman_symbiote_1797248477696.avif';
-import artSpiderverse from '../assets/images/preview_theme_spiderverse_animated_1797245633410.avif';
-import artIronman from '../assets/images/preview_theme_ironman_static_1797245632098.avif';
-import artIronmanJarvis from '../assets/images/theme_art_ironman_jarvis_1797251722172.avif';
-import artIronmanStark from '../assets/images/theme_art_ironman_stark_1797251723922.avif';
-
-import emitForgedCarbon from '../assets/images/emit/emit_forged_carbon.avif';
-import emitWhiteRuby from '../assets/images/emit/emit_white_ruby.avif';
-import emitGoldBronze from '../assets/images/emit/emit_gold_bronze.avif';
-import emitGoldSovereign from '../assets/images/emit/emit_gold_sovereign.avif';
-import emitGlassFrosted from '../assets/images/emit/emit_glass_frosted_prism.avif';
-import emitGlassSmoked from '../assets/images/emit/emit_glass_smoked_satin.avif';
-import emitGlassMicaMilk from '../assets/images/emit/emit_glass_mica_milk.avif';
-import emitDoom from '../assets/images/emit/emit_doomsday_latveria.avif';
-import emitDoomVolcanic from '../assets/images/emit/emit_doomsday_volcanic.avif';
-import emitDoomBunker from '../assets/images/emit/emit_doomsday_bunker.avif';
-import emitMatrix from '../assets/images/emit/emit_matrix.avif';
-import emitCyberpunk from '../assets/images/emit/emit_cyberpunk.avif';
-import emitSpiderClassic from '../assets/images/emit/emit_spiderman_classic.avif';
-import emitSpiderSymbiote from '../assets/images/emit/emit_spiderman_symbiote.avif';
-import emitSpiderverse from '../assets/images/emit/emit_spiderverse.avif';
-import emitIronman from '../assets/images/emit/emit_ironman_mark85.avif';
-import emitIronmanJarvis from '../assets/images/emit/emit_ironman_jarvis.avif';
-import emitIronmanStark from '../assets/images/emit/emit_ironman_stark.avif';
-
 import { getThemeCollectorConfig } from './themeCollectorConfig.mjs';
 
-const ART_ASSET_MAP = {
-  'theme_art_forged_carbon_1797248475488.avif': artForgedCarbon,
-  'theme_art_white_ruby_1797251724839.avif': artWhiteRuby,
-  'preview_theme_goldbronze_static_1797245635412.avif': artGoldBronze,
-  'theme_art_gold_sovereign_1797248478470.avif': artGoldSovereign,
-  'theme_art_glass_frosted_prism_1797251725967.avif': artGlassFrosted,
-  'theme_art_glass_smoked_satin_1797251726265.avif': artGlassSmoked,
-  'glass_mica_milk_plate_1798150531449.avif': artGlassMicaMilk,
-  'preview_theme_doom_static_1797245635993.avif': artDoom,
-  'theme_art_doomsday_volcanic_1797248476951.avif': artDoomVolcanic,
-  'theme_art_doomsday_bunker_1797251723742.avif': artDoomBunker,
-  'preview_theme_matrix_animated_1797245636414.avif': artMatrix,
-  'theme_art_cyberpunk_1797248474540.avif': artCyberpunk,
-  'theme_art_spiderman_classic_1797248476575.avif': artSpiderClassic,
-  'theme_art_spiderman_symbiote_1797248477696.avif': artSpiderSymbiote,
-  'preview_theme_spiderverse_animated_1797245633410.avif': artSpiderverse,
-  'preview_theme_ironman_static_1797245632098.avif': artIronman,
-  'theme_art_ironman_jarvis_1797251722172.avif': artIronmanJarvis,
-  'theme_art_ironman_stark_1797251723922.avif': artIronmanStark
+/**
+ * Lazy per-theme collector artwork & emission map loaders via Vite import.meta.glob.
+ * Avoids eagerly bundling all 36 AVIF plates into the initial JS graph while keeping
+ * synchronous cache getters for instant zero-flash rendering once loaded.
+ *
+ * Note: `glass-mica-milk` currently resolves its configured plate from themeCollectorConfig.mjs
+ * (`glass_mica_milk_plate_1798150531449.avif`), with explicit fallback to `glass-clear-milk`
+ * (`theme_art_glass_frosted_prism_1797251725967.avif`) if its dedicated plate is ever absent.
+ */
+const ART_GLOB_LOADERS = import.meta.glob('../assets/images/*.avif', {
+  query: '?url',
+  import: 'default'
+});
+
+const EMIT_GLOB_LOADERS = import.meta.glob('../assets/images/emit/*.avif', {
+  query: '?url',
+  import: 'default'
+});
+
+const SHARED_ART_FALLBACK = {
+  'glass-mica-milk': 'glass-clear-milk'
 };
 
-const EMIT_ASSET_MAP = {
-  'emit/emit_forged_carbon.avif': emitForgedCarbon,
-  'emit/emit_white_ruby.avif': emitWhiteRuby,
-  'emit/emit_gold_bronze.avif': emitGoldBronze,
-  'emit/emit_gold_sovereign.avif': emitGoldSovereign,
-  'emit/emit_glass_frosted_prism.avif': emitGlassFrosted,
-  'emit/emit_glass_smoked_satin.avif': emitGlassSmoked,
-  'emit/emit_glass_mica_milk.avif': emitGlassMicaMilk,
-  'emit/emit_doomsday_latveria.avif': emitDoom,
-  'emit/emit_doomsday_volcanic.avif': emitDoomVolcanic,
-  'emit/emit_doomsday_bunker.avif': emitDoomBunker,
-  'emit/emit_matrix.avif': emitMatrix,
-  'emit/emit_cyberpunk.avif': emitCyberpunk,
-  'emit/emit_spiderman_classic.avif': emitSpiderClassic,
-  'emit/emit_spiderman_symbiote.avif': emitSpiderSymbiote,
-  'emit/emit_spiderverse.avif': emitSpiderverse,
-  'emit/emit_ironman_mark85.avif': emitIronman,
-  'emit/emit_ironman_jarvis.avif': emitIronmanJarvis,
-  'emit/emit_ironman_stark.avif': emitIronmanStark
-};
-
+const artUrlCache = new Map();
+const emitUrlCache = new Map();
+const artInFlight = new Map();
+const emitInFlight = new Map();
 const decodedUrls = new Set();
+const listeners = new Set();
 
-export function getThemeCollectorArtUrl(themeId) {
-  const cfg = getThemeCollectorConfig(themeId);
-  if (!cfg?.artFile) return null;
-  return ART_ASSET_MAP[cfg.artFile] || null;
+function notifyListeners() {
+  for (const cb of listeners) {
+    try { cb(); } catch {}
+  }
 }
 
-export function getThemeCollectorEmissionUrl(themeId) {
+function getArtGlobKey(artFile) {
+  return artFile ? `../assets/images/${artFile}` : null;
+}
+
+function getEmitGlobKey(emitFile) {
+  return emitFile ? `../assets/images/${emitFile}` : null;
+}
+
+function decodeImageAsync(url) {
+  if (!url || typeof Image === 'undefined' || decodedUrls.has(url)) return;
+  decodedUrls.add(url);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {});
+    }
+  } catch {}
+}
+
+function resolveArtLoader(themeId) {
   const cfg = getThemeCollectorConfig(themeId);
-  if (!cfg?.emitFile) return null;
-  return EMIT_ASSET_MAP[cfg.emitFile] || null;
+  const key = getArtGlobKey(cfg?.artFile);
+  if (key && ART_GLOB_LOADERS[key]) return { key, loader: ART_GLOB_LOADERS[key] };
+
+  const fallbackId = SHARED_ART_FALLBACK[themeId];
+  if (fallbackId) {
+    const fbCfg = getThemeCollectorConfig(fallbackId);
+    const fbKey = getArtGlobKey(fbCfg?.artFile);
+    if (fbKey && ART_GLOB_LOADERS[fbKey]) return { key: fbKey, loader: ART_GLOB_LOADERS[fbKey] };
+  }
+  return null;
+}
+
+function resolveEmitLoader(themeId) {
+  const cfg = getThemeCollectorConfig(themeId);
+  const key = getEmitGlobKey(cfg?.emitFile);
+  if (key && EMIT_GLOB_LOADERS[key]) return { key, loader: EMIT_GLOB_LOADERS[key] };
+
+  const fallbackId = SHARED_ART_FALLBACK[themeId];
+  if (fallbackId) {
+    const fbCfg = getThemeCollectorConfig(fallbackId);
+    const fbKey = getEmitGlobKey(fbCfg?.emitFile);
+    if (fbKey && EMIT_GLOB_LOADERS[fbKey]) return { key: fbKey, loader: EMIT_GLOB_LOADERS[fbKey] };
+  }
+  return null;
 }
 
 /**
- * Decodes both collector plate & pixel-exact emission map off-thread so theme switching
+ * Subscribe to lazy theme artwork load completions so mounted backdrop/preview
+ * components can re-render as soon as a theme's AVIF URL resolves.
+ */
+export function subscribeThemeArtLoaded(callback) {
+  if (typeof callback !== 'function') return () => {};
+  listeners.add(callback);
+  return () => listeners.delete(callback);
+}
+
+/**
+ * Lazily loads a theme's collector artwork URL (cached after first resolution).
+ */
+export function loadThemeCollectorArtUrl(themeId) {
+  const entry = resolveArtLoader(themeId);
+  if (!entry) return Promise.resolve(null);
+  if (artUrlCache.has(entry.key)) return Promise.resolve(artUrlCache.get(entry.key));
+  if (artInFlight.has(entry.key)) return artInFlight.get(entry.key);
+
+  const promise = entry.loader()
+    .then((url) => {
+      const resolved = url || null;
+      artUrlCache.set(entry.key, resolved);
+      artInFlight.delete(entry.key);
+      if (resolved) decodeImageAsync(resolved);
+      notifyListeners();
+      return resolved;
+    })
+    .catch(() => {
+      artInFlight.delete(entry.key);
+      return null;
+    });
+
+  artInFlight.set(entry.key, promise);
+  return promise;
+}
+
+/**
+ * Lazily loads a theme's pixel-exact emission map URL (cached after first resolution).
+ */
+export function loadThemeCollectorEmissionUrl(themeId) {
+  const entry = resolveEmitLoader(themeId);
+  if (!entry) return Promise.resolve(null);
+  if (emitUrlCache.has(entry.key)) return Promise.resolve(emitUrlCache.get(entry.key));
+  if (emitInFlight.has(entry.key)) return emitInFlight.get(entry.key);
+
+  const promise = entry.loader()
+    .then((url) => {
+      const resolved = url || null;
+      emitUrlCache.set(entry.key, resolved);
+      emitInFlight.delete(entry.key);
+      if (resolved) decodeImageAsync(resolved);
+      notifyListeners();
+      return resolved;
+    })
+    .catch(() => {
+      emitInFlight.delete(entry.key);
+      return null;
+    });
+
+  emitInFlight.set(entry.key, promise);
+  return promise;
+}
+
+/**
+ * Returns the cached collector artwork URL synchronously. If not yet loaded,
+ * kicks off the lazy per-theme import so subscribers update on resolution.
+ */
+export function getThemeCollectorArtUrl(themeId) {
+  const entry = resolveArtLoader(themeId);
+  if (!entry) return null;
+  if (artUrlCache.has(entry.key)) return artUrlCache.get(entry.key);
+  loadThemeCollectorArtUrl(themeId);
+  return null;
+}
+
+/**
+ * Returns the cached emission map URL synchronously. If not yet loaded,
+ * kicks off the lazy per-theme import so subscribers update on resolution.
+ */
+export function getThemeCollectorEmissionUrl(themeId) {
+  const entry = resolveEmitLoader(themeId);
+  if (!entry) return null;
+  if (emitUrlCache.has(entry.key)) return emitUrlCache.get(entry.key);
+  loadThemeCollectorEmissionUrl(themeId);
+  return null;
+}
+
+/**
+ * Loads and decodes both collector plate & pixel-exact emission map off-thread so theme switching
  * paints immediately without blank image flash or main-thread decode stutter.
  */
 export function preloadThemeArtAssets(themeId) {
-  if (typeof Image === 'undefined') return;
-  const urls = [getThemeCollectorArtUrl(themeId), getThemeCollectorEmissionUrl(themeId)];
-  for (const url of urls) {
-    if (!url || decodedUrls.has(url)) continue;
-    decodedUrls.add(url);
-    try {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      if (typeof img.decode === 'function') {
-        img.decode().catch(() => {});
-      }
-    } catch {}
-  }
+  return Promise.all([
+    loadThemeCollectorArtUrl(themeId),
+    loadThemeCollectorEmissionUrl(themeId)
+  ]).then((urls) => {
+    for (const url of urls) {
+      decodeImageAsync(url);
+    }
+    return urls;
+  });
 }

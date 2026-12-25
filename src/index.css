@@ -151,6 +151,7 @@ svg.lucide.w-5.h-5       { width: 1.48rem; height: 1.48rem; }
   box-shadow: var(--shadow-card);
   contain: layout style;
 }
+:root[data-theme] .chrono-plate .chrono-plate,
 .chrono-plate .chrono-plate {
   backdrop-filter: none;
 }
@@ -1954,46 +1955,56 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   backdrop-filter: blur(14px) saturate(145%);
 }
 
-/* Ensure portal optimizer tooltips stay razor-sharp on all 3 light themes */
+/* Semantic tooltip palette tokens (light themes override cleanly with zero !important) */
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) {
+  --tooltip-surface: rgba(255, 255, 255, 0.97);
+  --tooltip-ink: #0f172a;
+  --tooltip-ink-muted: #334155;
+  --tooltip-border: rgba(15, 23, 42, 0.18);
+  --tooltip-well-bg: rgba(15, 23, 42, 0.05);
+  --tooltip-well-border: rgba(15, 23, 42, 0.1);
+  --tooltip-shadow: 0 20px 50px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(var(--th-accent-rgb), 0.25);
+}
+
+/* Unlayered specificity cleanly overrides Tailwind utility classes inside portal tooltips */
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] {
-  background: rgba(255, 255, 255, 0.97) !important;
-  color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.18) !important;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(var(--th-accent-rgb), 0.25) !important;
+  background: var(--tooltip-surface);
+  color: var(--tooltip-ink);
+  border-color: var(--tooltip-border);
+  box-shadow: var(--tooltip-shadow);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-white {
-  color: #0f172a !important;
+  color: var(--tooltip-ink);
 }
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-slate-200,
-:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-slate-300 {
-  color: #334155 !important;
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] :is(.text-slate-200, .text-slate-300) {
+  color: var(--tooltip-ink-muted);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-white\/\[0\.04\] {
-  background: rgba(15, 23, 42, 0.05) !important;
-  border-color: rgba(15, 23, 42, 0.1) !important;
+  background: var(--tooltip-well-bg);
+  border-color: var(--tooltip-well-border);
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-cyan-950\/85 {
-  background: rgba(14, 116, 144, 0.12) !important;
-  border-color: rgba(14, 116, 144, 0.35) !important;
-  color: #0e7490 !important;
+  background: rgba(14, 116, 144, 0.12);
+  border-color: rgba(14, 116, 144, 0.35);
+  color: #0e7490;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-emerald-950\/85 {
-  background: rgba(5, 150, 105, 0.12) !important;
-  border-color: rgba(5, 150, 105, 0.35) !important;
-  color: #047857 !important;
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.35);
+  color: #047857;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-amber-950\/85 {
-  background: rgba(217, 119, 6, 0.12) !important;
-  border-color: rgba(217, 119, 6, 0.35) !important;
-  color: #b45309 !important;
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #b45309;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .bg-rose-950\/85 {
-  background: rgba(225, 29, 72, 0.12) !important;
-  border-color: rgba(225, 29, 72, 0.35) !important;
-  color: #be123c !important;
+  background: rgba(225, 29, 72, 0.12);
+  border-color: rgba(225, 29, 72, 0.35);
+  color: #be123c;
 }
 :root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) [data-optimizer-tooltip="true"] .text-cyan-300\/90 {
-  color: #0e7490 !important;
+  color: #0e7490;
 }
 
 /* Shared world-glass elevation so backdrop artwork glows behind cards cleanly */
@@ -2687,141 +2698,141 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
   }
 
   /* Full-Overhaul A1 Kinetic Hero Layer GPU Animations (global animated OR Animated tab preview card) */
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-fast,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-fast {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-spin-fast,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-spin-fast {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1SpinCw 11s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-med,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-med {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-spin-med,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-spin-med {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1SpinCw 24s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-ccw-fast,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-ccw-fast {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-spin-ccw-fast,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-spin-ccw-fast {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1SpinCcw 13s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spin-ccw-med,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spin-ccw-med {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-spin-ccw-med,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-spin-ccw-med {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1SpinCcw 22s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-breathe-strong,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-breathe-strong {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-breathe-strong,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-breathe-strong {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1BreatheStrong 3.8s ease-in-out infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-ripple-ring,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-ripple-ring {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-ripple-ring,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-ripple-ring {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1RippleOut 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-sweep-x,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-sweep-x {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-sweep-x,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-sweep-x {
     animation: a1SweepX 9.5s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-scan-y,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-scan-y {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-scan-y,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-scan-y {
     animation: a1ScanY 6.8s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-float-y,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-float-y {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-float-y,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-float-y {
     animation: a1FloatY 5.6s ease-in-out infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-rise-embers,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-rise-embers {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-rise-embers,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-rise-embers {
     animation: a1RiseEmbers 7.2s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-rise-embers-slow,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-rise-embers-slow {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-rise-embers-slow,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-rise-embers-slow {
     animation: a1RiseEmbers 12.5s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-matrix-drop,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-matrix-drop {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-matrix-drop,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-matrix-drop {
     animation: a1MatrixDrop 7s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-traffic-lr,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-traffic-lr {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-traffic-lr,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-traffic-lr {
     animation: a1TrafficLR 5.8s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-traffic-rl,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-traffic-rl {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-traffic-rl,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-traffic-rl {
     animation: a1TrafficRL 7.1s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-glitch-step,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-glitch-step {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-glitch-step,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-glitch-step {
     animation: a1GlitchStep 3.6s steps(2, end) infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-spider-tingle,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-spider-tingle {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-spider-tingle,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-spider-tingle {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1SpiderTingle 3.2s ease-in-out infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]) .a1-tendril-sway,
-  :root:not([data-visual-sleep="true"]) .theme-preview-animated .a1-tendril-sway {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-tendril-sway,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-tendril-sway {
     transform-box: fill-box;
     transform-origin: center;
     animation: a1TendrilSway 6.4s ease-in-out infinite;
   }
   /* Static Option S1: Pixel-Exact Emissive Breathing Glow ONLY (zero random corner blobs) */
-  :root[data-theme-motion="static"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .s1-emblem-breathe,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-static .s1-emblem-breathe {
+  :root[data-theme-motion="static"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .s1-emblem-breathe,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-static .s1-emblem-breathe {
     will-change: opacity;
     animation: s1EmblemBreathe 4.6s ease-in-out infinite;
   }
 
   /* Animated Option A1: Living Pixel-Exact Emission Base + Directional Energy Surges */
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .a1-emit-base,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .a1-emit-base {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .a1-emit-base,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .a1-emit-base {
     will-change: opacity;
     animation: a1EmitBase 4.0s ease-in-out infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-magma-flow,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-magma-flow {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-magma-flow,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .theme-emit-surge-magma-flow {
     -webkit-mask-image: linear-gradient(0deg, transparent 0%, rgba(255,255,255,0.95) 36%, rgba(255,255,255,1) 50%, rgba(255,255,255,0.95) 64%, transparent 100%);
     mask-image: linear-gradient(0deg, transparent 0%, rgba(255,255,255,0.95) 36%, rgba(255,255,255,1) 50%, rgba(255,255,255,0.95) 64%, transparent 100%);
     -webkit-mask-size: 100% 240%;
     mask-size: 100% 240%;
     animation: a1SurgeMagma 4.2s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-perimeter-orbit,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-perimeter-orbit {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-perimeter-orbit,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .theme-emit-surge-perimeter-orbit {
     -webkit-mask-image: linear-gradient(125deg, transparent 15%, rgba(255,255,255,0.95) 48%, rgba(255,255,255,1) 52%, transparent 85%);
     mask-image: linear-gradient(125deg, transparent 15%, rgba(255,255,255,0.95) 48%, rgba(255,255,255,1) 52%, transparent 85%);
     -webkit-mask-size: 260% 260%;
     mask-size: 260% 260%;
     animation: a1SurgeDiagonal 5.0s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-crt-refresh,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-crt-refresh {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-crt-refresh,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .theme-emit-surge-crt-refresh {
     -webkit-mask-image: linear-gradient(180deg, transparent 12%, rgba(255,255,255,1) 48%, transparent 82%);
     mask-image: linear-gradient(180deg, transparent 12%, rgba(255,255,255,1) 48%, transparent 82%);
     -webkit-mask-size: 100% 240%;
     mask-size: 100% 240%;
     animation: a1SurgeDown 3.6s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-neon-flicker,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-neon-flicker {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-neon-flicker,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .theme-emit-surge-neon-flicker {
     animation: a1NeonFlicker 3.8s linear infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-comic-glitch,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated .theme-emit-surge-comic-glitch {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-comic-glitch,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated .theme-emit-surge-comic-glitch {
     animation: a1ComicPulse 2.4s steps(4, end) infinite;
   }
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-orbital-sweep,
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-crystal-shimmer,
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-pulse-dual-vent,
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-web-pulse,
-  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-emit-surge-vertical-glide,
-  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]) .theme-preview-animated :is(.theme-emit-surge-orbital-sweep, .theme-emit-surge-crystal-shimmer, .theme-emit-surge-pulse-dual-vent, .theme-emit-surge-web-pulse, .theme-emit-surge-vertical-glide) {
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-orbital-sweep,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-crystal-shimmer,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-pulse-dual-vent,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-web-pulse,
+  :root[data-theme-motion="animated"]:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-emit-surge-vertical-glide,
+  :root:not([data-visual-sleep="true"]):not([data-visual-mode="reduced_motion"]):not([data-visual-mode="lite"]) .theme-preview-animated :is(.theme-emit-surge-orbital-sweep, .theme-emit-surge-crystal-shimmer, .theme-emit-surge-pulse-dual-vent, .theme-emit-surge-web-pulse, .theme-emit-surge-vertical-glide) {
     -webkit-mask-image: linear-gradient(105deg, transparent 18%, rgba(255,255,255,0.98) 50%, transparent 82%);
     mask-image: linear-gradient(105deg, transparent 18%, rgba(255,255,255,0.98) 50%, transparent 82%);
     -webkit-mask-size: 250% 100%;
@@ -3014,6 +3025,16 @@ button:hover > span > .icon3d-stage .icon3d-sheen {
 :root[data-theme-motion="static"] .theme-signature-backdrop :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .a1-emit-base, .theme-emit-surge),
 .theme-preview-static :is(.theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .a1-emit-base, .theme-emit-surge) {
   animation: none !important;
+}
+
+/* Lite visual mode: strip expensive backdrop blur and halt infinite decorative animations */
+:root[data-visual-mode="lite"] :is(.chrono-plate, .glass-dock, .sn-app-header) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-visual-mode="lite"] :is(.icon3d-active-halo, .stage-lite-active, .stage-lite-ring-cw, .stage-lite-ring-ccw, .stage-lite-float, .theme-spin-slow, .theme-spin-reverse, .theme-arc-pulse, .theme-ruby-shimmer, .theme-matrix-fall, .theme-float-ambient, .theme-symbiote-pulse, .theme-glitch-shift, .a1-spin-fast, .a1-spin-med, .a1-spin-ccw-fast, .a1-spin-ccw-med, .a1-breathe-strong, .a1-ripple-ring, .a1-sweep-x, .a1-scan-y, .a1-float-y, .a1-rise-embers, .a1-rise-embers-slow, .a1-matrix-drop, .a1-traffic-lr, .a1-traffic-rl, .a1-glitch-step, .a1-spider-tingle, .a1-tendril-sway, .s1-emblem-breathe, .a1-emit-base, .theme-emit-surge) {
+  animation: none !important;
+  will-change: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

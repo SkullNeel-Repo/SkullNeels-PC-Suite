@@ -216,9 +216,10 @@ export function buildStudioStageEnvironment(mat, { isSoftwareGl = false } = {}) 
   const primaryCol = new Color(mat.profile.coreColor);
   const secondaryCol = new Color(mat.profile.secondaryColor);
 
-  const update = (t, { progress01 = 0, settle01 = 0, isSettling = false } = {}) => {
+  const update = (t, { progress01 = 0, settle01 = 0, isSettling = false } = {}, dt = 0.016) => {
+    const safeDt = Math.min(0.05, Math.max(0.001, Number(dt) || 0.016));
     const rotRate = isSettling ? 0.14 * (1 - settle01 * 0.6) : (0.35 + progress01 * 0.28);
-    orbitGroup.rotation.y += rotRate * 0.016;
+    orbitGroup.rotation.y += rotRate * safeDt;
     counterArc.rotation.z = -t * (isSettling ? 0.18 : 0.62);
     tickInst.rotation.y = t * (isSettling ? 0.04 : 0.16);
 
@@ -254,6 +255,8 @@ export function buildStudioStageEnvironment(mat, { isSoftwareGl = false } = {}) 
     root,
     update,
     dispose() {
+      try { tickInst.dispose(); } catch {}
+      try { motes.dispose(); } catch {}
       for (const item of disposableExtras) {
         try { item.dispose(); } catch {}
       }

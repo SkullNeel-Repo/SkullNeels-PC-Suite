@@ -3,7 +3,8 @@ import { useTheme } from '../context/ThemeContext';
 import { getThemeCollectorConfig } from '../themes/themeCollectorConfig.mjs';
 import {
   getThemeCollectorArtUrl,
-  getThemeCollectorEmissionUrl
+  getThemeCollectorEmissionUrl,
+  subscribeThemeArtLoaded
 } from '../themes/themeCollectorArt';
 import ThemeKineticHeroLayer, { ThemeStaticEmblemGlow } from './ThemeKineticHeroLayer';
 
@@ -42,13 +43,21 @@ export const ThemeBackdropPreview = React.memo(function ThemeBackdropPreview({
   animated = false
 }) {
   const collectorCfg = getThemeCollectorConfig(themeId);
+  const [, setArtRev] = useState(0);
   const artUrl = getThemeCollectorArtUrl(themeId);
   const emitUrl = getThemeCollectorEmissionUrl(themeId);
   const surgeMode = collectorCfg.emitSurgeMode || 'orbital-sweep';
 
+  useEffect(() => {
+    if (artUrl && emitUrl) return undefined;
+    return subscribeThemeArtLoaded(() => setArtRev((n) => n + 1));
+  }, [themeId, artUrl, emitUrl]);
+
   return (
     <div
-      className="absolute inset-0 pointer-events-none overflow-hidden"
+      className={`absolute inset-0 pointer-events-none overflow-hidden ${
+        animated ? 'theme-preview-animated' : 'theme-preview-static'
+      }`}
       style={{ contain: 'strict', isolation: 'isolate' }}
     >
       {artUrl && (
@@ -177,8 +186,15 @@ export default React.memo(function ThemeSignatureBackdrop() {
 
   const collectorCfg = getThemeCollectorConfig(themeId);
   const profile = COLLECTOR_BACKDROP_PROFILES[themeId] || COLLECTOR_BACKDROP_PROFILES['forged-carbon'];
+  const [, setArtRev] = useState(0);
   const artUrl = getThemeCollectorArtUrl(themeId);
+  const emitUrl = getThemeCollectorEmissionUrl(themeId);
   const showStaticGlow = !isKineticAnimated && !visualSleep && !prefersReducedMotion && effectiveVisualMode !== 'reduced_motion';
+
+  useEffect(() => {
+    if (artUrl && emitUrl) return undefined;
+    return subscribeThemeArtLoaded(() => setArtRev((n) => n + 1));
+  }, [themeId, artUrl, emitUrl]);
 
   return (
     <div
@@ -207,9 +223,9 @@ export default React.memo(function ThemeSignatureBackdrop() {
 
         {/* Pixel-Exact Emission + Kinetic Canvas live inside the same parallax stage so alignment is 100% locked */}
         {isKineticAnimated ? (
-          <ThemeKineticHeroLayer themeId={themeId} />
+          <ThemeKineticHeroLayer themeId={themeId} emitUrl={emitUrl} />
         ) : showStaticGlow ? (
-          <ThemeStaticEmblemGlow themeId={themeId} />
+          <ThemeStaticEmblemGlow themeId={themeId} emitUrl={emitUrl} />
         ) : null}
       </div>
 

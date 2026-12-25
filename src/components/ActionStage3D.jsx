@@ -37,6 +37,13 @@ async function disposeThreeResources(ctx) {
     try { ctx.resizeObserver.disconnect(); } catch {}
     ctx.resizeObserver = null;
   }
+  if (ctx.pendingSync && ctx.renderer?.backend?.gl) {
+    try {
+      ctx.renderer.backend.gl.deleteSync(ctx.pendingSync);
+    } catch {}
+    ctx.pendingSync = null;
+  }
+
   if (ctx.stageEnv) {
     try { ctx.stageEnv.dispose?.(); } catch {}
     ctx.stageEnv = null;
@@ -44,6 +51,9 @@ async function disposeThreeResources(ctx) {
 
   if (ctx.scene) {
     ctx.scene.traverse((obj) => {
+      if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+        try { obj.dispose(); } catch {}
+      }
       if (obj.geometry) {
         try { obj.geometry.dispose(); } catch {}
       }
@@ -60,6 +70,7 @@ async function disposeThreeResources(ctx) {
       }
     });
     ctx.scene.environment = null;
+    ctx.scene = null;
   }
 
   if (ctx.materials) {
@@ -72,55 +83,70 @@ async function disposeThreeResources(ctx) {
   }
   if (ctx.envTarget) {
     try { ctx.envTarget.dispose(); } catch {}
+    ctx.envTarget = null;
   }
   if (ctx.pmremGenerator) {
     try { ctx.pmremGenerator.dispose(); } catch {}
+    ctx.pmremGenerator = null;
   }
 
   if (ctx.renderer) {
-    const gl = ctx.renderer.backend?.gl;
+    const renderer = ctx.renderer;
+    const gl = renderer.backend?.gl;
+    const domElement = renderer.domElement;
+    if (domElement && ctx.onContextLost) {
+      try { domElement.removeEventListener('webglcontextlost', ctx.onContextLost); } catch {}
+      ctx.onContextLost = null;
+    }
+    try {
+      await renderer.dispose();
+    } catch {}
     if (gl && typeof gl.getExtension === 'function') {
       try {
         gl.getExtension('WEBGL_lose_context')?.loseContext();
       } catch {}
     }
     try {
-      await ctx.renderer.dispose();
+      domElement?.remove?.();
     } catch {}
-    try {
-      ctx.renderer.domElement?.remove?.();
-    } catch {}
+    ctx.renderer = null;
   }
 }
 
 const SOFTWARE_RENDERER_RE = /\b(swiftshader|subzero|microsoft basic render driver|llvmpipe|softpipe|software adapter|mesa offscreen|angle \(google, vulkan .* swiftshader)\b/i;
 
-async function isSoftwareGpuRenderer() {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.gpu?.requestAdapter) {
-      const adapter = await navigator.gpu.requestAdapter().catch(() => null);
-      if (adapter && adapter.isFallbackAdapter) return true;
-      const desc = adapter?.info?.description || adapter?.info?.device || '';
-      if (desc && SOFTWARE_RENDERER_RE.test(desc)) return true;
-      if (adapter) return false;
-    }
-  } catch {}
+let cachedIsSoftwareGpuPromise = null;
+function isSoftwareGpuRenderer() {
+  if (!cachedIsSoftwareGpuPromise) {
+    cachedIsSoftwareGpuPromise = (async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.gpu?.requestAdapter) {
+          const adapter = await navigator.gpu.requestAdapter().catch(() => null);
+          if (adapter && adapter.isFallbackAdapter) return true;
+          const desc = adapter?.info?.description || adapter?.info?.device || '';
+          if (desc && SOFTWARE_RENDERER_RE.test(desc)) return true;
+          if (adapter) return false;
+        }
+      } catch {}
 
-  try {
-    if (typeof document !== 'undefined') {
-      const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-      if (!gl) return true;
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      const rendererStr = dbg
-        ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
-        : String(gl.getParameter(gl.RENDERER) || '');
-      try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
-      if (SOFTWARE_RENDERER_RE.test(rendererStr)) return true;
-    }
-  } catch {}
+      try {
+        if (typeof document !== 'undefined') {
+          const probeCanvas = document.createElement('canvas');
+          const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+          if (!gl) return true;
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          const rendererStr = dbg
+            ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+            : String(gl.getParameter(gl.RENDERER) || '');
+          try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+          if (SOFTWARE_RENDERER_RE.test(rendererStr)) return true;
+        }
+      } catch {}
 
-  return false;
+      return false;
+    })();
+  }
+  return cachedIsSoftwareGpuPromise;
 }
 
 export default function ActionStage3D({
@@ -147,6 +173,11 @@ export default function ActionStage3D({
   const resolvedType = resolveActionStageType({ actionType });
   const profile = getTheme3DProfile(themeId);
   const isSettlingNow = phase === 'settling' || phase === 'completed';
+
+  const reducedMotionRef = useRef(reducedMotion);
+  useEffect(() => {
+    reducedMotionRef.current = reducedMotion;
+  }, [reducedMotion]);
 
   const liveStateRef = useRef({
     progressPct,
@@ -184,6 +215,8 @@ export default function ActionStage3D({
     const ctx = {
       rafId: 0,
       timeoutId: 0,
+      pendingSync: null,
+      onContextLost: null,
       renderer: null,
       scene: null,
       stageEnv: null,
@@ -193,6 +226,8 @@ export default function ActionStage3D({
       materials: null,
       resizeObserver: null
     };
+
+    let onVisibilityChange = null;
 
     const boot = async () => {
       try {
@@ -214,6 +249,20 @@ export default function ActionStage3D({
 
         const isWebGpu = Boolean(renderer.backend?.isWebGPUBackend);
         setBackendLabel(isWebGpu ? 'WebGPU' : 'WebGL2');
+
+        const handleContextLost = (ev) => {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (!disposed) setGpuUnavailable(true);
+        };
+        ctx.onContextLost = handleContextLost;
+        renderer.domElement?.addEventListener?.('webglcontextlost', handleContextLost, false);
+
+        const gpuDevice = renderer.backend?.device;
+        if (gpuDevice?.lost && typeof gpuDevice.lost.then === 'function') {
+          gpuDevice.lost.then(() => {
+            if (!disposed) setGpuUnavailable(true);
+          }).catch(() => {});
+        }
 
         const activeProfile = getTheme3DProfile(themeId);
         const width = Math.max(240, host.clientWidth || 560);
@@ -323,15 +372,23 @@ export default function ActionStage3D({
           const gl = renderer.backend?.gl;
           if (gl && typeof gl.fenceSync === 'function') {
             const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+            ctx.pendingSync = sync || null;
             gl.flush();
             const poll = () => {
-              if (disposed) return;
+              if (disposed || document.hidden) {
+                if (ctx.pendingSync) {
+                  try { gl.deleteSync(ctx.pendingSync); } catch {}
+                  ctx.pendingSync = null;
+                }
+                return;
+              }
               const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
               if (status === gl.UNSIGNALED) {
                 ctx.timeoutId = window.setTimeout(poll, 5);
               } else {
                 if (sync) {
                   try { gl.deleteSync(sync); } catch {}
+                  if (ctx.pendingSync === sync) ctx.pendingSync = null;
                 }
                 ctx.timeoutId = window.setTimeout(cb, 80);
               }
@@ -343,12 +400,14 @@ export default function ActionStage3D({
         };
 
         const animate = (nowArg) => {
-          if (disposed) return;
+          ctx.rafId = 0;
+          if (disposed || document.hidden) return;
           const now = typeof nowArg === 'number' ? nowArg : performance.now();
           const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
           lastFrameTime = now;
           const elapsedSec = (now - startTime) / 1000;
           const st = liveStateRef.current;
+          const isReduced = Boolean(reducedMotionRef.current);
 
           const liveColors = st.colors || readThemeStageColors();
           const isSettling = st.phase === 'settling' || st.phase === 'completed';
@@ -362,9 +421,9 @@ export default function ActionStage3D({
           );
           coreGlowLight.intensity = isSettling
             ? 2.45 - settle01 * 0.48
-            : 2.05 + Math.sin(elapsedSec * 2.8) * 0.36 * (reducedMotion ? 0 : 1);
+            : 2.05 + Math.sin(elapsedSec * 2.8) * 0.36 * (isReduced ? 0 : 1);
 
-          const liveMotionFactor = reducedMotion ? 0 : (1 - settle01 * 0.85);
+          const liveMotionFactor = isReduced ? 0 : (1 - settle01 * 0.85);
           const targetCamX = Math.sin(elapsedSec * 0.52) * 0.24 * liveMotionFactor;
           const targetCamY = 0.34 + Math.cos(elapsedSec * 0.42) * 0.06 * liveMotionFactor;
           const targetCamZ = isSettling ? 3.55 - settle01 * 0.27 : 3.55;
@@ -398,7 +457,27 @@ export default function ActionStage3D({
           }
         };
 
-        ctx.rafId = requestAnimationFrame(animate);
+        onVisibilityChange = () => {
+          if (disposed) return;
+          if (document.hidden) {
+            if (ctx.rafId) {
+              cancelAnimationFrame(ctx.rafId);
+              ctx.rafId = 0;
+            }
+            if (ctx.timeoutId) {
+              clearTimeout(ctx.timeoutId);
+              ctx.timeoutId = 0;
+            }
+          } else if (!ctx.rafId && !ctx.timeoutId) {
+            lastFrameTime = performance.now();
+            ctx.rafId = requestAnimationFrame(animate);
+          }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+
+        if (!document.hidden) {
+          ctx.rafId = requestAnimationFrame(animate);
+        }
       } catch {
         if (!disposed) {
           setGpuUnavailable(true);
@@ -411,6 +490,9 @@ export default function ActionStage3D({
 
     return () => {
       disposed = true;
+      if (onVisibilityChange) {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       disposeThreeResources(ctx);
     };
   }, [resolvedType, themeId, gpuUnavailable]);

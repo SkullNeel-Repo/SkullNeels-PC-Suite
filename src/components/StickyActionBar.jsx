@@ -27,7 +27,7 @@ export default function StickyActionBar({
     <div
       role="region"
       aria-label="Selection actions"
-      className={`sticky bottom-0 z-30 mt-3 rounded-2xl chrono-plate backdrop-blur-md border border-white/[0.14] border-t-2 border-t-[#ff5500]/55 px-4 py-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-between gap-3 ${className}`}
+      className={`sticky bottom-0 z-30 mt-3 rounded-2xl chrono-plate border border-white/[0.14] border-t-2 border-t-[#ff5500]/55 px-4 py-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-between gap-3 ${className}`}
     >
       {/* Left: Live selection summary */}
       <div className="flex items-center gap-2.5 min-w-0">

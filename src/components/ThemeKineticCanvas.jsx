@@ -21,6 +21,50 @@ function pt(rect, nx, ny) {
   return { x: rect.ox + nx * rect.w, y: rect.oy + ny * rect.h };
 }
 
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+}
+
+let cachedEmberSprites = null;
+function getEmberSprites() {
+  if (cachedEmberSprites) return cachedEmberSprites;
+  if (typeof document === 'undefined') return null;
+  const makeSprite = (isHot) => {
+    const size = 64;
+    const half = size * 0.5;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    if (!gctx) return null;
+    const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, isHot ? 'rgba(255, 250, 210, 1)' : 'rgba(255, 190, 110, 1)');
+    grad.addColorStop(0.35, 'rgba(249, 115, 22, 0.65)');
+    grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+    return c;
+  };
+  const hot = makeSprite(true);
+  const warm = makeSprite(false);
+  if (!hot || !warm) return null;
+  cachedEmberSprites = { hot, warm };
+  return cachedEmberSprites;
+}
+
 function drawFourPointStar(ctx, x, y, r, color, alpha, rot = 0) {
   if (alpha <= 0.01) return;
   ctx.save();
@@ -376,7 +420,7 @@ function renderFrame(ctx, themeId, state, t, dt, vw, vh) {
       const crtH = 0.640 * rect.h;
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(crtL, crtT, crtW, crtH, 16);
+      drawRoundedRectPath(ctx, crtL, crtT, crtW, crtH, 16);
       ctx.clip();
 
       // 2a) Advancing 3D perspective green tunnel frames flying toward viewer
@@ -478,15 +522,21 @@ function renderFrame(ctx, themeId, state, t, dt, vw, vh) {
         ctx.lineTo(p.x - e.vx * 65, p.y + e.vy * 42);
         ctx.stroke();
 
-        // White-hot ember core
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, e.size * 3.2);
-        g.addColorStop(0, e.hot ? `rgba(255, 250, 210, ${alpha.toFixed(2)})` : `rgba(255, 190, 110, ${alpha.toFixed(2)})`);
-        g.addColorStop(0.35, `rgba(249, 115, 22, ${(alpha * 0.65).toFixed(2)})`);
-        g.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, e.size * 3.2, 0, Math.PI * 2);
-        ctx.fill();
+        // Pre-baked ember glow sprite stamp (zero per-frame createRadialGradient allocation)
+        const sprites = getEmberSprites();
+        const r = e.size * 3.2;
+        if (sprites) {
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(e.hot ? sprites.hot : sprites.warm, p.x - r, p.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = e.hot
+            ? `rgba(255, 250, 210, ${alpha.toFixed(2)})`
+            : `rgba(255, 190, 110, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, e.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.globalCompositeOperation = 'source-over';
       break;
@@ -1040,7 +1090,7 @@ export default React.memo(function ThemeKineticCanvas({ themeId = 'forged-carbon
     if (!active) return undefined;
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
-    const ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return undefined;
 
     let vw = 0;
@@ -1057,36 +1107,88 @@ export default React.memo(function ThemeKineticCanvas({ themeId = 'forged-carbon
     resize();
 
     const state = createThemeState(themeId);
+    let disposed = false;
     let rafId = 0;
     let lastTs = performance.now();
     let elapsed = 0;
     const minFrameMs = themeId === 'spiderman-spiderverse' ? 83 : 33; // 12fps comic vs 30fps smooth
 
-    const tick = (now) => {
-      rafId = window.requestAnimationFrame(tick);
-      if (document.hidden || document.documentElement.getAttribute('data-visual-sleep') === 'true') {
-        lastTs = now;
-        return;
+    const shouldPause = () => {
+      if (document.hidden) return true;
+      if (document.documentElement.getAttribute('data-visual-sleep') === 'true') return true;
+      if (typeof document.hasFocus === 'function' && !document.hasFocus()) return true;
+      return false;
+    };
+
+    const stopLoop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
       }
-      const unfocused = typeof document.hasFocus === 'function' && !document.hasFocus();
-      const targetFrameMs = unfocused ? minFrameMs * 4 : minFrameMs;
+    };
+
+    const startLoop = () => {
+      if (disposed || rafId || shouldPause()) return;
+      lastTs = performance.now();
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const tick = (now) => {
+      rafId = 0;
+      if (disposed || shouldPause()) return;
       const deltaMs = now - lastTs;
-      if (deltaMs < targetFrameMs) return;
-      lastTs = now;
-      const dt = Math.min(0.08, deltaMs / 1000);
-      elapsed += dt;
-      renderFrame(ctx, themeId, state, elapsed, dt, vw, vh);
+      if (deltaMs >= minFrameMs) {
+        lastTs = now;
+        const dt = Math.min(0.08, deltaMs / 1000);
+        elapsed += dt;
+        renderFrame(ctx, themeId, state, elapsed, dt, vw, vh);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const syncLoopState = () => {
+      if (shouldPause()) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
     };
 
     // Draw first frame immediately so first paint is never blank
     renderFrame(ctx, themeId, state, 0.4, 0.033, vw, vh);
-    rafId = window.requestAnimationFrame(tick);
+    startLoop();
 
+    let resizeObserver = null;
     const onResize = () => resize();
-    window.addEventListener('resize', onResize, { passive: true });
+    if (typeof ResizeObserver === 'function' && canvas.parentElement) {
+      resizeObserver = new ResizeObserver(onResize);
+      resizeObserver.observe(canvas.parentElement);
+    } else {
+      window.addEventListener('resize', onResize, { passive: true });
+    }
+
+    let sleepObserver = null;
+    if (typeof MutationObserver === 'function') {
+      sleepObserver = new MutationObserver(syncLoopState);
+      sleepObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-visual-sleep']
+      });
+    }
+
+    document.addEventListener('visibilitychange', syncLoopState);
+    window.addEventListener('focus', syncLoopState);
+    window.addEventListener('blur', syncLoopState);
+
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
+      disposed = true;
+      stopLoop();
+      if (resizeObserver) resizeObserver.disconnect();
+      else window.removeEventListener('resize', onResize);
+      if (sleepObserver) sleepObserver.disconnect();
+      document.removeEventListener('visibilitychange', syncLoopState);
+      window.removeEventListener('focus', syncLoopState);
+      window.removeEventListener('blur', syncLoopState);
     };
   }, [themeId, active]);
 

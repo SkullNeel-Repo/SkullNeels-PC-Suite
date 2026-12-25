@@ -279,7 +279,7 @@ export default function WingetUpdatesPanel({
           >
             <table className="w-full text-left border-collapse text-xs">
               <caption className="sr-only">Outdated Winget packages and update actions</caption>
-              <thead className="sticky top-0 z-10 bg-[#0b0f17]/95 backdrop-blur border-b border-white/10 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              <thead className="sticky top-0 z-10 bg-[#0b0f17]/95 border-b border-white/10 text-[10px] font-mono uppercase tracking-wider text-slate-400">
                 <tr>
                   <th scope="col" className="px-3 py-3 font-bold w-10 text-center">Sel</th>
                   <th scope="col" className="px-3 py-3 font-bold">Application &amp; Safety Clarity</th>

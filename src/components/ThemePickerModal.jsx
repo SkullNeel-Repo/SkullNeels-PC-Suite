@@ -42,6 +42,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
   // Switching tabs organizes and displays that edition's themes without changing the live app until a theme is clicked.
   const [catalogEdition, setCatalogEdition] = useState(() => themeMotionMode || 'animated');
   const [groupFilter, setGroupFilter] = useState('All');
+  const [hoveredThemeId, setHoveredThemeId] = useState(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -219,12 +220,15 @@ export default function ThemePickerModal({ isOpen, onClose }) {
             const sig = getThemeSignature(t.id);
             const collector = getThemeCollectorConfig(t.id);
             const previewIsLight = Boolean(t.isLight);
+            const animateThisCard = isViewingAnimated && (isExactActive || hoveredThemeId === t.id);
 
             return (
               <button
                 key={`${catalogEdition}-${t.id}`}
                 type="button"
                 onClick={() => handleSelectTheme(t)}
+                onPointerEnter={() => setHoveredThemeId(t.id)}
+                onPointerLeave={() => setHoveredThemeId((prev) => (prev === t.id ? null : prev))}
                 data-theme-card={t.id}
                 data-theme-card-edition={catalogEdition}
                 aria-pressed={isExactActive}
@@ -245,7 +249,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
                   }}
                 >
                   <div className="absolute inset-0 pointer-events-none opacity-95">
-                    <ThemeBackdropPreview themeId={t.id} animated={isViewingAnimated} />
+                    <ThemeBackdropPreview themeId={t.id} animated={animateThisCard} />
                   </div>
                   <div
                     className="absolute inset-0 pointer-events-none"
