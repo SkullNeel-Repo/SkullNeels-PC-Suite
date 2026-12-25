@@ -2,6 +2,25 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.6.0",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.6.0 — Benchmark Accuracy, HUD Clarity & Tab Reorganization",
+      "changes": [
+        "Moved Browser Extensions permission audit into the Browsers tab alongside Browser Optimizer & Fault Doctor (with updated App Guide, Command Palette, and search routes).",
+        "Moved Startup Change Timeline into PC Optimization → Startup right beneath Startup Watchdog.",
+        "Added real read-only Windows checks in the Display, Input & Latency Stack Checklist for VRR / G-Sync / FreeSync (VRROptimizeEnable), NIC Energy-Efficient Ethernet / Power Saving, and Bluetooth Hands-Free audio profiles.",
+        "Upgraded Quick Rig Benchmark with warmup + median-of-5 sampling, a 128 MB RAM working set that exceeds L3/V-Cache, separated sequential vs. random 4K read timers, and automatic native unbuffered NVMe/SSD direct I/O (--bench-disk-unbuffered) on Windows.",
+        "Kept WinSxS DISM Component Store analysis running in the background floating progress widget across tab switches with completion notification."
+      ],
+      "fixes": [
+        "Removed outer rectangular shadow clipping, decoupled HUD background opacity from text/bar opacity, brightened muted HUD labels, and removed the blurry text-shadow halo on solid-backed HUD cards.",
+        "Added fail-safe × close button, Escape/backdrop dismiss, Cancel & Return to App button, cancellation token, and try/catch error handling to BrowserGracefulRestartModal so users are never trapped mid-step.",
+        "Fixed First-Run Rig Check Wizard displaying RAM unavailable by reading rigProfile.ram.totalGB.",
+        "Hid non-actionable Policy Protected / OS & Driver Locked startup entries from default views (retained read-only PROTECTED filter pill).",
+        "Filtered Browser Fault Doctor checklist to actionable safeAutoFix items only."
+      ]
+    },
+    {
       "version": "2.5.2",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.5.2 — Maintenance & Feature Release",
