@@ -57,20 +57,25 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
     () =>
       startupItems.reduce(
         (acc, item) => {
+          if (item.Protected) {
+            acc.protected += 1;
+            return acc;
+          }
+          acc.modifiable += 1;
           const st = getStartupStatus(item);
           acc[st] += 1;
-          if (item.Protected) acc.protected += 1;
           return acc;
         },
-        { active: 0, delayed: 0, paused: 0, protected: 0 }
+        { modifiable: 0, active: 0, delayed: 0, paused: 0, protected: 0 }
       ),
     [startupItems]
   );
 
   const visibleStartupItems = useMemo(() => {
-    if (startupFilter === 'all') return startupItems;
     if (startupFilter === 'protected') return startupItems.filter((item) => Boolean(item.Protected));
-    return startupItems.filter((item) => getStartupStatus(item) === startupFilter);
+    const actionable = startupItems.filter((item) => !item.Protected);
+    if (startupFilter === 'all') return actionable;
+    return actionable.filter((item) => getStartupStatus(item) === startupFilter);
   }, [startupItems, startupFilter]);
 
   const modifiableStartupKeys = useMemo(
@@ -443,7 +448,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
             </div>
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
               {[
-                { id: 'all', label: `ALL (${startupItems.length})`, activeCls: 'bg-white/15 border-white/30 text-white' },
+                { id: 'all', label: `ALL (${startupCounts.modifiable})`, activeCls: 'bg-white/15 border-white/30 text-white' },
                 { id: 'active', label: `ACTIVE (${startupCounts.active})`, activeCls: 'bg-emerald-950/75 border-emerald-400/55 text-emerald-300' },
                 { id: 'delayed', label: `DELAYED (${startupCounts.delayed})`, activeCls: 'bg-cyan-950/75 border-cyan-400/55 text-cyan-300' },
                 { id: 'paused', label: `PAUSED (${startupCounts.paused})`, activeCls: 'bg-rose-950/70 border-rose-400/50 text-rose-300' },
