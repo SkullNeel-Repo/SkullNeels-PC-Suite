@@ -3161,6 +3161,209 @@ async function revertProfileSystemTuning(baseline = {}, options = {}) {
   });
 }
 
+/**
+ * Pure parser for Windows Diagnostics-Performance Operational Event IDs 100-110.
+ */
+function parseBootDiagnosticsEvents(rawEvents) {
+  const list = Array.isArray(rawEvents) ? rawEvents : (rawEvents && typeof rawEvents === 'object' ? [rawEvents] : []);
+  let totalBootMs = null;
+  const entries = [];
+  for (const ev of list) {
+    if (!ev || typeof ev !== 'object') continue;
+    const eventId = Number(ev.Id ?? ev.eventId);
+    if (!Number.isInteger(eventId) || eventId < 100 || eventId > 110) continue;
+    const timeCreated = ev.TimeCreated ? String(ev.TimeCreated) : null;
+    if (eventId === 100) {
+      const bt = Number(ev.BootTime ?? ev.bootDurationMs ?? ev.BootDurationMs);
+      if (Number.isFinite(bt) && bt >= 0 && totalBootMs === null) {
+        totalBootMs = Math.round(bt);
+      }
+      continue;
+    }
+    const appName = safeStr(ev.FriendlyName || ev.Name || ev.appName || '', '').trim();
+    const appPath = safeStr(ev.Path || ev.FilePath || ev.appPath || '', '').trim();
+    const impactRaw = Number(ev.DegradationTime ?? ev.TotalTime ?? ev.bootImpactMs ?? ev.TimeTakenMs);
+    const bootImpactMs = Number.isFinite(impactRaw) && impactRaw >= 0 ? Math.round(impactRaw) : 0;
+    if (!appName && !appPath) continue;
+    entries.push({
+      eventId,
+      timeCreated,
+      appName: appName || path.basename(appPath),
+      appPath: appPath || null,
+      bootImpactMs
+    });
+  }
+  entries.sort((a, b) => b.bootImpactMs - a.bootImpactMs);
+  return { totalBootMs, entries };
+}
+
+/**
+ * Strictly read-only query of Windows Diagnostics-Performance Event IDs 100-110
+ * to surface real boot impact milliseconds per startup app.
+ */
+async function getBootStartupImpact(opts = {}) {
+  const platform = opts.platform || process.platform;
+  if (platform !== 'win32') {
+    return { available: false, reason: 'Windows Event Log is only available on Windows.', totalBootMs: null, entries: [] };
+  }
+  const timeoutMs = Number.isInteger(opts.timeoutMs) && opts.timeoutMs > 0 ? Math.min(opts.timeoutMs, 10000) : 4500;
+  const maxEvents = Number.isInteger(opts.maxEvents) && opts.maxEvents > 0 ? Math.min(opts.maxEvents, 50) : 25;
+  const psScript = `
+    $ErrorActionPreference = 'Stop'
+    try {
+      $events = Get-WinEvent -FilterHashtable @{
+        LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'
+        Id = 100..110
+      } -MaxEvents ${maxEvents} -ErrorAction Stop
+      $out = foreach ($e in $events) {
+        try {
+          [xml]$x = $e.ToXml()
+          $map = @{
+            Id = [int]$e.Id
+            TimeCreated = if ($e.TimeCreated) { $e.TimeCreated.ToUniversalTime().ToString('o') } else { $null }
+          }
+          foreach ($d in $x.Event.EventData.Data) {
+            if ($d.Name) { $map[$d.Name] = [string]$d.'#text' }
+          }
+          [PSCustomObject]$map
+        } catch {}
+      }
+      @($out) | ConvertTo-Json -Compress -Depth 4
+    } catch {
+      [PSCustomObject]@{ __error = $_.Exception.Message } | ConvertTo-Json -Compress
+    }
+  `;
+
+  try {
+    const execFn = typeof opts.execFn === 'function' ? opts.execFn : runPowerShell;
+    const raw = await execFn(psScript, timeoutMs);
+    const parsed = typeof raw === 'string' ? parseLastJsonPayload(raw) : raw;
+    if (!parsed) {
+      return { available: false, reason: 'No boot diagnostics events returned.', totalBootMs: null, entries: [] };
+    }
+    if (parsed.__error) {
+      const msg = String(parsed.__error);
+      const isDenied = /access|denied|unauthorized|privilege/i.test(msg);
+      return {
+        available: false,
+        reason: isDenied ? 'Administrator privileges required to read boot diagnostics log.' : msg,
+        totalBootMs: null,
+        entries: []
+      };
+    }
+    const { totalBootMs, entries } = parseBootDiagnosticsEvents(parsed);
+    return {
+      available: true,
+      reason: null,
+      totalBootMs,
+      entries
+    };
+  } catch (err) {
+    return {
+      available: false,
+      reason: err?.message || 'Unable to query boot diagnostics events.',
+      totalBootMs: null,
+      entries: []
+    };
+  }
+}
+
+function extractActionsFromPsScript(psScript) {
+  const src = String(psScript || '');
+  const actions = [];
+  const seen = new Set();
+  const pushUnique = (item) => {
+    const key = JSON.stringify(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      actions.push(item);
+    }
+  };
+
+  // Set-ItemProperty -Path "..." -Name "..." -Value ... [-Type ...]
+  const setRegRe = /Set-ItemProperty\s+-Path\s+["']([^"']+)["']\s+-Name\s+["']([^"']+)["']\s+-Value\s+([^\s\r\n]+)(?:\s+-Type\s+([A-Za-z0-9]+))?/gi;
+  let m;
+  while ((m = setRegRe.exec(src)) !== null) {
+    pushUnique({
+      kind: 'set_registry',
+      path: m[1],
+      name: m[2],
+      value: m[3].replace(/^["']|["']$/g, ''),
+      valueType: m[4] || null
+    });
+  }
+
+  // Remove-ItemProperty -Path "..." -Name "..."
+  const remRegRe = /Remove-ItemProperty\s+-Path\s+["']([^"']+)["']\s+-Name\s+["']([^"']+)["']/gi;
+  while ((m = remRegRe.exec(src)) !== null) {
+    pushUnique({ kind: 'remove_registry', path: m[1], name: m[2] });
+  }
+
+  // Set-Service -Name "..." -StartupType ...
+  const setSvcRe = /Set-Service\s+-Name\s+["']([^"']+)["']\s+-StartupType\s+([A-Za-z]+)/gi;
+  while ((m = setSvcRe.exec(src)) !== null) {
+    pushUnique({ kind: 'set_service', service: m[1], startupType: m[2] });
+  }
+
+  // Stop-Service -Name "..."
+  const stopSvcRe = /Stop-Service\s+-Name\s+["']([^"']+)["']/gi;
+  while ((m = stopSvcRe.exec(src)) !== null) {
+    pushUnique({ kind: 'stop_service', service: m[1] });
+  }
+
+  // Start-Service -Name "..."
+  const startSvcRe = /Start-Service\s+-Name\s+["']([^"']+)["']/gi;
+  while ((m = startSvcRe.exec(src)) !== null) {
+    pushUnique({ kind: 'start_service', service: m[1] });
+  }
+
+  // fsutil behavior set ...
+  const fsutilRe = /fsutil\s+behavior\s+set\s+([A-Za-z0-9_]+)\s+([A-Za-z0-9_]+)/gi;
+  while ((m = fsutilRe.exec(src)) !== null) {
+    pushUnique({ kind: 'command', command: `fsutil behavior set ${m[1]} ${m[2]}` });
+  }
+
+  // powercfg /setactive ...
+  const powerRe = /powercfg(?:\.exe)?\s+\/setactive\s+([^\r\n]+)/gi;
+  while ((m = powerRe.exec(src)) !== null) {
+    pushUnique({ kind: 'command', command: `powercfg /setactive ${m[1].trim()}` });
+  }
+
+  return actions;
+}
+
+/**
+ * Strictly read-only dry-run preview of Debloater changes for the given tweak IDs
+ * (or all definitions if `ids` is omitted/empty). Executes zero commands and mutates nothing.
+ */
+function previewDebloaterChanges(ids = null) {
+  const requested = Array.isArray(ids) && ids.length > 0
+    ? ids.map(id => String(id || '').trim()).filter(Boolean)
+    : null;
+  const requestedSet = requested ? new Set(requested) : null;
+  const matched = requestedSet
+    ? DEBLOATER_DEFINITIONS.filter(d => requestedSet.has(d.id))
+    : DEBLOATER_DEFINITIONS;
+  const unknownIds = requestedSet
+    ? requested.filter(id => !DEBLOATER_DEFINITIONS.some(d => d.id === id))
+    : [];
+
+  return {
+    dryRun: true,
+    count: matched.length,
+    unknownIds,
+    items: matched.map(def => ({
+      id: def.id,
+      name: def.name,
+      category: def.category,
+      safe: Boolean(def.safe),
+      reclaimImpact: def.reclaimImpact || '',
+      applyActions: extractActionsFromPsScript(def.apply),
+      revertActions: extractActionsFromPsScript(def.revert)
+    }))
+  };
+}
+
 module.exports = {
   buildSafeMemoryTrimPs,
   parseStartupApprovedBytes,
@@ -3170,6 +3373,8 @@ module.exports = {
   parseStartupCommand,
   buildDelayedTaskName,
   getStartupPrograms,
+  parseBootDiagnosticsEvents,
+  getBootStartupImpact,
   setStartupProgramEnabled,
   scheduleDelayedStartupLaunch,
   delayNonCriticalStartupApps,
@@ -3186,6 +3391,7 @@ module.exports = {
   getDriveSpace,
   getDebloaterTweaks,
   setDebloaterTweak,
+  previewDebloaterChanges,
   applyPowerPlanByKind,
   applyGamingSchedulerPriority,
   applyProfileSystemTuning,

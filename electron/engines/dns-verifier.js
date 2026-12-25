@@ -1014,13 +1014,128 @@ function getLastDnsLeakAudit(userDataPath) {
   }
 }
 
+const NETWORK_SCORECARD_FILENAME = 'network_scorecard.json';
+const MAX_NETWORK_SCORECARD_ENTRIES = 60;
+
+function toFiniteOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeScorecardEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = raw.id && typeof raw.id === 'string' && raw.id.trim()
+    ? safeStr(raw.id, '').slice(0, 80)
+    : `ns-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const timestamp = typeof raw.timestamp === 'string' && !Number.isNaN(Date.parse(raw.timestamp))
+    ? raw.timestamp
+    : new Date().toISOString();
+  const adapter = safeStr(raw.adapter || raw.adapterName || raw.adapterLabel || 'Default Adapter', 'Default Adapter').slice(0, 120);
+  const dnsPreset = safeStr(raw.dnsPreset || raw.dnsProvider || raw.presetName || 'Unknown', 'Unknown').slice(0, 120);
+  return {
+    id,
+    timestamp,
+    adapter,
+    dnsPreset,
+    latencyMs: toFiniteOrNull(raw.latencyMs ?? raw.pingMs),
+    jitterMs: toFiniteOrNull(raw.jitterMs),
+    bufferbloatGrade: raw.bufferbloatGrade ? safeStr(raw.bufferbloatGrade, '').slice(0, 16) : null,
+    bufferbloatMs: toFiniteOrNull(raw.bufferbloatMs ?? raw.worstDeltaMs),
+    downloadMbps: toFiniteOrNull(raw.downloadMbps),
+    uploadMbps: toFiniteOrNull(raw.uploadMbps),
+    leakVerdict: raw.leakVerdict ? safeStr(raw.leakVerdict, '').slice(0, 64) : null
+  };
+}
+
+function resolveScorecardPath(userDataPath) {
+  return appPaths.getCanonicalFilePath(NETWORK_SCORECARD_FILENAME, userDataPath);
+}
+
+function getNetworkScorecard(userDataPath, opts = {}) {
+  try {
+    const filePath = resolveScorecardPath(userDataPath);
+    const data = readJsonResilientSync(filePath, []);
+    let entries = (Array.isArray(data) ? data : []).map(normalizeScorecardEntry).filter(Boolean);
+    if (opts?.adapter) {
+      const target = String(opts.adapter).trim().toLowerCase();
+      entries = entries.filter(e => e.adapter.toLowerCase() === target);
+    }
+    if (opts?.dnsPreset) {
+      const target = String(opts.dnsPreset).trim().toLowerCase();
+      entries = entries.filter(e => e.dnsPreset.toLowerCase() === target);
+    }
+    const limit = Number.isInteger(opts?.limit) && opts.limit > 0
+      ? Math.min(opts.limit, MAX_NETWORK_SCORECARD_ENTRIES)
+      : MAX_NETWORK_SCORECARD_ENTRIES;
+    return entries.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+function recordNetworkScorecardEntry(entry, userDataPath) {
+  const normalized = normalizeScorecardEntry(entry);
+  if (!normalized) return { recorded: false, reason: 'invalid_entry' };
+  try {
+    const existing = getNetworkScorecard(userDataPath);
+    const deduped = existing.filter(e => e.id !== normalized.id);
+    const next = [normalized, ...deduped].slice(0, MAX_NETWORK_SCORECARD_ENTRIES);
+    writeJsonAtomicSync(resolveScorecardPath(userDataPath), next);
+    return { recorded: true, entry: normalized, totalCount: next.length };
+  } catch (err) {
+    return { recorded: false, reason: err?.message || 'write_failed' };
+  }
+}
+
+function compareNetworkScorecardEntries(idA, idB, userDataPath) {
+  if (!idA || !idB || typeof idA !== 'string' || typeof idB !== 'string') {
+    return { ok: false, error: 'Two valid scorecard entry IDs are required.' };
+  }
+  const entries = getNetworkScorecard(userDataPath);
+  const entryA = entries.find(e => e.id === idA.trim());
+  const entryB = entries.find(e => e.id === idB.trim());
+  if (!entryA || !entryB) {
+    return { ok: false, error: 'One or both scorecard entries were not found.' };
+  }
+  const diff = (a, b) => (typeof a === 'number' && Number.isFinite(a) && typeof b === 'number' && Number.isFinite(b))
+    ? Number((b - a).toFixed(2))
+    : null;
+  return {
+    ok: true,
+    entryA,
+    entryB,
+    deltas: {
+      latencyMs: diff(entryA.latencyMs, entryB.latencyMs),
+      jitterMs: diff(entryA.jitterMs, entryB.jitterMs),
+      bufferbloatMs: diff(entryA.bufferbloatMs, entryB.bufferbloatMs),
+      downloadMbps: diff(entryA.downloadMbps, entryB.downloadMbps),
+      uploadMbps: diff(entryA.uploadMbps, entryB.uploadMbps)
+    }
+  };
+}
+
+function clearNetworkScorecard(userDataPath) {
+  try {
+    writeJsonAtomicSync(resolveScorecardPath(userDataPath), []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   KNOWN_DNS_ASNS,
+  MAX_NETWORK_SCORECARD_ENTRIES,
   normalizeAsn,
   mapAsnToProvider,
   detectExpectedProvider,
   parseAkahelpTxtRecords,
   classifyLeakVerdict,
   runDnsLeakTest,
-  getLastDnsLeakAudit
+  getLastDnsLeakAudit,
+  recordNetworkScorecardEntry,
+  getNetworkScorecard,
+  compareNetworkScorecardEntries,
+  clearNetworkScorecard
 };

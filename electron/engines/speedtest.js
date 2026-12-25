@@ -1177,6 +1177,25 @@ async function runSpeedtest(userDataPath, onProgress = () => {}, options = {}) {
         totalDataMB
       }, userDataPath);
 
+      if (options.recordScorecard !== false && userDataPath) {
+        try {
+          const dnsVerifier = require('./dns-verifier');
+          const lastLeak = dnsVerifier.getLastDnsLeakAudit(userDataPath);
+          dnsVerifier.recordNetworkScorecardEntry({
+            timestamp: result.timestamp,
+            adapter: options.adapterName || lastLeak?.adapterName || 'Default Adapter',
+            dnsPreset: options.dnsPreset || lastLeak?.expectedProviderLabel || lastLeak?.expectedProvider || 'Unknown',
+            latencyMs: pingMs,
+            jitterMs,
+            bufferbloatGrade: bufferbloat.grade,
+            bufferbloatMs: bufferbloat.worstDeltaMs,
+            downloadMbps: downloadUnits.mbps,
+            uploadMbps: uploadUnits.mbps,
+            leakVerdict: lastLeak?.leakVerdict || null
+          }, userDataPath);
+        } catch {}
+      }
+
       runState.finished = true;
       try { agent?.destroy(); } catch {}
 

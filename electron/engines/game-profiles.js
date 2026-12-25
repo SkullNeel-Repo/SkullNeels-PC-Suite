@@ -3,6 +3,7 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const appPaths = require('./app-paths');
 const { writeJsonAtomicSync, readJsonResilientSync, resolveSystemBinary, suiteLogger } = require('./engine-utils');
+const sessionHistory = require('./session-history');
 
 function isManifestPathInsideRoot(candidatePath, rootDir) {
   if (!candidatePath || !rootDir) return false;
@@ -817,6 +818,35 @@ function createGameProfileWatcher(options = {}) {
         appendSessionDigest(digest, userDataPath);
         try { onSessionDigest(digest); } catch {}
       }
+      // Opt-in Gaming Session History (zero writes/overhead when disabled)
+      try {
+        if (sessionHistory.isGamingSessionHistoryEnabled({ userDataPath })) {
+          const histSource = digest || buildSessionDigest({
+            gameName: ended.profile.name,
+            processName: ended.profile.processName,
+            profileId: ended.profile.id,
+            startedAt: ended.startedAt,
+            samples: ended.samples,
+            appliedActions: ended.appliedActions,
+            detectionSource: ended.detectionSource,
+            revertedCleanly: true,
+            revertError: ''
+          });
+          sessionHistory.recordGamingSession({
+            gameName: histSource.gameName,
+            profileId: histSource.profileId,
+            timestamp: histSource.endedAt,
+            durationSec: histSource.durationSec,
+            avgFps: histSource.avgFps || null,
+            fps1Low: histSource.fps1Low || null,
+            fps01Low: histSource.fps01Low || null,
+            peakCpuTempC: histSource.peakCpuTemp,
+            peakGpuTempC: histSource.peakGpuTemp,
+            activeProfile: ended.profile.name || ended.profile.id || null,
+            ultraEnabled: Boolean(ended.profile.gamingUltra || ended.appliedActions?.includes?.('gaming_ultra'))
+          }, { userDataPath });
+        }
+      } catch {}
     } catch (err) {
       lastRevertFailed = true;
       lastError = err?.message || String(err);
