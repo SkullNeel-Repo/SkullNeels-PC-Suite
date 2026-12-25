@@ -297,7 +297,12 @@ test('Stage 17+ regressions: IPC validator parity for cleaner/TASK leftovers, ju
   assert.equal(wingetUpdater.validateCustomInstallPath('C:\\Windows\\Temp\\App').valid, false);
 
   // 4. multi_path cleaner targets emit clean target-specific empty messages (not crash-dumps text)
-  const missingDir = path.join(os.tmpdir(), `sn-nonexistent-${Date.now()}`);
+  // Resolve os.tmpdir() to its canonical long path so GitHub Actions RUNNER~1 short paths
+  // do not trigger fail-closed 8.3 protection on a nonexistent leaf segment.
+  const canonicalTmpDir = typeof fs.realpathSync.native === 'function'
+    ? fs.realpathSync.native(os.tmpdir())
+    : fs.realpathSync(os.tmpdir());
+  const missingDir = path.join(canonicalTmpDir, `sn-nonexistent-${Date.now()}`);
   const emptyMultiRes = await cleaner.cleanTarget({
     id: 'webview2_cache',
     name: 'Microsoft Edge WebView2 App Caches',
