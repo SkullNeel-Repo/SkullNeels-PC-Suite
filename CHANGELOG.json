@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.5.0",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.5.0 — Maintenance & Feature Release",
+      "changes": [
+        "Minor feature & reliability release: adds a minimizable floating action progress widget (works in app & system tray, auto-clears on success, auto-restores on any failure), browser-specific filter pills with scoped risk counts in Browser Extensions, enforced Show-only-in-games HUD visibility (removed duplicate preset row), fixed Browser Optimizer synchronous auditBrowserExtensions scan crash, fixed PowerShell 5.1 Sort-Object -Ascending error in Windows Update & Driver Age Advisor, blocked Close on Windows Update servicing processes (TiWorker/TrustedInstaller) and added native servicing-lock skip before DISM/SFC, clarified opt-in Top Network triage empty state, and fixed Monitor Refresh Rate selection on dual-GPU rigs."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.4.1",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.4.1 — Maintenance & Feature Release",
