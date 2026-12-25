@@ -12,7 +12,6 @@ import LargeFilesPanel from '../components/tools/LargeFilesPanel';
 import DuplicateHunterPanel from '../components/tools/DuplicateHunterPanel';
 import MaintenanceSchedulerPanel from '../components/tools/MaintenanceSchedulerPanel';
 import DiskVisualizerPanel from '../components/tools/DiskVisualizerPanel';
-import BrowserExtensionsPanel from '../components/tools/BrowserExtensionsPanel';
 import GameCapturesPanel from '../components/tools/GameCapturesPanel';
 
 const DevCacheAndInstallersPanel = lazy(() => import('../components/tools/DevCacheAndInstallersPanel'));
@@ -20,7 +19,7 @@ const StartupTimelineCard = lazy(() => import('../components/tools/StartupTimeli
 
 const SECTION_DEFAULT_SUBTAB = {
   storage: 'visualizer',
-  apps: 'extensions',
+  apps: 'scheduler',
   wifi: 'wifi',
   all: 'wifi'
 };
@@ -38,9 +37,9 @@ export default function AdvancedToolsTab({
   const resolveValidSubTab = (candidate) => {
     const allowedByMode = {
       storage: ['visualizer', 'captures', 'largefiles', 'duplicates', 'shortcuts'],
-      apps: ['extensions', 'scheduler'],
+      apps: ['scheduler'],
       wifi: ['wifi'],
-      all: ['wifi', 'extensions', 'visualizer', 'captures', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
+      all: ['wifi', 'visualizer', 'captures', 'shortcuts', 'largefiles', 'duplicates', 'scheduler']
     };
     const allowed = allowedByMode[sectionMode] || allowedByMode.all;
     if (candidate && allowed.includes(candidate)) return candidate;
@@ -203,7 +202,6 @@ export default function AdvancedToolsTab({
 
   const allUtilityTabs = [
     { id: 'wifi', label: 'Wi-Fi Keys', icon: 'wifi', badge: `${wifiData.savedNetworks.length} SAVED` },
-    { id: 'extensions', label: 'Browser Extensions', icon: 'extensions', badge: 'AUDIT' },
     { id: 'visualizer', label: 'Space Visualizer', icon: 'storage', badge: 'SUNBURST' },
     { id: 'captures', label: 'Game Captures', icon: 'gaming', badge: 'CLIPS' },
     { id: 'largefiles', label: 'Large Files', icon: 'largefiles', badge: storage.largeFiles.length > 0 ? `${storage.largeFiles.length}` : '>500MB' },
@@ -216,7 +214,7 @@ export default function AdvancedToolsTab({
     sectionMode === 'storage'
       ? allUtilityTabs.filter(t => ['visualizer', 'captures', 'largefiles', 'duplicates', 'shortcuts'].includes(t.id))
       : sectionMode === 'apps'
-      ? allUtilityTabs.filter(t => ['extensions', 'scheduler'].includes(t.id))
+      ? allUtilityTabs.filter(t => ['scheduler'].includes(t.id))
       : sectionMode === 'wifi'
       ? allUtilityTabs.filter(t => t.id === 'wifi')
       : allUtilityTabs;
@@ -310,10 +308,6 @@ export default function AdvancedToolsTab({
           onCleanShortcuts={storage.handleCleanShortcuts}
           onDeleteSingleOrphan={storage.handleDeleteSingleOrphan}
         />
-      )}
-
-      {activeSubTab === 'extensions' && (
-        <BrowserExtensionsPanel onLog={onLog} />
       )}
 
       {activeSubTab === 'visualizer' && (

@@ -1209,7 +1209,11 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
                   />
                 )}
                 {activeTab === 'browsers' && (
-                  <BrowsersTab onLog={addLog} />
+                  <BrowsersTab
+                    onLog={addLog}
+                    initialSubTab={subTabNav.target || 'optimizer'}
+                    subTabKey={subTabNav.seq}
+                  />
                 )}
                 {activeTab === 'gaming' && (
                   <GamingHubTab

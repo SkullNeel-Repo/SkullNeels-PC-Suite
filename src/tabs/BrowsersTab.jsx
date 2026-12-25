@@ -22,6 +22,7 @@ import SafetyTierBadge from '../components/SafetyTierBadge';
 import BrowserInspectorDrawer from '../components/browsers/BrowserInspectorDrawer';
 import BrowserGracefulRestartModal from '../components/browsers/BrowserGracefulRestartModal';
 import BrowserProPreviewModal from '../components/browsers/BrowserProPreviewModal';
+import BrowserExtensionsPanel from '../components/tools/BrowserExtensionsPanel';
 import { useTheme } from '../context/ThemeContext';
 import {
   formatBytes,
@@ -48,9 +49,15 @@ function hasElectronBrowserApi() {
   return typeof window !== 'undefined' && typeof window.electronAPI?.scanBrowsers === 'function';
 }
 
-export default function BrowsersTab({ onLog }) {
+export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTabKey = 0 }) {
   const { theme } = useTheme();
   const isLight = Boolean(theme?.isLight);
+  const resolveSubTab = (val) => (val === 'extensions' ? 'extensions' : 'optimizer');
+  const [activeSubTab, setActiveSubTab] = useState(() => resolveSubTab(initialSubTab));
+
+  useEffect(() => {
+    setActiveSubTab(resolveSubTab(initialSubTab));
+  }, [initialSubTab, subTabKey]);
 
   const [browsers, setBrowsers] = useState([]);
   const [rejectedTweaks, setRejectedTweaks] = useState([]);
@@ -530,6 +537,43 @@ export default function BrowsersTab({ onLog }) {
         </div>
       </div>
 
+      {/* Sub-tab bar: Browser Optimizer | Browser Extensions */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('optimizer')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all border ${
+            activeSubTab === 'optimizer'
+              ? 'bg-[#ff5500] text-white border-[#ff7733] shadow-[0_0_16px_rgba(255,85,0,0.3)]'
+              : 'chrono-plate text-slate-300 border-white/[0.08] hover:border-white/20 hover:text-white'
+          }`}
+        >
+          <Icon3D name="browser" size={16} active={activeSubTab === 'optimizer'} />
+          <span>Browser Optimizer</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('extensions')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all border ${
+            activeSubTab === 'extensions'
+              ? 'bg-[#ff5500] text-white border-[#ff7733] shadow-[0_0_16px_rgba(255,85,0,0.3)]'
+              : 'chrono-plate text-slate-300 border-white/[0.08] hover:border-white/20 hover:text-white'
+          }`}
+        >
+          <Icon3D name="extensions" size={16} active={activeSubTab === 'extensions'} />
+          <span>Browser Extensions</span>
+          <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded ${activeSubTab === 'extensions' ? 'bg-black/25 text-white' : 'bg-white/[0.06] text-slate-300'}`}>
+            AUDIT
+          </span>
+        </button>
+      </div>
+
+      {activeSubTab === 'extensions' && (
+        <BrowserExtensionsPanel onLog={onLog} />
+      )}
+
+      {activeSubTab === 'optimizer' && (
+      <>
       {/* Action Toolbar Row (matches Recovery & Cleaner tabs) */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <SafetyTierBadge
@@ -864,6 +908,8 @@ export default function BrowsersTab({ onLog }) {
             </div>
           )}
         </section>
+      )}
+      </>
       )}
 
       {/* Inspector Drawer */}

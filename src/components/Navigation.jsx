@@ -35,7 +35,7 @@ const NAV_SECTIONS = [
     secIcon: 'sec_perf',
     items: [
       { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Startup, Services & Debloat' },
-      { id: 'browsers', icon: 'browser', label: 'Browsers', desc: 'RAM/CPU/GPU Tune & Fault Doctor' },
+      { id: 'browsers', icon: 'browser', label: 'Browsers', desc: 'Optimizer, Fault Doctor & Extensions' },
       { id: 'gaming', icon: 'gaming', label: 'Gaming Hub', desc: 'Gaming Ultra, Profiles & Frame HUD' }
     ]
   },
@@ -44,7 +44,7 @@ const NAV_SECTIONS = [
     secIcon: 'sec_apps',
     items: [
       { id: 'appstore', icon: 'appstore', label: 'AppStore', desc: 'Browse, Runtimes, Updates & Uninstall' },
-      { id: 'apps', icon: 'apps', label: 'Apps & Scheduler', desc: 'Extensions & Auto-Maintenance' }
+      { id: 'apps', icon: 'apps', label: 'Scheduler', desc: 'Auto-Maintenance Tasks' }
     ]
   },
   {

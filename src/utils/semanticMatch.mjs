@@ -69,8 +69,8 @@ export const SUITE_KNOWLEDGE_CORPUS = [
   {
     id: 'browser-clean-ext',
     title: 'Browser Cache & Extension Permission Audit',
-    category: 'Privacy & Apps',
-    route: 'apps',
+    category: 'Browsers',
+    route: 'browsers',
     subTab: 'extensions',
     description: 'Inspect Chrome, Edge, Brave, and Firefox extensions for Manifest V2 risks, proxy hijacking, and broad <all_urls> permissions.',
     embedText: 'browser slow Chrome Edge Brave Firefox malicious extension Manifest V2 proxy hijack adware popups privacy permissions cookies cache'

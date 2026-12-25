@@ -394,9 +394,9 @@ export const PALETTE_STATIC_ENTRIES = [
   {
     id: 'nav:apps-extensions',
     kind: 'navigate',
-    tab: 'apps',
+    tab: 'browsers',
     subTab: 'extensions',
-    category: 'Apps & Scheduler',
+    category: 'Browsers',
     title: 'Browser Extension Security Audit',
     subtitle: 'Inspect Chrome, Edge, Brave & Firefox extensions for high-risk permissions',
     priority: 50,

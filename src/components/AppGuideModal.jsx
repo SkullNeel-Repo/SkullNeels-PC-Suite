@@ -165,16 +165,17 @@ export const GUIDE_STEPS = [
     icon: 'browser',
     selector: '[data-tour="browsers"]',
     placement: 'right',
-    title: 'Browsers — Optimizer & Fault Doctor',
-    kicker: '11 Browsers · Safe Balanced · Pro Mode',
+    title: 'Browsers — Optimizer, Fault Doctor & Extensions',
+    kicker: '11 Browsers · Safe Balanced · Pro Mode · Extension Audit',
     summary:
-      'Detect installed Chromium and Gecko browsers, apply verified per-user memory and bloat policies with Config Ledger rollback, and repair caches, locks, and SQLite databases safely.',
+      'Detect installed Chromium and Gecko browsers, apply verified per-user memory and bloat policies with Config Ledger rollback, repair caches, locks, and SQLite databases safely, and audit browser extension permissions per browser.',
     tip: 'Running browsers never force-close silently — choose Live-Safe only or Graceful Close & Relaunch.',
-    keywords: 'browsers chrome edge brave vivaldi opera arc firefox waterfox librewolf zen memory saver sleeping tabs fault doctor vacuum',
+    keywords: 'browsers chrome edge brave vivaldi opera arc firefox waterfox librewolf zen memory saver sleeping tabs fault doctor vacuum extensions addons permissions audit',
     tools: [
-      { label: 'Browser Optimizer', tab: 'browsers', subTab: null }
+      { label: 'Browser Optimizer', tab: 'browsers', subTab: 'optimizer' },
+      { label: 'Browser Extensions', tab: 'browsers', subTab: 'extensions' }
     ],
-    target: { tab: 'browsers', subTab: null, label: 'Open Browsers' }
+    target: { tab: 'browsers', subTab: 'optimizer', label: 'Open Browsers' }
   },
   {
     id: 'gaming',
@@ -225,17 +226,16 @@ export const GUIDE_STEPS = [
     icon: 'apps',
     selector: '[data-tour="apps"]',
     placement: 'right',
-    title: 'Apps & Maintenance Scheduler',
-    kicker: 'Extensions Audit · Task Scheduler',
+    title: 'Maintenance Scheduler',
+    kicker: 'Task Scheduler · Recurring Automation',
     summary:
-      'Audit browser extension permissions for overly broad access and schedule lightweight recurring cleanup jobs via Windows Task Scheduler.',
-    tip: 'Scheduled tasks run with limited privileges only — zero silent system tweaks.',
-    keywords: 'apps extensions browser permissions scheduler automation recurring task maintenance',
+      'Schedule lightweight recurring cleanup jobs via Windows Task Scheduler with limited privileges only — zero silent system tweaks.',
+    tip: 'Scheduled tasks run only when enabled and can be removed at any time.',
+    keywords: 'scheduler automation recurring task maintenance cron timer',
     tools: [
-      { label: 'Extensions', tab: 'apps', subTab: 'extensions' },
       { label: 'Scheduler', tab: 'apps', subTab: 'scheduler' }
     ],
-    target: { tab: 'apps', subTab: 'extensions', label: 'Open Apps & Scheduler' }
+    target: { tab: 'apps', subTab: 'scheduler', label: 'Open Scheduler' }
   },
   {
     id: 'network',
