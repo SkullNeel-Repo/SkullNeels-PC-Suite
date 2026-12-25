@@ -8,7 +8,7 @@
 
 import { APPSTORE_CATALOG } from '../data/appStoreCatalog.mjs';
 
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.6.3';
 const _shimState = {};
 
 function formatBytesHuman(bytes) {
