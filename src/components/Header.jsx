@@ -100,6 +100,7 @@ export default React.memo(function Header({
   onOpenCommandPalette,
   onOpenGuide,
   onOpenHudStudio,
+  onOpenFirstRunWizard,
   availableUpdate = null,
   onOpenUpdateModal,
   onCheckUpdates,
@@ -658,6 +659,24 @@ export default React.memo(function Header({
                     <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Console</span>
                   </button>
+
+                  {onOpenFirstRunWizard && (
+                    <button
+                      type="button"
+                      data-testid="header-open-rig-wizard"
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        onOpenFirstRunWizard();
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer border ${
+                        isLight
+                          ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <span>Wizard</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

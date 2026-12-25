@@ -19,6 +19,7 @@ import {
   applyThemeDomTokens,
   applyThemeMotionDomAttrs
 } from '../themes/themeDomApplier.mjs';
+import { ensureThemeCssLoaded } from '../themes/themeCssLoader.mjs';
 
 const ThemeContext = createContext(null);
 
@@ -35,6 +36,7 @@ function syncThemeToDomImmediate(themeObj) {
   const artUrl = getThemeCollectorArtUrl(themeObj.id);
   const emitUrl = getThemeCollectorEmissionUrl(themeObj.id);
   preloadThemeArtAssets(themeObj.id);
+  ensureThemeCssLoaded(themeObj.id);
   applyThemeDomTokens(document.documentElement, themeObj, { artUrl, emitUrl });
 }
 

@@ -14,6 +14,7 @@ import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import HealthWizardCard from '../components/overview/HealthWizardCard';
+import FirstRunWizardModal from '../components/FirstRunWizardModal';
 
 const HardwareHealthCards = lazy(() => import('../components/overview/HardwareHealthCards'));
 const DecisionsTriagePanel = lazy(() => import('../components/overview/DecisionsTriagePanel'));
@@ -47,11 +48,13 @@ export default function SystemOverviewTab({
   onRestartAdmin,
   onLog,
   onRefreshStats,
+  onOpenFirstRunWizard,
   initialSubTab = 'cockpit',
   subTabKey = 0
 }) {
   const { showToast } = useActionModal();
   const { rigProfile, refreshRigProfile } = useSafetyAndRig();
+  const [isLocalWizardOpen, setIsLocalWizardOpen] = useState(false);
   const [subTab, setSubTab] = useState(
     VALID_OVERVIEW_SUBTABS.has(initialSubTab) ? initialSubTab : 'cockpit'
   );
@@ -428,6 +431,14 @@ export default function SystemOverviewTab({
           onChange={setSubTab}
           ariaLabel="System overview sections"
         />
+        <button
+          type="button"
+          data-testid="open-rig-check-wizard"
+          onClick={() => (onOpenFirstRunWizard ? onOpenFirstRunWizard() : setIsLocalWizardOpen(true))}
+          className="px-3 py-1.5 rounded-xl chrono-btn-subtle text-[11px] font-mono font-bold text-slate-200 hover:text-white transition cursor-pointer shrink-0 self-start sm:self-auto"
+        >
+          Rig Check Wizard
+        </button>
       </div>
 
       {/* SUB-TAB 1: EXECUTIVE COCKPIT & HEALTH */}
@@ -924,6 +935,13 @@ export default function SystemOverviewTab({
             <CrashDoctorPanel onLog={onLog} />
           </Suspense>
         </div>
+      )}
+      {!onOpenFirstRunWizard && (
+        <FirstRunWizardModal
+          isOpen={isLocalWizardOpen}
+          onClose={() => setIsLocalWizardOpen(false)}
+          onCompleted={() => loadOverviewTelemetry()}
+        />
       )}
     </div>
   );

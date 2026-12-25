@@ -22,6 +22,7 @@ import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import SuiteProfileBackupCard from '../components/checkpoints/SuiteProfileBackupCard';
+import SnapshotDiffModal from '../components/SnapshotDiffModal';
 
 function formatLedgerState(kind, state) {
   if (!state || typeof state !== 'object') return 'Unknown';
@@ -78,10 +79,29 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
   const [revertPlan, setRevertPlan] = useState(null);
   const [isPreparingRollback, setIsPreparingRollback] = useState(false);
   const [isRollingBackAll, setIsRollingBackAll] = useState(false);
+  const [isDiffModalOpen, setIsDiffModalOpen] = useState(false);
+  const [crashLogs, setCrashLogs] = useState([]);
+  const [isLoadingCrashLog, setIsLoadingCrashLog] = useState(false);
   const lastHandledRevertSeqRef = useRef(0);
+
+  const loadCrashLog = async () => {
+    if (typeof window.electronAPI?.getCrashLog !== 'function') return;
+    setIsLoadingCrashLog(true);
+    try {
+      const res = await window.electronAPI.getCrashLog();
+      if (Array.isArray(res)) setCrashLogs(res);
+      else if (res && Array.isArray(res.entries)) setCrashLogs(res.entries);
+      else setCrashLogs([]);
+    } catch {
+      setCrashLogs([]);
+    } finally {
+      setIsLoadingCrashLog(false);
+    }
+  };
 
   useEffect(() => {
     loadCheckpoints(false);
+    loadCrashLog();
   }, []);
 
   useEffect(() => {
@@ -612,6 +632,14 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setIsDiffModalOpen(true)}
+              data-testid="open-snapshot-diff"
+              className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-200 hover:text-white transition cursor-pointer"
+            >
+              VIEW BEFORE VS. CURRENT DIFF
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveView('ledger')}
               className="px-3.5 py-2 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-cyan-300 hover:text-white transition cursor-pointer"
             >
@@ -1020,6 +1048,75 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           )}
         </div>
       )}
+
+      {/* Offline Crash Log Summary */}
+      <div data-testid="offline-crash-log-card" className="chrono-plate rounded-2xl p-4 shadow-xl space-y-3 font-mono text-xs">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-xs font-extrabold text-white uppercase tracking-wider font-sans">
+                Offline Crash Log
+              </h3>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                crashLogs.length > 0 ? 'sn-tone-warn' : 'sn-tone-success'
+              }`}>
+                {crashLogs.length === 0 ? 'CLEAN · 0 CRASHES' : `${crashLogs.length} RECORDED`}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-sans">
+              Local-only crash reports captured offline for troubleshooting. Nothing is ever uploaded automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadCrashLog}
+            disabled={isLoadingCrashLog}
+            className="p-2 rounded-xl chrono-btn-subtle text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50 shrink-0"
+            title="Refresh offline crash log"
+            aria-label="Refresh offline crash log"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCrashLog ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        {crashLogs.length === 0 ? (
+          <div className="chrono-well rounded-xl px-4 py-3 text-[11px] text-slate-400 font-sans">
+            No offline crashes recorded — suite is running cleanly.
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+            {crashLogs.slice(0, 10).map((entry, idx) => (
+              <details
+                key={entry.id || `${entry.timestamp || idx}-${idx}`}
+                className="chrono-well rounded-xl border border-white/[0.08] p-3"
+              >
+                <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-200 list-none">
+                  <span className="font-bold truncate">
+                    {entry.source || entry.process || 'App Process'}: {entry.message || entry.error || 'Unexpected error'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 shrink-0">
+                    {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : 'Unknown time'}
+                  </span>
+                </summary>
+                {(entry.stack || entry.details) && (
+                  <pre className="mt-2 pt-2 border-t border-white/[0.08] text-[10px] text-slate-400 whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
+                    {String(entry.stack || entry.details)}
+                  </pre>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <SnapshotDiffModal
+        isOpen={isDiffModalOpen}
+        onClose={() => setIsDiffModalOpen(false)}
+        ledgerEntries={ledger.entries}
+        onRevertEntry={handleRevertSingleEntry}
+        revertingId={revertingId}
+        onRefresh={() => loadCheckpoints(true)}
+      />
 
     </div>
   );
