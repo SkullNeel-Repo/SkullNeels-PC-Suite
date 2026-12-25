@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.6.5",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.6.5 — High-Contrast HUD Text Over Glass",
+      "changes": [
+        "Boosted HUD text, label, chip, separator, and bar-track contrast across Compact, Important, and Detailed modes while keeping the translucent glass background unchanged."
+      ],
+      "fixes": [
+        "Added a crisp multi-pass dark micro-halo text-shadow and upgraded muted label colors to pure white / slate-100 so every metric remains razor-sharp over bright or busy wallpapers."
+      ]
+    },
+    {
       "version": "2.6.4",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.6.4 — True Glass HUD Background Opacity",
