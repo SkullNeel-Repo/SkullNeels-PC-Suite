@@ -148,3 +148,15 @@ test('stale_lock repair enforces strict lock-file allowlist and BrowsersTab uses
   const tabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'BrowsersTab.jsx'), 'utf8');
   assert.ok(tabSrc.includes('Boolean(theme?.isLight)'), 'BrowsersTab must derive isLight from theme.isLight');
 });
+
+test('browser-optimizer wraps synchronous auditBrowserExtensions in Promise.resolve().then()', () => {
+  const engineSrc = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'browser-optimizer.js'), 'utf8');
+  assert.ok(
+    engineSrc.includes('Promise.resolve().then(() => extensionsAudit.auditBrowserExtensions()).catch('),
+    'auditBrowserExtensions is synchronous and must not be called with bare .catch()'
+  );
+  assert.ok(
+    !engineSrc.includes('extensionsAudit.auditBrowserExtensions().catch('),
+    'Bare .catch() on synchronous auditBrowserExtensions throws TypeError'
+  );
+});

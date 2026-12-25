@@ -619,7 +619,7 @@ async function scanInstalledBrowsers(options = {}) {
   const procNames = browsers.map((b) => b.processName);
   const [procMap, extAuditResult] = await Promise.all([
     queryRunningBrowserProcesses(procNames),
-    extensionsAudit.auditBrowserExtensions().catch(() => ({ extensions: [] }))
+    Promise.resolve().then(() => extensionsAudit.auditBrowserExtensions()).catch(() => ({ extensions: [] }))
   ]);
 
   const extList = Array.isArray(extAuditResult?.extensions) ? extAuditResult.extensions : [];
