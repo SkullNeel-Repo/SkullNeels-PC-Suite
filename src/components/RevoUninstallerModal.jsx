@@ -1,5 +1,4 @@
-import React from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useRef } from 'react';
 import {
   X,
   Trash2,
@@ -36,8 +35,41 @@ export default function RevoUninstallerModal({
   onLog
 }) {
   const revo = useRevoUninstaller({ app, isOpen, onLog });
+  const dialogRef = useRef(null);
+  const shouldShow = Boolean(isOpen && app);
 
-  if (!isOpen || !app) return null;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (shouldShow) {
+      if (!dialog.open) {
+        try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+      }
+    } else if (dialog.open) {
+      dialog.returnValue = '';
+      dialog.close();
+    }
+  }, [shouldShow]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      if (shouldShow) onClose?.();
+    };
+    const handleCancel = (e) => {
+      if (revo.isBusy) e.preventDefault();
+    };
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
+    };
+  }, [shouldShow, revo.isBusy, onClose]);
+
+  if (!shouldShow) return null;
 
   const {
     stage,
@@ -80,14 +112,14 @@ export default function RevoUninstallerModal({
     buildCompletionPayload
   } = revo;
 
-  const modal = (
-    <div
-      role="dialog"
-      aria-modal="true"
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby={isBusy ? 'none' : 'any'}
       aria-label={`Uninstall ${app.name}`}
-      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
+      className="sn-modal-dialog chrono-plate rounded-2xl max-w-4xl w-[min(56rem,calc(100vw-2rem))] max-h-[88vh] p-0 text-slate-100 shadow-[0_30px_90px_rgba(0,0,0,0.96)] border-t border-t-[#ff5500]/65 overflow-hidden font-sans m-auto"
     >
-      <div className="chrono-plate rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-[0_30px_90px_rgba(0,0,0,0.96)] border-t border-t-[#ff5500]/65 overflow-hidden font-sans">
+      <div className="flex flex-col max-h-[88vh]">
 
         {/* TOP HEADER */}
         <div className="px-5 py-4 border-b border-white/[0.08] bg-black/35 flex items-start justify-between gap-3 shrink-0">
@@ -411,8 +443,6 @@ export default function RevoUninstallerModal({
         </div>
 
       </div>
-    </div>
+    </dialog>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

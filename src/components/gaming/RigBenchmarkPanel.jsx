@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import SafetyTierBadge from '../SafetyTierBadge';
 import {
   Play,
   BookmarkCheck,
@@ -111,6 +112,11 @@ export default function RigBenchmarkPanel({ onLog }) {
   return (
     <section aria-label="Quick Rig Benchmark Before vs After Optimizer" className="space-y-4">
       <div className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4">
+        <SafetyTierBadge
+          compact
+          tier="safe_recommended"
+          plainSummary="100% user-mode synthetic CPU, RAM & temp-file disk benchmark. Cleans up its temporary test file immediately."
+        />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <Icon3D name="speedtest" size={26} active className="shrink-0 mt-0.5" />

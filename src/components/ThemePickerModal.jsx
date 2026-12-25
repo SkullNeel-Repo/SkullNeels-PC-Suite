@@ -86,7 +86,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
     >
       <div className="chrono-popover rounded-2xl max-w-5xl w-full border-t-2 border-t-[#ff5500] overflow-hidden flex flex-col max-h-[90vh] shadow-[0_28px_80px_rgba(0,0,0,0.92)]">
         {/* 1. Pinned Modal Header */}
-        <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between bg-black/40 shrink-0 gap-3">
+        <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between chrono-well shrink-0 gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img src="./logo.png" alt="Logo" className="w-8 h-8 object-contain shrink-0" />
             <div className="min-w-0">
@@ -115,7 +115,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
         </div>
 
         {/* 2. Primary Organized Edition Selector: Animated vs Static */}
-        <div className="px-5 pt-3.5 pb-3 border-b border-white/[0.08] bg-black/30 shrink-0 space-y-3">
+        <div className="px-5 pt-3.5 pb-3 border-b border-white/[0.08] chrono-well shrink-0 space-y-3">
           <div
             role="tablist"
             aria-label="Theme Edition"
@@ -137,7 +137,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
                   className={`text-left rounded-xl px-4 py-3 border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                     isTabActive
                       ? 'chrono-well border-[#ff5500] ring-1 ring-[#ff5500]/45 bg-white/[0.06]'
-                      : 'bg-black/35 border-white/10 hover:border-white/25 hover:bg-white/[0.03]'
+                      : 'chrono-well border-white/10 hover:border-white/25'
                   }`}
                 >
                   <div className="flex items-start gap-3 min-w-0">
@@ -352,7 +352,7 @@ export default function ThemePickerModal({ isOpen, onClose }) {
         </div>
 
         {/* 5. Pinned Footer with Clear Current-Applied Status */}
-        <div className="px-5 py-3 border-t border-white/[0.08] bg-black/45 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-t border-white/[0.08] chrono-well flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 text-[11px] font-mono text-slate-300 min-w-0">
             <ThemeSignatureEmblem themeId={themeId} size={18} className="shrink-0" />
             <span className="truncate">

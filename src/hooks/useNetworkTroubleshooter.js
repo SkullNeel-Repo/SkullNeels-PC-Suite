@@ -42,6 +42,9 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
 
   const mountedRef = useRef(true);
   const pendingTimersRef = useRef(new Set());
+  const includeListeningRef = useRef(includeListening);
+  includeListeningRef.current = includeListening;
+  const connSeqRef = useRef(0);
 
   const scheduleNetworkRefresh = (delayMs = 2500) => {
     const id = setTimeout(() => {
@@ -101,20 +104,23 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
   };
 
   const loadActiveConnections = async (force = true) => {
+    const seq = ++connSeqRef.current;
+    const useListening = Boolean(includeListeningRef.current);
     const cached = getTabCache('network');
-    const hasWarm = Boolean(cached?.connections?.length && cached.includeListening === includeListening);
+    const hasWarm = Boolean(cached?.connections?.length && cached.includeListening === useListening);
     if (force || !hasWarm) setIsLoadingConns(true);
     try {
       if (window.electronAPI?.getActiveConnections) {
-        const rawConns = await window.electronAPI.getActiveConnections({ includeListening });
+        const rawConns = await window.electronAPI.getActiveConnections({ includeListening: useListening });
+        if (seq !== connSeqRef.current) return;
         const list = Array.isArray(rawConns) ? rawConns.filter(Boolean) : [];
-        patchTabCache('network', { connections: list, includeListening });
+        patchTabCache('network', { connections: list, includeListening: useListening });
         if (mountedRef.current) setConnections(list);
       }
     } catch (err) {
       console.error(err);
     } finally {
-      if (mountedRef.current) setIsLoadingConns(false);
+      if (mountedRef.current && seq === connSeqRef.current) setIsLoadingConns(false);
     }
   };
 
@@ -620,20 +626,46 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
 
   const handleConfirmCheckpointAndProceed = async () => {
     if (!safetyTarget) return;
+    const toRun = safetyTarget.execute;
+    const actionTitle = safetyTarget.name;
     setIsCreatingCheckpoint(true);
     onLog({ title: 'Creating Pre-Network-Reset Checkpoint', type: 'info', message: 'Creating Windows System Protection restore point before network resets...' });
 
+    let checkpointSucceeded = false;
+    let errMsg = '';
     try {
-      const desc = `PC Suite: Before ${safetyTarget.name}`;
-      await window.electronAPI?.createRestorePoint?.(desc);
-      onLog({ title: 'Safety Checkpoint Created', type: 'success', message: `Restore snapshot "${desc}" created successfully.` });
+      const desc = `PC Suite: Before ${actionTitle}`;
+      const res = await window.electronAPI?.createRestorePoint?.(desc);
+      if (res?.success) {
+        checkpointSucceeded = true;
+        onLog({ title: 'Safety Checkpoint Created', type: 'success', message: `Restore snapshot "${desc}" created successfully.` });
+      } else {
+        errMsg = safeText(res?.error, 'Windows Restore Point could not be created (System Protection disabled or requires Administrator).');
+        onLog({ title: 'Safety Checkpoint Failed — Reset Aborted', type: 'error', message: `${errMsg} Network stack reset was aborted for safety.` });
+        showToast?.({
+          title: 'Checkpoint Failed — Reset Aborted',
+          statusLabel: 'ABORTED',
+          type: 'error',
+          message: `${errMsg} Please enable System Protection or use Proceed Without Checkpoint.`,
+          requiresAdmin: !isAdmin
+        });
+      }
     } catch (e) {
       console.error(e);
+      errMsg = safeText(e?.message, 'Unexpected error creating restore point.');
+      onLog({ title: 'Safety Checkpoint Error — Reset Aborted', type: 'error', message: `${errMsg} Network stack reset was aborted.` });
+      showToast?.({
+        title: 'Checkpoint Error — Reset Aborted',
+        statusLabel: 'ABORTED',
+        type: 'error',
+        message: `${errMsg} Network stack reset was aborted.`
+      });
     } finally {
       setIsCreatingCheckpoint(false);
-      const toRun = safetyTarget.execute;
       setSafetyTarget(null);
-      if (toRun) toRun();
+    }
+    if (checkpointSucceeded && toRun) {
+      toRun();
     }
   };
 
@@ -654,33 +686,35 @@ export function useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab = 'sock
     return counts;
   }, [enrichedConnections]);
 
-  const filteredConnections = enrichedConnections.filter(c => {
-    if (categoryFilter !== 'all' && c._cls.riskCategory !== categoryFilter) {
-      return false;
-    }
-    if (!connFilter) return true;
-    const q = connFilter.toLowerCase();
-    const pName = safeText(c.processName || c.ProcessName, '').toLowerCase();
-    const rAddr = safeText(c.remoteAddress || c.RemoteAddress, '').toLowerCase();
-    const lAddr = safeText(c.localAddress || c.LocalAddress, '').toLowerCase();
-    const lPort = String(c.localPort || c.LocalPort || '');
-    const rPort = String(c.remotePort || c.RemotePort || '');
-    const pidStr = String(c.pid ?? c.PID ?? c.OwningProcess ?? '');
-    const stateStr = safeText(c.state || c.State, '').toLowerCase();
-    const reasonStr = (c._cls.classificationReason || '').toLowerCase();
-    const signerStr = (c._cls.signerName || '').toLowerCase();
-    return (
-      pName.includes(q) ||
-      rAddr.includes(q) ||
-      lAddr.includes(q) ||
-      lPort.includes(q) ||
-      rPort.includes(q) ||
-      pidStr.includes(q) ||
-      stateStr.includes(q) ||
-      reasonStr.includes(q) ||
-      signerStr.includes(q)
-    );
-  });
+  const filteredConnections = useMemo(() => {
+    return enrichedConnections.filter(c => {
+      if (categoryFilter !== 'all' && c._cls.riskCategory !== categoryFilter) {
+        return false;
+      }
+      if (!connFilter) return true;
+      const q = connFilter.toLowerCase();
+      const pName = safeText(c.processName || c.ProcessName, '').toLowerCase();
+      const rAddr = safeText(c.remoteAddress || c.RemoteAddress, '').toLowerCase();
+      const lAddr = safeText(c.localAddress || c.LocalAddress, '').toLowerCase();
+      const lPort = String(c.localPort || c.LocalPort || '');
+      const rPort = String(c.remotePort || c.RemotePort || '');
+      const pidStr = String(c.pid ?? c.PID ?? c.OwningProcess ?? '');
+      const stateStr = safeText(c.state || c.State, '').toLowerCase();
+      const reasonStr = (c._cls.classificationReason || '').toLowerCase();
+      const signerStr = (c._cls.signerName || '').toLowerCase();
+      return (
+        pName.includes(q) ||
+        rAddr.includes(q) ||
+        lAddr.includes(q) ||
+        lPort.includes(q) ||
+        rPort.includes(q) ||
+        pidStr.includes(q) ||
+        stateStr.includes(q) ||
+        reasonStr.includes(q) ||
+        signerStr.includes(q)
+      );
+    });
+  }, [enrichedConnections, categoryFilter, connFilter]);
 
   const connPathByPid = useMemo(() => {
     const map = new Map();

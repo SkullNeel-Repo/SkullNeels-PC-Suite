@@ -213,6 +213,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       browser: ['cleaner', 'browser'],
       storage: ['storage', 'visualizer'],
       visualizer: ['storage', 'visualizer'],
+      captures: ['storage', 'captures'],
       largefiles: ['storage', 'largefiles'],
       duplicates: ['storage', 'duplicates'],
       shortcuts: ['storage', 'shortcuts'],
@@ -248,6 +249,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       network: ['network', 'sockets'],
       sockets: ['network', 'sockets'],
       dns: ['network', 'dns'],
+      lan: ['network', 'lan'],
       repair: ['network', 'repair'],
       route: ['network', 'route'],
       wifi: ['network', 'wifi'],
@@ -637,13 +639,11 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
   }, [addLog]);
 
   const isNetOverlayEnabled = traySettings.showTraySpeedWidget !== false;
+  const isNetOverlayEnabledRef = useRef(isNetOverlayEnabled);
+  isNetOverlayEnabledRef.current = isNetOverlayEnabled;
   const handleToggleNetOverlay = useCallback(() => {
-    setTraySettings(prev => {
-      const cur = prev.showTraySpeedWidget !== false;
-      const next = !cur;
-      handleUpdateTraySetting({ showTraySpeedWidget: next });
-      return { ...prev, showTraySpeedWidget: next };
-    });
+    const next = !isNetOverlayEnabledRef.current;
+    handleUpdateTraySetting({ showTraySpeedWidget: next });
   }, [handleUpdateTraySetting]);
 
   const checkAdminStatus = async () => {
@@ -760,35 +760,51 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
         message: 'Closing Suite & launching visible Setup wizard. The Suite will reopen with What\'s New once installation completes.'
       }
     }));
-    const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath, launchOpts);
-    if (!res?.success) {
-      const errMsg = res?.error || 'Installer failed pre-launch SHA-256 verification.';
+    try {
+      const res = await window.electronAPI?.launchVerifiedInstaller?.(filePath, launchOpts);
+      if (!res?.success) {
+        const errMsg = res?.error || 'Installer failed pre-launch SHA-256 verification.';
+        showToast?.({
+          title: 'Installer Launch Blocked',
+          message: errMsg,
+          type: 'error',
+          statusLabel: 'BLOCKED'
+        });
+        const status = await window.electronAPI?.getUpdaterStatus?.().catch(() => null);
+        setUpdaterState((prev) => ({
+          ...prev,
+          ...(status || {}),
+          downloading: false,
+          downloadProgress: null,
+          error: status?.error || errMsg
+        }));
+      } else {
+        showToast?.({
+          title: 'Launching Verified Setup Wizard',
+          message: 'Closing SkullNeel\'s PC Suite for installation. It will reopen automatically with the changelog when Setup finishes.',
+          type: 'success',
+          statusLabel: 'INSTALLING'
+        });
+        addLog({
+          title: 'Launched Verified Suite Installer',
+          type: 'success',
+          message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — closing app for clean setup handoff (${launchOpts.mode} mode).`
+        });
+      }
+    } catch (e) {
+      const errMsg = e?.message || 'Failed to launch verified installer.';
       showToast?.({
-        title: 'Installer Launch Blocked',
+        title: 'Installer Launch Error',
         message: errMsg,
         type: 'error',
-        statusLabel: 'BLOCKED'
+        statusLabel: 'ERROR'
       });
-      const status = await window.electronAPI?.getUpdaterStatus?.();
       setUpdaterState((prev) => ({
         ...prev,
-        ...(status || {}),
         downloading: false,
         downloadProgress: null,
-        error: status?.error || errMsg
+        error: errMsg
       }));
-    } else {
-      showToast?.({
-        title: 'Launching Verified Setup Wizard',
-        message: 'Closing SkullNeel\'s PC Suite for installation. It will reopen automatically with the changelog when Setup finishes.',
-        type: 'success',
-        statusLabel: 'INSTALLING'
-      });
-      addLog({
-        title: 'Launched Verified Suite Installer',
-        type: 'success',
-        message: `Verified SHA-256 (${res.sha256?.slice(0, 16)}...) — closing app for clean setup handoff (${launchOpts.mode} mode).`
-      });
     }
   }, [showToast, addLog]);
 
@@ -849,8 +865,9 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       return;
     }
 
-    switch (item.actionId) {
-      case 'flushRam': {
+    try {
+      switch (item.actionId) {
+        case 'flushRam': {
         const res = await window.electronAPI?.flushRamWorkingSet?.();
         const msg = res?.success
           ? `Trimmed ${res.freedFormatted || 'idle memory'} cleanly.`
@@ -964,8 +981,13 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
         }
         break;
       }
-      default:
-        break;
+        default:
+          break;
+      }
+    } catch (e) {
+      const msg = e?.message || 'Command failed unexpectedly.';
+      showToast?.({ title: item.title || 'Command Error', message: msg, type: 'error', statusLabel: 'ERROR' });
+      addLog({ title: `Command Palette Error: ${item.title || item.actionId}`, type: 'error', message: msg });
     }
   }, [navigateTo, showToast, addLog, fetchStats, handleToggleOverlay, handleToggleNetOverlay, isAdmin, handleCheckUpdates]);
 

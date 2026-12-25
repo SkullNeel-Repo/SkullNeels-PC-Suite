@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useId } from 'react';
 import {
   RefreshCw,
   RotateCcw,
@@ -20,6 +20,7 @@ function getSmoothnessTone(grade) {
 }
 
 export default function FrameTimeAnalyticsCard({ onLog }) {
+  const gradId = useId();
   const { showToast } = useActionModal();
   const { theme } = useTheme();
   const isLight = Boolean(theme?.isLight);
@@ -267,7 +268,7 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
           <div className="w-full overflow-hidden">
             <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-36" role="img" aria-label="Frame-time and thermal overlay graph">
               <defs>
-                <linearGradient id="ftFillGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={isLight ? '#0d9488' : '#22f3c4'} stopOpacity={isLight ? '0.24' : '0.28'} />
                   <stop offset="100%" stopColor={isLight ? '#0d9488' : '#22f3c4'} stopOpacity="0.02" />
                 </linearGradient>
@@ -282,7 +283,7 @@ export default function FrameTimeAnalyticsCard({ onLog }) {
                 strokeDasharray="4 4"
                 strokeWidth="1"
               />
-              {areaStr && <polygon points={areaStr} fill="url(#ftFillGrad)" />}
+              {areaStr && <polygon points={areaStr} fill={`url(#${gradId})`} />}
               <polyline
                 fill="none"
                 stroke={isLight ? '#0d9488' : '#22f3c4'}

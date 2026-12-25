@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   ShieldCheck,
@@ -73,6 +74,18 @@ export default function BrowserInspectorDrawer({
     (browser?.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id)
   );
 
+  useEffect(() => {
+    if (!browser) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [browser, onClose]);
+
   if (!browser) return null;
 
   const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
@@ -89,9 +102,9 @@ export default function BrowserInspectorDrawer({
     );
   };
 
-  return (
+  const drawer = (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`${browser.name} optimizer and diagnostics`}
@@ -100,10 +113,10 @@ export default function BrowserInspectorDrawer({
       }}
     >
       <aside
-        className={`flex h-full w-full max-w-2xl flex-col border-l shadow-2xl ${surfaceCls} ${borderCls}`}
+        className={`flex h-full max-h-screen w-full max-w-2xl flex-col border-l shadow-2xl overflow-hidden ${surfaceCls} ${borderCls}`}
       >
         {/* Header */}
-        <header className={`flex items-start justify-between gap-4 border-b px-6 py-5 ${borderCls}`}>
+        <header className={`shrink-0 flex items-start justify-between gap-4 border-b px-6 py-5 ${borderCls}`}>
           <div className="flex items-center gap-3.5 min-w-0">
             <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.04]'}`}>
               <AppBrandLogo name={browser.name} size={28} />
@@ -134,7 +147,7 @@ export default function BrowserInspectorDrawer({
         </header>
 
         {/* Honest Capability & Preset Strip */}
-        <div className={`border-b px-6 py-3.5 ${borderCls} ${isLight ? 'bg-slate-50/70' : 'bg-white/[0.02]'}`}>
+        <div className={`shrink-0 border-b px-6 py-3.5 ${borderCls} ${isLight ? 'bg-slate-50/70' : 'bg-white/[0.02]'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className={`text-xs max-w-md leading-relaxed ${mutedCls}`}>
               {browser.policyNotice}
@@ -146,12 +159,10 @@ export default function BrowserInspectorDrawer({
                     type="button"
                     disabled={Boolean(busyKey)}
                     onClick={() => onApplyPreset(browser, 'safe_balanced')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
                       browser.activePreset === 'safe_balanced'
-                        ? 'bg-emerald-600 text-white border-emerald-500'
-                        : isLight
-                          ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
-                          : 'bg-white/[0.06] border-white/15 text-slate-100 hover:bg-white/10'
+                        ? 'sn-tone-success'
+                        : 'chrono-btn-subtle text-slate-300 hover:text-white'
                     }`}
                   >
                     Safe Balanced
@@ -160,16 +171,14 @@ export default function BrowserInspectorDrawer({
                     type="button"
                     disabled={Boolean(busyKey)}
                     onClick={() => onApplyPreset(browser, 'pro')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
                       browser.activePreset === 'pro'
-                        ? 'bg-amber-600 text-white border-amber-500'
-                        : isLight
-                          ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40 hover:bg-cyan-500/30'
+                        ? 'sn-tone-warn'
+                        : 'sn-tone-info hover:brightness-110'
                     }`}
                   >
                     <Zap className="h-3.5 w-3.5" />
-                    Pro Mode
+                    <span>Pro Mode</span>
                   </button>
                 </>
               )}
@@ -493,7 +502,7 @@ export default function BrowserInspectorDrawer({
         </div>
 
         {/* Footer Cache Breakdown */}
-        <footer className={`flex flex-wrap items-center justify-between gap-3 border-t px-6 py-3 text-[11px] tabular-nums ${borderCls} ${mutedCls}`}>
+        <footer className={`shrink-0 flex flex-wrap items-center justify-between gap-3 border-t px-6 py-3 text-[11px] tabular-nums ${borderCls} ${mutedCls}`}>
           <span className="inline-flex items-center gap-1.5">
             <HardDrive className="h-3.5 w-3.5" />
             HTTP {formatBytes(browser.cacheSizes?.http || 0)} · Code {formatBytes(browser.cacheSizes?.codeCache || 0)} · GPU {formatBytes(browser.cacheSizes?.gpuShader || 0)} · SW {formatBytes(browser.cacheSizes?.serviceWorker || 0)}
@@ -506,4 +515,6 @@ export default function BrowserInspectorDrawer({
       </aside>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(drawer, document.body) : drawer;
 }

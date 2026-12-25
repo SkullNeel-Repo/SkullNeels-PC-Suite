@@ -95,15 +95,25 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
   };
 
   const handleDebloatAllSafe = () => {
-    const unapplied = debloaters.filter(d => !d.isApplied);
-    if (unapplied.length === 0) return;
+    const unappliedSafe = debloaters.filter(
+      (d) => !d.isApplied && resolveTweakSafety(d).tier === 'safe_recommended'
+    );
+    if (unappliedSafe.length === 0) {
+      showToast?.({
+        title: 'No Safe-Recommended Tweaks Pending',
+        statusLabel: 'UP TO DATE',
+        type: 'info',
+        message: 'All safe-recommended debloater tweaks are already applied. Caution/advanced tweaks must be selected individually.'
+      });
+      return;
+    }
 
     setPendingTweakAction({
       type: 'batch',
       enable: true,
-      tweaks: unapplied,
-      title: 'Apply All Recommended Windows Debloaters',
-      desc: `Optimizing ${unapplied.length} Windows kernel settings, latency parameters, and disk throughput for zero lag.`
+      tweaks: unappliedSafe,
+      title: 'Apply All Safe-Recommended Windows Debloaters',
+      desc: `Optimizing ${unappliedSafe.length} safe-recommended Windows settings. Caution/advanced tweaks are excluded and must be applied individually.`
     });
     setIsCheckpointModalOpen(true);
   };
@@ -166,7 +176,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
           });
         }
         const updated = await window.electronAPI?.getDebloaterTweaks?.();
-        if (updated) setDebloaters(updated);
+        if (Array.isArray(updated)) setDebloaters(updated);
       } catch (e) {
         onLog?.({ title: 'Debloater Error', type: 'error', message: e.message });
         showToast({
@@ -254,7 +264,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
         }
         setNote('Refreshing verified Windows tweak telemetry...');
         const updated = await window.electronAPI?.getDebloaterTweaks?.();
-        if (updated) setDebloaters(updated);
+        if (Array.isArray(updated)) setDebloaters(updated);
       }
     });
   };
@@ -276,7 +286,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
       const status = await window.electronAPI?.getGamingUltraModeStatus?.();
       if (status) setGamingMode(status);
       const updated = await window.electronAPI?.getDebloaterTweaks?.();
-      setDebloaters(updated || []);
+      setDebloaters(Array.isArray(updated) ? updated : []);
 
       const reachedTarget = Boolean(res?.success) && (status ? Boolean(status.active) === targetState : true);
       if (reachedTarget) {
@@ -442,7 +452,7 @@ export default function WindowsDebloaterTab({ onLog, isAdmin, embedded = false, 
             </button>
           )}
           <button
-            onClick={loadDebloaters}
+            onClick={() => loadDebloaters(true)}
             disabled={isLoading}
             className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-300 transition cursor-pointer whitespace-nowrap"
           >

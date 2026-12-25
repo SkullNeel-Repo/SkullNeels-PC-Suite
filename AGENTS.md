@@ -23,6 +23,7 @@
    - Never weaken or bypass tests, `verify:ac`, strict CSP, or `sandbox: true`.
    - Fix root causes rather than masking symptoms, and add a regression test for every bug fixed.
    - Never truncate SHA-256 digests (`sn_telemetry.sha256` must be full 64-char lowercase hex).
+   - **App Guide (Lightbulb) Sync**: Whenever adding, removing, reordering, or renaming any tab, subtab, or major feature, always update `src/components/AppGuideModal.jsx` (`GUIDE_STEPS` order, group, tools, summary, and keywords) in the same change and keep `tests/app-guide-and-polish.test.js` green.
 
 ## Token & Quota Discipline
 - **Read `.agents/PROJECT_MAP.md` first** on new sessions instead of scanning the full repo.

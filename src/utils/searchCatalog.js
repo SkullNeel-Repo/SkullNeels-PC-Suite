@@ -223,10 +223,10 @@ export const SEARCH_CATALOG = [
     focusTargetId: 'storage-duplicates',
     breadcrumb: 'Storage -> Duplicates',
     title: 'Duplicate File Hunter',
-    subtitle: 'Find identical duplicate files by size and MD5 hash',
+    subtitle: 'Find identical duplicate files by size and SHA-256 hash',
     icon: 'duplicates',
     priority: 74,
-    keywords: ['duplicates', 'duplicate files', 'md5', 'dedupe', 'copies']
+    keywords: ['duplicates', 'duplicate files', 'sha256', 'sha-256', 'dedupe', 'copies']
   },
   {
     id: 'feat:shortcuts',

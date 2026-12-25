@@ -72,7 +72,13 @@ export default function UpdateModal({
       dialog.returnValue = '';
       if (isOpen) onClose?.();
     };
+    const handleCancel = (e) => {
+      if (updateState.downloading) {
+        e.preventDefault();
+      }
+    };
     dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
 
     let cleanupBackdrop = null;
     if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -105,6 +111,7 @@ export default function UpdateModal({
 
     return () => {
       dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
       cleanupBackdrop?.();
     };
   }, [isOpen, onClose, updateState.downloading]);
@@ -155,41 +162,53 @@ export default function UpdateModal({
       !/sha-256|tamper|download|installer|launch/i.test(activeError)
   );
 
-  const handleCheckClick = () => {
+  const handleCheckClick = async () => {
     setOptimisticClearing(true);
-    onCheckUpdates?.();
+    try {
+      await onCheckUpdates?.();
+    } finally {
+      setOptimisticClearing(false);
+    }
   };
 
-  const handleDownloadClick = () => {
+  const handleDownloadClick = async () => {
     setOptimisticClearing(true);
-    onDownloadUpdate?.();
+    try {
+      await onDownloadUpdate?.();
+    } finally {
+      setOptimisticClearing(false);
+    }
   };
 
-  const handleLaunchClick = () => {
+  const handleLaunchClick = async () => {
     setOptimisticClearing(true);
-    onLaunchVerifiedInstaller?.(downloadedFilePath);
+    try {
+      await onLaunchVerifiedInstaller?.(downloadedFilePath);
+    } finally {
+      setOptimisticClearing(false);
+    }
   };
 
   return (
     <dialog
       ref={dialogRef}
-      closedby="any"
+      closedby={downloading ? 'none' : 'any'}
       aria-labelledby="update-modal-title"
       className="sn-modal-dialog chrono-popover rounded-2xl w-[min(46rem,calc(100vw-2rem))] max-h-[min(44rem,calc(100vh-3rem))] border-t-2 border-t-[#ff5500] p-0 text-slate-100 overflow-hidden shadow-2xl m-auto"
     >
       <div className="flex flex-col max-h-[min(44rem,calc(100vh-3rem))] font-sans">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-white/[0.08] bg-black/35 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 border-b border-white/[0.08] chrono-well flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#ff5500]/15 border border-[#ff5500]/45 flex items-center justify-center text-[#ff661a] shrink-0">
               <Icon3D name="suite_update" size={24} active />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 id="update-modal-title" className="text-sm font-extrabold text-white uppercase tracking-wider">
+                <h2 id="update-modal-title" className="text-sm font-extrabold text-white uppercase tracking-wider">
                   Stable Suite Updater
-                </h1>
-                <span className="chrono-badge bg-emerald-950/75 text-emerald-300 border border-emerald-500/45">
+                </h2>
+                <span className="chrono-badge sn-tone-success border">
                   STABLE ONLY • SHA-256 VERIFIED
                 </span>
               </div>
@@ -203,12 +222,10 @@ export default function UpdateModal({
           <button
             ref={closeBtnRef}
             type="button"
-            onClick={() => {
-              dialogRef.current?.close();
-              onClose?.();
-            }}
+            disabled={downloading}
+            onClick={() => dialogRef.current?.close()}
             aria-label="Close Updater"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -242,11 +259,11 @@ export default function UpdateModal({
           </div>
 
           {activeError && isRefreshWarning && (
-            <div role="status" className="rounded-xl p-3.5 bg-amber-950/55 border border-amber-500/45 text-xs text-amber-100 flex items-start justify-between gap-3">
+            <div role="status" className="rounded-xl p-3.5 sn-tone-warn border text-xs flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="space-y-1">
-                  <div className="font-bold text-amber-300">Refresh Warning (Cached Release Loaded)</div>
+                  <div className="font-bold">Refresh Warning (Cached Release Loaded)</div>
                   <div className="font-mono text-[11px] leading-relaxed">
                     {/timed out|timeout|ETIMEDOUT/i.test(activeError)
                       ? `Refresh check timed out — showing previously loaded v${availableUpdate.version} release details. You can retry or download now.`
@@ -258,7 +275,7 @@ export default function UpdateModal({
                 type="button"
                 onClick={handleCheckClick}
                 disabled={checking || downloading}
-                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-[11px] font-mono font-bold text-amber-200 shrink-0 cursor-pointer disabled:opacity-50"
+                className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[11px] font-mono font-bold shrink-0 cursor-pointer disabled:opacity-50"
               >
                 Retry
               </button>
@@ -266,11 +283,11 @@ export default function UpdateModal({
           )}
 
           {activeError && !isRefreshWarning && (
-            <div role="alert" className="rounded-xl p-3.5 bg-rose-950/60 border border-rose-500/45 text-xs text-rose-200 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div role="alert" className="rounded-xl p-3.5 sn-tone-danger border text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div className="flex items-start gap-2.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="space-y-1 min-w-0">
-                  <div className="font-bold text-rose-300">Update Verification / Network Notice</div>
+                  <div className="font-bold">Update Verification / Network Notice</div>
                   <div className="font-mono text-[11px] leading-relaxed break-words">{activeError}</div>
                 </div>
               </div>
@@ -279,7 +296,7 @@ export default function UpdateModal({
                   type="button"
                   onClick={availableUpdate && !isVerifiedReady ? handleDownloadClick : handleCheckClick}
                   disabled={checking || downloading}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-[11px] font-mono font-bold text-rose-100 cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1 rounded-lg chrono-btn-subtle text-[11px] font-mono font-bold cursor-pointer disabled:opacity-50"
                 >
                   Retry
                 </button>
@@ -288,7 +305,7 @@ export default function UpdateModal({
                   onClick={() => window.electronAPI?.openExternalUrl?.(
                     availableUpdate?.htmlUrl || 'https://github.com/SkullNeel-Repo/SkullNeels-PC-Suite/releases/latest'
                   )}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-mono font-bold text-cyan-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg chrono-btn-subtle text-[11px] font-mono font-bold cursor-pointer"
                 >
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
                   <span>GitHub Releases</span>
@@ -449,15 +466,15 @@ export default function UpdateModal({
               )}
 
               {isVerifiedReady && (
-                <div className="rounded-xl p-3.5 bg-emerald-950/55 border border-emerald-500/45 space-y-1.5 text-xs">
-                  <div className="flex items-center gap-2 font-bold text-emerald-300">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <div className="rounded-xl p-3.5 sn-tone-success border space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2 font-bold">
+                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>SHA-256 Verified via SHA256SUMS.txt (timingSafeEqual)</span>
                   </div>
-                  <div className="font-mono text-[10.5px] text-emerald-200/90 break-all">
+                  <div className="font-mono text-[10.5px] opacity-90 break-all">
                     SHA-256: {verifiedSha256}
                   </div>
-                  <p className="text-[11px] text-emerald-100/85 leading-relaxed">
+                  <p className="text-[11px] opacity-90 leading-relaxed">
                     Clicking Launch opens the visible Setup wizard so you can follow installation progress. Once finished, the Suite reopens automatically and shows the full changelog — your scheduled tasks and settings are preserved.
                   </p>
                 </div>
@@ -467,7 +484,7 @@ export default function UpdateModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 border-t border-white/[0.08] bg-black/40 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="px-5 py-3.5 border-t border-white/[0.08] chrono-well flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="text-[10.5px] font-mono text-slate-400">
             Host allowlist: github.com · objects.githubusercontent.com · release-assets.githubusercontent.com · github-releases.githubusercontent.com
           </div>

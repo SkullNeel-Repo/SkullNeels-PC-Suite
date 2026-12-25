@@ -233,9 +233,9 @@ export const PALETTE_STATIC_ENTRIES = [
     subTab: 'duplicates',
     category: 'Storage Analyzer',
     title: 'Duplicate File Hunter',
-    subtitle: 'Recursive size & MD5 duplicate scan with truncation alerts',
+    subtitle: 'Recursive size & SHA-256 duplicate scan with truncation alerts',
     priority: 61,
-    keywords: ['duplicates', 'duplicate files', 'md5', 'hunter', 'dedupe']
+    keywords: ['duplicates', 'duplicate files', 'sha256', 'sha-256', 'hunter', 'dedupe']
   },
   {
     id: 'nav:storage-shortcuts',
@@ -337,6 +337,17 @@ export const PALETTE_STATIC_ENTRIES = [
     keywords: ['game profiles', 'auto switch', 'profiles', 'foreground game']
   },
   {
+    id: 'nav:storage-captures',
+    kind: 'navigate',
+    tab: 'storage',
+    subTab: 'captures',
+    category: 'Storage Analyzer',
+    title: 'Game Captures & Clips Manager',
+    subtitle: 'Inspect and manage Windows Game Bar captures, clips & screenshots',
+    priority: 52,
+    keywords: ['captures', 'clips', 'screenshots', 'game bar', 'dvr', 'recordings']
+  },
+  {
     id: 'nav:gaming-framepacing',
     kind: 'navigate',
     tab: 'gaming',
@@ -423,6 +434,17 @@ export const PALETTE_STATIC_ENTRIES = [
     subtitle: 'Cloudflare/NextDNS/Quad9/Custom DoH profiles, benchmark & OS-stub leak audit',
     priority: 48,
     keywords: ['dns', 'doh', 'cloudflare', 'nextdns', 'quad9', 'adguard', 'dhcp', 'leak']
+  },
+  {
+    id: 'nav:network-lan',
+    kind: 'navigate',
+    tab: 'network',
+    subTab: 'lan',
+    category: 'Network & Wi-Fi',
+    title: 'LAN Subnet Scanner',
+    subtitle: 'Discover active devices on your local network subnet (read-only)',
+    priority: 47,
+    keywords: ['lan', 'subnet', 'scanner', 'local network', 'devices', 'arp']
   },
   {
     id: 'nav:network-route',

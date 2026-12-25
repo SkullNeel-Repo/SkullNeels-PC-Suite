@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { getThemeSignature } from '../themes/themeSignatures.mjs';
 
 /**
@@ -10,8 +10,9 @@ export default React.memo(function ThemeSignatureEmblem({
   size = 18,
   className = ''
 }) {
+  const reactId = useId();
   const sig = getThemeSignature(themeId);
-  const uid = `em-${sig.id}-${size}`;
+  const uid = `em-${sig.id}-${reactId.replace(/:/g, '')}`;
 
   const renderArtwork = () => {
     switch (sig.id) {

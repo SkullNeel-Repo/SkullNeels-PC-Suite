@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -114,12 +114,49 @@ const STATUS_STYLES = {
 
 export default function ActionExecutionModal() {
   const ctx = useActionModal();
+  const dialogRef = useRef(null);
+  const isRunningRef = useRef(false);
+  const modalState = ctx?.modalState;
+  const closeModal = ctx?.closeModal;
+  const isOpen = Boolean(modalState?.isOpen);
+  const phase = modalState?.phase;
+  isRunningRef.current = isOpen && phase === 'running';
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (isOpen) {
+      if (!dialog.open) {
+        try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+      }
+    } else if (dialog.open) {
+      dialog.returnValue = '';
+      dialog.close();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const handleCancel = (e) => {
+      if (isRunningRef.current) e.preventDefault();
+    };
+    const handleClose = () => {
+      dialog.returnValue = '';
+      if (!isRunningRef.current && isOpen) closeModal?.();
+    };
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, [isOpen, closeModal]);
+
   if (!ctx) return null;
 
-  const { modalState, closeModal, cancelRunningAction, toasts = [], dismissToast, isAdmin, onRestartAdmin } = ctx;
+  const { cancelRunningAction, toasts = [], dismissToast, isAdmin, onRestartAdmin } = ctx;
   const {
-    isOpen,
-    phase,
     title,
     subtitle,
     iconName = 'general',
@@ -260,13 +297,13 @@ export default function ActionExecutionModal() {
   const content = (
     <>
       {toastHost}
-      <div
-        role="dialog"
-        aria-modal="true"
+      <dialog
+        ref={dialogRef}
+        closedby={isRunning ? 'none' : 'any'}
         aria-label={title}
-        className="fixed inset-0 z-[105] bg-black/82 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 font-sans"
+        className="sn-modal-dialog chrono-plate rounded-2xl max-w-3xl w-[min(48rem,calc(100vw-2rem))] p-0 text-slate-100 shadow-[0_28px_80px_rgba(0,0,0,0.98)] border-t-2 border-t-[#ff5500] overflow-hidden font-sans max-h-[88vh] m-auto"
       >
-      <div className="chrono-plate rounded-2xl max-w-3xl w-full shadow-[0_28px_80px_rgba(0,0,0,0.98)] border-t-2 border-t-[#ff5500] overflow-hidden flex flex-col max-h-[88vh]">
+      <div className="flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-black/45 shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
@@ -557,7 +594,7 @@ export default function ActionExecutionModal() {
           </div>
         </div>
       </div>
-    </div>
+      </dialog>
     </>
   );
 

@@ -88,7 +88,7 @@ export const ACTION_STAGE_SCENES = {
   },
   duplicates_dedupe: {
     id: 'duplicates_dedupe',
-    name: 'MD5 Twin-Hash Dedupe',
+    name: 'SHA-256 Twin-Hash Dedupe',
     badge: 'TWIN HASH',
     description: 'Identical file documents align under "=" hash bar; original locks while duplicate clears.',
     icon: 'duplicates',

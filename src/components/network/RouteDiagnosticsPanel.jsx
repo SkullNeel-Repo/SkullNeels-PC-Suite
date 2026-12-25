@@ -79,13 +79,13 @@ export default function RouteDiagnosticsPanel({ onLog }) {
               onChange={(e) => setTargetHost(e.target.value)}
               placeholder="1.1.1.1 or hostname"
               aria-label="Target host for route diagnostics"
-              className="bg-[#07090e] border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-mono w-44 focus:outline-none focus:border-[#ff5500]"
+              className="sn-input rounded-xl px-3 py-2 text-xs font-mono w-44"
             />
             <select
               value={maxHops}
               onChange={(e) => setMaxHops(Number(e.target.value))}
               aria-label="Maximum hops"
-              className="bg-[#07090e] border border-white/15 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#ff5500]"
+              className="sn-select rounded-xl px-2.5 py-2 text-xs font-mono"
             >
               <option value={8}>8 Hops</option>
               <option value={12}>12 Hops</option>
@@ -188,7 +188,7 @@ export default function RouteDiagnosticsPanel({ onLog }) {
                           {loss}%
                         </td>
                         <td className="py-2 px-2.5">
-                          <div className="h-2 rounded-full bg-slate-900/90 overflow-hidden">
+                          <div className="h-2 rounded-full sn-track overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                               style={{ width: `${widthPct}%` }}

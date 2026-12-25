@@ -75,7 +75,7 @@ export function useSchedulerTool({ onLog, isAdmin, showToast }) {
   };
 
   const handleCreateTask = async () => {
-    if (scheduleFreq !== 'onlogon' && !/^\d{2}:\d{2}$/.test(scheduleTime || '')) {
+    if (scheduleFreq !== 'onlogon' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduleTime || '')) {
       showToast({
         title: 'Invalid Schedule Time',
         statusLabel: 'VALIDATION',

@@ -216,14 +216,14 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
                 <span
                   className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
                     gamingMode.active
-                      ? 'bg-emerald-950 text-emerald-300 border-emerald-500/60'
-                      : 'bg-black/60 text-slate-400 border-white/10'
+                      ? 'sn-tone-success'
+                      : 'sn-tone-neutral'
                   }`}
                 >
                   {gamingMode.active ? `OS VERIFIED (${verifiedCount}/${totalChecks})` : 'STANDBY'}
                 </span>
                 {gamingMode.powerScheme && (
-                  <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/50 border border-cyan-500/35 px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] font-mono sn-tone-info border px-2 py-0.5 rounded-full">
                     Active OS Plan: {plainSystemText(gamingMode.powerScheme)}
                   </span>
                 )}
@@ -234,8 +234,8 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
               </p>
 
               {!isAdmin && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/55 border border-amber-500/45 text-amber-200 text-[11px] font-mono">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg sn-tone-warn border text-[11px] font-mono">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>Standard user session: HKLM PriorityControl, MMCSS &amp; WSearch changes require Administrator privileges.</span>
                 </div>
               )}
@@ -287,7 +287,7 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
               disabled={isToggling}
               className={`px-5 py-3 rounded-xl font-mono text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 shrink-0 cursor-pointer ${
                 gamingMode.active
-                  ? 'bg-[#063b2a] border border-emerald-400/85 text-emerald-100 hover:bg-[#084f38] shadow-[0_6px_20px_-4px_rgba(16,185,129,0.35)]'
+                  ? 'sn-tone-success border-2 hover:opacity-90 shadow-[0_6px_20px_-4px_rgba(16,185,129,0.35)]'
                   : 'chrono-btn'
               }`}
             >
@@ -298,8 +298,8 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
                 </>
               ) : gamingMode.active ? (
                 <>
-                  <Check className="w-4 h-4 text-emerald-300" />
-                  <span className="text-emerald-100">RESTORE BALANCED</span>
+                  <Check className="w-4 h-4" />
+                  <span>RESTORE BALANCED</span>
                 </>
               ) : (
                 <>
@@ -312,7 +312,7 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
         </div>
 
         {lastActionNote && (
-          <div className="mt-4 chrono-well rounded-xl px-3.5 py-2.5 text-[11px] font-mono text-cyan-200 border border-cyan-500/30">
+          <div className="mt-4 chrono-well rounded-xl px-3.5 py-2.5 text-[11px] font-mono sn-tone-info border">
             {lastActionNote}
           </div>
         )}
@@ -360,8 +360,8 @@ export default function GamingUltraModePanel({ onLog, isAdmin }) {
                   <span
                     className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 inline-flex items-center gap-1 ${
                       chk.verified
-                        ? 'bg-emerald-950/75 border-emerald-500/50 text-emerald-300'
-                        : 'bg-slate-900/75 border-white/10 text-slate-400'
+                        ? 'sn-tone-success'
+                        : 'sn-tone-neutral'
                     }`}
                   >
                     {chk.verified && <CheckCircle2 className="w-2.5 h-2.5" />}

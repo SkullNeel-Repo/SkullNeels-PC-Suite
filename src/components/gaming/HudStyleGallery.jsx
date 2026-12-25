@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Monitor, Layers, Gauge, RotateCcw } from 'lucide-react';
 import { useActionModal } from '../../context/ActionModalContext';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 const DEFAULT_HOTKEY = 'Alt+Shift+P';
 
@@ -238,6 +239,11 @@ export default function HudStyleGallery({
 
   return (
     <div className="space-y-5">
+      <SafetyTierBadge
+        compact
+        tier="safe_recommended"
+        plainSummary="100% click-through OS-layered overlay with zero DLL injection, zero mouse hooks, and zero game memory reads."
+      />
       {/* Unified 3-in-1 Telemetry Deck Studio */}
       <div data-hud-style-gallery="true" data-search-target="gaming-hud-studio" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-cyan-400/35">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">

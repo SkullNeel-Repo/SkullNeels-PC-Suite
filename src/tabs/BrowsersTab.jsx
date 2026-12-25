@@ -13,6 +13,8 @@ import {
   Ban
 } from 'lucide-react';
 import AppBrandLogo from '../components/appstore/AppBrandLogo';
+import Icon3D from '../components/Icon3D';
+import SafetyTierBadge from '../components/SafetyTierBadge';
 import BrowserInspectorDrawer from '../components/browsers/BrowserInspectorDrawer';
 import BrowserGracefulRestartModal from '../components/browsers/BrowserGracefulRestartModal';
 import BrowserProPreviewModal from '../components/browsers/BrowserProPreviewModal';
@@ -454,56 +456,69 @@ export default function BrowsersTab({ onLog }) {
     setRestartPrompt((cur) => cur ? { ...cur, step: 'done', summaryText } : null);
   }, [applyLocalPresetState, restartPrompt, runScan]);
 
-  const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
-  const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0e1522]/85 text-slate-100';
+  const borderCls = isLight ? 'border-slate-300/70' : 'border-white/[0.08]';
+  const surfaceCls = 'chrono-plate';
   const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
 
   return (
-    <div className="w-full max-w-[104rem] mx-auto space-y-6 pb-10">
+    <div className="w-full max-w-[104rem] mx-auto space-y-5 pb-10 font-sans">
       {/* Page Header & Primary Preset Controls */}
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Browser Optimizer &amp; Fault Doctor</h1>
-          <p className={`mt-1 text-sm ${mutedCls}`}>
-            Credibility-verified RAM, CPU, and GPU optimization with safe rollback across all installed Chromium and Gecko browsers.
-            {scannedAt ? (
-              <span className="ml-2 tabular-nums opacity-75">
-                · {totals.browserCount} detected
-                {isPreview ? ' · Preview data' : ''}
-              </span>
-            ) : null}
-          </p>
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/[0.08] pb-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <Icon3D name="browser" size={34} active className="shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-extrabold uppercase tracking-wider text-white">
+                Browser Optimizer &amp; Fault Doctor
+              </h2>
+              {scannedAt && (
+                <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono">
+                  {totals.browserCount} DETECTED{isPreview ? ' · PREVIEW' : ''}
+                </span>
+              )}
+            </div>
+            <p className={`mt-0.5 text-xs ${mutedCls}`}>
+              Credibility-verified RAM, CPU, and GPU optimization with safe rollback across all installed Chromium and Gecko browsers.
+            </p>
+            <div className="mt-2">
+              <SafetyTierBadge
+                compact
+                tier="safe_recommended"
+                plainSummary="Uses official per-user browser policies with Config Ledger rollback. Never force-closes running browsers silently."
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             disabled={loading || Boolean(busyKey)}
             onClick={runScan}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${borderCls} ${isLight ? 'bg-white hover:bg-slate-50 text-slate-800' : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-100'}`}
+            className="inline-flex items-center gap-1.5 rounded-xl chrono-btn-subtle px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer disabled:opacity-45"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Scan All
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#ff5500]' : ''}`} />
+            <span>Scan All</span>
           </button>
 
           <button
             type="button"
             disabled={loading || Boolean(busyKey) || browsers.length === 0}
             onClick={() => handleRequestApplyAllPreset('safe_balanced')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-emerald-500 disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-xl border sn-tone-success px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition hover:brightness-110 cursor-pointer disabled:opacity-45"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            1-Click Safe Balanced
+            <span>1-Click Safe Balanced</span>
           </button>
 
           <button
             type="button"
             disabled={loading || Boolean(busyKey) || browsers.length === 0}
             onClick={() => handleRequestApplyAllPreset('pro')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-amber-500 disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-xl border sn-tone-warn px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition hover:brightness-110 cursor-pointer disabled:opacity-45"
           >
             <Zap className="h-3.5 w-3.5" />
-            Pro Mode
+            <span>Pro Mode</span>
           </button>
 
           {totals.managedChanges > 0 && (
@@ -511,10 +526,10 @@ export default function BrowsersTab({ onLog }) {
               type="button"
               disabled={Boolean(busyKey)}
               onClick={handleRevertAll}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${borderCls} ${isLight ? 'bg-white hover:bg-slate-50 text-slate-700' : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-200'}`}
+              className="inline-flex items-center gap-1.5 rounded-xl chrono-btn-subtle px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer disabled:opacity-45"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Revert All ({totals.managedChanges})
+              <span>Revert All ({totals.managedChanges})</span>
             </button>
           )}
         </div>
@@ -524,17 +539,15 @@ export default function BrowsersTab({ onLog }) {
       {statusNotice && (
         <div
           role="status"
-          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
-            statusNotice.type === 'error'
-              ? isLight ? 'border-red-200 bg-red-50 text-red-800' : 'border-red-500/30 bg-red-500/10 text-red-200'
-              : isLight ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-mono ${
+            statusNotice.type === 'error' ? 'sn-tone-danger' : 'sn-tone-success'
           }`}
         >
           <span>{statusNotice.text}</span>
           <button
             type="button"
             onClick={() => setStatusNotice(null)}
-            className="text-xs font-medium opacity-75 hover:opacity-100"
+            className="text-[11px] font-mono font-bold uppercase opacity-80 hover:opacity-100 cursor-pointer"
           >
             Dismiss
           </button>
@@ -542,41 +555,41 @@ export default function BrowsersTab({ onLog }) {
       )}
 
       {errorMsg && (
-        <div className={`rounded-xl border p-4 text-sm ${isLight ? 'border-red-200 bg-red-50 text-red-800' : 'border-red-500/30 bg-red-500/10 text-red-200'}`}>
+        <div className="rounded-xl border sn-tone-danger p-4 text-xs font-mono">
           {errorMsg}
         </div>
       )}
 
-      {/* Single-Elevation Summary KPI Strip */}
+      {/* Summary KPI Strip */}
       <section
         aria-label="Browser resource summary"
-        className={`grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x rounded-2xl border ${surfaceCls} ${borderCls}`}
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
       >
-        <div className="p-5">
-          <p className={`text-xs ${mutedCls}`}>Active Browser RAM</p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatRamMb(totals.totalRamMb)}</p>
-          <p className={`mt-1 text-xs tabular-nums ${mutedCls}`}>
+        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
+          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Active Browser RAM</p>
+          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-white">{formatRamMb(totals.totalRamMb)}</p>
+          <p className={`mt-1 text-[11px] font-mono tabular-nums ${mutedCls}`}>
             {totals.runningCount} running · {totals.totalProcesses} processes
           </p>
         </div>
-        <div className="p-5">
-          <p className={`text-xs ${mutedCls}`}>Reclaimable Cache</p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatBytes(totals.reclaimableBytes)}</p>
-          <p className={`mt-1 text-xs ${mutedCls}`}>HTTP, Code, GPU/Dawn &amp; SW caches</p>
+        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
+          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Reclaimable Cache</p>
+          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-cyan-300">{formatBytes(totals.reclaimableBytes)}</p>
+          <p className={`mt-1 text-[11px] font-mono ${mutedCls}`}>HTTP, Code, GPU/Dawn &amp; SW caches</p>
         </div>
-        <div className="p-5">
-          <p className={`text-xs ${mutedCls}`}>Detected Faults</p>
-          <p className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${totals.criticalFaults > 0 ? 'text-red-500' : totals.totalFaults > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
+          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Detected Faults</p>
+          <p className={`mt-1.5 text-2xl font-black tracking-tight tabular-nums ${totals.criticalFaults > 0 ? 'text-rose-400' : totals.totalFaults > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
             {totals.totalFaults}
           </p>
-          <p className={`mt-1 text-xs ${mutedCls}`}>
+          <p className={`mt-1 text-[11px] font-mono ${mutedCls}`}>
             {totals.totalFaults === 0 ? 'All inspected configs healthy' : 'Open a browser to Scan & Fix'}
           </p>
         </div>
-        <div className="p-5">
-          <p className={`text-xs ${mutedCls}`}>Managed Rollback Entries</p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{totals.managedChanges}</p>
-          <p className={`mt-1 text-xs tabular-nums ${mutedCls}`}>
+        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
+          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Managed Rollback Entries</p>
+          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-white">{totals.managedChanges}</p>
+          <p className={`mt-1 text-[11px] font-mono tabular-nums ${mutedCls}`}>
             {totals.safeCount} Safe Balanced · {totals.proCount} Pro Mode
           </p>
         </div>
@@ -585,7 +598,7 @@ export default function BrowsersTab({ onLog }) {
       {/* Filter & Search Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div
-          className={`flex flex-wrap items-center gap-1 rounded-xl border p-1 ${borderCls} ${isLight ? 'bg-slate-100/80' : 'bg-white/[0.03]'}`}
+          className="flex flex-wrap items-center gap-1 rounded-xl chrono-well border border-white/[0.08] p-1"
           role="tablist"
           aria-label="Filter detected browsers"
         >
@@ -598,14 +611,10 @@ export default function BrowsersTab({ onLog }) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(opt.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? isLight
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'bg-white/12 text-white'
-                    : isLight
-                      ? 'text-slate-600 hover:text-slate-900'
-                      : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#ff5500]/20 text-white border border-[#ff5500]/55 shadow-[0_0_12px_rgba(var(--th-accent-rgb),0.18)]'
+                    : 'border border-transparent text-slate-400 hover:text-white'
                 }`}
               >
                 {opt.label}
@@ -622,11 +631,7 @@ export default function BrowsersTab({ onLog }) {
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter browsers..."
             aria-label="Filter browsers by name or family"
-            className={`h-9 w-full rounded-xl border pl-8 pr-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-              isLight
-                ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
-                : 'bg-white/[0.04] border-white/10 text-slate-100 placeholder:text-slate-500'
-            }`}
+            className="h-9 w-full rounded-xl sn-input pl-8 pr-3 text-xs font-mono"
           />
         </label>
       </div>
@@ -702,12 +707,10 @@ export default function BrowsersTab({ onLog }) {
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleRequestApplyPreset(b, 'safe_balanced')}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                        className={`px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
                           b.activePreset === 'safe_balanced'
-                            ? 'bg-emerald-600 text-white border-emerald-500'
-                            : isLight
-                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
-                              : 'bg-white/[0.05] border-white/15 text-slate-100 hover:bg-white/10'
+                            ? 'sn-tone-success'
+                            : 'chrono-btn-subtle text-slate-300 hover:text-white'
                         }`}
                       >
                         Safe Balanced
@@ -716,16 +719,14 @@ export default function BrowsersTab({ onLog }) {
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleRequestApplyPreset(b, 'pro')}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
                           b.activePreset === 'pro'
-                            ? 'bg-amber-600 text-white border-amber-500'
-                            : isLight
-                              ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
-                              : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35 hover:bg-cyan-500/25'
+                            ? 'sn-tone-warn'
+                            : 'sn-tone-info hover:brightness-110'
                         }`}
                       >
                         <Zap className="h-3 w-3" />
-                        Pro
+                        <span>Pro</span>
                       </button>
                     </>
                   )}
@@ -735,10 +736,10 @@ export default function BrowsersTab({ onLog }) {
                       type="button"
                       disabled={Boolean(busyKey)}
                       onClick={() => handleFixFaults(b, (b.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id))}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${isLight ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border sn-tone-warn hover:brightness-110 transition cursor-pointer whitespace-nowrap"
                     >
                       <Wrench className="h-3 w-3" />
-                      Fix
+                      <span>Fix</span>
                     </button>
                   )}
 
@@ -746,9 +747,9 @@ export default function BrowsersTab({ onLog }) {
                     type="button"
                     onClick={() => setSelectedBrowserId(b.id)}
                     aria-label={`Inspect and configure ${b.name}`}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${borderCls} ${isLight ? 'bg-white text-slate-800 hover:bg-slate-100' : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg chrono-btn-subtle text-slate-200 hover:text-white transition cursor-pointer whitespace-nowrap"
                   >
-                    Configure
+                    <span>Configure</span>
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
                 </div>

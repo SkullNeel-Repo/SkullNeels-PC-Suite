@@ -38,6 +38,15 @@ test('AppGuideModal is a non-modal spotlight coachmark tour covering all 11 sect
     assert.ok(ids.includes(tabId), `AppGuideModal must cover Navigation tab "${tabId}"`);
     assert.match(guide, new RegExp(`\\[data-tour="${tabId}"\\]`), `Guide must spotlight [data-tour="${tabId}"]`);
   }
+  const guideNavOrder = ids.filter((id) => id !== 'welcome');
+  assert.deepEqual(
+    guideNavOrder,
+    navIds,
+    'GUIDE_STEPS order (after welcome) must exactly match Navigation.jsx NAV_SECTIONS order'
+  );
+  const browsersStepMatch = guide.match(/id:\s*'browsers'[\s\S]*?group:\s*'([^']+)'/);
+  assert.ok(browsersStepMatch, 'GUIDE_STEPS must include browsers step');
+  assert.equal(browsersStepMatch[1], 'Performance & Gaming', 'browsers step must match Navigation group "Performance & Gaming"');
 });
 
 test('App.jsx mounts each activeTab exactly once and hubs derive valid subtabs from single source of truth', () => {

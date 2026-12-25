@@ -68,7 +68,7 @@ export default function LogDrawer({ isOpen, onClose, logs, onClearLogs }) {
 
             return (
               <div 
-                key={index}
+                key={`${log.time}-${log.title || 'log'}-${index}`}
                 className="flex items-start space-x-2 py-1 px-2 rounded-lg hover:bg-white/[0.03] border border-transparent hover:border-white/5 transition"
               >
                 <span className="text-[10px] text-slate-500 shrink-0 mt-0.5">

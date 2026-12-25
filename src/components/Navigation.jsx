@@ -125,7 +125,7 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
           </span>
         </div>
         <div
-          className="h-1.5 w-full rounded-full border border-white/20 bg-slate-950/90 overflow-hidden"
+          className="h-1.5 w-full rounded-full border border-white/20 sn-track overflow-hidden"
           role="progressbar"
           aria-label="CPU usage"
           aria-valuenow={cpuPct}
@@ -162,7 +162,7 @@ const SidebarHardwareSensors = React.memo(function SidebarHardwareSensors({ isLi
           </span>
         </div>
         <div
-          className="h-1.5 w-full rounded-full border border-white/20 bg-slate-950/90 overflow-hidden"
+          className="h-1.5 w-full rounded-full border border-white/20 sn-track overflow-hidden"
           role="progressbar"
           aria-label="GPU usage"
           aria-valuenow={gpuPct}
@@ -293,8 +293,8 @@ export default React.memo(function Navigation({
               </div>
               <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border flex items-center space-x-1 shrink-0 ${
                 isAdmin
-                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40'
-                  : 'bg-amber-950/70 text-amber-300 border-amber-500/40'
+                  ? 'sn-tone-success'
+                  : 'sn-tone-warn'
               }`}>
                 {isAdmin ? <ShieldCheck className="w-2.5 h-2.5" /> : <ShieldAlert className="w-2.5 h-2.5" />}
                 <span>{isAdmin ? 'ADMIN' : 'STD'}</span>
@@ -308,7 +308,7 @@ export default React.memo(function Navigation({
                   {sysStats.usedMemGB}/{sysStats.totalMemGB} GB <span className="text-[#ff7029]">({ramPercent}%)</span>
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-black/80 overflow-hidden border border-white/[0.06]">
+              <div className="w-full h-1.5 rounded-full sn-track overflow-hidden border border-white/[0.06]">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{
@@ -332,7 +332,7 @@ export default React.memo(function Navigation({
                   title="Toggle In-Game Stats HUD (FPS / Frame-Time / CPU / GPU)"
                   className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
                     isOverlayEnabled
-                      ? 'bg-emerald-950/75 text-emerald-300 border-emerald-500/50'
+                      ? 'sn-tone-success'
                       : 'border-white/10 hover:bg-white/10 text-slate-300'
                   }`}
                 >
@@ -347,7 +347,7 @@ export default React.memo(function Navigation({
                   title="Toggle Live Internet Traffic HUD"
                   className={`flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
                     isNetOverlayEnabled
-                      ? 'bg-cyan-950/75 text-cyan-300 border-cyan-500/50'
+                      ? 'sn-tone-info'
                       : 'border-white/10 hover:bg-white/10 text-slate-300'
                   }`}
                 >

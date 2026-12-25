@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Zap, ShieldCheck, ArrowRight } from 'lucide-react';
 
 export default function BrowserProPreviewModal({
@@ -7,6 +8,18 @@ export default function BrowserProPreviewModal({
   onCancel,
   onConfirm
 }) {
+  useEffect(() => {
+    if (!preview) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [preview, onCancel]);
+
   if (!preview) return null;
 
   const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
@@ -15,9 +28,9 @@ export default function BrowserProPreviewModal({
 
   const totalItems = (preview.deltas || []).reduce((acc, d) => acc + d.items.length, 0);
 
-  return (
+  const modal = (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Pro Mode optimization preview"
@@ -110,4 +123,6 @@ export default function BrowserProPreviewModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

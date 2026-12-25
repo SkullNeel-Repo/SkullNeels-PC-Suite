@@ -213,9 +213,10 @@ export function useStorageTools({ sectionMode, onLog, isAdmin, runActionModal, s
         executor: async ({ startStep, finishStep }) => {
           startStep(0, isRecycle ? `Moving "${fileName}" to Recycle Bin...` : `Permanently erasing "${fileName}"...`);
           try {
-            const res = window.electronAPI?.deleteFileSafely
-              ? await window.electronAPI.deleteFileSafely(filePath, { mode: activeMode })
-              : await window.electronAPI?.deleteFilePermanently?.(filePath);
+            if (!window.electronAPI?.deleteFileSafely) {
+              throw new Error('Safe deletion API (deleteFileSafely) is unavailable in this environment. Refusing permanent delete fallback.');
+            }
+            const res = await window.electronAPI.deleteFileSafely(filePath, { mode: activeMode });
             if (res?.success) {
               setLargeFiles(prev => prev.filter(f => f.path !== filePath));
               setDuplicateGroups(prev =>

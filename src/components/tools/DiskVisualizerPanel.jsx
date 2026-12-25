@@ -148,21 +148,27 @@ export default function DiskVisualizerPanel({ onLog }) {
     return Math.max(1, Number(currentNode?.sizeBytes) || 1);
   }, [currentNode, isAtRoot, includeFreeSlice, volumeStats]);
 
-  // Compute SVG donut ring segments
+  // Compute SVG donut ring segments (cap/rescale sum to 1.0 so segments never overlap/wrap)
   const ringRadius = 64;
   const ringCircumference = 2 * Math.PI * ringRadius;
+  const rawShares = displayItems.map((child) =>
+    Math.max(0.01, (Number(child.sizeBytes) || 0) / totalRingBytes)
+  );
+  const shareSum = rawShares.reduce((acc, s) => acc + s, 0);
+  const scaleFactor = shareSum > 1 ? 1 / shareSum : 1;
   let cumulativeOffset = 0;
   const ringSegments = displayItems.map((child, idx) => {
-    const share = Math.max(0.01, (Number(child.sizeBytes) || 0) / totalRingBytes);
+    const rawShare = (Number(child.sizeBytes) || 0) / totalRingBytes;
+    const share = rawShares[idx] * scaleFactor;
     const dashLen = share * ringCircumference;
     const isFree = child.type === 'free_space';
     const seg = {
       child,
       idx,
       color: isFree ? FREE_SPACE_COLOR : SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
-      dashArray: `${Math.max(2, dashLen - 2)} ${ringCircumference}`,
+      dashArray: `${Math.max(1, dashLen - 1.5)} ${ringCircumference}`,
       dashOffset: -cumulativeOffset,
-      pct: Math.round(share * 1000) / 10
+      pct: Math.round(rawShare * 1000) / 10
     };
     cumulativeOffset += dashLen;
     return seg;
@@ -401,23 +407,37 @@ export default function DiskVisualizerPanel({ onLog }) {
                     stroke="rgba(148,163,184,0.14)"
                     strokeWidth="22"
                   />
-                  {ringSegments.map((seg) => (
-                    <circle
-                      key={`${seg.child.path}-${seg.idx}`}
-                      cx="80"
-                      cy="80"
-                      r={ringRadius}
-                      fill="none"
-                      stroke={seg.color}
-                      strokeWidth={hoveredIdx === seg.idx ? 26 : 22}
-                      strokeDasharray={seg.dashArray}
-                      strokeDashoffset={seg.dashOffset}
-                      className="transition-all duration-200 cursor-pointer"
-                      onMouseEnter={() => setHoveredIdx(seg.idx)}
-                      onMouseLeave={() => setHoveredIdx(null)}
-                      onClick={() => drillInto(seg.child)}
-                    />
-                  ))}
+                  {ringSegments.map((seg) => {
+                    const segCanDrill = seg.child?.type !== 'free_space' && Array.isArray(seg.child?.children) && seg.child.children.length > 0;
+                    return (
+                      <circle
+                        key={`${seg.child.path}-${seg.idx}`}
+                        cx="80"
+                        cy="80"
+                        r={ringRadius}
+                        fill="none"
+                        stroke={seg.color}
+                        strokeWidth={hoveredIdx === seg.idx ? 26 : 22}
+                        strokeDasharray={seg.dashArray}
+                        strokeDashoffset={seg.dashOffset}
+                        role={segCanDrill ? 'button' : undefined}
+                        tabIndex={segCanDrill ? 0 : undefined}
+                        aria-label={`${seg.child.name} (${formatBytes(seg.child.sizeBytes)})`}
+                        className="transition-all duration-200 cursor-pointer focus:outline-none focus-visible:stroke-white"
+                        onMouseEnter={() => setHoveredIdx(seg.idx)}
+                        onMouseLeave={() => setHoveredIdx(null)}
+                        onFocus={() => setHoveredIdx(seg.idx)}
+                        onBlur={() => setHoveredIdx(null)}
+                        onClick={() => drillInto(seg.child)}
+                        onKeyDown={(e) => {
+                          if (segCanDrill && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            drillInto(seg.child);
+                          }
+                        }}
+                      />
+                    );
+                  })}
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
                   <span className="text-[10px] font-mono text-slate-400 truncate max-w-[110px]">
@@ -458,9 +478,18 @@ export default function DiskVisualizerPanel({ onLog }) {
                   return (
                     <div
                       key={`${child.path}-${child.type}-${idx}`}
+                      role={canDrill ? 'button' : undefined}
+                      tabIndex={canDrill ? 0 : undefined}
+                      aria-label={canDrill ? `Open ${child.name} (${formatBytes(child.sizeBytes)})` : undefined}
                       onMouseEnter={() => setHoveredIdx(idx)}
                       onMouseLeave={() => setHoveredIdx(null)}
                       onClick={() => canDrill && drillInto(child)}
+                      onKeyDown={(e) => {
+                        if (canDrill && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          drillInto(child);
+                        }
+                      }}
                       className={`chrono-well rounded-xl p-3 space-y-1.5 border transition ${
                         isFree
                           ? 'border-emerald-500/35 bg-emerald-950/20'

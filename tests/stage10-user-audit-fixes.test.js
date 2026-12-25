@@ -247,6 +247,6 @@ test('All 18 themes have unique dedicated scenic world renderers and modal porta
     '../src/components/ThemePickerModal.jsx'
   ]) {
     const src = fs.readFileSync(path.resolve(__dirname, modalFile), 'utf8');
-    assert.equal(src.includes('createPortal'), true, `${modalFile} must use createPortal`);
+    assert.equal(src.includes('createPortal') || /<dialog\b/.test(src), true, `${modalFile} must use createPortal or native <dialog>`);
   }
 });

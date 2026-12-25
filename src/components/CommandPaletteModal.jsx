@@ -187,8 +187,9 @@ export default function CommandPaletteModal({
     if (dialog?.open) {
       dialog.returnValue = '';
       dialog.close();
+    } else {
+      onClose?.();
     }
-    onClose?.();
     onExecuteCommand?.(item);
   };
 
@@ -227,9 +228,9 @@ export default function CommandPaletteModal({
       <div className="flex flex-col max-h-[min(39rem,calc(100vh-3rem))] font-sans">
         {/* Search Header */}
         <div className="px-4 py-3.5 border-b border-white/[0.08] bg-black/35 flex items-center gap-3 shrink-0">
-          <h1 id="command-palette-title" className="visually-hidden">
+          <h2 id="command-palette-title" className="visually-hidden">
             Command Palette
-          </h1>
+          </h2>
           <Search className="w-4 h-4 text-[#ff661a] shrink-0" aria-hidden="true" />
           <label htmlFor="command-palette-search" className="visually-hidden">
             Search tabs, subtabs, and quick actions
@@ -253,8 +254,8 @@ export default function CommandPaletteModal({
           <button
             type="button"
             onClick={() => {
-              dialogRef.current?.close();
-              onClose?.();
+              if (dialogRef.current?.open) dialogRef.current.close();
+              else onClose?.();
             }}
             aria-label="Close Command Palette"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"

@@ -63,7 +63,7 @@ export default function WifiKeysPanel({
 
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
           {wifiData.savedNetworks.length === 0 ? (
-            <div className="chrono-well p-6 rounded-xl text-center text-xs text-slate-500 font-mono col-span-2">
+            <div className="chrono-well p-6 rounded-xl text-center text-xs text-slate-500 font-mono col-span-full">
               No saved Wi-Fi profiles detected on this computer.
             </div>
           ) : (

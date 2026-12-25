@@ -332,7 +332,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
         </div>
 
         <button
-          onClick={loadOptData}
+          onClick={() => loadOptData(true)}
           disabled={isLoading}
           className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl chrono-btn-subtle text-xs font-mono font-bold text-slate-300 transition cursor-pointer"
         >
@@ -630,7 +630,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                       {isProtected ? (
                         <span
                           title={item.ProtectedReason || 'Protected Windows or anti-cheat startup entry'}
-                          className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border border-amber-500/35 bg-amber-950/40 text-amber-200 whitespace-nowrap"
+                          className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border sn-tone-warn whitespace-nowrap"
                         >
                           {item.ProtectedCategory === 'os_security' ? 'OS / DRIVER LOCKED' : 'POLICY PROTECTED'}
                         </span>
@@ -643,7 +643,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                                 onClick={() => handleToggleDelayedStartup(item)}
                                 disabled={isBusy}
                                 title="Cancel +45s delayed task and restore immediate startup"
-                                className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-cyan-950/65 border-cyan-400/50 text-cyan-200 hover:bg-cyan-900/70 whitespace-nowrap"
+                                className="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 sn-tone-info hover:opacity-90 whitespace-nowrap"
                               >
                                 {isBusy ? '...' : 'RESTORE INSTANT'}
                               </button>
@@ -652,7 +652,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                                 onClick={() => handleToggleStartupEnabled(item, false)}
                                 disabled={isBusy}
                                 title="Pause auto-start completely (cancels delayed task too)"
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60 whitespace-nowrap"
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 sn-tone-warn hover:opacity-90 whitespace-nowrap"
                               >
                                 {isBusy ? '...' : 'PAUSE'}
                               </button>
@@ -673,7 +673,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                                 onClick={() => handleToggleStartupEnabled(item, false)}
                                 disabled={isBusy}
                                 title="Pause startup via Windows StartupApproved (reversible)"
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-amber-950/50 border-amber-500/40 text-amber-300 hover:bg-amber-900/60 whitespace-nowrap"
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 sn-tone-warn hover:opacity-90 whitespace-nowrap"
                               >
                                 {isBusy ? '...' : 'PAUSE'}
                               </button>
@@ -685,7 +685,7 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
                                 onClick={() => handleToggleStartupEnabled(item, true)}
                                 disabled={isBusy}
                                 title="Resume immediate startup via Windows StartupApproved"
-                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 bg-emerald-950/55 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/60 whitespace-nowrap"
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer disabled:opacity-50 sn-tone-success hover:opacity-90 whitespace-nowrap"
                               >
                                 {isBusy ? '...' : 'RESUME'}
                               </button>

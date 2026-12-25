@@ -8,7 +8,8 @@
 
 import { APPSTORE_CATALOG } from '../data/appStoreCatalog.mjs';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.3.2';
+const _shimState = {};
 
 function formatBytesHuman(bytes) {
   const b = Math.max(0, Number(bytes) || 0);
@@ -1702,14 +1703,14 @@ export function createWebElectronAPI() {
       capturedAt: new Date().toISOString()
     }),
     getGameProfiles: async () => {
-      if (!window.__snGameProfiles) {
-        window.__snGameProfiles = [
+      if (!_shimState.GameProfiles) {
+        _shimState.GameProfiles = [
           { id: 'gp-cs2', name: 'Counter-Strike 2', processName: 'cs2.exe', enabled: true, powerPlan: 'ultimate_performance', priorityMode: 'high_foreground', gamingUltraMode: true, hudCorner: 'top-left', hudMode: 'compact', dnsPresetId: 'cloudflare', autoShowHud: true, notes: 'Low-latency esports setup' },
           { id: 'gp-cp2077', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', enabled: true, powerPlan: 'high_performance', priorityMode: 'high_foreground', gamingUltraMode: false, hudCorner: 'top-right', hudMode: 'detailed', dnsPresetId: 'unchanged', autoShowHud: true, notes: 'Frame-time HUD monitoring' }
         ];
       }
       const validModes = ['default', 'compact', 'important', 'detailed', 'off'];
-      return window.__snGameProfiles.map((p) => ({
+      return _shimState.GameProfiles.map((p) => ({
         priorityMode: 'high_foreground',
         gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
         ...p,
@@ -1718,7 +1719,7 @@ export function createWebElectronAPI() {
     },
     saveGameProfiles: async (profiles) => {
       const validModes = ['default', 'compact', 'important', 'detailed', 'off'];
-      window.__snGameProfiles = Array.isArray(profiles)
+      _shimState.GameProfiles = Array.isArray(profiles)
         ? profiles.map((p) => ({
             priorityMode: 'high_foreground',
             gamingUltraMode: p.gamingUltraMode !== undefined ? Boolean(p.gamingUltraMode) : p.powerPlan === 'ultimate_performance',
@@ -1728,10 +1729,10 @@ export function createWebElectronAPI() {
         : [];
       return {
         success: true,
-        profiles: window.__snGameProfiles,
+        profiles: _shimState.GameProfiles,
         status: {
-          ...(window.__snGameWatcherState || { watcherEnabled: true, postGameDigestEnabled: true, activeProfile: null, lastTransitionAt: '' }),
-          enabledProfilesCount: window.__snGameProfiles.filter((p) => p && p.enabled !== false).length
+          ...(_shimState.GameWatcherState || { watcherEnabled: true, postGameDigestEnabled: true, activeProfile: null, lastTransitionAt: '' }),
+          enabledProfilesCount: _shimState.GameProfiles.filter((p) => p && p.enabled !== false).length
         }
       };
     },
@@ -1760,7 +1761,7 @@ export function createWebElectronAPI() {
       { processName: 'brave.exe', suggestedName: 'Brave Browser', windowTitle: 'Brave Browser', fullPath: 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', hasWindow: true }
     ]),
     getFrameTimeSession: async () => {
-      if (window.__snFrameSessionCleared) {
+      if (_shimState.FrameSessionCleared) {
         return { sampleCount: 0, appName: '', avgFps: 0, fps1Low: 0, fps01Low: 0, avgFrameTimeMs: 0, p99FrameTimeMs: 0, maxFrameTimeMs: 0, stutterCount: 0, stutterRatePct: 0, peakCpuTemp: null, peakGpuTemp: null, avgCpuTemp: null, avgGpuTemp: null, throttleCount: 0, hasThermalData: false, smoothnessGrade: 'No Session Data', samples: [] };
       }
       const baseTs = Date.now() - 45000;
@@ -1806,7 +1807,7 @@ export function createWebElectronAPI() {
       };
     },
     resetFrameTimeSession: async () => {
-      window.__snFrameSessionCleared = true;
+      _shimState.FrameSessionCleared = true;
       return { reset: true };
     },
     exportFrameTimeCsv: async () => ({
@@ -1997,7 +1998,7 @@ export function createWebElectronAPI() {
         data: {
           appSettings: { ...traySettings },
           customDnsProfiles: customDnsProfiles.map(({ linkedIpUrl, linkIpUrl, ...rest }) => rest),
-          gameProfiles: window.__snGameProfiles || [],
+          gameProfiles: _shimState.GameProfiles || [],
           socketPolicy: { blocked: [], trustedFalsePositives: [] }
         }
       };
@@ -2009,7 +2010,7 @@ export function createWebElectronAPI() {
         return { success: false, error: 'Unsupported profile backup schemaVersion.' };
       }
       if (Array.isArray(parsed.data.gameProfiles)) {
-        window.__snGameProfiles = parsed.data.gameProfiles;
+        _shimState.GameProfiles = parsed.data.gameProfiles;
       }
       return { success: true, importedSections: Object.keys(parsed.data), restoredAt: new Date().toISOString() };
     },
@@ -2027,16 +2028,16 @@ export function createWebElectronAPI() {
       scannedAt: new Date().toISOString()
     }),
     getLinkedIpAutoRefresh: async () => ({
-      enabled: Number(window.__snLinkedIpMins || 0) > 0,
-      intervalMinutes: Number(window.__snLinkedIpMins || 0),
-      lastSyncAt: window.__snLinkedIpLastSync || null,
+      enabled: Number(_shimState.LinkedIpMins || 0) > 0,
+      intervalMinutes: Number(_shimState.LinkedIpMins || 0),
+      lastSyncAt: _shimState.LinkedIpLastSync || null,
       lastResult: null
     }),
     setLinkedIpAutoRefresh: async (mins) => {
       const m = Math.max(0, Math.min(1440, Math.round(Number(mins) || 0)));
-      window.__snLinkedIpMins = m;
-      if (m > 0) window.__snLinkedIpLastSync = new Date().toISOString();
-      return { enabled: m > 0, intervalMinutes: m, lastSyncAt: window.__snLinkedIpLastSync || null, lastResult: null };
+      _shimState.LinkedIpMins = m;
+      if (m > 0) _shimState.LinkedIpLastSync = new Date().toISOString();
+      return { enabled: m > 0, intervalMinutes: m, lastSyncAt: _shimState.LinkedIpLastSync || null, lastResult: null };
     },
     inspectPowerAndWake: async () => ({
       supported: true,
@@ -2101,8 +2102,8 @@ export function createWebElectronAPI() {
       inspectedAt: new Date().toISOString()
     }),
     getGameWatcherStatus: async () => {
-      if (!window.__snGameWatcherState) {
-        window.__snGameWatcherState = {
+      if (!_shimState.GameWatcherState) {
+        _shimState.GameWatcherState = {
           watcherEnabled: true,
           postGameDigestEnabled: true,
           activeProfile: null,
@@ -2110,26 +2111,26 @@ export function createWebElectronAPI() {
           recentDigestsCount: 2
         };
       }
-      return { ...window.__snGameWatcherState };
+      return { ..._shimState.GameWatcherState };
     },
     configureGameWatcher: async (patch = {}) => {
-      const cur = await (window.__snGameWatcherState || {
+      const cur = await (_shimState.GameWatcherState || {
         watcherEnabled: true,
         postGameDigestEnabled: true,
         activeProfile: null,
         lastTransitionAt: new Date().toISOString(),
         recentDigestsCount: 2
       });
-      window.__snGameWatcherState = {
+      _shimState.GameWatcherState = {
         ...cur,
         ...(typeof patch?.watcherEnabled === 'boolean' ? { watcherEnabled: patch.watcherEnabled } : {}),
         ...(typeof patch?.postGameDigestEnabled === 'boolean' ? { postGameDigestEnabled: patch.postGameDigestEnabled } : {})
       };
-      return { ...window.__snGameWatcherState };
+      return { ..._shimState.GameWatcherState };
     },
     getGameSessionDigests: async () => {
-      if (!window.__snGameDigests) {
-        window.__snGameDigests = [
+      if (!_shimState.GameDigests) {
+        _shimState.GameDigests = [
           {
             id: 'digest-cs2-1',
             gameName: 'Counter-Strike 2',
@@ -2170,15 +2171,15 @@ export function createWebElectronAPI() {
           }
         ];
       }
-      return window.__snGameDigests.map((d) => ({ ...d }));
+      return _shimState.GameDigests.map((d) => ({ ...d }));
     },
     clearGameSessionDigests: async () => {
-      window.__snGameDigests = [];
-      if (window.__snGameWatcherState) window.__snGameWatcherState.recentDigestsCount = 0;
+      _shimState.GameDigests = [];
+      if (_shimState.GameWatcherState) _shimState.GameWatcherState.recentDigestsCount = 0;
       return { success: true, cleared: true };
     },
     engageGameProfileNow: async (profileId) => {
-      const profiles = window.__snGameProfiles || [];
+      const profiles = _shimState.GameProfiles || [];
       const found = profiles.find((p) => p.id === profileId);
       if (!found) return { success: false, error: 'Profile not found.' };
       const priorityMode = found.priorityMode || 'high_foreground';
@@ -2233,9 +2234,9 @@ export function createWebElectronAPI() {
         traySettingsEmitter.emit({ ...traySettings });
         appliedActions.push(`HUD Zone: ${found.hudCorner}`);
       }
-      window.__snGameWatcherState = {
-        watcherEnabled: window.__snGameWatcherState?.watcherEnabled ?? true,
-        postGameDigestEnabled: window.__snGameWatcherState?.postGameDigestEnabled ?? true,
+      _shimState.GameWatcherState = {
+        watcherEnabled: _shimState.GameWatcherState?.watcherEnabled ?? true,
+        postGameDigestEnabled: _shimState.GameWatcherState?.postGameDigestEnabled ?? true,
         transitionState: 'idle',
         activeProfile: {
           id: found.id,
@@ -2252,12 +2253,12 @@ export function createWebElectronAPI() {
           startedAt: new Date().toISOString()
         },
         lastTransitionAt: new Date().toISOString(),
-        recentDigestsCount: (window.__snGameDigests || []).length
+        recentDigestsCount: (_shimState.GameDigests || []).length
       };
-      return { success: true, status: { ...window.__snGameWatcherState }, appliedActions };
+      return { success: true, status: { ..._shimState.GameWatcherState }, appliedActions };
     },
     disengageActiveGameProfile: async () => {
-      const active = window.__snGameWatcherState?.activeProfile;
+      const active = _shimState.GameWatcherState?.activeProfile;
       if (!active) return { success: false, error: 'No active game session.' };
       if (active.gamingUltraMode && !(previousHudSnapshot?.gamingUltraActive)) {
         gamingStatus = buildGamingUltraSnapshot(false);
@@ -2295,17 +2296,14 @@ export function createWebElectronAPI() {
         smoothnessGrade: 'Good Pacing',
         appliedActions: Array.isArray(active.appliedActions) ? [...active.appliedActions] : []
       };
-      window.__snGameDigests = [digest, ...(window.__snGameDigests || [])];
-      window.__snGameWatcherState = {
-        ...(window.__snGameWatcherState || { watcherEnabled: true, postGameDigestEnabled: true }),
+      _shimState.GameDigests = [digest, ...(_shimState.GameDigests || [])];
+      _shimState.GameWatcherState = {
+        ...(_shimState.GameWatcherState || { watcherEnabled: true, postGameDigestEnabled: true }),
         activeProfile: null,
         lastTransitionAt: new Date().toISOString(),
-        recentDigestsCount: window.__snGameDigests.length
+        recentDigestsCount: _shimState.GameDigests.length
       };
-      return { success: true, status: { ...window.__snGameWatcherState }, digest };
-    },
-    disengageActiveProfile: async () => {
-      return window.electronAPI.disengageActiveGameProfile();
+      return { success: true, status: { ..._shimState.GameWatcherState }, digest };
     },
     onGameWatcherStatus: () => () => {},
     onGameSessionDigest: () => () => {},
@@ -2328,7 +2326,7 @@ export function createWebElectronAPI() {
       ]
     }),
     getStartupWatchdog: async () => {
-      if (!window.__snStartupBaselineSaved) {
+      if (!_shimState.StartupBaselineSaved) {
         return {
           ok: true,
           hasBaseline: true,
@@ -2345,27 +2343,27 @@ export function createWebElectronAPI() {
         ok: true,
         hasBaseline: true,
         baselineInitializedNow: false,
-        baselineUpdatedAt: window.__snStartupBaselineSaved,
+        baselineUpdatedAt: _shimState.StartupBaselineSaved,
         totalTracked: 6,
         newEntries: [],
         removedEntries: []
       };
     },
     saveStartupWatchdogBaseline: async () => {
-      window.__snStartupBaselineSaved = new Date().toISOString();
+      _shimState.StartupBaselineSaved = new Date().toISOString();
       return {
         ok: true,
-        baselineUpdatedAt: window.__snStartupBaselineSaved,
+        baselineUpdatedAt: _shimState.StartupBaselineSaved,
         totalTracked: 6,
         newEntries: [],
         removedEntries: []
       };
     },
     listPowerPlans: async () => {
-      if (!window.__snActivePowerGuid) {
-        window.__snActivePowerGuid = '381b4222-f694-41f0-9685-ff5bb260df2e';
+      if (!_shimState.ActivePowerGuid) {
+        _shimState.ActivePowerGuid = '381b4222-f694-41f0-9685-ff5bb260df2e';
       }
-      const activeGuid = window.__snActivePowerGuid;
+      const activeGuid = _shimState.ActivePowerGuid;
       return {
         ok: true,
         supported: true,
@@ -2378,12 +2376,12 @@ export function createWebElectronAPI() {
       };
     },
     setActivePowerPlan: async (guid) => {
-      window.__snActivePowerGuid = String(guid || '').toLowerCase();
+      _shimState.ActivePowerGuid = String(guid || '').toLowerCase();
       const res = await window.electronAPI.listPowerPlans();
-      return { ok: true, activeGuid: window.__snActivePowerGuid, plans: res.plans };
+      return { ok: true, activeGuid: _shimState.ActivePowerGuid, plans: res.plans };
     },
     getRigBenchmarkState: async () => {
-      const saved = window.__snBenchState || {
+      const saved = _shimState.BenchState || {
         baseline: {
           id: 'bench-base-1',
           timestamp: new Date(Date.now() - 3600000).toISOString(),
@@ -2396,7 +2394,7 @@ export function createWebElectronAPI() {
         },
         history: []
       };
-      window.__snBenchState = saved;
+      _shimState.BenchState = saved;
       const latest = saved.history[0] || saved.baseline;
       const pct = (c, b) => (b > 0 ? Number((((c - b) / b) * 100).toFixed(1)) : 0);
       return {
@@ -2443,25 +2441,25 @@ export function createWebElectronAPI() {
         ssd: { score: ssdScore, seqReadMBs, seqWriteMBs, random4kIops }
       };
       const cur = await window.electronAPI.getRigBenchmarkState();
-      const nextHistory = [run, ...(window.__snBenchState?.history || [])].slice(0, 20);
-      window.__snBenchState = { baseline: cur.baseline || run, history: nextHistory };
+      const nextHistory = [run, ...(_shimState.BenchState?.history || [])].slice(0, 20);
+      _shimState.BenchState = { baseline: cur.baseline || run, history: nextHistory };
       const state = await window.electronAPI.getRigBenchmarkState();
       return { ok: true, run, ...state };
     },
     saveRigBenchmarkBaseline: async (run) => {
       const cur = await window.electronAPI.getRigBenchmarkState();
       const nextBase = { ...run, savedAsBaselineAt: new Date().toISOString() };
-      window.__snBenchState = { baseline: nextBase, history: cur.history || [run] };
+      _shimState.BenchState = { baseline: nextBase, history: cur.history || [run] };
       return await window.electronAPI.getRigBenchmarkState();
     },
     clearRigBenchmarkHistory: async () => {
-      const base = window.__snBenchState?.baseline || null;
-      window.__snBenchState = { baseline: base, history: [] };
+      const base = _shimState.BenchState?.baseline || null;
+      _shimState.BenchState = { baseline: base, history: [] };
       return { ok: true, baseline: base, history: [], latest: base, delta: null };
     },
     scanGameCaptures: async () => {
-      if (!window.__snMockCaptures) {
-        window.__snMockCaptures = [
+      if (!_shimState.MockCaptures) {
+        _shimState.MockCaptures = [
           { id: 'cap-1', name: 'Cyberpunk2077_2026_12_10_4K60_DVR.mp4', path: 'C:\\Users\\<user>\\Videos\\NVIDIA\\Cyberpunk 2077\\Cyberpunk2077_2026_12_10_4K60_DVR.mp4', folder: 'C:\\Users\\<user>\\Videos\\NVIDIA\\Cyberpunk 2077', sizeBytes: 4.82 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 2).toISOString(), mediaType: 'video', ext: 'MP4', source: 'NVIDIA ShadowPlay' },
           { id: 'cap-2', name: 'Valorant_Clutch_Ace_1440p.mp4', path: 'C:\\Users\\<user>\\Videos\\Captures\\Valorant_Clutch_Ace_1440p.mp4', folder: 'C:\\Users\\<user>\\Videos\\Captures', sizeBytes: 1.64 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 4).toISOString(), mediaType: 'video', ext: 'MP4', source: 'Xbox Game Bar' },
           { id: 'cap-3', name: '2026-12-06 21-14-08_OBS_Stream_VOD.mkv', path: 'C:\\Users\\<user>\\Videos\\OBS\\2026-12-06 21-14-08_OBS_Stream_VOD.mkv', folder: 'C:\\Users\\<user>\\Videos\\OBS', sizeBytes: 6.35 * 1024 ** 3, modifiedAt: new Date(Date.now() - 86400000 * 7).toISOString(), mediaType: 'video', ext: 'MKV', source: 'OBS Studio' },
@@ -2469,7 +2467,7 @@ export function createWebElectronAPI() {
           { id: 'cap-5', name: 'EldenRing_Boss_Victory_4K.png', path: 'C:\\Users\\<user>\\Pictures\\Screenshots\\EldenRing_Boss_Victory_4K.png', folder: 'C:\\Users\\<user>\\Pictures\\Screenshots', sizeBytes: 6.4 * 1024 ** 2, modifiedAt: new Date(Date.now() - 86400000 * 11).toISOString(), mediaType: 'screenshot', ext: 'PNG', source: 'Game Capture' }
         ];
       }
-      const clips = window.__snMockCaptures;
+      const clips = _shimState.MockCaptures;
       const totalBytes = clips.reduce((a, b) => a + b.sizeBytes, 0);
       const bySource = {};
       for (const c of clips) bySource[c.source] = (bySource[c.source] || 0) + 1;
@@ -2486,7 +2484,7 @@ export function createWebElectronAPI() {
     },
     deleteGameCaptures: async (paths = []) => {
       const toRemove = new Set(paths);
-      const before = window.__snMockCaptures || [];
+      const before = _shimState.MockCaptures || [];
       let reclaimedBytes = 0;
       const kept = [];
       const deleted = [];
@@ -2498,7 +2496,7 @@ export function createWebElectronAPI() {
           kept.push(c);
         }
       }
-      window.__snMockCaptures = kept;
+      _shimState.MockCaptures = kept;
       return { ok: true, deletedCount: deleted.length, reclaimedBytes, deleted, failed: [] };
     },
 
@@ -2608,8 +2606,8 @@ export function createWebElectronAPI() {
     }),
     openWindowsSettings: async (uri) => ({ ok: typeof uri === 'string' && uri.startsWith('ms-settings:'), uri, preview: true }),
     loadWorkProfiles: async () => {
-      if (!window.__snWorkProfiles) {
-        window.__snWorkProfiles = {
+      if (!_shimState.WorkProfiles) {
+        _shimState.WorkProfiles = {
           profiles: [
             { id: 'work-focus-ac', name: 'Focus Work (AC)', triggerType: 'manual', powerPlan: 'balanced', triggerApps: ['Code.exe'], focusAssistHint: true },
             { id: 'work-meeting-calls', name: 'Meetings & Calls', triggerType: 'app', powerPlan: 'balanced', triggerApps: ['Teams.exe', 'Zoom.exe'], pauseSyncAdvisory: true },
@@ -2618,12 +2616,12 @@ export function createWebElectronAPI() {
           activeProfile: null
         };
       }
-      return { ok: true, ...window.__snWorkProfiles };
+      return { ok: true, ..._shimState.WorkProfiles };
     },
     saveWorkProfiles: async (profiles = []) => {
-      const state = window.__snWorkProfiles || { profiles: [], activeProfile: null };
+      const state = _shimState.WorkProfiles || { profiles: [], activeProfile: null };
       state.profiles = Array.isArray(profiles) ? profiles : state.profiles;
-      window.__snWorkProfiles = state;
+      _shimState.WorkProfiles = state;
       return { ok: true, profiles: state.profiles };
     },
     applyWorkProfile: async (profileId) => {
@@ -2631,11 +2629,11 @@ export function createWebElectronAPI() {
       const profile = (cur.profiles || []).find((p) => p.id === profileId) || cur.profiles?.[0];
       if (!profile) return { ok: false, error: 'Profile not found.' };
       const activeProfile = { profile, baseline: { powerPlanGuid: 'balanced', powerPlanName: 'Balanced' }, activatedAt: new Date().toISOString() };
-      window.__snWorkProfiles = { profiles: cur.profiles, activeProfile };
+      _shimState.WorkProfiles = { profiles: cur.profiles, activeProfile };
       return { ok: true, activeProfile, appliedActions: [`Power plan set to ${profile.powerPlan}`], advisories: ['Preview mode: power switch simulated.'] };
     },
     revertWorkProfile: async () => {
-      if (window.__snWorkProfiles) window.__snWorkProfiles.activeProfile = null;
+      if (_shimState.WorkProfiles) _shimState.WorkProfiles.activeProfile = null;
       return { ok: true, revertedCleanly: true, restoredPowerPlan: 'Balanced' };
     },
     getRigTrends: async () => ({

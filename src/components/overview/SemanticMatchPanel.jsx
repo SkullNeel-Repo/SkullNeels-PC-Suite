@@ -222,14 +222,14 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
         )}
 
         {validationError && (
-          <div role="alert" className="rounded-xl px-3 py-2 border border-amber-400/50 bg-amber-950/60 text-amber-100 text-xs font-mono flex items-center gap-2">
+          <div role="alert" className="rounded-xl px-3 py-2 border sn-tone-warn text-xs font-mono flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
             <span>{validationError}</span>
           </div>
         )}
 
         {apiError && (
-          <div role="alert" className="rounded-xl px-3 py-2.5 border border-rose-400/55 bg-rose-950/70 text-rose-100 text-xs space-y-1">
+          <div role="alert" className="rounded-xl px-3 py-2.5 border sn-tone-danger text-xs space-y-1">
             <div className="font-mono font-bold flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 shrink-0 text-rose-300" />
               <span>{apiError.message}</span>
@@ -260,7 +260,7 @@ export default function SemanticMatchPanel({ onSelectTab, onLog }) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div className="w-full h-1.5 rounded-full sn-track overflow-hidden">
                     <div
                       className="h-full bg-cyan-400 rounded-full"
                       style={{ width: `${Math.max(5, match.matchPercent)}%` }}

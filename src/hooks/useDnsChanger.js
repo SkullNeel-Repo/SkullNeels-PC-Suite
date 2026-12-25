@@ -180,7 +180,7 @@ export function useDnsChanger({ onLog }) {
     const ipv6 = [profileForm.ipv6Primary.trim(), profileForm.ipv6Secondary.trim()].filter(Boolean);
     const dohUrl = profileForm.doh.trim();
     const ipv4Re = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-    const ipv6Re = /^[0-9a-fA-F:]+$/;
+    const ipv6Re = /^(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:))$/;
 
     for (const ip of ipv4) {
       if (!ipv4Re.test(ip)) {
@@ -216,6 +216,7 @@ export function useDnsChanger({ onLog }) {
       linkIpUrl: profileForm.linkIpUrl.trim()
     };
 
+    const previousList = customProfiles;
     const updatedList = editingProfileId
       ? customProfiles.map(p => (p && p.id === editingProfileId ? newProfile : p))
       : [...customProfiles, newProfile];
@@ -225,7 +226,10 @@ export function useDnsChanger({ onLog }) {
 
     try {
       if (window.electronAPI?.saveCustomProfiles) {
-        await window.electronAPI.saveCustomProfiles(updatedList);
+        const res = await window.electronAPI.saveCustomProfiles(updatedList);
+        if (res && res.success === false) {
+          throw new Error(res.error || 'Failed to persist custom DNS profile.');
+        }
         const msg = `Saved profile "${newProfile.name}" (${ipv4.length} IPv4, ${ipv6.length} IPv6${newProfile.doh ? ', native DoH' : ''}). Click APPLY PROFILE to activate it.`;
         showToast?.({ title: editingProfileId ? 'DNS Profile Updated' : 'DNS Profile Saved', message: msg, type: 'success', statusLabel: 'SAVED' });
         onLog?.({
@@ -235,24 +239,30 @@ export function useDnsChanger({ onLog }) {
         });
       }
     } catch (e) {
+      setCustomProfiles(previousList);
       showToast?.({ title: 'Profile Save Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
       onLog?.({ title: 'Profile Save Error', type: 'error', message: e.message });
     }
   };
 
   const handleDeleteProfile = async (profileId, profileName) => {
+    const previousList = customProfiles;
     const updatedList = customProfiles.filter(p => p.id !== profileId);
     setCustomProfiles(updatedList);
     setConfirmDeleteProfileId(null);
 
     try {
       if (window.electronAPI?.saveCustomProfiles) {
-        await window.electronAPI.saveCustomProfiles(updatedList);
+        const res = await window.electronAPI.saveCustomProfiles(updatedList);
+        if (res && res.success === false) {
+          throw new Error(res.error || 'Failed to persist profile deletion.');
+        }
         const msg = `Deleted private DNS profile "${profileName}". Active network adapter DNS remains unchanged unless reverted.`;
         showToast?.({ title: `Deleted "${profileName}"`, message: msg, type: 'info', statusLabel: 'DELETED' });
         onLog?.({ title: 'DNS Profile Deleted', type: 'info', message: msg });
       }
     } catch (e) {
+      setCustomProfiles(previousList);
       showToast?.({ title: 'Delete Error', message: e.message, type: 'error', statusLabel: 'FAILED' });
       onLog?.({ title: 'Delete Error', type: 'error', message: e.message });
     }

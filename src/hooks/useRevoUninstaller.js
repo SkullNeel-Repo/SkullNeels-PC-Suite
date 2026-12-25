@@ -60,7 +60,10 @@ export function useRevoUninstaller({ app, isOpen, onLog }) {
   }, [isOpen, app, appendOpLog]);
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const id = requestAnimationFrame(() => {
+      logEndRef.current?.scrollIntoView({ behavior: 'auto' });
+    });
+    return () => cancelAnimationFrame(id);
   }, [opLogs]);
 
   useEffect(() => {
@@ -111,6 +114,12 @@ export function useRevoUninstaller({ app, isOpen, onLog }) {
     setStage('scanning');
     try {
       const scanRes = await window.electronAPI?.scanApplicationLeftovers?.(app, overrideMode);
+      if (scanRes && scanRes.success === false) {
+        appendOpLog('scan', 'error', `Leftover scan failed: ${scanRes.error || 'Unknown error'}`);
+        onLog?.({ title: `Leftover Scan Failed: ${app.name}`, type: 'error', message: scanRes.error || 'Leftover scan returned an error.' });
+        setStage('prepare');
+        return;
+      }
       const regs = scanRes?.registryItems || [];
       const files = scanRes?.fileItems || [];
       setRegistryItems(regs);
@@ -126,7 +135,8 @@ export function useRevoUninstaller({ app, isOpen, onLog }) {
       setStage('review');
     } catch (e) {
       appendOpLog('scan', 'error', `Leftover scan error: ${e.message}`);
-      setStage('review');
+      onLog?.({ title: `Leftover Scan Error: ${app.name}`, type: 'error', message: e.message || 'Failed to scan application leftovers.' });
+      setStage('prepare');
     }
   };
 

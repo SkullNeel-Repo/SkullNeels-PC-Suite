@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Zap, Check, Loader2, RefreshCw, Info } from 'lucide-react';
 import { useActionModal } from '../context/ActionModalContext';
 import SafetyTierBadge from './SafetyTierBadge';
@@ -38,12 +38,15 @@ export default React.memo(function CircularRamInstrument({
   const [isFlushing, setIsFlushing] = useState(false);
   const [flushResult, setFlushResult] = useState(null);
   const [lastFreedMB, setLastFreedMB] = useState(null);
+  const flushTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+    };
+  }, []);
 
   const ramPercent = sysStats?.memUsagePercent || 0;
-  // Radius 36 -> Circumference = 2 * PI * 36 ≈ 226.19
-  const radius = 36;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (circumference * (ramPercent / 100));
 
   const handleFlush = async () => {
     if (isFlushing) return;
@@ -66,7 +69,8 @@ export default React.memo(function CircularRamInstrument({
           });
         }
         if (onRefresh) onRefresh();
-        setTimeout(() => setFlushResult(null), 3500);
+        if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = setTimeout(() => setFlushResult(null), 3500);
       } else {
         const err = res?.error || 'Windows Memory Manager did not free additional pages.';
         showToast?.({ title: 'RAM Trim Notice', message: err, type: 'warning' });

@@ -10,6 +10,7 @@ import {
   Loader2
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 function formatBytes(bytes) {
   const b = Math.max(0, Number(bytes) || 0);
@@ -167,6 +168,12 @@ export default function GameCapturesPanel({ onLog }) {
           </div>
         </div>
 
+        <SafetyTierBadge
+          compact
+          tier="safe_recommended"
+          plainSummary="Deleted clips are moved to the Windows Recycle Bin by default so you can restore them anytime."
+        />
+
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
           <div className="chrono-well rounded-xl p-3">
@@ -188,7 +195,7 @@ export default function GameCapturesPanel({ onLog }) {
         </div>
 
         {feedback && (
-          <div className="rounded-xl px-3.5 py-2.5 border border-emerald-400/40 bg-emerald-950/50 text-emerald-200 text-xs font-mono">
+          <div className="rounded-xl px-3.5 py-2.5 border sn-tone-success text-xs font-mono">
             {feedback}
           </div>
         )}
@@ -224,7 +231,7 @@ export default function GameCapturesPanel({ onLog }) {
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
               aria-label="Sort game clips"
-              className="rounded-lg px-2.5 py-1.5 bg-[#0b1019] border border-white/15 text-[11px] text-white"
+              className="rounded-lg px-2.5 py-1.5 sn-select text-[11px]"
             >
               <option value="size">Sort: Largest First</option>
               <option value="date">Sort: Newest First</option>
@@ -287,7 +294,7 @@ export default function GameCapturesPanel({ onLog }) {
                         <button
                           type="button"
                           onClick={() => window.electronAPI?.showItemInFolder?.(clip.path)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg chrono-btn-subtle text-[10.5px] text-cyan-200 hover:text-white cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg chrono-btn-subtle text-[10.5px] text-cyan-300 hover:text-white cursor-pointer"
                         >
                           <FolderOpen className="w-3 h-3" />
                           <span>Open</span>

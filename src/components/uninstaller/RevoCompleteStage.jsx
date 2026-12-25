@@ -79,12 +79,12 @@ export default function RevoCompleteStage({
           </div>
           <div className="space-y-1 max-h-28 overflow-y-auto text-[11px]">
             {deleteResult?.failedFiles?.map((f, i) => (
-              <div key={i} className="text-rose-200 truncate">
+              <div key={`file-${f.path || i}`} className="text-rose-200 truncate">
                 • {f.path} — {f.error}
               </div>
             ))}
             {deleteResult?.failedRegistry?.map((r, i) => (
-              <div key={`reg-${i}`} className="text-rose-200 truncate">
+              <div key={`reg-${r.path || i}`} className="text-rose-200 truncate">
                 • {r.path} — {r.error}
               </div>
             ))}

@@ -12,6 +12,7 @@ import {
   Loader2
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
+import SafetyTierBadge from '../SafetyTierBadge';
 
 function DeviceIcon({ deviceClass }) {
   const cls = 'w-4 h-4 shrink-0';
@@ -102,6 +103,12 @@ export default function LanScannerPanel({ onLog }) {
           </button>
         </div>
 
+        <SafetyTierBadge
+          compact
+          tier="safe_recommended"
+          plainSummary="Read-only ARP & ping discovery on your local subnet. Makes zero router or firewall changes."
+        />
+
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
           <div className="chrono-well rounded-xl p-3">
@@ -132,7 +139,7 @@ export default function LanScannerPanel({ onLog }) {
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Filter by IP, MAC address, hostname, or vendor..."
               aria-label="Filter discovered LAN devices"
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#0b1019] border border-white/15 text-xs font-mono text-white"
+              className="w-full pl-9 pr-3 py-2 rounded-xl sn-input text-xs font-mono"
             />
           </div>
 
@@ -160,7 +167,7 @@ export default function LanScannerPanel({ onLog }) {
         </div>
 
         {error && (
-          <div role="alert" className="rounded-xl px-3 py-2 border border-rose-500/40 bg-rose-950/60 text-rose-200 text-xs font-mono">
+          <div role="alert" className="rounded-xl px-3 py-2 border sn-tone-danger text-xs font-mono">
             {error}
           </div>
         )}
@@ -201,7 +208,7 @@ export default function LanScannerPanel({ onLog }) {
                         )}
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 text-cyan-200 font-bold">{dev.ip}</td>
+                    <td className="py-2.5 px-3 text-cyan-300 font-bold">{dev.ip}</td>
                     <td className="py-2.5 px-3 text-slate-300">{dev.mac}</td>
                     <td className="py-2.5 px-3 text-slate-200">{dev.vendor}</td>
                     <td className="py-2.5 px-3 text-slate-400">{dev.deviceClass}</td>

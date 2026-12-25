@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, X, PowerOff, Check, EyeOff } from 'lucide-react';
 
 export default function ConflictModal({ isOpen, conflictingApps = [], onProceed, onCancel }) {
   const [appActions, setAppActions] = useState({});
+  const dialogRef = useRef(null);
 
   useEffect(() => {
     if (conflictingApps && conflictingApps.length > 0) {
@@ -15,7 +15,33 @@ export default function ConflictModal({ isOpen, conflictingApps = [], onProceed,
     }
   }, [conflictingApps]);
 
-  if (!isOpen || !conflictingApps || conflictingApps.length === 0) return null;
+  const shouldShow = Boolean(isOpen && conflictingApps && conflictingApps.length > 0);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (shouldShow) {
+      if (!dialog.open) {
+        try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+      }
+    } else if (dialog.open) {
+      dialog.returnValue = '';
+      dialog.close();
+    }
+  }, [shouldShow]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      if (shouldShow) onCancel?.();
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => dialog.removeEventListener('close', handleClose);
+  }, [shouldShow, onCancel]);
+
+  if (!shouldShow) return null;
 
   const handleToggle = (processName, action) => {
     setAppActions(prev => ({
@@ -40,14 +66,14 @@ export default function ConflictModal({ isOpen, conflictingApps = [], onProceed,
     onProceed(toClose);
   };
 
-  const modal = (
-    <div
-      role="dialog"
-      aria-modal="true"
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby="any"
       aria-label="Conflicting Applications Detected"
-      className="fixed inset-0 bg-black/80 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
+      className="sn-modal-dialog chrono-popover rounded-2xl max-w-lg w-[min(32rem,calc(100vw-2rem))] max-h-[88vh] p-0 text-slate-100 overflow-hidden font-sans border-t-2 border-t-[#ff5500]/70 shadow-[0_24px_70px_rgba(0,0,0,0.92)] m-auto"
     >
-      <div className="chrono-popover rounded-2xl max-w-lg w-full max-h-[88vh] flex flex-col overflow-hidden font-sans border-t-2 border-t-[#ff5500]/70 shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
+      <div className="flex flex-col max-h-[88vh]">
         {/* Header (Pinned) */}
         <div className="px-5 py-4 flex items-start justify-between border-b border-white/[0.08] shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
@@ -197,8 +223,6 @@ export default function ConflictModal({ isOpen, conflictingApps = [], onProceed,
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

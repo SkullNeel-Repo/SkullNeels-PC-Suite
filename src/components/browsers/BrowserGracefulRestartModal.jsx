@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 
 export default function BrowserGracefulRestartModal({
@@ -9,12 +10,26 @@ export default function BrowserGracefulRestartModal({
   onGracefulOptimizeRelaunch,
   onForceCloseRemaining
 }) {
+  const step = promptState?.step;
+  const isBusy = step === 'closing' || step === 'optimizing' || step === 'relaunching';
+
+  useEffect(() => {
+    if (!promptState || isBusy) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [promptState, isBusy, onCancel]);
+
   if (!promptState) return null;
 
   const {
     browser,
     actionLabel,
-    step, // 'confirm' | 'closing' | 'optimizing' | 'relaunching' | 'stuck' | 'done' | 'error'
     errorMessage,
     remainingCount,
     summaryText
@@ -23,7 +38,6 @@ export default function BrowserGracefulRestartModal({
   const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
   const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0e1522] text-slate-100';
   const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
-  const isBusy = step === 'closing' || step === 'optimizing' || step === 'relaunching';
 
   const steps = [
     { id: 'closing', label: 'Close gracefully (preserves open tabs & session)' },
@@ -33,12 +47,15 @@ export default function BrowserGracefulRestartModal({
 
   const activeIdx = step === 'closing' ? 0 : step === 'optimizing' ? 1 : step === 'relaunching' ? 2 : step === 'done' ? 3 : -1;
 
-  return (
+  const modal = (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Optimize running browser ${browser?.name || ''}`}
+      onClick={(e) => {
+        if (!isBusy && e.target === e.currentTarget) onCancel?.();
+      }}
     >
       <div className={`w-full max-w-lg rounded-2xl border shadow-2xl ${surfaceCls} ${borderCls}`}>
         <div className={`flex items-start justify-between gap-3 border-b px-6 py-4 ${borderCls}`}>
@@ -188,4 +205,6 @@ export default function BrowserGracefulRestartModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

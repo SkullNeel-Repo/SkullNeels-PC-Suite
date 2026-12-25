@@ -26,9 +26,9 @@ import { useActionModal } from '../../context/ActionModalContext';
 const EMPTY_FORM = {
   name: '',
   processName: '',
-  powerPlan: 'ultimate_performance',
-  priorityMode: 'high_foreground',
-  gamingUltraMode: true,
+  powerPlan: 'unchanged',
+  priorityMode: 'unchanged',
+  gamingUltraMode: false,
   hudCorner: 'middle-left',
   hudMode: 'compact',
   dnsPresetId: 'unchanged',
@@ -248,8 +248,7 @@ export default function GameProfilesPanel({ onLog }) {
   const handleDisengageSession = async () => {
     setEngagingId('__disengage__');
     try {
-      const disengageFn = window.electronAPI?.disengageActiveGameProfile || window.electronAPI?.disengageActiveProfile;
-      const res = await disengageFn?.();
+      const res = await window.electronAPI?.disengageActiveGameProfile?.();
       if (res?.status) setWatcherStatus((prev) => ({ ...prev, ...res.status }));
       if (res?.digest) {
         setDigests((prev) => [res.digest, ...prev.filter((d) => d.id !== res.digest.id)].slice(0, 20));
@@ -331,9 +330,22 @@ export default function GameProfilesPanel({ onLog }) {
     const cleanName = form.name.trim();
     const cleanProc = form.processName.trim();
     if (!cleanName || !cleanProc) return;
-    const normalizedProc = cleanProc.toLowerCase().endsWith('.exe') ? cleanProc : `${cleanProc}.exe`;
+    const normalizedProc = (cleanProc.toLowerCase().endsWith('.exe') ? cleanProc : `${cleanProc}.exe`).toLowerCase();
+    const duplicate = profiles.some((p) => String(p?.processName || '').trim().toLowerCase() === normalizedProc);
+    if (duplicate) {
+      showToast?.({
+        title: 'Duplicate Game Process',
+        message: `A profile for "${normalizedProc}" already exists.`,
+        type: 'warning',
+        statusLabel: 'EXISTS'
+      });
+      return;
+    }
+    const newId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `gp-${crypto.randomUUID()}`
+      : `gp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const newProfile = {
-      id: `gp-${Date.now()}`,
+      id: newId,
       name: cleanName,
       processName: normalizedProc,
       enabled: true,
@@ -510,8 +522,8 @@ export default function GameProfilesPanel({ onLog }) {
               <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
                 <span>Applied OS changes:</span>
                 {Array.isArray(activeProf.appliedActions) && activeProf.appliedActions.length > 0 ? (
-                  activeProf.appliedActions.map((act) => (
-                    <span key={act} className="px-1.5 py-0.5 rounded bg-black/40 border border-emerald-500/25 text-emerald-200">
+                  activeProf.appliedActions.map((act, idx) => (
+                    <span key={`${act}-${idx}`} className="px-1.5 py-0.5 rounded sn-tone-success border text-[10px]">
                       {act}
                     </span>
                   ))
@@ -1060,8 +1072,8 @@ export default function GameProfilesPanel({ onLog }) {
                 {Array.isArray(d.appliedActions) && d.appliedActions.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px] text-slate-300">
                     <span className="text-slate-500 uppercase">Applied:</span>
-                    {d.appliedActions.map((act) => (
-                      <span key={act} className="px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-emerald-300">
+                    {d.appliedActions.map((act, idx) => (
+                      <span key={`${d.id || 'digest'}-${act}-${idx}`} className="px-1.5 py-0.5 rounded sn-tone-success border text-[9.5px]">
                         {act}
                       </span>
                     ))}

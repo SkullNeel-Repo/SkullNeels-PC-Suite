@@ -1,5 +1,4 @@
-import React from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useRef } from 'react';
 import { ShieldAlert, ShieldPlus, X, SkipForward } from 'lucide-react';
 
 export default function SafetyCheckpointModal({
@@ -11,16 +10,49 @@ export default function SafetyCheckpointModal({
   onCancel,
   isCreating = false
 }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (isOpen) {
+      if (!dialog.open) {
+        try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+      }
+    } else if (dialog.open) {
+      dialog.returnValue = '';
+      dialog.close();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      if (isOpen) onCancel?.();
+    };
+    const handleCancel = (e) => {
+      if (isCreating) e.preventDefault();
+    };
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
+    };
+  }, [isOpen, isCreating, onCancel]);
+
   if (!isOpen) return null;
 
-  const modal = (
-    <div
-      role="dialog"
-      aria-modal="true"
+  return (
+    <dialog
+      ref={dialogRef}
+      closedby={isCreating ? 'none' : 'any'}
       aria-label="Safety Checkpoint Recommended"
-      className="fixed inset-0 bg-black/80 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
+      className="sn-modal-dialog chrono-popover rounded-2xl max-w-md w-[min(28rem,calc(100vw-2rem))] max-h-[88vh] p-0 text-slate-100 overflow-hidden font-sans border-t-2 border-t-[#ff5500]/70 shadow-[0_24px_70px_rgba(0,0,0,0.92)] m-auto"
     >
-      <div className="chrono-popover rounded-2xl max-w-md w-full max-h-[88vh] flex flex-col overflow-hidden font-sans border-t-2 border-t-[#ff5500]/70 shadow-[0_24px_70px_rgba(0,0,0,0.92)]">
+      <div className="flex flex-col max-h-[88vh]">
         {/* Header (Pinned) */}
         <div className="px-5 py-4 flex items-start justify-between border-b border-white/[0.08] shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
@@ -101,8 +133,6 @@ export default function SafetyCheckpointModal({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
-
-  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

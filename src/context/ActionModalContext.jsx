@@ -75,6 +75,16 @@ export function ActionModalProvider({ children, isAdmin, onRestartAdmin }) {
   }, []);
 
   useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     if (modalState.phase === 'completed' && modalState.completedAt) {
       setLastCompletedReport(modalState);
     }

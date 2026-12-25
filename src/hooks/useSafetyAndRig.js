@@ -299,13 +299,13 @@ export const FALLBACK_SAFETY_ENTRIES = {
     id: 'duplicate_hunter',
     category: 'Storage',
     subcategory: 'Duplicate Hunter',
-    title: 'Duplicate File Hunter (MD5 Verified)',
+    title: 'Duplicate File Hunter (SHA-256 Verified)',
     tier: 'caution',
     defaultSelected: false,
-    plainSummary: 'Matches files with identical byte sizes and MD5 hashes so extra copies can be deleted.',
+    plainSummary: 'Matches files with identical byte sizes and SHA-256 hashes so extra copies can be deleted.',
     expectedImpact: 'Safely identifies exact bit-for-bit duplicate copies inside user folders.',
     sideEffects: 'Deleting a file bypasses the Recycle Bin; keep at least one original copy.',
-    nativeMethod: 'Size pre-filter + streaming MD5 verification in user mode.',
+    nativeMethod: 'Size pre-filter + streaming SHA-256 verification in user mode.',
     chips: ['Irreversible']
   },
   orphan_shortcuts: {
@@ -969,17 +969,20 @@ export async function fetchSafetyMetadataOnce() {
 export async function fetchRigProfileOnce(forceRefresh = false) {
   if (cachedRigProfile && !forceRefresh) return cachedRigProfile;
   if (!rigPromise || forceRefresh) {
-    rigPromise = Promise.resolve(window.electronAPI?.getRigProfile?.())
+    const currentPromise = Promise.resolve(window.electronAPI?.getRigProfile?.())
       .then((res) => {
-        if (res && typeof res === 'object') {
+        if (rigPromise === currentPromise && res && typeof res === 'object') {
           cachedRigProfile = res;
         }
         return cachedRigProfile;
       })
       .catch(() => null)
       .finally(() => {
-        rigPromise = null;
+        if (rigPromise === currentPromise) {
+          rigPromise = null;
+        }
       });
+    rigPromise = currentPromise;
   }
   return rigPromise;
 }

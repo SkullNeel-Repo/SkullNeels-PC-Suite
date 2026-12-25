@@ -7,6 +7,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import Icon3D from '../Icon3D';
+import SafetyTierBadge from '../SafetyTierBadge';
 import { useActionModal } from '../../context/ActionModalContext';
 
 export default function SuiteProfileBackupCard({ onLog }) {
@@ -101,6 +102,11 @@ export default function SuiteProfileBackupCard({ onLog }) {
 
   return (
     <div data-search-target="checkpoints-profile-backup" className="chrono-plate rounded-2xl p-4 sm:p-5 space-y-4 border-t border-t-emerald-400/40">
+      <SafetyTierBadge
+        compact
+        tier="safe_recommended"
+        plainSummary="Exports/imports JSON configuration profiles only. Passwords, secrets, and Windows keys are never exported."
+      />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
         <div>
           <div className="flex items-center gap-2.5">

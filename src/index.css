@@ -899,6 +899,77 @@ dialog.sn-modal-dialog::backdrop {
   box-shadow: 0 0 0 2px rgba(var(--th-accent-rgb), 0.24), 0 6px 16px rgba(0, 0, 0, 0.5);
 }
 
+/* Semantic progress bar tracks & status tones (18-theme contrast-safe) */
+.sn-track {
+  background-color: rgba(148, 163, 184, 0.2);
+}
+.sn-tone-success {
+  background-color: rgba(6, 78, 59, 0.45);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+.sn-tone-info {
+  background-color: rgba(8, 51, 68, 0.45);
+  border-color: rgba(34, 211, 238, 0.45);
+  color: #a5f3fc;
+}
+.sn-tone-warn {
+  background-color: rgba(120, 53, 15, 0.45);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+.sn-tone-danger {
+  background-color: rgba(136, 19, 55, 0.45);
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #fecdd3;
+}
+.sn-tone-neutral {
+  background-color: rgba(15, 23, 42, 0.55);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: var(--text-secondary, #cbd5e1);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-track {
+  background-color: rgba(15, 23, 42, 0.14);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-tone-success {
+  background-color: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #065f46;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-tone-info {
+  background-color: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.45);
+  color: #075985;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-tone-warn {
+  background-color: #fef3c7;
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #92400e;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-tone-danger {
+  background-color: #ffe4e6;
+  border-color: rgba(225, 29, 72, 0.45);
+  color: #9f1239;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .sn-tone-neutral {
+  background-color: rgba(226, 232, 240, 0.88);
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #1e293b;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-black\/35, .bg-slate-900\/75, .bg-slate-950\/75, .bg-slate-950\/80, .bg-slate-950\/60) {
+  background-color: rgba(241, 245, 249, 0.92);
+  color: var(--text-primary);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.bg-amber-950\/20, .bg-amber-950\/55, .bg-amber-950\/65, .bg-amber-950, .bg-emerald-950, .bg-cyan-950\/65, .bg-rose-950) {
+  color: var(--text-primary);
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) :is(.text-amber-100, .text-emerald-100, .text-amber-200\/85, .text-amber-200\/90) {
+  color: #78350f;
+}
+:root:is([data-theme="white-ruby"], [data-theme="glass-clear-milk"], [data-theme="glass-mica-milk"]) .text-emerald-100 {
+  color: #065f46;
+}
+
 /* =========================================================================
    DOOMSDAY (LATVERIAN SEAL, MAGMA BASALT, CITADEL VAULT)
    ========================================================================= */

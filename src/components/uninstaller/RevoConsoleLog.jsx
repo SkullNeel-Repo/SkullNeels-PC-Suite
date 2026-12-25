@@ -24,7 +24,7 @@ export default function RevoConsoleLog({
       {logsExpanded && (
         <div className="px-5 pb-3 pt-1 max-h-32 overflow-y-auto font-mono text-[11px] space-y-1">
           {opLogs.map((l, idx) => (
-            <div key={idx} className="flex items-start space-x-2 leading-snug">
+            <div key={`${l.time}-${l.phase}-${idx}`} className="flex items-start space-x-2 leading-snug">
               <span className="text-slate-600 shrink-0">[{l.time}]</span>
               <span className={`uppercase font-bold shrink-0 ${
                 l.level === 'success' ? 'text-emerald-400' :

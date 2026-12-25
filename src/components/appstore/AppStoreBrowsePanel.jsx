@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Download,
@@ -13,6 +14,7 @@ import {
   HardDrive
 } from 'lucide-react';
 import AppBrandLogo from './AppBrandLogo';
+import SafetyTierBadge from '../SafetyTierBadge';
 import { APPSTORE_CATALOG } from '../../data/appStoreCatalog.mjs';
 
 function normalizeInstallInput(raw) {
@@ -258,6 +260,12 @@ export default React.memo(function AppStoreBrowsePanel({
 
   return (
     <div data-search-target="appstore-browse" className="space-y-4">
+      <SafetyTierBadge
+        compact
+        tier="safe_recommended"
+        plainSummary="Uses official Winget package IDs with exact hash verification where published. Review custom install paths before starting."
+      />
+
       {/* 1-Click Mandatory Runtimes Pack Section */}
       {showRuntimeSection && (
         <section className="chrono-plate rounded-2xl p-4 shadow-2xl space-y-3 border-t border-t-[#ff5500]/40">
@@ -605,7 +613,7 @@ export default React.memo(function AppStoreBrowsePanel({
       </section>
 
       {/* Install Options & Path Choice Modal */}
-      {installModalApp && (
+      {installModalApp && (typeof document !== 'undefined' ? createPortal(
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
           role="dialog"
@@ -762,8 +770,9 @@ export default React.memo(function AppStoreBrowsePanel({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
     </div>
   );
 });

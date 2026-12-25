@@ -490,7 +490,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
           </button>
 
           <button
-            onClick={loadCheckpoints}
+            onClick={() => loadCheckpoints(true)}
             disabled={isLoading}
             className="p-2 rounded-xl chrono-btn-subtle text-slate-400 hover:text-white transition cursor-pointer"
             title="Refresh history"
@@ -661,7 +661,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
         <div
           role="alertdialog"
           aria-labelledby="revert-all-guard-title"
-          className="chrono-plate rounded-2xl p-5 border-2 border-amber-500/70 bg-amber-950/20 shadow-2xl space-y-3"
+          className="chrono-plate rounded-2xl p-5 border-2 sn-tone-warn shadow-2xl space-y-3"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-500/25 pb-3">
             <div className="flex items-center space-x-2.5">
@@ -670,7 +670,7 @@ export default function CheckpointsTab({ onLog, isAdmin, embedded = false, autoP
                 <h4 id="revert-all-guard-title" className="text-xs font-extrabold text-white uppercase tracking-wider">
                   Confirm Rollback Dry-Run Preview
                 </h4>
-                <p className="text-xs text-amber-200/85">
+                <p className="text-xs opacity-90">
                   {revertPlan.reversibleCount} setting(s) will be restored to their captured pre-suite original baselines
                   {revertPlan.nonReversibleCount > 0 ? `, and ${revertPlan.nonReversibleCount} non-reversible shortcut entry(s) will be skipped.` : '.'}
                 </p>
