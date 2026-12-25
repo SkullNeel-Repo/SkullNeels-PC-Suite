@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { RefreshCw, Zap } from 'lucide-react';
 import SafetyCheckpointModal from '../components/SafetyCheckpointModal';
 import Icon3D from '../components/Icon3D';
 import SubTabBar from '../components/SubTabBar';
-import AdvancedToolsTab from './AdvancedToolsTab';
+import WifiKeysPanel from '../components/tools/WifiKeysPanel';
+import { useActionModal } from '../context/ActionModalContext';
+import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import { useNetworkTroubleshooter } from '../hooks/useNetworkTroubleshooter';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import NetworkRepairPanel from '../components/network/NetworkRepairPanel';
@@ -11,6 +13,154 @@ import SocketGuardPanel from '../components/network/SocketGuardPanel';
 import RouteDiagnosticsPanel from '../components/network/RouteDiagnosticsPanel';
 import LanScannerPanel from '../components/network/LanScannerPanel';
 import DNSChangerTab from './DNSChangerTab';
+
+function NetworkWifiKeysSection({ onLog, safety }) {
+  const { showToast } = useActionModal();
+  const [wifiData, setWifiData] = useState(() => getTabCache('tools:wifi')?.wifiData || { currentSsid: '', signalQuality: '', savedNetworks: [] });
+  const [revealedKeys, setRevealedKeys] = useState({});
+  const [visibleKeys, setVisibleKeys] = useState({});
+  const [revealingSsid, setRevealingSsid] = useState(null);
+  const [wifiKeyErrors, setWifiKeyErrors] = useState({});
+  const [copyStatus, setCopyStatus] = useState(null);
+  const [isWifiLoading, setIsWifiLoading] = useState(false);
+  const copyTimerRef = useRef(null);
+  const lastCopyAnnouncementRef = useRef('');
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const loadWifi = useCallback(async (force = true) => {
+    const cached = getTabCache('tools:wifi')?.wifiData;
+    if (force || !cached?.savedNetworks?.length) setIsWifiLoading(true);
+    try {
+      const data = await window.electronAPI?.getWifiProfilesAndKey?.(Boolean(force));
+      if (data) {
+        setWifiData(data);
+        if (force) {
+          setRevealedKeys({});
+          setVisibleKeys({});
+          setWifiKeyErrors({});
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsWifiLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadWifi(false);
+  }, [loadWifi]);
+
+  useEffect(() => {
+    if (wifiData.currentSsid || wifiData.savedNetworks?.length) {
+      patchTabCache('tools:wifi', { wifiData });
+    }
+  }, [wifiData]);
+
+  const revealSingleWifiKey = useCallback(async (ssid) => {
+    if (Object.prototype.hasOwnProperty.call(revealedKeys, ssid)) {
+      return revealedKeys[ssid];
+    }
+    setRevealingSsid(ssid);
+    setWifiKeyErrors((prev) => {
+      const next = { ...prev };
+      delete next[ssid];
+      return next;
+    });
+    try {
+      const res = await window.electronAPI?.revealWifiKey?.(ssid);
+      if (res && res.success) {
+        setRevealedKeys((prev) => ({ ...prev, [ssid]: res.password || 'None / Open' }));
+        return res.password || 'None / Open';
+      }
+      const errMsg = res?.error || 'Unable to reveal Wi-Fi key.';
+      setWifiKeyErrors((prev) => ({ ...prev, [ssid]: errMsg }));
+      return null;
+    } catch (e) {
+      setWifiKeyErrors((prev) => ({ ...prev, [ssid]: e?.message || 'Unable to reveal Wi-Fi key.' }));
+      return null;
+    } finally {
+      setRevealingSsid(null);
+    }
+  }, [revealedKeys]);
+
+  const toggleRevealKey = useCallback(async (ssid) => {
+    if (Object.prototype.hasOwnProperty.call(revealedKeys, ssid)) {
+      setVisibleKeys((prev) => ({ ...prev, [ssid]: !prev[ssid] }));
+      return;
+    }
+    const pwd = await revealSingleWifiKey(ssid);
+    if (pwd !== null) {
+      setVisibleKeys((prev) => ({ ...prev, [ssid]: true }));
+    }
+  }, [revealedKeys, revealSingleWifiKey]);
+
+  const getToggleKeyLabel = useCallback((isVisible) => (isVisible ? 'Hide Key' : 'Reveal Key'), []);
+
+  const announceCopyFeedback = useCallback((ssid, ok) => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    let label = ok ? 'Copied' : 'Copy failed';
+    if (label === lastCopyAnnouncementRef.current) {
+      label += '\u00A0';
+    }
+    lastCopyAnnouncementRef.current = label;
+    setCopyStatus({ ssid, ok, label });
+    copyTimerRef.current = setTimeout(() => {
+      setCopyStatus(null);
+    }, 2000);
+  }, []);
+
+  const copyPassword = useCallback(async (ssid) => {
+    const pwd = Object.prototype.hasOwnProperty.call(revealedKeys, ssid)
+      ? revealedKeys[ssid]
+      : await revealSingleWifiKey(ssid);
+    if (pwd == null) {
+      announceCopyFeedback(ssid, false);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(pwd);
+      announceCopyFeedback(ssid, true);
+    } catch {
+      const previousFocus = document.activeElement;
+      const field = Object.assign(document.createElement('textarea'), { value: pwd });
+      field.setAttribute('readonly', '');
+      field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+      document.body.append(field);
+      field.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } finally {
+        field.remove();
+        previousFocus?.focus?.({ preventScroll: true });
+      }
+      announceCopyFeedback(ssid, ok);
+    }
+  }, [announceCopyFeedback, revealedKeys, revealSingleWifiKey]);
+
+  return (
+    <WifiKeysPanel
+      wifiData={wifiData}
+      revealedKeys={revealedKeys}
+      visibleKeys={visibleKeys}
+      revealingSsid={revealingSsid}
+      wifiKeyErrors={wifiKeyErrors}
+      copyStatus={copyStatus}
+      isWifiLoading={isWifiLoading}
+      safety={safety}
+      onLog={onLog}
+      showToast={showToast}
+      onRefresh={() => loadWifi(true)}
+      onToggleRevealKey={toggleRevealKey}
+      onCopyPassword={copyPassword}
+      getToggleKeyLabel={getToggleKeyLabel}
+    />
+  );
+}
 
 export default function NetworkTroubleshootTab({ onLog, isAdmin, onRestartAdmin, initialSubTab = 'sockets', subTabKey = 0 }) {
   const net = useNetworkTroubleshooter({ onLog, isAdmin, initialSubTab, subTabKey });
@@ -166,7 +316,7 @@ export default function NetworkTroubleshootTab({ onLog, isAdmin, onRestartAdmin,
       )}
 
       {net.subTab === 'wifi' && (
-        <AdvancedToolsTab embedded sectionMode="wifi" onLog={onLog} isAdmin={isAdmin} />
+        <NetworkWifiKeysSection onLog={onLog} safety={resolveSafety('network_wifi_keys')} />
       )}
     </div>
   );

@@ -6,12 +6,17 @@ import LogDrawer from './components/LogDrawer';
 import { ForgedIconDefs } from './components/ForgedIcon';
 import { ActionModalProvider, useActionModal } from './context/ActionModalContext';
 import { ThemeProvider } from './context/ThemeContext';
-import ActionExecutionModal from './components/ActionExecutionModal';
-import CommandPaletteModal from './components/CommandPaletteModal';
-import UpdateModal from './components/UpdateModal';
+import RawActionExecutionModal from './components/ActionExecutionModal';
+import RawCommandPaletteModal from './components/CommandPaletteModal';
+import RawUpdateModal from './components/UpdateModal';
 import ThemeSignatureBackdrop from './components/ThemeSignatureBackdrop';
-import SystemOverviewTab from './tabs/SystemOverviewTab';
+import RawSystemOverviewTab from './tabs/SystemOverviewTab';
 import { patchTabCache } from './utils/tabDataCache';
+
+const ActionExecutionModal = React.memo(RawActionExecutionModal);
+const CommandPaletteModal = React.memo(RawCommandPaletteModal);
+const UpdateModal = React.memo(RawUpdateModal);
+const SystemOverviewTab = React.memo(RawSystemOverviewTab);
 
 const loadThemePickerModal = () => import('./components/ThemePickerModal');
 const loadCleanerHub = () => import('./tabs/CleanerHub');
@@ -673,6 +678,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
   const handleCloseCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
   const handleOpenUpdateModal = useCallback(() => setIsUpdateModalOpen(true), []);
   const handleCloseUpdateModal = useCallback(() => setIsUpdateModalOpen(false), []);
+  const handleOpenHudStudio = useCallback(() => navigateTo('gaming', 'hudstyles'), [navigateTo]);
   const handleToggleWeeklyCheck = useCallback((checked) => {
     handleUpdateTraySetting({ autoCheckUpdatesWeekly: checked });
   }, [handleUpdateTraySetting]);
@@ -977,7 +983,7 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
         onToggleNetOverlay={handleToggleNetOverlay}
         onOpenThemePicker={handleOpenThemePicker}
         onOpenCommandPalette={handleOpenCommandPalette}
-        onOpenHudStudio={() => navigateTo('gaming', 'hudstyles')}
+        onOpenHudStudio={handleOpenHudStudio}
         availableUpdate={updaterState.availableUpdate}
         onOpenUpdateModal={handleOpenUpdateModal}
         onCheckUpdates={handleCheckUpdates}

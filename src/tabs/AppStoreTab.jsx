@@ -100,14 +100,62 @@ export default function AppStoreTab({
   const [isInstallingStoreItem, setIsInstallingStoreItem] = useState(false);
   const [wingetProgress, setWingetProgress] = useState(null);
   const [loadingChangelogId, setLoadingChangelogId] = useState(null);
+  const progressThrottleTimerRef = useRef(null);
+  const pendingProgressRef = useRef(null);
+  const lastProgressTsRef = useRef(0);
+
+  const clearWingetProgress = useCallback(() => {
+    if (progressThrottleTimerRef.current) {
+      clearTimeout(progressThrottleTimerRef.current);
+      progressThrottleTimerRef.current = null;
+    }
+    pendingProgressRef.current = null;
+    lastProgressTsRef.current = 0;
+    setWingetProgress(null);
+  }, []);
 
   useEffect(() => {
+    const THROTTLE_MS = 120;
     const unsub = window.electronAPI?.onWingetProgress?.((prog) => {
-      if (prog && typeof prog === 'object') {
+      if (!prog || typeof prog !== 'object') return;
+      const now = Date.now();
+      const isBoundary =
+        prog.percent >= 100 ||
+        prog.stage === 'done' ||
+        prog.stage === 'error' ||
+        prog.stage === 'complete' ||
+        lastProgressTsRef.current === 0;
+      const elapsed = now - lastProgressTsRef.current;
+
+      pendingProgressRef.current = prog;
+
+      if (isBoundary || elapsed >= THROTTLE_MS) {
+        if (progressThrottleTimerRef.current) {
+          clearTimeout(progressThrottleTimerRef.current);
+          progressThrottleTimerRef.current = null;
+        }
+        lastProgressTsRef.current = now;
+        pendingProgressRef.current = null;
         setWingetProgress(prog);
+      } else if (!progressThrottleTimerRef.current) {
+        progressThrottleTimerRef.current = setTimeout(() => {
+          progressThrottleTimerRef.current = null;
+          if (!mountedRef.current) return;
+          const next = pendingProgressRef.current;
+          pendingProgressRef.current = null;
+          if (next) {
+            lastProgressTsRef.current = Date.now();
+            setWingetProgress(next);
+          }
+        }, Math.max(0, THROTTLE_MS - elapsed));
       }
     });
     return () => {
+      if (progressThrottleTimerRef.current) {
+        clearTimeout(progressThrottleTimerRef.current);
+        progressThrottleTimerRef.current = null;
+      }
+      pendingProgressRef.current = null;
       if (typeof unsub === 'function') unsub();
     };
   }, []);
@@ -283,9 +331,9 @@ export default function AppStoreTab({
       onLog?.({ title: `Install Error: ${app.name}`, type: 'error', message: errMsg });
     } finally {
       setIsInstallingStoreItem(false);
-      setWingetProgress(null);
+      clearWingetProgress();
     }
-  }, [handleOpenOfficialUrl, isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
+  }, [clearWingetProgress, handleOpenOfficialUrl, isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
 
   const handleInstallRuntimesPack = useCallback(async (packId = 'all') => {
     if (isInstallingStoreItem || updatingWingetId) return;
@@ -341,9 +389,9 @@ export default function AppStoreTab({
       onLog?.({ title: 'Runtime Setup Error', type: 'error', message: errMsg });
     } finally {
       setIsInstallingStoreItem(false);
-      setWingetProgress(null);
+      clearWingetProgress();
     }
-  }, [isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
+  }, [clearWingetProgress, isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
 
   const handleScanWinget = useCallback(async () => {
     if (isScanningWinget) return;
@@ -521,9 +569,9 @@ export default function AppStoreTab({
       showToast?.({ title: 'Update Error', statusLabel: 'ERROR', type: 'error', message: errMsg });
     } finally {
       setUpdatingWingetId(null);
-      setWingetProgress(null);
+      clearWingetProgress();
     }
-  }, [isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
+  }, [clearWingetProgress, isAdmin, isInstallingStoreItem, loadApps, onLog, showToast, updatingWingetId]);
 
   const handleAbortWinget = useCallback(async () => {
     try {
@@ -607,11 +655,11 @@ export default function AppStoreTab({
         } finally {
           signal?.removeEventListener?.('abort', abortListener);
           setUpdatingWingetId(null);
-          setWingetProgress(null);
+          clearWingetProgress();
         }
       }
     });
-  }, [isAdmin, isInstallingStoreItem, loadApps, outdatedApps, runActionModal, selectedWingetIds, showToast, updatingWingetId]);
+  }, [clearWingetProgress, isAdmin, isInstallingStoreItem, loadApps, outdatedApps, runActionModal, selectedWingetIds, showToast, updatingWingetId]);
 
   const personaSearchIndex = useMemo(() => {
     const map = new Map();

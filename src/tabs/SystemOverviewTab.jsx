@@ -14,17 +14,23 @@ import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import HealthWizardCard from '../components/overview/HealthWizardCard';
-import HardwareHealthCards from '../components/overview/HardwareHealthCards';
-import DecisionsTriagePanel from '../components/overview/DecisionsTriagePanel';
-import SemanticMatchPanel from '../components/overview/SemanticMatchPanel';
-import PowerWakeInspectorPanel from '../components/checkpoints/PowerWakeInspectorPanel';
-import UpdateDriverAdvisorPanel from '../components/checkpoints/UpdateDriverAdvisorPanel';
-import CrashDoctorPanel from '../components/checkpoints/CrashDoctorPanel';
 
+const HardwareHealthCards = lazy(() => import('../components/overview/HardwareHealthCards'));
+const DecisionsTriagePanel = lazy(() => import('../components/overview/DecisionsTriagePanel'));
+const SemanticMatchPanel = lazy(() => import('../components/overview/SemanticMatchPanel'));
+const PowerWakeInspectorPanel = lazy(() => import('../components/checkpoints/PowerWakeInspectorPanel'));
+const UpdateDriverAdvisorPanel = lazy(() => import('../components/checkpoints/UpdateDriverAdvisorPanel'));
+const CrashDoctorPanel = lazy(() => import('../components/checkpoints/CrashDoctorPanel'));
 const MaintenanceAlertsBar = lazy(() => import('../components/overview/MaintenanceAlertsBar'));
 const BottleneckAuditPanel = lazy(() => import('../components/overview/BottleneckAuditPanel'));
 const SystemHealthConfidenceCard = lazy(() => import('../components/overview/SystemHealthConfidenceCard'));
 const LiveCulpritPanel = lazy(() => import('../components/overview/LiveCulpritPanel'));
+
+function OverviewPanelFallback() {
+  return (
+    <div className="h-36 rounded-2xl chrono-plate opacity-60 animate-pulse" aria-busy="true" />
+  );
+}
 
 const OVERVIEW_SUBTABS = [
   { id: 'cockpit', label: 'Cockpit & Health', icon: 'overview' },
@@ -885,11 +891,15 @@ export default function SystemOverviewTab({
           </div>
 
           {/* Battery Health & Power Plan Intelligence */}
-          <HardwareHealthCards onSelectTab={onSelectTab} />
+          <Suspense fallback={<OverviewPanelFallback />}>
+            <HardwareHealthCards onSelectTab={onSelectTab} />
+          </Suspense>
 
           {/* Sleep / Wake Drain Inspector & Windows Driver Age Advisor */}
-          <PowerWakeInspectorPanel onLog={onLog} />
-          <UpdateDriverAdvisorPanel onLog={onLog} />
+          <Suspense fallback={<OverviewPanelFallback />}>
+            <PowerWakeInspectorPanel onLog={onLog} />
+            <UpdateDriverAdvisorPanel onLog={onLog} />
+          </Suspense>
           <Suspense fallback={null}>
             <BottleneckAuditPanel onSelectTab={onSelectTab} onLog={onLog} />
             <SystemHealthConfidenceCard onLog={onLog} />
@@ -903,14 +913,16 @@ export default function SystemOverviewTab({
           <Suspense fallback={null}>
             <LiveCulpritPanel onLog={onLog} />
           </Suspense>
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
-            <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
-            <SemanticMatchPanel
-              onSelectTab={onSelectTab}
-              onLog={onLog}
-            />
-          </div>
-          <CrashDoctorPanel onLog={onLog} />
+          <Suspense fallback={<OverviewPanelFallback />}>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+              <DecisionsTriagePanel onSelectTab={onSelectTab} onLog={onLog} />
+              <SemanticMatchPanel
+                onSelectTab={onSelectTab}
+                onLog={onLog}
+              />
+            </div>
+            <CrashDoctorPanel onLog={onLog} />
+          </Suspense>
         </div>
       )}
     </div>
