@@ -393,7 +393,7 @@ test('telemetry_native.cs implements shared EtwSessionState, orphan reaper, boun
   assert.match(cs, /int ptrSize = IntPtr\.Size;/);
 
   // MAHM/RTSS bounds + backoff
-  assert.match(cs, /h\.sig == 0x4D48414Du/);
+  assert.match(cs, /h\.sig == 0x4D41484Du/);
   assert.match(cs, /totalNeeded <= acc\.Capacity/);
   assert.match(cs, /_nextMahmProbeMs/);
   assert.match(cs, /_nextRtssProbeMs/);

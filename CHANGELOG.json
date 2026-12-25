@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.4.1",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.4.1 — Maintenance & Feature Release",
+      "changes": [
+        "Fixes MSI Afterburner MAHMSharedMemory magic signature (0x4D41484Du) so real CPU temperature reads >0C in sn_telemetry.exe and the HUD overlay, and includes the CI smoke-test SwiftShader software-GL, Overview heading, HUD cap, and reduced-motion fixes."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.4.0",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.4.0 — Maintenance & Feature Release",
