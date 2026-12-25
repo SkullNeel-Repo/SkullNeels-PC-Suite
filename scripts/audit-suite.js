@@ -12,7 +12,7 @@ const BINARY_EXTS = new Set([
   '.png', '.ico', '.avif', '.exe', '.dll', '.pdb', '.woff', '.woff2', '.ttf', '.eot', '.zip', '.7z', '.bin'
 ]);
 
-const EXPECTED_30_ICONS = [
+const EXPECTED_42_ICONS = [
   'overview',
   'cleaner',
   'general',
@@ -42,9 +42,22 @@ const EXPECTED_30_ICONS = [
   'checkpoints',
   'ledger_rollback',
   'diag_export',
-  'suite_update'
+  'suite_update',
+  'cpu_chip',
+  'gpu_card',
+  'motherboard',
+  'chassis_power',
+  'health_score',
+  'rig_studio_3d',
+  'smart_drive',
+  'triage_scorer',
+  'semantic_match',
+  'extensions',
+  'crash_doctor',
+  'settings'
 ];
-const EXPECTED_17_ICONS = EXPECTED_30_ICONS;
+const EXPECTED_30_ICONS = EXPECTED_42_ICONS;
+const EXPECTED_17_ICONS = EXPECTED_42_ICONS;
 
 const REQUIRED_PRIVILEGED_VALIDATED_CHANNELS = [
   'tools:deleteFilePermanently',
@@ -613,11 +626,11 @@ function checkCspAndAssets(rootDir = REPO_ROOT) {
     }
   }
 
-  // All 30 x 2-layer (chassis + core) 512x512 .avif 3D icons
+  // All 42 x 2-layer (chassis + core) 512x512 .avif 3D icons (84 files total)
   const iconsDir = path.join(rootDir, 'src', 'assets', 'icons-3d');
   let iconBytes = 0;
   let presentIcons = 0;
-  for (const name of EXPECTED_30_ICONS) {
+  for (const name of EXPECTED_42_ICONS) {
     let layersOk = true;
     for (const layer of ['chassis', 'core']) {
       const fileName = `${name}-${layer}.avif`;
@@ -1134,7 +1147,7 @@ if (require.main === module) {
   console.log(`[audit:all] PowerShell AST: ${sections.psAst.checkedCount} files parsed -> ${sections.psAst.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] BrowserWindow Posture: ${sections.browserSecurity.windowCount} windows (contextIsolation/!nodeIntegration/sandbox) -> ${sections.browserSecurity.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] IPC Parity & Validators: ${sections.ipcParity.invokeCount} invoke, ${sections.ipcParity.sendCount} send, ${sections.ipcParity.eventCount} events, ${sections.ipcParity.guardedCount} guarded -> ${sections.ipcParity.ok ? 'PASS' : 'FAIL'}`);
-  console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/30 2-layer AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
+  console.log(`[audit:all] Offline CSP & Assets: ${sections.cspAssets.presentIcons}/${EXPECTED_42_ICONS.length} 2-layer AVIF icons (${(sections.cspAssets.iconBytes / 1024).toFixed(1)} KB) -> ${sections.cspAssets.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Schemas & Native PE/SHA-256: ${sections.schemasNative.advisoryCount} advisories, ${sections.schemasNative.releaseCount} releases, sha256=${sections.schemasNative.binarySha256.slice(0, 16)}... -> ${sections.schemasNative.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Secrets & Personal Path Scan: ${sections.privacySecrets.scannedFiles} text files scanned -> ${sections.privacySecrets.ok ? 'PASS' : 'FAIL'}`);
   console.log(`[audit:all] Release Consistency: v${sections.releaseConsistency.pkgVersion} (tag=${sections.releaseConsistency.tagName || 'branch'}) -> ${sections.releaseConsistency.ok ? 'PASS' : 'FAIL'}`);
@@ -1152,6 +1165,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  EXPECTED_42_ICONS,
   EXPECTED_30_ICONS,
   EXPECTED_17_ICONS,
   REQUIRED_PRIVILEGED_VALIDATED_CHANNELS,

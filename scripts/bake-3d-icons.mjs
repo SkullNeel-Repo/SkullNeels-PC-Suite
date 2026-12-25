@@ -1,7 +1,7 @@
 /**
  * Build-Time 2-Layer 3D Studio Icon Baker (Concept A — Forged Horology & Machined Aerospace)
  *
- * Bakes all 30 unique 1:1 category, subcategory & action icons using headless Electron
+ * Bakes all unique 1:1 category, subcategory & action icons (currently 42 / 84 AVIFs) using headless Electron
  * (Three.js WebGPURenderer + AgXToneMapping + RoomEnvironment + micro-brushed textures)
  * into 2 theme-reactive layers encoded as crisp 512x512 10-bit 4:4:4 transparent AVIFs:
  *   - src/assets/icons-3d/<id>-chassis.avif : neutral studio steel structural hardware
@@ -12,6 +12,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -365,7 +366,7 @@ async function runBake() {
     app.on('window-all-closed', () => app.quit());
   `;
 
-  const tmpRunner = path.join(ROOT, '.tmp-bake-icons-runner.cjs');
+  const tmpRunner = path.join(os.tmpdir(), `sn-bake-icons-runner-${process.pid}.cjs`);
   fs.writeFileSync(tmpRunner, runnerCode, 'utf8');
 
   let child = null;
@@ -381,7 +382,7 @@ async function runBake() {
 
     const pngMap = await Promise.race([finishedPromise, childExitPromise, timeoutPromise]);
 
-    // Remove obsolete single-layer .avif files so OUT_DIR only holds current 60 2-layer AVIFs
+    // Remove obsolete single-layer .avif files so OUT_DIR only holds current 2-layer AVIFs
     const expectedFiles = new Set();
     for (const id of ICON_NAMES) {
       expectedFiles.add(`${id}-chassis.avif`);
@@ -435,7 +436,7 @@ async function runBake() {
       console.log(`[bake:icons3d] Baked ${id} (512 + 128 chassis + core)`);
     }
 
-    console.log(`[bake:icons3d] Completed ${ICON_NAMES.length} 2-layer icons. 512px: ${(totalBytes / 1024).toFixed(1)} KB, 128px UI tier: ${(total128Bytes / 1024).toFixed(1)} KB`);
+    console.log(`[bake:icons3d] Completed ${ICON_NAMES.length} 2-layer icons (${ICON_NAMES.length * 2} AVIFs). 512px: ${(totalBytes / 1024).toFixed(1)} KB, 128px UI tier: ${(total128Bytes / 1024).toFixed(1)} KB`);
   } finally {
     try { child?.kill(); } catch {}
     server.close();

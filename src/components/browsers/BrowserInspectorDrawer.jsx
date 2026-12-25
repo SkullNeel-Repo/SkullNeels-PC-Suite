@@ -88,10 +88,10 @@ export default function BrowserInspectorDrawer({
 
   if (!browser) return null;
 
-  const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
-  const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0b111b] text-slate-100';
-  const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
-  const rowHoverCls = isLight ? 'hover:bg-slate-50' : 'hover:bg-white/[0.03]';
+  const borderCls = 'border-white/[0.08]';
+  const surfaceCls = 'chrono-plate text-white';
+  const mutedCls = 'text-slate-400';
+  const rowHoverCls = 'hover:bg-white/[0.03]';
 
   const fixableFindings = (browser.findings || []).filter((f) => f.safeAutoFix);
   const categoryItems = (browser.optimizations || []).filter((item) => item.category === subTab);

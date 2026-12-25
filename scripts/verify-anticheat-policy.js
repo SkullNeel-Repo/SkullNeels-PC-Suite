@@ -2,7 +2,8 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const TARGET_DIRS = ['electron', 'src', 'build'];
+const TARGET_DIRS = ['electron', 'src', 'build', 'scripts'];
+const ROOT_SCAN_EXTENSIONS = new Set(['.bat', '.cmd', '.ts']);
 const DRIVER_SCAN_DIRS = ['electron', 'src', 'build', 'public'];
 
 const TEXT_EXTENSIONS = new Set([
@@ -13,6 +14,7 @@ const TEXT_EXTENSIONS = new Set([
 const EXCLUDED_PREFIXES = [
   'anti_cheat_policy.md',
   'scripts/verify-anticheat-policy.js',
+  'scripts/audit-suite.js',
   'tests/',
   'node_modules/',
   'dist/',
@@ -255,6 +257,18 @@ function verifyAntiCheatPolicy(rootDir = REPO_ROOT) {
     }
   }
 
+  // Also scan root .bat/.cmd/.ts scripts (narrow allowlist via EXCLUDED_PREFIXES)
+  for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (!ent.isFile()) continue;
+    const ext = path.extname(ent.name).toLowerCase();
+    if (!ROOT_SCAN_EXTENSIONS.has(ext)) continue;
+    const rel = ent.name;
+    if (isExcludedRelPath(rel)) continue;
+    scannedFiles++;
+    const text = fs.readFileSync(path.join(rootDir, ent.name), 'utf8');
+    violations.push(...scanContent(text, rel));
+  }
+
   verifyOverlayIsolation(rootDir, violations);
   verifyGuardWiring(rootDir, violations);
   verifyNativeRegexParity(rootDir, violations);
@@ -275,7 +289,7 @@ if (require.main === module) {
     }
     process.exit(1);
   }
-  console.log(`[verify:ac] PASSED: 0 policy violations across ${result.scannedFiles} scanned files in electron/, src/, and build/.`);
+  console.log(`[verify:ac] PASSED: 0 policy violations across ${result.scannedFiles} scanned files in electron/, src/, build/, scripts/, and root .bat/.ts.`);
   process.exit(0);
 }
 

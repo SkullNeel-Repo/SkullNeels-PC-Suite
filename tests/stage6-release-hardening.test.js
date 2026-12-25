@@ -414,9 +414,10 @@ test('GitHub Actions CI workflow (.github/workflows/ci.yml) covers build, verify
   assert.match(yml, /npm ci/);
   assert.match(yml, /npm run verify:ac/);
   assert.match(yml, /npm test/);
-  assert.match(yml, /npm run build/);
+  assert.match(yml, /npm run build:native/);
+  assert.match(yml, /npx vite build|npm run build/);
   assert.match(yml, /startsWith\(github\.ref,\s*'refs\/tags\/v'\)/);
-  assert.match(yml, /npm run dist:installer/);
+  assert.match(yml, /npx electron-builder --win nsis --x64 --publish never|npm run dist:installer/);
   assert.match(yml, /verify-signatures\.ps1/);
   assert.match(yml, /SHA256SUMS\.txt/);
   assert.match(yml, /action-gh-release/);

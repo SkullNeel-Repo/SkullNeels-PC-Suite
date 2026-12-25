@@ -38,8 +38,10 @@ function isAllowedMsSettingsUri(uri) {
 /**
  * Pure read-only analyzer for the Display, Input & Latency Stack checklist.
  * Never alters settings automatically and honestly marks hidden values as `null` / "Unavailable".
+ * @param {Record<string, any>} [raw]
  */
 function analyzeDisplayLatencyStack(raw = {}) {
+  /** @type {Record<string, any>} */
   const input = raw && typeof raw === 'object' ? raw : {};
   const items = [];
 

@@ -41,7 +41,7 @@ A **100% user-mode**, anti-cheat-safe Windows desktop optimization, maintenance,
 - **Restore Points & Atomic Config Ledger:** Creates Windows System Protection restore points and tracks original baselines before suite changes (`suite_config_ledger.json` + `.bak` atomic recovery) for 1-click per-item rollback or guarded **Revert All Suite Changes**.
 
 ### 7. Real-Time Telemetry HUDs, 18 Themes & Verified Self-Updater
-- **User-Mode Telemetry & 4-Corner HUDs:** Present ETW 1,500-sample frame-time ring buffer (`FPS`, `1% Low`, `0.1% Low`, `Frame Time ms`), ACPI/NVML/MAHM sensors, customizable corner anchoring, opacity (`40%–100%`), metric checkboxes, `Alt+Shift+O` global hotkey, and `0%` CPU idle when hidden.
+- **User-Mode Telemetry & 4-Corner HUDs:** Present ETW 2,048-sample frame-time ring buffer (`RING_CAP=2048`: `FPS`, `1% Low`, `0.1% Low`, `Frame Time ms`), ACPI/NVML/MAHM sensors, customizable corner anchoring, opacity (`40%–100%`), metric checkboxes, `Alt+Shift+O` global hotkey, and `0%` CPU idle when hidden.
 - **18 Bundled Offline Themes:** Instant live switching across dark, metallic, glass, and light themes (`Forged Carbon`, `White Ruby`, `Glass Clear Milk`, `Doomsday`, `Marvel Heroes`, etc.) with bundled `@fontsource/*` typography and strict offline CSP.
 - **Stable-Only Self-Updater (`updater.js`):** Queries GitHub `releases/latest` (8s timeout, strictly rejecting drafts and pre-releases), delivers game-aware dual notifications (in-app header badge/banner + single AUMID-safe desktop notification deferred when `d3dFullscreen === true`), enforces an HTTPS host allowlist across redirects, verifies `*Setup*x64*.exe` against `SHA256SUMS.txt` via `crypto.timingSafeEqual` (deleting tampered files immediately), and shows Before/After changelogs via bundled [`CHANGELOG.json`](CHANGELOG.json).
 
@@ -59,7 +59,7 @@ Run the automated policy gate and unit/security test suite anytime:
 # Static anti-cheat & integrity policy gate
 npm run verify:ac
 
-# Full automated test suite (Stages 0–8)
+# Full automated test suite (53 test suites)
 npm test
 ```
 
@@ -70,7 +70,7 @@ npm test
 - **Authenticode Signing & WDSI:** See [`SIGNING.md`](SIGNING.md) for configuring Certum (`WIN_CERT_SHA1`), PFX (`CSC_LINK` / `CSC_KEY_PASSWORD`), or SignPath CI signing, post-sign `sn_telemetry.sha256` synchronization (`scripts/sign-windows.js`), signature verification (`scripts/verify-signatures.ps1`), and Microsoft WDSI submission guidance.
 - **Verifying Downloads & Windows SmartScreen:** Every GitHub Release publishes `SHA256SUMS.txt` and `sbom.cdx.json` with GitHub build provenance attestation. Before running an unsigned community build if SmartScreen prompts **"Windows protected your PC"**, verify the installer checksum matches `SHA256SUMS.txt`:
   ```powershell
-  Get-FileHash .\SkullNeels-PC-Suite-Setup-2.3.0-x64.exe -Algorithm SHA256
+  Get-FileHash .\SkullNeels-PC-Suite-Setup-2.3.2-x64.exe -Algorithm SHA256
   ```
 - **Update Advisories Feed:** [`advisories/update-advisories.json`](advisories/update-advisories.json) ships bundled `hold_off` and `caution` package rules (schema v1) alongside remote advisory checks.
 

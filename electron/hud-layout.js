@@ -1,7 +1,9 @@
+/** @type {Record<string, any>} */
 let electronMod = {};
 try {
   electronMod = require('electron');
 } catch {}
+/** @type {Record<string, any>} */
 const electronApi = (electronMod && typeof electronMod === 'object') ? electronMod : {};
 const { screen, nativeImage, BrowserWindow, ipcMain, powerMonitor } = electronApi;
 const path = require('path');
@@ -826,6 +828,7 @@ function logHudWarning(deps, msg) {
  * Shared standalone HUD BrowserWindow lifecycle controller:
  * manages window creation (sandbox: true, focusable: false, setIgnoreMouseEvents(true)),
  * display change listeners, hud:resize IPC, opacity, 4-corner anchoring, and render-process-gone recovery.
+ * @param {Record<string, any>} [opts]
  */
 function createHudWindowController({
   hudKey,
@@ -838,13 +841,13 @@ function createHudWindowController({
   getOpacity = () => DEFAULT_HUD_OPACITY,
   getMargins = () => ({ marginX: 14, marginY: 12 }),
   shouldBeVisible = () => false,
-  onDomReady = () => {},
-  onVisible = () => {},
-  onResetState = () => {},
-  onHudHwndChange = () => {},
-  onCrashLoopExhausted = () => {},
-  getDisplayPayload = () => null,
-  deps = {}
+  onDomReady = /** @type {(...args: any[]) => any} */ (() => {}),
+  onVisible = /** @type {(...args: any[]) => any} */ (() => {}),
+  onResetState = /** @type {(...args: any[]) => any} */ (() => {}),
+  onHudHwndChange = /** @type {(...args: any[]) => any} */ (() => {}),
+  onCrashLoopExhausted = /** @type {(...args: any[]) => any} */ (() => {}),
+  getDisplayPayload = /** @type {(...args: any[]) => any} */ (() => null),
+  deps = /** @type {Record<string, any>} */ ({})
 } = {}) {
   const WinCtor = deps.BrowserWindow || BrowserWindow;
   const ipc = deps.ipcMain || ipcMain;

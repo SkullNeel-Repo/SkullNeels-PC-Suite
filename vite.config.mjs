@@ -6,10 +6,16 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: './',
   server: {
-    host: '0.0.0.0',
+    host: process.env.HOST || '127.0.0.1',
     port: 3000,
     strictPort: false,
-    allowedHosts: true,
+    ...(process.env.VITE_ALLOWED_HOSTS
+      ? {
+          allowedHosts: process.env.VITE_ALLOWED_HOSTS.split(',')
+            .map((h) => h.trim())
+            .filter(Boolean)
+        }
+      : {}),
     hmr: process.env.DISABLE_HMR === 'true' ? false : undefined
   },
   build: {

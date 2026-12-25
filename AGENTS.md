@@ -1,7 +1,7 @@
 # SkullNeel's PC Suite — Workspace Rules
 
 ## Project Identity
-- **App**: `SkullNeel's PC Suite` (`package.json`: `skullneels-pc-suite`, v1.2.0)
+- **App**: `SkullNeel's PC Suite` (`package.json`: `skullneels-pc-suite`, v2.3.2)
 - **Stack**: Electron 45 + React 19 + Vite 8 + Tailwind CSS v4 + C# `sn_telemetry.exe` user-mode telemetry helper (`csc.exe` / .NET 4.x).
 - **Target**: Windows x64 (`highestAvailable`, NSIS & portable builds via `electron-builder`).
 
@@ -28,8 +28,9 @@
 ## Token & Quota Discipline
 - **Read `.agents/PROJECT_MAP.md` first** on new sessions instead of scanning the full repo.
 - **Large files (>35 KB)**: Never load whole files unnecessarily. Use search/grep (`Select-String`) + targeted line-range reads on:
-  - `electron/engines/`: `telemetry_native.cs` (66.6 KB), `network.js` (63.8 KB), `uninstaller.js` (62.5 KB), `cleaner.js` (55.9 KB), `optimizer.js` (41.9 KB)
-  - `src/`: `NetworkTroubleshootTab.jsx` (72.8 KB), `DNSChangerTab.jsx` (64.0 KB), `AdvancedToolsTab.jsx` (60.3 KB), `RevoUninstallerModal.jsx` (52.2 KB), `index.css` (44.8 KB), `SpeedtestTab.jsx` (41.4 KB)
+  - `electron/`: `main.js` (77.5 KB), `ipc-validator.js` (72.9 KB), `tray.js` (56.8 KB), `hud-layout.js` (51.8 KB), `ipc-extended-routes.js` (39.9 KB)
+  - `electron/engines/`: `optimizer.js` (151.0 KB), `telemetry_native.cs` (126.8 KB), `updater.js` (104.3 KB), `game-profiles.js` (98.1 KB), `cleaner.js` (94.3 KB), `network.js` (79.1 KB), `uninstaller.js` (75.5 KB), `winget-updater.js` (66.8 KB), `safety-metadata.js` (64.8 KB), `scheduler.js` (61.7 KB), `speedtest.js` (48.2 KB), `browser-optimizer.js` (46.0 KB), `tools.js` (41.7 KB)
+  - `src/`: `index.css` (156.0 KB), `SpeedtestTab.jsx` (54.7 KB), `App.jsx` (53.7 KB)
 - **Focused iteration**: While developing a stage, run only that stage's `node --test tests/<stage>.test.js`. Run full `npm test && npm run build` once at stage completion via `/git-sync-gate`.
 - **Selective native rebuild**: Only run `npm run build:native` when `electron/engines/telemetry_native.cs` or `electron/engines/telemetry-service.js` changed.
 - **No deprecated workflows**: Do not create `.agents/workflows/` files; use `.agents/skills/` and `.agents/rules/`.

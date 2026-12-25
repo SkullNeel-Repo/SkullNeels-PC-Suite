@@ -10,7 +10,11 @@ import {
   ChevronDown,
   AlertTriangle,
   CheckCircle2,
-  Ban
+  Ban,
+  Cpu,
+  HardDrive,
+  Loader2,
+  X
 } from 'lucide-react';
 import AppBrandLogo from '../components/appstore/AppBrandLogo';
 import Icon3D from '../components/Icon3D';
@@ -66,7 +70,9 @@ export default function BrowsersTab({ onLog }) {
   const [restartPrompt, setRestartPrompt] = useState(null);
 
   const pushLog = useCallback((msg, type = 'info') => {
-    try { onLog?.(msg, type); } catch {}
+    try {
+      onLog?.({ title: 'Browser Optimizer', type, message: msg });
+    } catch {}
   }, [onLog]);
 
   const runScan = useCallback(async () => {
@@ -456,19 +462,15 @@ export default function BrowsersTab({ onLog }) {
     setRestartPrompt((cur) => cur ? { ...cur, step: 'done', summaryText } : null);
   }, [applyLocalPresetState, restartPrompt, runScan]);
 
-  const borderCls = isLight ? 'border-slate-300/70' : 'border-white/[0.08]';
-  const surfaceCls = 'chrono-plate';
-  const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
-
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 pb-10 font-sans">
       {/* Page Header & Primary Preset Controls */}
       <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/[0.08] pb-4">
-        <div className="flex items-start gap-3 min-w-0">
-          <Icon3D name="browser" size={34} active className="shrink-0 mt-0.5" />
+        <div className="flex items-center space-x-3 min-w-0">
+          <Icon3D name="browser" size={34} active className="shrink-0" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-extrabold uppercase tracking-wider text-white">
+              <h2 className="text-base font-extrabold uppercase tracking-wider text-white font-sans">
                 Browser Optimizer &amp; Fault Doctor
               </h2>
               {scannedAt && (
@@ -477,16 +479,9 @@ export default function BrowsersTab({ onLog }) {
                 </span>
               )}
             </div>
-            <p className={`mt-0.5 text-xs ${mutedCls}`}>
+            <p className="mt-0.5 text-xs text-slate-400">
               Credibility-verified RAM, CPU, and GPU optimization with safe rollback across all installed Chromium and Gecko browsers.
             </p>
-            <div className="mt-2">
-              <SafetyTierBadge
-                compact
-                tier="safe_recommended"
-                plainSummary="Uses official per-user browser policies with Config Ledger rollback. Never force-closes running browsers silently."
-              />
-            </div>
           </div>
         </div>
 
@@ -535,6 +530,13 @@ export default function BrowsersTab({ onLog }) {
         </div>
       </header>
 
+      {/* Policy / Safety Strip */}
+      <SafetyTierBadge
+        compact
+        tier="safe_recommended"
+        plainSummary="Uses official per-user browser policies with Config Ledger rollback. Never force-closes running browsers silently."
+      />
+
       {/* Inline Feedback Notice */}
       {statusNotice && (
         <div
@@ -563,33 +565,56 @@ export default function BrowsersTab({ onLog }) {
       {/* Summary KPI Strip */}
       <section
         aria-label="Browser resource summary"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3.5"
       >
-        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
-          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Active Browser RAM</p>
-          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-white">{formatRamMb(totals.totalRamMb)}</p>
-          <p className={`mt-1 text-[11px] font-mono tabular-nums ${mutedCls}`}>
+        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Active Browser RAM</p>
+            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-[#ff5500]">
+              <Cpu className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatRamMb(totals.totalRamMb)}</p>
+          <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-400">
             {totals.runningCount} running · {totals.totalProcesses} processes
           </p>
         </div>
-        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
-          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Reclaimable Cache</p>
-          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-cyan-300">{formatBytes(totals.reclaimableBytes)}</p>
-          <p className={`mt-1 text-[11px] font-mono ${mutedCls}`}>HTTP, Code, GPU/Dawn &amp; SW caches</p>
+
+        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Reclaimable Cache</p>
+            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-sky-400">
+              <HardDrive className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatBytes(totals.reclaimableBytes)}</p>
+          <p className="mt-1 text-[11px] font-mono text-slate-400">HTTP, Code, GPU/Dawn &amp; SW caches</p>
         </div>
-        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
-          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Detected Faults</p>
-          <p className={`mt-1.5 text-2xl font-black tracking-tight tabular-nums ${totals.criticalFaults > 0 ? 'text-rose-400' : totals.totalFaults > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+
+        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Detected Faults</p>
+            <span className={`p-1.5 rounded-lg border ${totals.criticalFaults > 0 ? 'sn-tone-danger' : totals.totalFaults > 0 ? 'sn-tone-warn' : 'sn-tone-success'}`}>
+              {totals.totalFaults > 0 ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+            </span>
+          </div>
+          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">
             {totals.totalFaults}
           </p>
-          <p className={`mt-1 text-[11px] font-mono ${mutedCls}`}>
+          <p className="mt-1 text-[11px] font-mono text-slate-400">
             {totals.totalFaults === 0 ? 'All inspected configs healthy' : 'Open a browser to Scan & Fix'}
           </p>
         </div>
-        <div className="chrono-well rounded-2xl p-4 border border-white/[0.07]">
-          <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedCls}`}>Managed Rollback Entries</p>
-          <p className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-white">{totals.managedChanges}</p>
-          <p className={`mt-1 text-[11px] font-mono tabular-nums ${mutedCls}`}>
+
+        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Rollback Entries</p>
+            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-emerald-400">
+              <RotateCcw className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{totals.managedChanges}</p>
+          <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-400">
             {totals.safeCount} Safe Balanced · {totals.proCount} Pro Mode
           </p>
         </div>
@@ -623,80 +648,89 @@ export default function BrowsersTab({ onLog }) {
           })}
         </div>
 
-        <label className="relative flex items-center sm:w-64">
-          <Search className={`pointer-events-none absolute left-3 h-3.5 w-3.5 ${mutedCls}`} />
+        <div className="relative flex items-center sm:w-64">
+          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter browsers..."
             aria-label="Filter browsers by name or family"
-            className="h-9 w-full rounded-xl sn-input pl-8 pr-3 text-xs font-mono"
+            className="h-9 w-full rounded-xl sn-input pl-8 pr-8 text-xs font-mono"
           />
-        </label>
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear browser search"
+              className="absolute right-2.5 p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Browser List (Clean Single-Elevation Rows) */}
+      {/* Browser List (Suite Chrono Cards) */}
       {loading ? (
-        <div className="space-y-3" aria-busy="true" aria-label="Scanning installed browsers">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className={`h-24 rounded-2xl border animate-pulse ${surfaceCls} ${borderCls}`} />
-          ))}
+        <div className="chrono-plate rounded-2xl border border-white/[0.08] p-10 flex flex-col items-center justify-center gap-3 text-slate-400" aria-busy="true" aria-label="Scanning installed browsers">
+          <Loader2 className="h-6 w-6 animate-spin text-[#ff5500]" />
+          <p className="text-xs font-mono uppercase tracking-wider">Scanning installed Chromium &amp; Gecko browsers...</p>
         </div>
       ) : filteredBrowsers.length === 0 ? (
-        <div className={`rounded-2xl border p-12 text-center ${surfaceCls} ${borderCls}`}>
-          <p className="text-sm font-medium">No matching installed browsers found</p>
-          <p className={`mt-1 text-xs ${mutedCls}`}>
+        <div className="chrono-plate rounded-2xl border border-white/[0.08] p-12 text-center">
+          <p className="text-sm font-bold text-white">No matching installed browsers found</p>
+          <p className="mt-1 text-xs text-slate-400">
             Try clearing your search filter or run Scan All to check standard install locations.
           </p>
           <button
             type="button"
             onClick={() => { setFilter('all'); setSearchQuery(''); runScan(); }}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border sn-tone-info px-4 py-2 text-[11px] font-mono font-bold uppercase tracking-wider hover:brightness-110 transition cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Re-Scan Browsers
           </button>
         </div>
       ) : (
-        <div className={`divide-y rounded-2xl border overflow-hidden ${surfaceCls} ${borderCls}`}>
+        <div className="space-y-3">
           {filteredBrowsers.map((b) => {
             const faults = b.health?.totalFaults || 0;
-            const statusTone = b.health?.criticalCount > 0
-              ? (isLight ? 'text-red-700' : 'text-red-400')
+            const faultToneCls = b.health?.criticalCount > 0
+              ? 'sn-tone-danger'
               : faults > 0
-                ? (isLight ? 'text-amber-700' : 'text-amber-400')
-                : (isLight ? 'text-emerald-700' : 'text-emerald-400');
+                ? 'sn-tone-warn'
+                : 'sn-tone-success';
 
             return (
               <div
                 key={b.id}
-                className={`flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between transition-colors ${isLight ? 'hover:bg-slate-50/90' : 'hover:bg-white/[0.025]'}`}
+                className="chrono-plate rounded-2xl border border-white/[0.08] p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between transition-colors hover:border-white/[0.16]"
               >
-                <div className="flex items-start gap-4 min-w-0">
-                  <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.04]'}`}>
-                    <AppBrandLogo name={b.name} size={30} />
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl chrono-well border border-white/[0.08]">
+                    <AppBrandLogo name={b.name} size={28} />
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold tracking-tight">{b.name}</h2>
-                      <span className={`text-xs ${mutedCls}`}>
-                        {b.family === 'gecko' ? 'Gecko' : 'Chromium'} · {formatPolicySupportLabel(b.policySupport)}
+                      <h3 className="text-sm font-bold tracking-tight text-white">{b.name}</h3>
+                      <span className="chrono-badge chrono-well border border-white/[0.08] text-slate-300 font-mono">
+                        {b.family === 'gecko' ? 'GECKO' : 'CHROMIUM'}
+                      </span>
+                      <span className="chrono-badge chrono-well border border-white/[0.08] text-slate-400 font-mono">
+                        {formatPolicySupportLabel(b.policySupport)}
+                      </span>
+                      <span className={`chrono-badge border font-mono ${faultToneCls}`}>
+                        {faults > 0 ? `${faults} FAULT${faults === 1 ? '' : 'S'}` : 'HEALTHY'}
                       </span>
                     </div>
-                    <p className={`mt-1 text-xs flex flex-wrap items-center gap-1.5 tabular-nums ${mutedCls}`}>
-                      <span className={b.isRunning ? (isLight ? 'text-emerald-700 font-medium' : 'text-emerald-400 font-medium') : ''}>
-                        {b.isRunning ? `Running (${b.metrics.processCount} procs · ${formatRamMb(b.metrics.ramMb)})` : 'Closed'}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-400">
+                      <span className={b.isRunning ? 'text-emerald-400 font-semibold' : ''}>
+                        {b.isRunning ? `Running · ${b.metrics.processCount} procs · ${formatRamMb(b.metrics.ramMb)}` : 'Closed'}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatBytes(b.totalCacheBytes)} cache</span>
-                      <span aria-hidden="true">·</span>
-                      <span className={statusTone}>
-                        {faults > 0 ? `${faults} fault(s)` : 'Healthy'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatPresetLabel(b.activePreset)}</span>
-                    </p>
+                      <span>Cache: <strong className="text-slate-200">{formatBytes(b.totalCacheBytes)}</strong></span>
+                      <span>Profile: <strong className="text-slate-200">{formatPresetLabel(b.activePreset)}</strong></span>
+                    </div>
                   </div>
                 </div>
 
@@ -707,7 +741,7 @@ export default function BrowsersTab({ onLog }) {
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleRequestApplyPreset(b, 'safe_balanced')}
-                        className={`px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
+                        className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl border transition cursor-pointer whitespace-nowrap disabled:opacity-45 ${
                           b.activePreset === 'safe_balanced'
                             ? 'sn-tone-success'
                             : 'chrono-btn-subtle text-slate-300 hover:text-white'
@@ -719,7 +753,7 @@ export default function BrowsersTab({ onLog }) {
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleRequestApplyPreset(b, 'pro')}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border transition cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl border transition cursor-pointer whitespace-nowrap disabled:opacity-45 ${
                           b.activePreset === 'pro'
                             ? 'sn-tone-warn'
                             : 'sn-tone-info hover:brightness-110'
@@ -736,7 +770,7 @@ export default function BrowsersTab({ onLog }) {
                       type="button"
                       disabled={Boolean(busyKey)}
                       onClick={() => handleFixFaults(b, (b.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg border sn-tone-warn hover:brightness-110 transition cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl border sn-tone-warn hover:brightness-110 transition cursor-pointer whitespace-nowrap disabled:opacity-45"
                     >
                       <Wrench className="h-3 w-3" />
                       <span>Fix</span>
@@ -747,7 +781,7 @@ export default function BrowsersTab({ onLog }) {
                     type="button"
                     onClick={() => setSelectedBrowserId(b.id)}
                     aria-label={`Inspect and configure ${b.name}`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-mono font-bold uppercase tracking-wider rounded-lg chrono-btn-subtle text-slate-200 hover:text-white transition cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl chrono-btn-subtle text-slate-200 hover:text-white transition cursor-pointer whitespace-nowrap"
                   >
                     <span>Configure</span>
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -761,25 +795,28 @@ export default function BrowsersTab({ onLog }) {
 
       {/* Transparency Drawer: Rejected Unsafe / Deprecated Tweaks */}
       {rejectedTweaks.length > 0 && (
-        <section className={`rounded-2xl border ${surfaceCls} ${borderCls}`}>
+        <section className="chrono-plate rounded-2xl border border-white/[0.08] overflow-hidden">
           <button
             type="button"
             aria-expanded={showRejected}
             onClick={() => setShowRejected((v) => !v)}
-            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
+            className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
           >
-            <div className="flex items-center gap-2.5 text-sm font-medium">
-              <Ban className={`h-4 w-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
-              <span>What We Intentionally Rejected ({rejectedTweaks.length} unsafe or deprecated tweaks)</span>
+            <div className="flex items-center gap-2.5 text-xs font-bold uppercase tracking-wider text-slate-200">
+              <Ban className="h-4 w-4 text-slate-400 shrink-0" />
+              <span>Intentionally Rejected Unsafe / Deprecated Tweaks</span>
+              <span className="chrono-badge chrono-well border border-white/[0.08] text-slate-400 font-mono">
+                {rejectedTweaks.length}
+              </span>
             </div>
-            <ChevronDown className={`h-4 w-4 transition-transform ${showRejected ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${showRejected ? 'rotate-180' : ''}`} />
           </button>
           {showRejected && (
-            <div className={`divide-y border-t px-5 ${borderCls}`}>
+            <div className="divide-y divide-white/[0.06] border-t border-white/[0.08] px-5">
               {rejectedTweaks.map((item) => (
                 <div key={item.name} className="py-3 text-xs">
-                  <p className="font-medium">{item.name}</p>
-                  <p className={`mt-0.5 leading-relaxed ${mutedCls}`}>{item.reason}</p>
+                  <p className="font-semibold text-white">{item.name}</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-400">{item.reason}</p>
                 </div>
               ))}
             </div>

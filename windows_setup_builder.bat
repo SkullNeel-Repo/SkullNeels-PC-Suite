@@ -26,21 +26,21 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 for /f "tokens=*" %%v in ('node -v') do set NODE_VER=%%v
-echo [1/5] Environment detected: Node %NODE_VER%
-echo [1/5] Workspace: "%cd%"
+echo [1/6] Environment detected: Node %NODE_VER%
+echo [1/6] Workspace: "%cd%"
 echo.
 
 :: Ensure dependencies and electron-builder are installed
 if not exist "node_modules\.bin\electron-builder.cmd" (
-    echo [2/5] Installing npm dependencies ^(electron-builder not yet installed^)...
-    call npm install
+    echo [2/6] Installing npm dependencies ^(electron-builder not yet installed^)...
+    call npm ci
     if %ERRORLEVEL% NEQ 0 (
-        echo [ERROR] npm install failed. Check network connection or permissions.
+        echo [ERROR] npm ci failed. Check lockfile, network connection, or permissions.
         if /I not "%~1"=="--nopause" pause
         exit /b 1
     )
 ) else (
-    echo [2/5] Dependencies verified ^(electron-builder ready^).
+    echo [2/6] Dependencies verified ^(electron-builder ready^).
 )
 echo.
 
@@ -48,41 +48,62 @@ echo.
 taskkill /IM "SkullNeel's PC Suite.exe" /F /T >nul 2>nul
 taskkill /IM "sn_telemetry.exe" /F /T >nul 2>nul
 if exist "release\win-unpacked" (
-    echo [3/5] Cleaning previous win-unpacked staging folder...
+    echo [3/6] Cleaning previous win-unpacked staging folder...
     rmdir /s /q "release\win-unpacked" >nul 2>nul
 ) else (
-    echo [3/5] Clean release staging directory ready.
+    echo [3/6] Clean release staging directory ready.
 )
 echo.
 
-:: Build production frontend bundle via Vite
-echo [4/5] Compiling production UI bundle ^(vite build^)...
+:: Build production frontend bundle & native telemetry helper
+echo [4/6] Compiling production UI bundle ^(vite build^) and native helper...
 call npm run build
 if %ERRORLEVEL% NEQ 0 (
-    echo [ERROR] Frontend Vite build failed. Aborting setup compilation.
+    echo [ERROR] Production build failed. Aborting setup compilation.
+    if /I not "%~1"=="--nopause" pause
+    exit /b 1
+)
+echo.
+
+:: Run policy, static audit, and unit test gates before packaging
+echo [5/6] Running verify:ac, audit:all, and unit tests...
+call npm run verify:ac
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Anti-cheat policy verification failed. Aborting packaging.
+    if /I not "%~1"=="--nopause" pause
+    exit /b 1
+)
+call npm run audit:all
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Static suite audit failed. Aborting packaging.
+    if /I not "%~1"=="--nopause" pause
+    exit /b 1
+)
+call npm test
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Unit test suite failed. Aborting packaging.
     if /I not "%~1"=="--nopause" pause
     exit /b 1
 )
 echo.
 
 :: Build standalone x64 Windows NSIS Installer
-echo [5/5] Packaging standalone x64 Windows NSIS Setup Installer...
+echo [6/6] Packaging standalone x64 Windows NSIS Setup Installer...
 set SN_SIGNING_ACTIVE=0
 if not "%WIN_CERT_SHA1%"=="" (
-    echo [5/5] Code signing enabled via WIN_CERT_SHA1 ^(SHA-256 + RFC 3161^).
+    echo [6/6] Code signing enabled via WIN_CERT_SHA1 ^(SHA-256 + RFC 3161^).
     set SN_SIGNING_ACTIVE=1
 ) else if not "%CSC_LINK%"=="" (
-    echo [5/5] Code signing enabled via CSC_LINK ^(SHA-256 + RFC 3161^).
+    echo [6/6] Code signing enabled via CSC_LINK ^(SHA-256 + RFC 3161^).
     set SN_SIGNING_ACTIVE=1
 ) else if not "%WIN_CSC_LINK%"=="" (
-    echo [5/5] Code signing enabled via WIN_CSC_LINK ^(SHA-256 + RFC 3161^).
+    echo [6/6] Code signing enabled via WIN_CSC_LINK ^(SHA-256 + RFC 3161^).
     set SN_SIGNING_ACTIVE=1
 ) else (
-    echo [5/5] Unsigned local build ^(set WIN_CERT_SHA1 or CSC_LINK to sign^).
+    echo [6/6] Unsigned local build ^(set WIN_CERT_SHA1 or CSC_LINK to sign^).
     set CSC_IDENTITY_AUTO_DISCOVERY=false
 )
-set ELECTRON_BUILDER_ALLOW_UNRESOLVED_DEPENDENCIES=true
-call "node_modules\.bin\electron-builder.cmd" --win nsis --x64
+call "node_modules\.bin\electron-builder.cmd" --win nsis --x64 --publish never
 if %ERRORLEVEL% NEQ 0 (
     echo.
     echo [ERROR] electron-builder failed to compile the x64 NSIS installer.

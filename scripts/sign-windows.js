@@ -4,9 +4,9 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const DEFAULT_CERTUM_TIMESTAMP_URL = 'http://time.certum.pl';
-const DEFAULT_DIGICERT_TIMESTAMP_URL = 'http://timestamp.digicert.com';
-const DEFAULT_AZURE_TIMESTAMP_URL = 'http://timestamp.acs.microsoft.com';
+const DEFAULT_CERTUM_TIMESTAMP_URL = 'https://time.certum.pl';
+const DEFAULT_DIGICERT_TIMESTAMP_URL = 'https://timestamp.digicert.com';
+const DEFAULT_AZURE_TIMESTAMP_URL = 'https://timestamp.acs.microsoft.com';
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const signedInThisRun = new Set();
 

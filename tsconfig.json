@@ -13,6 +13,8 @@
     "maxNodeModuleJsDepth": 0
   },
   "include": [
+    "electron/ipc-validator.js",
+    "electron/win-branding.js",
     "electron/engines/engine-utils.js",
     "electron/engines/cleaner-browsers.js",
     "electron/engines/anticheat-guard.js",
@@ -25,9 +27,11 @@
     "electron/engines/extensions-audit.js",
     "electron/engines/power-inspector.js",
     "electron/engines/update-advisor.js",
-    "electron/engines/suite-logger.js",
     "electron/engines/rig-profile.js",
     "electron/engines/system-info.js",
-    "electron/engines/telemetry-service.js"
+    "electron/engines/telemetry-service.js",
+    "electron/engines/app-paths.js",
+    "electron/engines/config-ledger.js",
+    "electron/engines/restore-point.js"
   ]
 }

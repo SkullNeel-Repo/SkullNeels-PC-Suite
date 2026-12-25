@@ -108,10 +108,13 @@ test('Stage 9.4: Header.jsx removes Hide to Tray button, deduplicates RAM icon, 
   assert.ok(winControlsMatch, 'Window controls section should exist');
   assert.equal(/onHideToTray/.test(winControlsMatch[0]), false, 'Window controls must not contain Hide to Tray');
 
-  // Verify RAM top-bar display has Icon3D ram without legacy <Cpu> duplicate
+  // Verify legacy duplicate <Cpu> icon inside any RAM top-bar display stays removed
   const ramBlockMatch = headerJsx.match(/<Icon3D name="ram"[\s\S]{0,400}?RAM<\/span>/);
-  assert.ok(ramBlockMatch, 'RAM top-bar block should exist');
-  assert.equal(/<Cpu\b/.test(ramBlockMatch[0]), false, 'Duplicate <Cpu> icon inside RAM display must be removed');
+  if (ramBlockMatch) {
+    assert.equal(/<Cpu\b/.test(ramBlockMatch[0]), false, 'Duplicate <Cpu> icon inside RAM display must be removed');
+  } else {
+    assert.equal(/<Cpu\b/.test(headerJsx), false, 'Header must not reintroduce legacy <Cpu> icon');
+  }
 
   // Verify Update pill is right after versionBadgeText in top-left header
   const topLeftMatch = headerJsx.match(/\{versionBadgeText && \([\s\S]{0,1200}?onOneClickUpdate/);

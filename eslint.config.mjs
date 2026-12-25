@@ -25,7 +25,7 @@ export default [
     rules: {
       ...js.configs.recommended.rules,
       'no-empty': ['error', { allowEmptyCatch: true }],
-      'no-unused-vars': 'off',
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
       'no-control-regex': 'off',
       'no-useless-escape': 'off',
       'no-useless-assignment': 'off',
@@ -35,7 +35,7 @@ export default [
   {
     files: ['scripts/**/*.mjs', 'src/**/*.mjs'],
     languageOptions: {
-      ecmaVersion: 2022,
+      ecmaVersion: 2025,
       sourceType: 'module',
       globals: {
         ...globals.node,
@@ -45,7 +45,7 @@ export default [
     rules: {
       ...js.configs.recommended.rules,
       'no-empty': ['error', { allowEmptyCatch: true }],
-      'no-unused-vars': 'off',
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
       'no-control-regex': 'off',
       'no-useless-escape': 'off',
       'no-useless-assignment': 'off',
@@ -73,7 +73,7 @@ export default [
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
       'no-empty': ['error', { allowEmptyCatch: true }],
-      'no-unused-vars': 'off',
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
       'no-control-regex': 'off',
       'no-useless-escape': 'off',
       'no-useless-assignment': 'off',

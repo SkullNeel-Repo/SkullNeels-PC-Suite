@@ -54,7 +54,7 @@ test('Phase 1: CI workflow enforces verify:ac, audit:all, lint/typecheck, and te
   assert.doesNotMatch(ci, /Run static security, IPC, CSP, asset & native audit\r?\n\s+if:\s*github\.event_name != 'workflow_dispatch'/);
   assert.doesNotMatch(ci, /Run unit & security tests\r?\n\s+if:\s*github\.event_name != 'workflow_dispatch'/);
   assert.match(ci, /npm sbom --sbom-format cyclonedx/);
-  assert.match(ci, /actions\/attest-build-provenance@v2/);
+  assert.match(ci, /actions\/attest-build-provenance@(?:v2|[0-9a-f]{40}\s+#\s*v2)/);
 });
 
 test('Phase 1: engine-utils parseLastJsonPayload, atomic JSON backup recovery, DPAPI secret encryption, and rotating logger', () => {

@@ -12,7 +12,7 @@ import {
 } from './src/utils/semanticMatch.mjs';
 
 const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = process.env.HOST || '127.0.0.1';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 export function createApiApp() {

@@ -35,9 +35,9 @@ export default function BrowserGracefulRestartModal({
     summaryText
   } = promptState;
 
-  const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
-  const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0e1522] text-slate-100';
-  const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
+  const borderCls = 'border-white/[0.08]';
+  const surfaceCls = 'chrono-plate text-white';
+  const mutedCls = 'text-slate-400';
 
   const steps = [
     { id: 'closing', label: 'Close gracefully (preserves open tabs & session)' },

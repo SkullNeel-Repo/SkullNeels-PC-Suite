@@ -231,7 +231,7 @@ test('scripts/sign-windows.js skips cleanly unsigned, builds SHA-256 RFC 3161 ar
   assert.deepEqual(signWin.resolveSigningConfig({}), {
     enabled: false,
     mode: 'unsigned',
-    timestampUrl: 'http://timestamp.digicert.com'
+    timestampUrl: 'https://timestamp.digicert.com'
   });
 
   const sha1Cfg = signWin.resolveSigningConfig({ WIN_CERT_SHA1: 'AA BB CC 11 22' });
