@@ -360,7 +360,7 @@ export default function BrowserInspectorDrawer({
                 )}
               </div>
 
-              {(browser.findings || []).length === 0 ? (
+              {fixableFindings.length === 0 ? (
                 <div className={`rounded-xl border p-8 text-center ${borderCls}`}>
                   <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
                   <p className="mt-2 text-sm font-medium">No faults detected in {browser.name}</p>
@@ -370,7 +370,7 @@ export default function BrowserInspectorDrawer({
                 </div>
               ) : (
                 <div className={`divide-y rounded-xl border ${borderCls}`}>
-                  {browser.findings.map((f) => {
+                  {fixableFindings.map((f) => {
                     const checked = selectedFaultIds.includes(f.id);
                     const sevColor = f.severity === 'critical'
                       ? (isLight ? 'text-red-700' : 'text-red-400')
