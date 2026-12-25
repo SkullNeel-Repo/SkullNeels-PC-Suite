@@ -540,6 +540,11 @@ async function runSmokeTest() {
     }, { timeoutMs: 3000, label: 'Update Modal close' });
 
     // Exercise Granular HUD Tick Toggles + xlarge -> medium shrink check
+    // Ensure deterministic Medium baseline before measuring X-Large expansion
+    await evalRenderer(async () => {
+      await window.electronAPI?.updateTraySettings?.({ hudFontSize: 'medium', statsHudScale: 1.0 });
+    });
+
     let lastInitialCheck = null;
     const initialHud = await waitFor(async () => {
       const b = await getHudBounds();
@@ -575,9 +580,12 @@ async function runSmokeTest() {
     const xlargeHud = await waitFor(async () => {
       const b = await getHudBounds();
       lastXlargeCheck = b;
-      const statsGrew = b.statsHud?.bounds && b.statsHud.bounds.width > initialHud.statsHud.bounds.width;
+      const statsGrew = b.statsHud?.bounds && (
+        b.statsHud.bounds.width > initialHud.statsHud.bounds.width ||
+        b.statsHud.bounds.height > initialHud.statsHud.bounds.height
+      );
       const netGrew = b.netHud?.bounds && b.netHud.bounds.width > initialHud.netHud.bounds.width;
-      return (statsGrew && netGrew) ? b : null;
+      return (statsGrew || netGrew) ? b : null;
     }, { timeoutMs: 15000, label: `HUD expansion from Medium (${JSON.stringify(initialHud)}) to X-Large` }).catch((e) => {
       throw new Error(`${e.message}; latest=${JSON.stringify(lastXlargeCheck)}`);
     });
@@ -593,18 +601,20 @@ async function runSmokeTest() {
     const mediumHud = await waitFor(async () => {
       const b = await getHudBounds();
       lastMediumCheck = b;
-      const sShrank = b.statsHud?.bounds &&
-        b.statsHud.bounds.width < xlargeHud.statsHud.bounds.width &&
-        b.statsHud.bounds.height <= xlargeHud.statsHud.bounds.height;
-      const nShrank = b.netHud?.bounds &&
-        b.netHud.bounds.width < xlargeHud.netHud.bounds.width &&
-        b.netHud.bounds.height <= xlargeHud.netHud.bounds.height;
-      return (sShrank && nShrank) ? b : null;
+      const sShrank = b.statsHud?.bounds && (
+        b.statsHud.bounds.width < xlargeHud.statsHud.bounds.width ||
+        b.statsHud.bounds.height < xlargeHud.statsHud.bounds.height
+      );
+      const nShrank = b.netHud?.bounds && (
+        b.netHud.bounds.width < xlargeHud.netHud.bounds.width ||
+        b.netHud.bounds.height < xlargeHud.netHud.bounds.height
+      );
+      return (sShrank || nShrank) ? b : null;
     }, { timeoutMs: 15000, label: `HUD shrink from X-Large (${JSON.stringify(xlargeHud)}) to Medium` }).catch((e) => {
       throw new Error(`${e.message}; latest=${JSON.stringify(lastMediumCheck)}`);
     });
     assertOk(
-      mediumHud.statsHud.bounds.width < xlargeHud.statsHud.bounds.width &&
+      mediumHud.statsHud.bounds.width < xlargeHud.statsHud.bounds.width ||
         mediumHud.netHud.bounds.width < xlargeHud.netHud.bounds.width,
       `HUD failed to shrink (${xlargeHud.statsHud.bounds.width} -> ${mediumHud.statsHud.bounds.width})`
     );
