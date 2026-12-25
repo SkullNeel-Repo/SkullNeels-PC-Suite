@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   RefreshCw,
   ShieldCheck,
@@ -68,6 +68,7 @@ export default function BrowsersTab({ onLog }) {
 
   const [proPreview, setProPreview] = useState(null);
   const [restartPrompt, setRestartPrompt] = useState(null);
+  const gracefulRunIdRef = useRef(0);
 
   const pushLog = useCallback((msg, type = 'info') => {
     try {
@@ -399,67 +400,110 @@ export default function BrowsersTab({ onLog }) {
     }
   }, [applyLocalPresetState, browsers, runScan]);
 
+  // Fail-safe abort/close: immediately dismisses the modal and invalidates any in-flight step callbacks
+  const handleCancelRestartPrompt = useCallback(() => {
+    gracefulRunIdRef.current += 1;
+    setRestartPrompt(null);
+    setBusyKey(null);
+  }, []);
+
   // Graceful Close → Optimize → Relaunch lifecycle handler
   const runGracefulSequence = useCallback(async (confirmForce = false) => {
     const p = restartPrompt;
     if (!p) return;
     const browser = p.browser;
+    const runId = ++gracefulRunIdRef.current;
+    const isStale = () => gracefulRunIdRef.current !== runId;
 
     setRestartPrompt((cur) => cur ? { ...cur, step: 'closing', errorMessage: '' } : null);
 
-    if (hasElectronBrowserApi()) {
-      const closeRes = await window.electronAPI.closeBrowserGracefully(browser.id, { timeoutMs: 8000, confirmForce });
-      if (!closeRes?.closed) {
-        setRestartPrompt((cur) => cur ? {
-          ...cur,
-          step: 'stuck',
-          remainingCount: closeRes?.remainingPids?.length || 1,
-          errorMessage: closeRes?.error || 'Browser is still open.'
-        } : null);
-        return;
-      }
-    } else {
-      await new Promise((r) => setTimeout(r, 350));
-    }
-
-    setRestartPrompt((cur) => cur ? { ...cur, step: 'optimizing' } : null);
-    let summaryText = '';
-
-    if (p.kind === 'preset') {
+    try {
       if (hasElectronBrowserApi()) {
-        const res = await window.electronAPI.applyBrowserPreset(browser.id, p.preset, { liveSafeOnly: false });
-        summaryText = `Applied ${formatPresetLabel(p.preset)}${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
+        const closeRes = await window.electronAPI.closeBrowserGracefully(browser.id, { timeoutMs: 8000, confirmForce });
+        if (isStale()) return;
+        if (!closeRes?.closed) {
+          setRestartPrompt((cur) => cur ? {
+            ...cur,
+            step: 'stuck',
+            remainingCount: closeRes?.remainingPids?.length || 1,
+            errorMessage: closeRes?.error || 'Browser is still open.'
+          } : null);
+          return;
+        }
       } else {
         await new Promise((r) => setTimeout(r, 350));
-        applyLocalPresetState(browser.id, p.preset, true);
-        summaryText = `Applied ${formatPresetLabel(p.preset)} and cleared disposable caches safely.`;
+        if (isStale()) return;
       }
-    } else if (p.kind === 'faults') {
-      if (hasElectronBrowserApi()) {
-        const res = await window.electronAPI.fixBrowserFaults(browser.id, p.faultIds);
-        summaryText = `Repaired ${res?.fixed?.length || 0} fault(s)${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
-      } else {
-        await new Promise((r) => setTimeout(r, 350));
-        summaryText = `Repaired ${p.faultIds.length} fault(s) cleanly.`;
-      }
-    } else if (p.kind === 'toggle' && p.item) {
-      if (hasElectronBrowserApi()) {
-        await window.electronAPI.setBrowserToggle(browser.id, p.item.id, p.value);
-      } else {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      summaryText = `Updated "${p.item.label}".`;
-    }
 
-    setRestartPrompt((cur) => cur ? { ...cur, step: 'relaunching' } : null);
-    if (hasElectronBrowserApi()) {
-      await window.electronAPI.relaunchBrowser(browser.id);
-      await runScan();
-    } else {
-      await new Promise((r) => setTimeout(r, 250));
-    }
+      setRestartPrompt((cur) => cur ? { ...cur, step: 'optimizing' } : null);
+      let summaryText = '';
 
-    setRestartPrompt((cur) => cur ? { ...cur, step: 'done', summaryText } : null);
+      if (p.kind === 'preset') {
+        if (hasElectronBrowserApi()) {
+          const res = await window.electronAPI.applyBrowserPreset(browser.id, p.preset, { liveSafeOnly: false });
+          if (isStale()) return;
+          if (res && res.ok === false && Array.isArray(res.errors) && res.errors.length > 0) {
+            const firstErr = res.errors[0]?.error || 'One or more maintenance steps failed.';
+            setRestartPrompt((cur) => cur ? { ...cur, step: 'error', errorMessage: firstErr } : null);
+            return;
+          }
+          summaryText = `Applied ${formatPresetLabel(p.preset)}${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
+        } else {
+          await new Promise((r) => setTimeout(r, 350));
+          if (isStale()) return;
+          applyLocalPresetState(browser.id, p.preset, true);
+          summaryText = `Applied ${formatPresetLabel(p.preset)} and cleared disposable caches safely.`;
+        }
+      } else if (p.kind === 'faults') {
+        if (hasElectronBrowserApi()) {
+          const res = await window.electronAPI.fixBrowserFaults(browser.id, p.faultIds);
+          if (isStale()) return;
+          if (res && res.ok === false && Array.isArray(res.errors) && res.errors.length > 0) {
+            const firstErr = res.errors[0]?.error || 'One or more repairs failed.';
+            setRestartPrompt((cur) => cur ? { ...cur, step: 'error', errorMessage: firstErr } : null);
+            return;
+          }
+          summaryText = `Repaired ${res?.fixed?.length || 0} fault(s)${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
+        } else {
+          await new Promise((r) => setTimeout(r, 350));
+          if (isStale()) return;
+          summaryText = `Repaired ${p.faultIds.length} fault(s) cleanly.`;
+        }
+      } else if (p.kind === 'toggle' && p.item) {
+        if (hasElectronBrowserApi()) {
+          const res = await window.electronAPI.setBrowserToggle(browser.id, p.item.id, p.value);
+          if (isStale()) return;
+          if (res && res.ok === false) {
+            setRestartPrompt((cur) => cur ? { ...cur, step: 'error', errorMessage: res.error || 'Could not apply browser setting.' } : null);
+            return;
+          }
+        } else {
+          await new Promise((r) => setTimeout(r, 300));
+          if (isStale()) return;
+        }
+        summaryText = `Updated "${p.item.label}".`;
+      }
+
+      setRestartPrompt((cur) => cur ? { ...cur, step: 'relaunching' } : null);
+      if (hasElectronBrowserApi()) {
+        await window.electronAPI.relaunchBrowser(browser.id);
+        if (isStale()) return;
+        await runScan();
+        if (isStale()) return;
+      } else {
+        await new Promise((r) => setTimeout(r, 250));
+        if (isStale()) return;
+      }
+
+      setRestartPrompt((cur) => cur ? { ...cur, step: 'done', summaryText } : null);
+    } catch (err) {
+      if (isStale()) return;
+      setRestartPrompt((cur) => cur ? {
+        ...cur,
+        step: 'error',
+        errorMessage: err?.message || 'Unexpected error while optimizing browser.'
+      } : null);
+    }
   }, [applyLocalPresetState, restartPrompt, runScan]);
 
   return (
@@ -846,7 +890,7 @@ export default function BrowsersTab({ onLog }) {
       <BrowserGracefulRestartModal
         promptState={restartPrompt}
         isLight={isLight}
-        onCancel={() => setRestartPrompt(null)}
+        onCancel={handleCancelRestartPrompt}
         onApplyLiveSafeOnly={async () => {
           const p = restartPrompt;
           setRestartPrompt(null);

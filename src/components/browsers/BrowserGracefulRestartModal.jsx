@@ -14,7 +14,7 @@ export default function BrowserGracefulRestartModal({
   const isBusy = step === 'closing' || step === 'optimizing' || step === 'relaunching';
 
   useEffect(() => {
-    if (!promptState || isBusy) return undefined;
+    if (!promptState) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -23,7 +23,7 @@ export default function BrowserGracefulRestartModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [promptState, isBusy, onCancel]);
+  }, [promptState, onCancel]);
 
   if (!promptState) return null;
 
@@ -54,7 +54,7 @@ export default function BrowserGracefulRestartModal({
       aria-modal="true"
       aria-label={`Optimize running browser ${browser?.name || ''}`}
       onClick={(e) => {
-        if (!isBusy && e.target === e.currentTarget) onCancel?.();
+        if (e.target === e.currentTarget) onCancel?.();
       }}
     >
       <div className={`w-full max-w-lg rounded-2xl border shadow-2xl ${surfaceCls} ${borderCls}`}>
@@ -69,16 +69,15 @@ export default function BrowserGracefulRestartModal({
               Action: {actionLabel}
             </p>
           </div>
-          {!isBusy && (
-            <button
-              type="button"
-              onClick={onCancel}
-              aria-label="Close modal"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${borderCls}`}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Close modal"
+            title={isBusy ? 'Abort and return to app' : 'Close modal'}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${borderCls} ${isLight ? 'hover:bg-slate-100' : 'hover:bg-white/[0.08]'}`}
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="px-6 py-5 space-y-4">
@@ -190,6 +189,21 @@ export default function BrowserGracefulRestartModal({
                 Force Close Remaining &amp; Continue
               </button>
             </>
+          )}
+
+          {isBusy && (
+            <div className="flex w-full items-center justify-between gap-3">
+              <span className={`text-[11px] ${mutedCls}`}>
+                Taking too long? You can safely abort and return to the app.
+              </span>
+              <button
+                type="button"
+                onClick={onCancel}
+                className={`shrink-0 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors ${isLight ? 'border-slate-300 bg-slate-100 text-slate-900 hover:bg-slate-200' : 'border-white/15 bg-white/[0.06] text-slate-100 hover:bg-white/10'}`}
+              >
+                Cancel &amp; Return to App
+              </button>
+            </div>
           )}
 
           {(step === 'done' || step === 'error') && (
