@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.5.1",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.5.1 — Maintenance & Feature Release",
+      "changes": [
+        "Fixes the auto-updater Installer handoff exited prematurely (code 1) error by compacting the detached PowerShell handoff from ~13,066 to ~7,170 characters (safely under Windows cmd.exe's 8,191-char limit) while keeping all TOCTOU, ReparsePoint, and full 64-char SHA-256 verification checks intact."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.5.0",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.5.0 — Maintenance & Feature Release",

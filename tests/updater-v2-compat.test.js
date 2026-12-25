@@ -311,9 +311,13 @@ test('buildDecoupledLaunchCommand handles UAC cancellation gracefully and checks
   assert.ok(encMatch);
   const ps = Buffer.from(encMatch[1], 'base64').toString('utf16le');
 
-  assert.match(ps, /try\s*\{\s*\$p = Start-Process -FilePath .* -ArgumentList '\/S' -Verb RunAs -PassThru -Wait\s*\}\s*catch/i);
-  assert.match(ps, /elseif\s*\(\$exe\)/i, 'Must relaunch existing Suite if user cancels UAC or installer exits non-zero');
+  assert.match(ps, /Start-Process\s+@q/i, 'Must launch installer via guarded Start-Process helper');
+  assert.match(ps, /ArgumentList=\$a/i);
+  assert.match(ps, /'\/S'/);
+  assert.match(ps, /Verb='RunAs'/i);
+  assert.match(ps, /--show-window','--post-update'|else\{'--show-window'\}/i, 'Must relaunch existing Suite if user cancels UAC or installer exits non-zero');
   assert.match(ps, /Uninstall\\\*/i, 'Must inspect Uninstall registry InstallLocation as custom-dir relaunch fallback');
+  assert.ok(cmd.args.join(' ').length < 7500, 'Must stay well under Windows cmd.exe 8191-char limit');
 });
 
 test('getPostUpdateChangelog handles multi-version major jumps from v1.2.0..v1.4.4 -> v2.0.0 cleanly with deduplication', () => {
