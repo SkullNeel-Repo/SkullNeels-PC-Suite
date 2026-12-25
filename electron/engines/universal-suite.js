@@ -690,9 +690,14 @@ async function runQuickRigBenchmark(options = {}) {
 
   let ioMode = 'buffered_os_cache';
   let pageCacheNote = 'Cached OS read timing may reflect RAM page cache on a 64 MB sample.';
-  if (typeof options.unbufferedBenchFn === 'function') {
+  const directBenchFn = typeof options.unbufferedBenchFn === 'function'
+    ? options.unbufferedBenchFn
+    : (process.platform === 'win32' && !options.skipUnbuffered
+      ? () => require('./telemetry-service').runUnbufferedDiskBenchmark({ sizeMb: 128 })
+      : null);
+  if (directBenchFn) {
     try {
-      const directRes = await options.unbufferedBenchFn();
+      const directRes = await directBenchFn();
       if (directRes && Number.isFinite(Number(directRes.seqReadMBs)) && Number(directRes.seqReadMBs) > 0) {
         metrics.seqReadMBs = Math.round(Number(directRes.seqReadMBs));
         if (Number.isFinite(Number(directRes.seqWriteMBs)) && Number(directRes.seqWriteMBs) > 0) {
@@ -702,7 +707,7 @@ async function runQuickRigBenchmark(options = {}) {
           metrics.random4kIops = Math.round(Number(directRes.random4kIops));
         }
         ioMode = 'unbuffered_direct';
-        pageCacheNote = 'Measured with unbuffered direct I/O bypassing OS page cache.';
+        pageCacheNote = 'Measured with unbuffered direct I/O bypassing Windows RAM page cache.';
       }
     } catch {}
   }

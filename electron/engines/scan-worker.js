@@ -472,39 +472,63 @@ async function taskDiskSpaceTree(payload = {}, ctx = {}) {
   return { rawTree, scannedEntries, truncated, aborted: isAborted() };
 }
 
+function medianValue(samples) {
+  const valid = samples.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  if (valid.length === 0) return 0;
+  const mid = Math.floor(valid.length / 2);
+  return valid.length % 2 === 1 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
+}
+
 function taskRigBenchmark(payload = {}) {
   const tmpDir = payload.tmpDir || os.tmpdir();
   const nonce = payload.nonce || crypto.randomBytes(8).toString('hex');
 
-  const cpuStart = process.hrtime.bigint();
-  let hashIterations = 0;
-  let digestBuf = Buffer.from('skullneel-pc-suite-rig-benchmark-seed-v2');
-  const cpuDeadline = Date.now() + 650;
-  while (Date.now() < cpuDeadline) {
+  // ── 1) CPU Compute (warmup + median of 5 fixed-work rounds) ──
+  let digestBuf = Buffer.from('skullneel-pc-suite-rig-benchmark-seed-v3');
+  const warmupEnd = Date.now() + 120;
+  let warmupCount = 0;
+  while (Date.now() < warmupEnd) {
     for (let i = 0; i < 600; i++) {
       digestBuf = crypto.createHash('sha256').update(digestBuf).digest();
     }
-    hashIterations += 600;
+    warmupCount += 600;
   }
-  const cpuSec = Math.max(0.05, Number(process.hrtime.bigint() - cpuStart) / 1e9);
-  const cpuOpsPerSec = Math.round(hashIterations / cpuSec);
+  const cpuRoundIters = Math.max(12000, Math.min(200000, Math.round(warmupCount * 1.4)));
+  const cpuSamples = [];
+  for (let r = 0; r < 5; r++) {
+    const rStart = process.hrtime.bigint();
+    for (let i = 0; i < cpuRoundIters; i++) {
+      digestBuf = crypto.createHash('sha256').update(digestBuf).digest();
+    }
+    const rSec = Math.max(1e-6, Number(process.hrtime.bigint() - rStart) / 1e9);
+    cpuSamples.push(cpuRoundIters / rSec);
+  }
+  const cpuOpsPerSec = Math.round(medianValue(cpuSamples));
   const cpuScore = Math.max(100, Math.round((cpuOpsPerSec / 180) * Math.max(1, Math.min(32, os.cpus()?.length || 4)) * 0.25));
 
-  const chunkBytes = 16 * 1024 * 1024;
+  // ── 2) RAM Bandwidth (128 MB working set exceeds L3/V-Cache; warmup + median of 5 rounds) ──
+  const chunkBytes = os.totalmem() >= 8 * 1024 * 1024 * 1024
+    ? 64 * 1024 * 1024
+    : 16 * 1024 * 1024;
   const srcBuf = Buffer.allocUnsafe(chunkBytes);
   const dstBuf = Buffer.allocUnsafe(chunkBytes);
   srcBuf.fill(0x5a);
-  const ramStart = process.hrtime.bigint();
-  let ramPasses = 0;
-  const ramDeadline = Date.now() + 550;
-  while (Date.now() < ramDeadline) {
-    srcBuf.copy(dstBuf, 0, 0, chunkBytes);
-    ramPasses += 1;
+  // Warmup pass so pages are faulted in before timing
+  srcBuf.copy(dstBuf, 0, 0, chunkBytes);
+  const ramSamples = [];
+  const passesPerRound = chunkBytes >= 64 * 1024 * 1024 ? 8 : 16;
+  for (let r = 0; r < 5; r++) {
+    const rStart = process.hrtime.bigint();
+    for (let p = 0; p < passesPerRound; p++) {
+      srcBuf.copy(dstBuf, 0, 0, chunkBytes);
+    }
+    const rSec = Math.max(1e-6, Number(process.hrtime.bigint() - rStart) / 1e9);
+    ramSamples.push(((passesPerRound * chunkBytes * 2) / (1024 * 1024)) / rSec);
   }
-  const ramSec = Math.max(0.02, Number(process.hrtime.bigint() - ramStart) / 1e9);
-  const ramBandwidthMBs = Math.round((ramPasses * (chunkBytes * 2)) / (1024 * 1024) / ramSec);
+  const ramBandwidthMBs = Math.round(medianValue(ramSamples));
   const ramScore = Math.max(100, Math.round(ramBandwidthMBs / 8));
 
+  // ── 3) SSD Fallback (buffered; bypassed automatically on Windows when native --bench-disk-unbuffered runs) ──
   const benchFile = path.join(tmpDir, `sn_rig_bench_${nonce}.tmp`);
   const ioBlock = Buffer.alloc(4 * 1024 * 1024, 0x3c);
   const totalBlocks = 16;
@@ -523,31 +547,33 @@ function taskRigBenchmark(payload = {}) {
     } finally {
       fs.closeSync(wFd);
     }
-    const wSec = Math.max(0.01, Number(process.hrtime.bigint() - wStart) / 1e9);
+    const wSec = Math.max(1e-6, Number(process.hrtime.bigint() - wStart) / 1e9);
     seqWriteMBs = Math.round(((totalBlocks * ioBlock.length) / (1024 * 1024)) / wSec);
 
     const readBuf = Buffer.allocUnsafe(ioBlock.length);
-    const rStart = process.hrtime.bigint();
     const rFd = fs.openSync(benchFile, 'r');
     try {
+      // Measure sequential read ALONE (do not include random 4K reads inside rStart..rEnd)
+      const rStart = process.hrtime.bigint();
       for (let i = 0; i < totalBlocks; i++) {
         fs.readSync(rFd, readBuf, 0, readBuf.length, i * readBuf.length);
       }
+      const rSec = Math.max(1e-6, Number(process.hrtime.bigint() - rStart) / 1e9);
+      seqReadMBs = Math.round(((totalBlocks * ioBlock.length) / (1024 * 1024)) / rSec);
+
       const smallBuf = Buffer.allocUnsafe(4096);
       const maxOffset = (totalBlocks * ioBlock.length) - 4096;
       const randStart = process.hrtime.bigint();
-      const randOps = 512;
+      const randOps = 2048;
       for (let i = 0; i < randOps; i++) {
         const pos = ((i * 7919 * 4096) % maxOffset);
         fs.readSync(rFd, smallBuf, 0, 4096, pos);
       }
-      const randSec = Math.max(0.002, Number(process.hrtime.bigint() - randStart) / 1e9);
+      const randSec = Math.max(1e-6, Number(process.hrtime.bigint() - randStart) / 1e9);
       random4kIops = Math.round(randOps / randSec);
     } finally {
       fs.closeSync(rFd);
     }
-    const rSec = Math.max(0.01, Number(process.hrtime.bigint() - rStart) / 1e9);
-    seqReadMBs = Math.round(((totalBlocks * ioBlock.length) / (1024 * 1024)) / rSec);
   } finally {
     try { if (fs.existsSync(benchFile)) fs.unlinkSync(benchFile); } catch {}
   }
