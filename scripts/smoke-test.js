@@ -175,15 +175,24 @@ async function runSmokeTest() {
   const sendCtrlK = () => requestSmoke(smokePort, smokeToken, 'POST', '/ctrl-k');
   const requestQuit = () => requestSmoke(smokePort, smokeToken, 'POST', '/quit');
 
+  const electronArgs = [REPO_ROOT, '--smoke-test'];
+  if (process.env.CI === 'true') {
+    electronArgs.push(
+      '--use-gl=angle',
+      '--use-angle=swiftshader-webgl',
+      '--enable-unsafe-swiftshader',
+      '--disable-gpu-sandbox'
+    );
+  }
+  const stderrLogs = [];
   try {
-    child = spawn(electronPath, [REPO_ROOT, '--smoke-test'], {
+    child = spawn(electronPath, electronArgs, {
       cwd: REPO_ROOT,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     electronPid = child.pid;
 
-    const stderrLogs = [];
     let stdoutBuf = '';
     const readyPromise = new Promise((resolve, reject) => {
       child.stdout.on('data', (chunk) => {
@@ -436,7 +445,15 @@ async function runSmokeTest() {
         const txt = document.querySelector('main')?.textContent || '';
         return !dlg && (/QUICK CLEAN/i.test(txt) || /SYSTEM OVERVIEW/i.test(txt) || /RIG SPECIFICATIONS/i.test(txt));
       });
-    }, { timeoutMs: 12000, label: 'Command Palette navigation to Overview' });
+    }, { timeoutMs: 12000, label: 'Command Palette navigation to Overview' }).catch(async (err) => {
+      const diag = await evalRenderer(() => ({
+        dlgOpen: Boolean(document.querySelector('dialog[open][aria-labelledby="command-palette-title"]')),
+        activeId: document.activeElement?.id || document.activeElement?.tagName || '',
+        firstOpt: (document.querySelector('#command-palette-listbox [role="option"]')?.textContent || '').trim().slice(0, 120),
+        mainSample: (document.querySelector('main')?.textContent || '').trim().slice(0, 200)
+      })).catch(() => ({ diagError: true }));
+      throw new Error(`${err.message}; diag=${JSON.stringify(diag)}`);
+    });
 
     // Helper to open/close App Settings popover
     const ensureSettingsOpen = async (wantOpen = true) => {
@@ -882,6 +899,11 @@ async function runSmokeTest() {
     console.log(`  - Verified Bottom (Net) HUD capturePage(): bounds=${JSON.stringify(pixelProof.netHud.bounds)}, domTextLen=${pixelProof.netHud.dom.text.length}, nonTransparentPixels=${pixelProof.netHud.pixels.nonTransparentPixels}, coloredPixels=${pixelProof.netHud.pixels.coloredPixels}`);
     console.log(`  - Verified ActionStage3D mount (${mountedStageBackend}) + full settle dispose teardown`);
     console.log(`  - Verified 0 console/CSP/load/render/main errors and 0 orphaned sn_telemetry.exe/powershell.exe processes`);
+  } catch (err) {
+    if (stderrLogs.length > 0) {
+      console.error('[test:smoke] Electron stderr tail:\n' + stderrLogs.slice(-20).join('\n'));
+    }
+    throw err;
   } finally {
     clearTimeout(hardTimer);
     if (child && child.exitCode === null && !child.killed) {
