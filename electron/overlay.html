@@ -111,12 +111,12 @@
     gap: 9px;
     padding: 5px 12px 5px 8px;
     border-radius: 999px;
-    background: linear-gradient(90deg, rgba(8, 12, 19, 0.76) 0%, rgba(12, 17, 26, 0.70) 100%);
+    background: linear-gradient(90deg, rgba(8, 12, 19, var(--hud-bg-alpha, 0.94)) 0%, rgba(12, 17, 26, var(--hud-bg-alpha-alt, 0.91)) 100%);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.28);
     border-left: 2.5px solid var(--hud-rail, #22d3ee);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     white-space: nowrap;
   }
   .deck-root[data-mode="compact"] .compact-bar {
@@ -136,7 +136,7 @@
   .deck-root[data-fullscreen="true"] .det-card {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: linear-gradient(170deg, rgba(8, 12, 19, 0.90) 0%, rgba(10, 14, 22, 0.86) 100%);
+    background: linear-gradient(170deg, rgba(8, 12, 19, var(--hud-bg-alpha, 0.95)) 0%, rgba(10, 14, 22, var(--hud-bg-alpha-alt, 0.92)) 100%);
   }
   .c-sep {
     width: 1px;
@@ -154,7 +154,7 @@
   }
   .c-lbl {
     font-size: 9.5px;
-    color: rgba(203, 213, 225, 0.78);
+    color: rgba(226, 232, 240, 0.90);
     font-weight: 700;
     text-transform: uppercase;
   }
@@ -178,12 +178,12 @@
     flex-direction: column;
     width: 274px;
     border-radius: 10px;
-    background: linear-gradient(165deg, rgba(8, 12, 19, 0.78) 0%, rgba(10, 15, 24, 0.70) 100%);
+    background: linear-gradient(165deg, rgba(8, 12, 19, var(--hud-bg-alpha, 0.94)) 0%, rgba(10, 15, 24, var(--hud-bg-alpha-alt, 0.91)) 100%);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.28);
     border-top: 2px solid var(--hud-rail, #22d3ee);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     overflow: hidden;
   }
   .deck-root[data-mode="important"] .imp-card {
@@ -230,14 +230,14 @@
     flex-direction: column;
     padding: 3px 6px;
     border-radius: 5px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     line-height: 1.15;
   }
   .lmb-chip-lbl {
     font-size: 8px;
-    color: rgba(203, 213, 225, 0.72);
+    color: rgba(226, 232, 240, 0.88);
     letter-spacing: 0.04em;
     text-transform: uppercase;
   }
@@ -263,7 +263,7 @@
   .mini-bar-top {
     display: flex;
     justify-content: space-between;
-    color: rgba(203, 213, 225, 0.8);
+    color: rgba(226, 232, 240, 0.90);
   }
   .mini-bar-top strong {
     color: #f8fafc;
@@ -298,12 +298,12 @@
     flex-direction: column;
     width: 300px;
     border-radius: 11px;
-    background: linear-gradient(175deg, rgba(8, 12, 19, 0.80) 0%, rgba(10, 14, 22, 0.72) 100%);
+    background: linear-gradient(175deg, rgba(8, 12, 19, var(--hud-bg-alpha, 0.95)) 0%, rgba(10, 14, 22, var(--hud-bg-alpha-alt, 0.92)) 100%);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.28);
     border-top: 2px solid var(--hud-rail, #22d3ee);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     padding: 10px 12px 11px;
     overflow: hidden;
   }
@@ -368,7 +368,7 @@
     flex-direction: column;
     justify-content: space-between;
     font-size: 8.5px;
-    color: rgba(203, 213, 225, 0.72);
+    color: rgba(226, 232, 240, 0.88);
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     line-height: 1;
     text-align: right;
@@ -424,7 +424,7 @@
     font-size: 10.5px;
   }
   .det-bar-lbl {
-    color: rgba(203, 213, 225, 0.82);
+    color: rgba(226, 232, 240, 0.92);
     white-space: nowrap;
   }
   .det-bar-track {
@@ -457,7 +457,7 @@
     font-size: 10.5px;
   }
   .det-kv-lbl {
-    color: rgba(203, 213, 225, 0.8);
+    color: rgba(226, 232, 240, 0.90);
   }
   .det-kv-val {
     color: #f8fafc;
@@ -491,7 +491,7 @@
     align-items: center;
     justify-content: space-between;
     font-size: 9.5px;
-    color: rgba(148, 163, 184, 0.9);
+    color: rgba(203, 213, 225, 0.92);
     font-family: 'JetBrains Mono', ui-monospace, monospace;
   }
 </style>

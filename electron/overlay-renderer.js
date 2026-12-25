@@ -374,7 +374,18 @@
       var opStr = String(clampedOpacity);
       if (opStr !== _lastOpacity) {
         _lastOpacity = opStr;
-        root.style.opacity = opStr;
+        // Apply opacity to the card background only so text, numbers & bars stay razor-sharp
+        if (clampedOpacity <= 0) {
+          root.style.opacity = '0';
+        } else {
+          root.style.opacity = '1';
+          if (root.style.setProperty) {
+            var bgAlpha = Math.max(0.45, Math.min(0.97, clampedOpacity)).toFixed(2);
+            var bgAlphaAlt = Math.max(0.40, Math.min(0.94, clampedOpacity - 0.03)).toFixed(2);
+            root.style.setProperty('--hud-bg-alpha', bgAlpha);
+            root.style.setProperty('--hud-bg-alpha-alt', bgAlphaAlt);
+          }
+        }
       }
     }
     if (payload.hotkey !== undefined && payload.hotkey !== _lastHotkey) {
