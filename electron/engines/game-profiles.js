@@ -34,8 +34,9 @@ const VALID_HUD_CORNERS = new Set([
 ]);
 const PROCESS_NAME_RE = /^[a-zA-Z0-9._\- ]{2,96}$/;
 const MAX_DIGESTS = 20;
-const EXIT_DEBOUNCE_TICKS = 3;
+const EXIT_DEBOUNCE_TICKS = 2;
 const BACKGROUND_POLL_INTERVAL_MS = 5000;
+const ACTIVE_POLL_INTERVAL_MS = 2000;
 const MIN_GAME_EXE_BYTES = 200 * 1024; // 200 KB minimum unless explicitly listed in a launcher manifest
 
 // Known non-game Steam AppIDs (redistributables, runtimes, Proton, VR runtime, wallpapers, utilities, benchmarks)
@@ -426,10 +427,14 @@ function pollForegroundAndConfiguredGames(profileProcessNames = []) {
     }
 
     const targetMap = new Map(cleanTargets.map((n) => [n.toLowerCase(), n]));
+    // Targeted kernel-side IMAGENAME filter when watching a single active game minimizes CPU/IPC overhead.
+    const args = cleanTargets.length === 1
+      ? ['/FI', `IMAGENAME eq ${cleanTargets[0]}.exe`, '/FO', 'CSV', '/NH']
+      : ['/FO', 'CSV', '/NH'];
 
     execFile(
       resolveSystemBinary('tasklist.exe'),
-      ['/FO', 'CSV', '/NH'],
+      args,
       { timeout: 2500, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
       (err, stdout) => {
         if (err || !stdout) {
@@ -460,6 +465,8 @@ function createGameProfileWatcher(options = {}) {
   const userDataPath = options.userDataPath;
   const onApplyProfile = typeof options.onApplyProfile === 'function' ? options.onApplyProfile : async () => ({ applied: [] });
   const onRevertProfile = typeof options.onRevertProfile === 'function' ? options.onRevertProfile : async () => ({ reverted: true });
+  const capturePreApplyBaseline = typeof options.capturePreApplyBaseline === 'function' ? options.capturePreApplyBaseline : null;
+  const onDetectOrphanedOsState = typeof options.onDetectOrphanedOsState === 'function' ? options.onDetectOrphanedOsState : null;
   const transitionTimeoutMs = Number(options.transitionTimeoutMs) > 0 ? Number(options.transitionTimeoutMs) : 25000;
   const runWithTimeout = (promise, label) => {
     let timer = null;
@@ -478,9 +485,15 @@ function createGameProfileWatcher(options = {}) {
   const enableBackgroundPolling = options.enableBackgroundPolling !== undefined
     ? Boolean(options.enableBackgroundPolling)
     : process.platform === 'win32';
+  const checkRunningOnRecover = options.checkRunningOnRecover !== undefined
+    ? Boolean(options.checkRunningOnRecover)
+    : enableBackgroundPolling;
   const pollIntervalMs = Number.isInteger(options.pollIntervalMs) && options.pollIntervalMs >= 500
     ? options.pollIntervalMs
     : BACKGROUND_POLL_INTERVAL_MS;
+  const activePollIntervalMs = Number.isInteger(options.activePollIntervalMs) && options.activePollIntervalMs >= 500
+    ? options.activePollIntervalMs
+    : Math.min(pollIntervalMs, ACTIVE_POLL_INTERVAL_MS);
   const exitDebounceTicks = Number.isInteger(options.exitDebounceTicks) && options.exitDebounceTicks >= 1
     ? options.exitDebounceTicks
     : EXIT_DEBOUNCE_TICKS;
@@ -500,6 +513,7 @@ function createGameProfileWatcher(options = {}) {
   let pollInFlight = false;
   let backgroundActive = true;
   let pollTimer = null;
+  let currentPollIntervalMs = 0;
 
   let lastRevertFailed = false;
   let applyAttemptSeq = 0;
@@ -508,10 +522,11 @@ function createGameProfileWatcher(options = {}) {
     const dir = userDataPath || appPaths.getCanonicalUserDataDir();
     return path.join(dir, ACTIVE_BASELINE_FILE_NAME);
   };
-  const persistActiveBaseline = (profile, baseline) => {
+  const persistActiveBaseline = (profile, baseline, status = 'active') => {
     if (!userDataPath || !baseline || typeof baseline !== 'object') return;
     try {
       writeJsonAtomicSync(getBaselinePath(), {
+        status,
         profile: { id: profile?.id || '', name: profile?.name || 'Game', processName: profile?.processName || '' },
         baseline,
         savedAt: new Date().toISOString()
@@ -610,15 +625,22 @@ function createGameProfileWatcher(options = {}) {
   function syncPollingTimer(preloadedProfiles) {
     const profiles = Array.isArray(preloadedProfiles) ? preloadedProfiles : loadGameProfiles(userDataPath);
     const hasEnabled = profiles.some((p) => p && p.enabled !== false);
-    const shouldPoll = enableBackgroundPolling && backgroundActive && settings.watcherEnabled && hasEnabled;
-    if (shouldPoll && !pollTimer) {
+    const shouldPoll = enableBackgroundPolling && backgroundActive && settings.watcherEnabled && (hasEnabled || Boolean(activeSession && !activeSession.manual));
+    const desiredInterval = (activeSession && !activeSession.manual) ? activePollIntervalMs : pollIntervalMs;
+    if (shouldPoll && (!pollTimer || currentPollIntervalMs !== desiredInterval)) {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      currentPollIntervalMs = desiredInterval;
       pollTimer = setInterval(() => {
         void runBackgroundPollOnce();
-      }, pollIntervalMs);
+      }, desiredInterval);
       if (typeof pollTimer.unref === 'function') pollTimer.unref();
     } else if (!shouldPoll && pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+      currentPollIntervalMs = 0;
     }
   }
 
@@ -652,6 +674,16 @@ function createGameProfileWatcher(options = {}) {
     const attemptToken = ++applyAttemptSeq;
     let attemptTimedOut = false;
     try { onStateChange(getStatus()); } catch {}
+    // Write a crash-proof pre-apply intent marker BEFORE mutating Windows settings so a crash or
+    // power loss mid-apply is still detected and cleanly reconciled on the next launch.
+    let preBaseline = {};
+    if (capturePreApplyBaseline) {
+      try {
+        const snap = capturePreApplyBaseline(profile);
+        if (snap && typeof snap === 'object') preBaseline = snap;
+      } catch {}
+    }
+    persistActiveBaseline(profile, preBaseline, 'applying');
     try {
       const guardedApply = Promise.resolve(onApplyProfile(profile)).then((res) => {
         if (attemptTimedOut || attemptToken !== applyAttemptSeq) {
@@ -689,7 +721,11 @@ function createGameProfileWatcher(options = {}) {
         missCount: 0,
         failedDigestLogged: false
       };
-      if (baseline) persistActiveBaseline(profile, baseline);
+      if (baseline) {
+        persistActiveBaseline(profile, baseline, 'active');
+      } else {
+        clearActiveBaseline();
+      }
       const latestHw = getLatestTelemetry();
       if (latestHw) recordTelemetrySample(latestHw);
       lastTransitionAt = new Date().toISOString();
@@ -701,6 +737,7 @@ function createGameProfileWatcher(options = {}) {
         appliedActions
       });
       transitionState = 'idle';
+      syncPollingTimer();
       return { success: true, appliedActions, status: getStatus() };
     } catch (err) {
       attemptTimedOut = true;
@@ -804,6 +841,7 @@ function createGameProfileWatcher(options = {}) {
     } finally {
       transitionInFlight = false;
       transitionState = 'idle';
+      syncPollingTimer();
       try { onStateChange(getStatus()); } catch {}
       drainPendingTransitions();
     }
@@ -813,14 +851,101 @@ function createGameProfileWatcher(options = {}) {
   async function recoverOrphanedSession() {
     if (!userDataPath || activeSession || transitionInFlight) return { recovered: false };
     const p = getBaselinePath();
-    if (!fs.existsSync(p)) return { recovered: false };
+    const hasFile = fs.existsSync(p);
+    if (!hasFile) {
+      if (!onDetectOrphanedOsState) return { recovered: false };
+      try {
+        const orphan = await runWithTimeout(onDetectOrphanedOsState(), 'Orphaned OS state check');
+        if (!orphan || !orphan.orphaned) return { recovered: false };
+        // If a configured game is currently running, avoid ripping the active tuning out from under it.
+        if (checkRunningOnRecover) {
+          const profiles = loadGameProfiles(userDataPath).filter((pr) => pr && pr.enabled !== false);
+          if (profiles.length > 0) {
+            const probe = await pollProcessFn(profiles.map((pr) => pr.processName));
+            const running = Array.isArray(probe?.runningMatched) ? probe.runningMatched : [];
+            if (running.length > 0 || probe?.foregroundProcess) {
+              suiteLogger.info('game-watcher', 'Detected active OS session marker while a configured game is running; skipping orphan revert.');
+              return { recovered: false, skippedActiveGame: true };
+            }
+          }
+        }
+        const res = await runWithTimeout(
+          onRevertProfile(orphan.profile || { name: 'Previous Game' }, orphan.baseline || {}, 'crash-recovery-os-marker'),
+          'Orphaned OS state recovery'
+        );
+        if (res && res.error) {
+          lastError = String(res.error);
+          return { recovered: false, error: lastError };
+        }
+        suiteLogger.info('game-watcher', 'Recovered and reverted orphaned OS tuning marker after missing baseline file.');
+        return { recovered: true, reattached: false, fromOsMarker: true, error: '' };
+      } catch (err) {
+        lastError = err?.message || String(err);
+        return { recovered: false, error: lastError };
+      }
+    }
+
     try {
       const saved = readJsonResilientSync(p, null);
-      if (!saved || !saved.baseline || typeof saved.baseline !== 'object') {
+      if (!saved || typeof saved !== 'object' || ((!saved.baseline || typeof saved.baseline !== 'object') && saved.status !== 'applying')) {
         clearActiveBaseline();
         return { recovered: false };
       }
-      const res = await runWithTimeout(onRevertProfile(saved.profile || { name: 'Previous Game' }, saved.baseline, 'crash-recovery'), 'Orphaned profile recovery');
+
+      // If the profiled game is still running (e.g. PC Suite crashed mid-game and relaunched),
+      // re-attach in-memory so we DO NOT rip tuning out from under an active game.
+      const savedProc = String(saved.profile?.processName || '').trim();
+      if (checkRunningOnRecover && savedProc) {
+        try {
+          const probe = await pollProcessFn([savedProc]);
+          const fgMatch = probe?.foregroundProcess
+            ? evaluateActiveGameProfile(probe.foregroundProcess, [saved.profile])
+            : { matched: false };
+          const runningList = Array.isArray(probe?.runningMatched) ? probe.runningMatched : [];
+          const runMatch = runningList.some((proc) => evaluateActiveGameProfile(proc, [saved.profile]).matched);
+          if (fgMatch.matched || runMatch) {
+            const fullProfiles = loadGameProfiles(userDataPath);
+            const fullProfile = fullProfiles.find((fp) => fp.id === saved.profile?.id)
+              || normalizeGameProfile(saved.profile)
+              || saved.profile;
+            activeSession = {
+              profile: fullProfile,
+              startedAt: Date.parse(saved.savedAt) || Date.now(),
+              baseline: saved.baseline || {},
+              appliedActions: ['Re-attached after restart'],
+              detectionSource: 'crash-reattach',
+              manual: false,
+              samples: [],
+              missCount: 0,
+              failedDigestLogged: false
+            };
+            persistActiveBaseline(fullProfile, activeSession.baseline, 'active');
+            syncPollingTimer(fullProfiles);
+            try { onStateChange(getStatus(fullProfiles)); } catch {}
+            suiteLogger.info('game-watcher', `Re-attached to still-running game "${fullProfile.name}" after restart.`);
+            return { recovered: true, reattached: true, error: '' };
+          }
+        } catch {}
+      }
+
+      // If the app crashed mid-apply (before baseline was enriched with OS restore fields),
+      // check the lightweight OS marker to recover any partial mutation.
+      let revertBaseline = saved.baseline || {};
+      const hasSystemBaseline = Boolean(
+        typeof revertBaseline.gamingUltraActive === 'boolean'
+        || revertBaseline.previousSchemeGuid
+        || revertBaseline.priorityBaseline
+      );
+      if (saved.status === 'applying' && !hasSystemBaseline && onDetectOrphanedOsState) {
+        try {
+          const orphan = await runWithTimeout(onDetectOrphanedOsState(), 'Mid-apply orphan check');
+          if (orphan && orphan.orphaned && orphan.baseline) {
+            revertBaseline = { ...revertBaseline, ...orphan.baseline };
+          }
+        } catch {}
+      }
+
+      const res = await runWithTimeout(onRevertProfile(saved.profile || { name: 'Previous Game' }, revertBaseline, 'crash-recovery'), 'Orphaned profile recovery');
       if (res && res.error) {
         lastError = String(res.error);
         suiteLogger.warn('game-watcher', `Orphaned profile recovery returned error; keeping baseline file: ${lastError}`);
@@ -828,7 +953,7 @@ function createGameProfileWatcher(options = {}) {
       }
       clearActiveBaseline();
       suiteLogger.info('game-watcher', `Recovered and reverted orphaned profile "${saved.profile?.name || 'Previous Game'}" after unexpected exit.`);
-      return { recovered: true, error: '' };
+      return { recovered: true, reattached: false, error: '' };
     } catch (err) {
       lastError = err?.message || String(err);
       suiteLogger.warn('game-watcher', `Orphaned profile recovery failed; keeping baseline file: ${lastError}`);
@@ -845,14 +970,21 @@ function createGameProfileWatcher(options = {}) {
       return getStatus();
     }
     const profiles = loadGameProfiles(userDataPath).filter((p) => p && p.enabled !== false);
-    if (profiles.length === 0) {
+    if (profiles.length === 0 && !activeSession) {
       syncPollingTimer(profiles);
       return getStatus(profiles);
     }
     pollInFlight = true;
     try {
-      const probe = await pollProcessFn(profiles.map((p) => p.processName));
-      const fgMatch = probe?.foregroundProcess ? evaluateActiveGameProfile(probe.foregroundProcess, profiles) : { matched: false, profile: null };
+      // When a non-manual session is active, target ONLY that game process for minimal overhead & fast exit detection.
+      const probeTargets = (activeSession && !activeSession.manual && activeSession.profile?.processName)
+        ? [activeSession.profile.processName]
+        : profiles.map((p) => p.processName);
+      const probe = await pollProcessFn(probeTargets);
+      const matchCandidates = (activeSession && !activeSession.manual)
+        ? [activeSession.profile, ...profiles.filter((p) => p.id !== activeSession.profile.id)]
+        : profiles;
+      const fgMatch = probe?.foregroundProcess ? evaluateActiveGameProfile(probe.foregroundProcess, matchCandidates) : { matched: false, profile: null };
       let matchedProfile = fgMatch.matched ? fgMatch.profile : null;
       let source = 'foreground-window';
 

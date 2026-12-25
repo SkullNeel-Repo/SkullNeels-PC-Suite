@@ -21,6 +21,22 @@ const servicesCache = createTtlCache(20000);
 const debloatCache = createTtlCache(30000);
 const gamingCache = createTtlCache(15000);
 
+// In-process async mutex so concurrent manual UI toggles and auto-switch watcher calls
+// never collide on powercfg or HKLM registry writes.
+let gamingTransitionChain = Promise.resolve();
+function runGamingTransitionSerialized(task) {
+  const next = gamingTransitionChain.then(() => task(), () => task());
+  gamingTransitionChain = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+// In-memory cache of unlocked Ultimate / High Performance scheme GUIDs to avoid
+// re-running `powercfg /list` on every profile activation. Invalidated on setactive failure.
+const cachedSchemeGuids = {
+  ultimate: null,
+  high: null
+};
+
 /**
  * Decodes Windows Explorer StartupApproved 12-byte REG_BINARY state.
  * Even first byte (0x00, 0x02, 0x06) => Enabled; odd first byte (0x03, 0x07, etc.) => Disabled.
@@ -1920,31 +1936,50 @@ async function applyPowerPlanByKind(planKind, options = {}) {
   if (!kind || kind === 'unchanged') {
     return { success: true, changed: false, powerScheme: '', previousGuid: '', previousAcMinCpu: null };
   }
-  const isExplicitGuid = /^[0-9a-fA-F-]{36}$/.test(kind);
-  const safeKind = escapePsSingle(kind);
-  const restoreAcMin = Number.isFinite(Number(options.restoreAcMinCpu))
-    ? Math.max(0, Math.min(100, Math.trunc(Number(options.restoreAcMinCpu))))
-    : -1;
-  const script = `
+  return runGamingTransitionSerialized(async () => {
+    const isExplicitGuid = /^[0-9a-fA-F-]{36}$/.test(kind);
+    const safeKind = escapePsSingle(kind);
+    const cachedUltGuid = (cachedSchemeGuids.ultimate && /^[0-9a-fA-F-]{36}$/.test(cachedSchemeGuids.ultimate))
+      ? cachedSchemeGuids.ultimate
+      : '';
+    const cachedHpGuid = (cachedSchemeGuids.high && /^[0-9a-fA-F-]{36}$/.test(cachedSchemeGuids.high))
+      ? cachedSchemeGuids.high
+      : '';
+    const hasExplicitRestoreAcMin = Number.isFinite(Number(options.restoreAcMinCpu)) && Number(options.restoreAcMinCpu) >= 0;
+    const restoreAcMin = hasExplicitRestoreAcMin
+      ? Math.max(0, Math.min(100, Math.trunc(Number(options.restoreAcMinCpu))))
+      : -1;
+    const script = `
     $beforeOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
     $beforeGuid = if ($beforeOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
     $beforeAcMin = -1
-    try {
-      $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
-      if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
-        $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
-      }
-    } catch {}
     $targetKind = '${safeKind}'
     $targetGuid = $null
+    $resolvedUlt = '${cachedUltGuid}'
+    $resolvedHp = '${cachedHpGuid}'
     $applied = $false
+    $usedFallback = $false
     $modeNote = ''
+
+    # Only read AC min CPU when switching to a non-explicit target or capturing baseline
+    if (-not ${hasExplicitRestoreAcMin ? '$true' : '$false'}) {
+      try {
+        $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+        if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+          $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
+        }
+      } catch {}
+    }
 
     if (${isExplicitGuid ? '$true' : '$false'}) {
       $targetGuid = $targetKind
-      powercfg /setactive $targetGuid 2>&1 | Out-Null
-      if ($LASTEXITCODE -eq 0) { $applied = $true }
-      if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 100) {
+      if ($beforeGuid -ieq $targetGuid) {
+        $applied = $true
+      } else {
+        powercfg /setactive $targetGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $applied = $true }
+      }
+      if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 100 -and ${options.restoreCpuFloors ? '$true' : '$false'}) {
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${restoreAcMin} 2>&1 | Out-Null
         if (${restoreAcMin} -lt 100) {
           powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
@@ -1953,48 +1988,74 @@ async function applyPowerPlanByKind(planKind, options = {}) {
       }
     } elseif ($targetKind -eq 'balanced') {
       $targetGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
-      powercfg /setactive $targetGuid 2>&1 | Out-Null
-      if ($LASTEXITCODE -eq 0) { $applied = $true }
-      $balAcMin = if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 95) { ${restoreAcMin} } else { 5 }
-      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $balAcMin 2>&1 | Out-Null
-      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
-      powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
-    } elseif ($targetKind -eq 'high_performance') {
-      $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' | Select-Object -First 1)
-      if ($hp -and $hp.Line -match '([0-9a-fA-F-]{36})') {
-        $targetGuid = $Matches[1]
+      if ($beforeGuid -ieq $targetGuid) {
+        $applied = $true
       } else {
-        $dup = (powercfg -duplicatescheme 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-String)
-        if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
-      }
-      if ($targetGuid) {
         powercfg /setactive $targetGuid 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) { $applied = $true }
+      }
+      if (${options.restoreCpuFloors ? '$true' : '$false'}) {
+        $balAcMin = if (${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 95) { ${restoreAcMin} } else { 5 }
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $balAcMin 2>&1 | Out-Null
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+      }
+    } elseif ($targetKind -eq 'high_performance') {
+      if ($resolvedHp) {
+        $targetGuid = $resolvedHp
+      } else {
+        $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' | Select-Object -First 1)
+        if ($hp -and $hp.Line -match '([0-9a-fA-F-]{36})') {
+          $targetGuid = $Matches[1]
+        } else {
+          $dup = (powercfg -duplicatescheme 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-String)
+          if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+        }
+      }
+      if ($targetGuid) {
+        if ($beforeGuid -ieq $targetGuid) {
+          $applied = $true
+          $resolvedHp = $targetGuid
+        } else {
+          powercfg /setactive $targetGuid 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { $applied = $true; $resolvedHp = $targetGuid } else { $resolvedHp = '' }
+        }
       }
       if (-not $applied) {
         powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>&1 | Out-Null
         powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
           $applied = $true
+          $usedFallback = $true
           $modeNote = 'Modern Standby S0 detected: raised AC min processor state to 100% on active plan'
         }
       }
     } elseif ($targetKind -eq 'ultimate_performance') {
-      $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61' | Select-Object -First 1)
-      if ($ult -and $ult.Line -match '([0-9a-fA-F-]{36})') {
-        $targetGuid = $Matches[1]
+      if ($resolvedUlt) {
+        $targetGuid = $resolvedUlt
       } else {
-        $dup = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
-        if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+        $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61' | Select-Object -First 1)
+        if ($ult -and $ult.Line -match '([0-9a-fA-F-]{36})') {
+          $targetGuid = $Matches[1]
+        } else {
+          $dup = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
+          if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+        }
       }
       if ($targetGuid) {
-        powercfg /setactive $targetGuid 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0) { $applied = $true }
+        if ($beforeGuid -ieq $targetGuid) {
+          $applied = $true
+          $resolvedUlt = $targetGuid
+        } else {
+          powercfg /setactive $targetGuid 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { $applied = $true; $resolvedUlt = $targetGuid } else { $resolvedUlt = '' }
+        }
       }
       if (-not $applied) {
         powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
           $applied = $true
+          $resolvedHp = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
           $modeNote = 'Activated High Performance scheme (Ultimate Performance unavailable on this SKU)'
         }
       }
@@ -2004,21 +2065,16 @@ async function applyPowerPlanByKind(planKind, options = {}) {
         powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
           $applied = $true
+          $usedFallback = $true
           $modeNote = 'Modern Standby S0 detected: raised AC min processor & unparked cores to 100%'
         }
       }
     }
 
-    $afterOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+    $afterOut = if ($applied -and $targetGuid -and ($beforeGuid -ieq $targetGuid)) { $beforeOut } else { (powercfg /getactivescheme 2>&1 | Out-String).Trim() }
     $afterGuid = if ($afterOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
     $afterName = if ($afterOut -match '\\(([^)]+)\\)') { $Matches[1] } else { $afterOut }
-    $afterAcMin = -1
-    try {
-      $qAfter = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
-      if ($qAfter -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
-        $afterAcMin = [Convert]::ToInt32($Matches[1], 16)
-      }
-    } catch {}
+    $afterAcMin = if ($usedFallback) { 100 } else { $beforeAcMin }
 
     [PSCustomObject]@{
       Success = [bool]$applied
@@ -2028,25 +2084,36 @@ async function applyPowerPlanByKind(planKind, options = {}) {
       AfterAcMin = $afterAcMin
       PowerScheme = $afterName
       RawScheme = $afterOut
+      ResolvedUltGuid = $resolvedUlt
+      ResolvedHpGuid = $resolvedHp
+      UsedFallback = $usedFallback
       Note = $modeNote
     } | ConvertTo-Json -Compress
   `;
-  const res = await runPs(script);
-  gamingCache.invalidate();
-  const parsed = parseLastJsonPayload(res?.stdout || '', null);
-  if (!parsed) {
-    return { success: false, changed: false, powerScheme: '', previousGuid: '', previousAcMinCpu: null, error: res?.stderr || 'powercfg did not return status.' };
-  }
-  return {
-    success: Boolean(parsed.Success),
-    changed: Boolean(parsed.Success),
-    previousGuid: safeStr(parsed.BeforeGuid),
-    previousAcMinCpu: Number.isFinite(Number(parsed.BeforeAcMin)) && Number(parsed.BeforeAcMin) >= 0 ? Number(parsed.BeforeAcMin) : null,
-    activeGuid: safeStr(parsed.AfterGuid),
-    acMinCpuPercent: Number.isFinite(Number(parsed.AfterAcMin)) && Number(parsed.AfterAcMin) >= 0 ? Number(parsed.AfterAcMin) : null,
-    powerScheme: safeStr(parsed.PowerScheme || parsed.RawScheme),
-    note: safeStr(parsed.Note)
-  };
+    const res = await runPs(script);
+    gamingCache.invalidate();
+    const parsed = parseLastJsonPayload(res?.stdout || '', null);
+    if (!parsed) {
+      return { success: false, changed: false, powerScheme: '', previousGuid: '', previousAcMinCpu: null, error: res?.stderr || 'powercfg did not return status.' };
+    }
+    if (typeof parsed.ResolvedUltGuid === 'string') {
+      cachedSchemeGuids.ultimate = /^[0-9a-fA-F-]{36}$/.test(parsed.ResolvedUltGuid) ? parsed.ResolvedUltGuid : null;
+    }
+    if (typeof parsed.ResolvedHpGuid === 'string') {
+      cachedSchemeGuids.high = /^[0-9a-fA-F-]{36}$/.test(parsed.ResolvedHpGuid) ? parsed.ResolvedHpGuid : null;
+    }
+    return {
+      success: Boolean(parsed.Success),
+      changed: Boolean(parsed.Success),
+      previousGuid: safeStr(parsed.BeforeGuid),
+      previousAcMinCpu: Number.isFinite(Number(parsed.BeforeAcMin)) && Number(parsed.BeforeAcMin) >= 0 ? Number(parsed.BeforeAcMin) : null,
+      activeGuid: safeStr(parsed.AfterGuid),
+      acMinCpuPercent: Number.isFinite(Number(parsed.AfterAcMin)) && Number(parsed.AfterAcMin) >= 0 ? Number(parsed.AfterAcMin) : null,
+      usedModernStandby: Boolean(parsed.UsedFallback),
+      powerScheme: safeStr(parsed.PowerScheme || parsed.RawScheme),
+      note: safeStr(parsed.Note)
+    };
+  });
 }
 
 /**
@@ -2182,20 +2249,22 @@ async function applyGamingSchedulerPriority(mode = 'high_foreground', options = 
     return { success: false, changed: false, verified: false, error: `Unsupported priority mode: ${cleanMode}` };
   }
 
-  const res = await runPs(script);
-  gamingCache.invalidate();
-  const parsed = parseLastJsonPayload(res?.stdout || '', null);
-  if (!parsed) {
-    return { success: false, changed: false, verified: false, error: res?.stderr || 'Scheduler priority command did not return status.' };
-  }
-  return {
-    success: Boolean(parsed.Success),
-    changed: Boolean(parsed.Success),
-    verified: Boolean(parsed.Verified ?? parsed.Restored),
-    baseline: parsed.Baseline || null,
-    current: parsed.Current || null,
-    error: safeStr(parsed.Errors) || null
-  };
+  return runGamingTransitionSerialized(async () => {
+    const res = await runPs(script);
+    gamingCache.invalidate();
+    const parsed = parseLastJsonPayload(res?.stdout || '', null);
+    if (!parsed) {
+      return { success: false, changed: false, verified: false, error: res?.stderr || 'Scheduler priority command did not return status.' };
+    }
+    return {
+      success: Boolean(parsed.Success),
+      changed: Boolean(parsed.Success),
+      verified: Boolean(parsed.Verified ?? parsed.Restored),
+      baseline: parsed.Baseline || null,
+      current: parsed.Current || null,
+      error: safeStr(parsed.Errors) || null
+    };
+  });
 }
 
 /**
@@ -2288,7 +2357,7 @@ async function getGamingUltraModeStatus(options = {}) {
         label = 'MMCSS Network Throttling & Responsiveness'
         verified = [bool]($isNetThrottled -and $isSysRespOpt)
         current = "Throttling: $netThrottleLabel · Responsiveness: $sysRespVal%"
-        target = 'Throttling Off · Responsiveness 0%'
+        target = 'Throttling Off · Responsiveness 10%'
         location = 'Windows Multimedia Profile'
       },
       [PSCustomObject]@{
@@ -2392,16 +2461,23 @@ async function getGamingUltraModeStatus(options = {}) {
  * in Config Ledger, and verifies every setting by reading it back from Windows.
  */
 async function setGamingUltraMode(enable = true, options = {}) {
-  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
-  const restore = (options.restoreValues && typeof options.restoreValues === 'object') ? options.restoreValues : null;
-  let script = '';
-  if (enable) {
-    script = `
+  return runGamingTransitionSerialized(async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+    const restore = (options.restoreValues && typeof options.restoreValues === 'object') ? options.restoreValues : null;
+    const cachedUltGuid = (cachedSchemeGuids.ultimate && /^[0-9a-fA-F-]{36}$/.test(cachedSchemeGuids.ultimate))
+      ? cachedSchemeGuids.ultimate
+      : '';
+    let script = '';
+    if (enable) {
+      script = `
       $errors = @()
       $notes = @()
-      if (!(Test-Path "HKCU:\\Software\\SkullNeelsPCSuite")) {
-        New-Item -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Force | Out-Null
+      $suiteKey = "HKCU:\\Software\\SkullNeelsPCSuite"
+      if (!(Test-Path $suiteKey)) {
+        New-Item -Path $suiteKey -Force | Out-Null
       }
+      $marker = Get-ItemProperty -Path $suiteKey -ErrorAction SilentlyContinue
+      $alreadyInSession = [bool]($marker -and $marker.SessionActive -eq 1)
 
       # Capture pre-change snapshot BEFORE applying Gaming Ultra
       $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
@@ -2409,16 +2485,19 @@ async function setGamingUltraMode(enable = true, options = {}) {
       $isUltBefore = $curScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
       $beforeAcMin = 5
       $beforeCpMinCores = 5
-      try {
-        $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
-        if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
-          $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
-        }
-        $qCoresBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 2>&1 | Out-String)
-        if ($qCoresBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
-          $beforeCpMinCores = [Convert]::ToInt32($Matches[1], 16)
-        }
-      } catch {}
+      # Skip slow powercfg /q reads when already on an Ultimate/High Performance plan or mid-session
+      if (-not $isUltBefore -and -not $alreadyInSession) {
+        try {
+          $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+          if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+            $beforeAcMin = [Convert]::ToInt32($Matches[1], 16)
+          }
+          $qCoresBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 2>&1 | Out-String)
+          if ($qCoresBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') {
+            $beforeCpMinCores = [Convert]::ToInt32($Matches[1], 16)
+          }
+        } catch {}
+      }
       $priBefore = Get-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl" -Name "Win32PrioritySeparation" -ErrorAction SilentlyContinue
       $beforePriSep = if ($priBefore -and $null -ne $priBefore.Win32PrioritySeparation) { [int]$priBefore.Win32PrioritySeparation } else { 2 }
       $sysProfBefore = Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -ErrorAction SilentlyContinue
@@ -2435,45 +2514,60 @@ async function setGamingUltraMode(enable = true, options = {}) {
       $beforeGameDvr = if ($gdvrBefore -and $null -ne $gdvrBefore.GameDVR_Enabled) { [int]$gdvrBefore.GameDVR_Enabled } else { $null }
       $gmBefore = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\GameBar" -Name "AutoGameModeEnabled" -ErrorAction SilentlyContinue
       $beforeAutoGameMode = if ($gmBefore -and $null -ne $gmBefore.AutoGameModeEnabled) { [int]$gmBefore.AutoGameModeEnabled } else { $null }
-
-      # Save prior active power scheme, AC min CPU, Win32PrioritySeparation, and WSearch state for clean restore
-      if ($beforeGuid -and $beforeGuid -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
-        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPowerSchemeGuid" -Value $beforeGuid -Force -ErrorAction SilentlyContinue
-      }
-      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevAcMinCpu" -Value $beforeAcMin -Type DWord -Force -ErrorAction SilentlyContinue
-      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevCpMinCores" -Value $beforeCpMinCores -Type DWord -Force -ErrorAction SilentlyContinue
-      if ($beforePriSep -ne 38) {
-        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevPrioritySep" -Value $beforePriSep -Type DWord -Force -ErrorAction SilentlyContinue
-      }
       $wsSvc = Get-Service -Name "WSearch" -ErrorAction SilentlyContinue
       $wsWasRunning = if ($wsSvc -and $wsSvc.Status -eq 'Running') { 1 } else { 0 }
-      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "PrevWSearchRunning" -Value $wsWasRunning -Type DWord -Force -ErrorAction SilentlyContinue
+
+      # Save baseline markers ONLY when not already inside an active session so a crash/re-apply
+      # never poisons the user's true pre-game baseline with 100% / 0 / 38.
+      if (-not $alreadyInSession) {
+        if ($beforeGuid -and $beforeGuid -ne 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
+          Set-ItemProperty -Path $suiteKey -Name "PrevPowerSchemeGuid" -Value $beforeGuid -Force -ErrorAction SilentlyContinue
+        }
+        Set-ItemProperty -Path $suiteKey -Name "PrevAcMinCpu" -Value $beforeAcMin -Type DWord -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $suiteKey -Name "PrevCpMinCores" -Value $beforeCpMinCores -Type DWord -Force -ErrorAction SilentlyContinue
+        if ($beforePriSep -ne 38) {
+          Set-ItemProperty -Path $suiteKey -Name "PrevPrioritySep" -Value $beforePriSep -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+        Set-ItemProperty -Path $suiteKey -Name "PrevWSearchRunning" -Value $wsWasRunning -Type DWord -Force -ErrorAction SilentlyContinue
+      }
+      Set-ItemProperty -Path $suiteKey -Name "SessionActive" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 
       # 1. Unlock & activate Ultimate Performance -> High Performance -> verified AC 100% CPU Min State (GUID-matched)
       $powerApplied = $false
       $usedModernStandby = 0
-      $existing = (powercfg /list | Select-String -Pattern "e9a42b02-d5df-448d-aa00-03f14749eb61" | Select-Object -First 1)
-      $guid = $null
-      if ($existing -and $existing.Line -match '([0-9a-fA-F-]{36})') {
-        $guid = $Matches[1]
-      } else {
-        $dupOut = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
-        if ($dupOut -match '([0-9a-fA-F-]{36})') { $guid = $Matches[1] }
+      $guid = '${cachedUltGuid}'
+      if (-not $guid) {
+        $existing = (powercfg /list | Select-String -Pattern "e9a42b02-d5df-448d-aa00-03f14749eb61" | Select-Object -First 1)
+        if ($existing -and $existing.Line -match '([0-9a-fA-F-]{36})') {
+          $guid = $Matches[1]
+        } else {
+          $dupOut = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
+          if ($dupOut -match '([0-9a-fA-F-]{36})') { $guid = $Matches[1] }
+        }
       }
+      $resolvedUlt = $guid
       if ($guid) {
-        powercfg /setactive $guid 2>&1 | Out-Null
-        $verifyScheme = (powercfg /getactivescheme 2>&1 | Out-String)
-        if ($verifyScheme -match [regex]::Escape($guid) -or $verifyScheme -match 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
+        if ($beforeGuid -ieq $guid -or $beforeGuid -ieq 'e9a42b02-d5df-448d-aa00-03f14749eb61') {
           $powerApplied = $true
+        } else {
+          powercfg /setactive $guid 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $powerApplied = $true
+          } else {
+            $resolvedUlt = ''
+          }
         }
       }
       if (-not $powerApplied) {
         $hpGuid = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-        powercfg /setactive $hpGuid 2>&1 | Out-Null
-        $verifyHp = (powercfg /getactivescheme 2>&1 | Out-String)
-        if ($verifyHp -match $hpGuid) {
+        if ($beforeGuid -ieq $hpGuid) {
           $powerApplied = $true
-          $notes += 'Activated High Performance scheme (Ultimate Performance hidden by Windows SKU)'
+        } else {
+          powercfg /setactive $hpGuid 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $powerApplied = $true
+            $notes += 'Activated High Performance scheme (Ultimate Performance hidden by Windows SKU)'
+          }
         }
       }
       if (-not $powerApplied) {
@@ -2489,7 +2583,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
           $errors += "Windows power plan could not be elevated (Modern Standby or Administrator rights required)"
         }
       }
-      Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -Value $usedModernStandby -Type DWord -Force -ErrorAction SilentlyContinue
+      Set-ItemProperty -Path $suiteKey -Name "GamingUltraFallback" -Value $usedModernStandby -Type DWord -Force -ErrorAction SilentlyContinue
 
       # 2. Windows Foreground Process Scheduler Priority (Win32PrioritySeparation = 0x26 Short/Fixed/High Foreground)
       try {
@@ -2502,13 +2596,14 @@ async function setGamingUltraMode(enable = true, options = {}) {
         $errors += ("Administrator permission required for PriorityControl tuning: " + $_.Exception.Message)
       }
 
-      # 3. MMCSS Network Gaming Priority, System Responsiveness & Tasks\\Games GPU/Thread Priority
+      # 3. MMCSS Network Gaming Priority, Safe System Responsiveness (10% floor avoids DPC/audio/storage starvation)
+      #    & Tasks\\Games GPU/Thread Priority
       try {
         if (!(Test-Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile")) {
           New-Item -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Force -ErrorAction Stop | Out-Null
         }
         Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "NetworkThrottlingIndex" -Value ([uint32]4294967295) -Type DWord -Force -ErrorAction Stop
-        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value 0 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" -Name "SystemResponsiveness" -Value 10 -Type DWord -Force -ErrorAction Stop
 
         $gamesReg = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games"
         if (!(Test-Path $gamesReg)) {
@@ -2517,7 +2612,7 @@ async function setGamingUltraMode(enable = true, options = {}) {
         Set-ItemProperty -Path $gamesReg -Name "GPU Priority" -Value 8 -Type DWord -Force -ErrorAction Stop
         Set-ItemProperty -Path $gamesReg -Name "Priority" -Value 6 -Type DWord -Force -ErrorAction Stop
         Set-ItemProperty -Path $gamesReg -Name "Scheduling Category" -Value "High" -Type String -Force -ErrorAction Stop
-        Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "High" -Type String -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesReg -Name "SFIO Priority" -Value "High" -Type String -Force -ErrorAction SilentlyContinue
       } catch {
         $errors += ("Administrator permission required for HKLM MMCSS tuning: " + $_.Exception.Message)
       }
@@ -2547,6 +2642,8 @@ async function setGamingUltraMode(enable = true, options = {}) {
         Status = if ($errors.Count -eq 0) { "ACTIVATED" } else { "FAILED" }
         Errors = ($errors -join "; ")
         Notes = ($notes -join "; ")
+        ResolvedUltGuid = $resolvedUlt
+        UsedModernStandby = ($usedModernStandby -eq 1)
         BeforeState = [PSCustomObject]@{
           active = $beforeActive
           powerSchemeGuid = $beforeGuid
@@ -2562,34 +2659,37 @@ async function setGamingUltraMode(enable = true, options = {}) {
           sfioPriority = $beforeSfioPri
           gameDvrEnabled = $beforeGameDvr
           autoGameModeEnabled = $beforeAutoGameMode
+          usedModernStandby = ($usedModernStandby -eq 1)
         }
       } | ConvertTo-Json -Compress -Depth 3
     `;
-  } else {
-    const restoreGuid = (restore?.powerSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(restore.powerSchemeGuid))
-      ? escapePsSingle(restore.powerSchemeGuid)
-      : '';
-    const restorePriSep = restore ? toFiniteIntInRange(restore.prioritySeparation, 0, 63, null) : null;
-    const restoreThrottle = restore ? toFiniteIntInRange(restore.networkThrottlingIndex, 0, 0xFFFFFFFF, 10) : 10;
-    const restoreResp = restore ? toFiniteIntInRange(restore.systemResponsiveness, 0, 100, 20) : 20;
-    const restoreGpuPri = restore ? toFiniteIntInRange(restore.gpuPriority, 0, 31, 8) : 8;
-    const restoreGamesPri = restore ? toFiniteIntInRange(restore.gamesPriority, 1, 8, 2) : 2;
-    const restoreSchedCat = escapePsSingle(String(restore?.schedulingCategory || 'Medium').trim() || 'Medium');
-    const restoreSfioPri = escapePsSingle(String(restore?.sfioPriority || 'Normal').trim() || 'Normal');
-    const restoreGameDvr = (restore && typeof restore.gameDvrEnabled === 'number' && (restore.gameDvrEnabled === 0 || restore.gameDvrEnabled === 1))
-      ? restore.gameDvrEnabled
-      : null;
-    const restoreAutoGameMode = (restore && typeof restore.autoGameModeEnabled === 'number' && (restore.autoGameModeEnabled === 0 || restore.autoGameModeEnabled === 1))
-      ? restore.autoGameModeEnabled
-      : null;
-    const restoreAcMin = restore ? toFiniteIntInRange(restore.acMinCpu, 0, 95, null) : null;
-    const restoreCpMinCores = restore ? toFiniteIntInRange(restore.cpMinCores, 0, 100, null) : null;
+    } else {
+      const restoreGuid = (restore?.powerSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(restore.powerSchemeGuid))
+        ? escapePsSingle(restore.powerSchemeGuid)
+        : '';
+      const restorePriSep = restore ? toFiniteIntInRange(restore.prioritySeparation, 0, 63, null) : null;
+      const restoreThrottle = restore ? toFiniteIntInRange(restore.networkThrottlingIndex, 0, 0xFFFFFFFF, 10) : 10;
+      const restoreResp = restore ? toFiniteIntInRange(restore.systemResponsiveness, 0, 100, 20) : 20;
+      const restoreGpuPri = restore ? toFiniteIntInRange(restore.gpuPriority, 0, 31, 8) : 8;
+      const restoreGamesPri = restore ? toFiniteIntInRange(restore.gamesPriority, 1, 8, 2) : 2;
+      const restoreSchedCat = escapePsSingle(String(restore?.schedulingCategory || 'Medium').trim() || 'Medium');
+      const restoreSfioPri = escapePsSingle(String(restore?.sfioPriority || 'Normal').trim() || 'Normal');
+      const restoreGameDvr = (restore && typeof restore.gameDvrEnabled === 'number' && (restore.gameDvrEnabled === 0 || restore.gameDvrEnabled === 1))
+        ? restore.gameDvrEnabled
+        : null;
+      const restoreAutoGameMode = (restore && typeof restore.autoGameModeEnabled === 'number' && (restore.autoGameModeEnabled === 0 || restore.autoGameModeEnabled === 1))
+        ? restore.autoGameModeEnabled
+        : null;
+      const restoreAcMin = restore ? toFiniteIntInRange(restore.acMinCpu, 0, 95, null) : null;
+      const restoreCpMinCores = restore ? toFiniteIntInRange(restore.cpMinCores, 0, 100, null) : null;
+      const explicitFallback = restore && typeof restore.usedModernStandby === 'boolean' ? restore.usedModernStandby : null;
 
-    script = `
+      script = `
       $errors = @()
+      $suiteKey = "HKCU:\\Software\\SkullNeelsPCSuite"
       $curScheme = (powercfg /getactivescheme 2>&1 | Out-String)
       $beforeGuid = if ($curScheme -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
-      $marker = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
+      $marker = Get-ItemProperty -Path $suiteKey -ErrorAction SilentlyContinue
       $prevAcMin = ${restoreAcMin !== null ? restoreAcMin : 'if ($marker -and $null -ne $marker.PrevAcMinCpu) { [int]$marker.PrevAcMinCpu } else { 5 }'}
       if ($prevAcMin -lt 0 -or $prevAcMin -gt 95) { $prevAcMin = 5 }
       $prevCpMinCores = ${restoreCpMinCores !== null ? restoreCpMinCores : 'if ($marker -and $null -ne $marker.PrevCpMinCores) { [int]$marker.PrevCpMinCores } else { 5 }'}
@@ -2597,16 +2697,19 @@ async function setGamingUltraMode(enable = true, options = {}) {
 
       $explicitGuid = '${restoreGuid}'
       $prevGuid = if ($explicitGuid -match '^[0-9a-fA-F-]{36}$') { $explicitGuid } elseif ($marker -and $marker.PrevPowerSchemeGuid -match '^[0-9a-fA-F-]{36}$') { $marker.PrevPowerSchemeGuid } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
-      powercfg /setactive $prevGuid 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) {
-        powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
+      if ($beforeGuid -ine $prevGuid) {
+        powercfg /setactive $prevGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+          powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
+        }
       }
-      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $prevAcMin 2>&1 | Out-Null
-      powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES $prevCpMinCores 2>&1 | Out-Null
-      powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
 
-      if (Test-Path "HKCU:\\Software\\SkullNeelsPCSuite") {
-        Set-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -Name "GamingUltraFallback" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+      # Only mutate AC CPU floor / core-parking indices when Modern Standby fallback actually changed them
+      $shouldRestoreFloors = ${explicitFallback === true ? '$true' : '([bool]($marker -and $marker.GamingUltraFallback -eq 1))'}
+      if ($shouldRestoreFloors) {
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN $prevAcMin 2>&1 | Out-Null
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES $prevCpMinCores 2>&1 | Out-Null
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
       }
 
       try {
@@ -2651,8 +2754,16 @@ async function setGamingUltraMode(enable = true, options = {}) {
       } catch {}
       ` : ''}
 
+      if ($errors.Count -eq 0 -and (Test-Path $suiteKey)) {
+        Set-ItemProperty -Path $suiteKey -Name "GamingUltraFallback" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $suiteKey -Name "SessionActive" -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+      }
+
+      # Non-blocking detached WSearch restart so revert completes immediately with zero disk stall
       if (${restore && typeof restore.wsearchRunning === 'boolean' ? (restore.wsearchRunning ? '$true' : '$false') : '(-not $marker -or $marker.PrevWSearchRunning -eq 1)'}) {
-        sc.exe start WSearch 2>&1 | Out-Null
+        try {
+          Start-Process -FilePath "cmd.exe" -ArgumentList "/c","sc.exe start WSearch" -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
+        } catch {}
       }
       [PSCustomObject]@{
         Status = if ($errors.Count -eq 0) { "RESTORED" } else { "FAILED" }
@@ -2664,68 +2775,390 @@ async function setGamingUltraMode(enable = true, options = {}) {
         }
       } | ConvertTo-Json -Compress -Depth 3
     `;
-  }
+    }
 
-  const res = await runPs(script);
-  // Note: Do NOT auto-flush working sets on Gaming Ultra activation — forced EmptyWorkingSet causes in-game page-fault stutter!
-  gamingCache.invalidate();
-  debloatCache.invalidate();
-  servicesCache.invalidate();
+    const res = await runPs(script);
+    // Note: Do NOT auto-flush working sets on Gaming Ultra activation — forced EmptyWorkingSet causes in-game page-fault stutter!
+    gamingCache.invalidate();
+    debloatCache.invalidate();
+    servicesCache.invalidate();
 
-  let psErrors = '';
-  let psNotes = '';
-  let beforeState = null;
-  if (res && res.stdout) {
-    const parsed = parseLastJsonPayload(res.stdout, null);
-    if (parsed && typeof parsed === 'object') {
-      psErrors = String(parsed.Errors || '');
-      psNotes = String(parsed.Notes || '');
-      if (parsed.BeforeState && typeof parsed.BeforeState === 'object') {
-        beforeState = parsed.BeforeState;
+    let psErrors = '';
+    let psNotes = '';
+    let beforeState = null;
+    let usedModernStandby = false;
+    if (res && res.stdout) {
+      const parsed = parseLastJsonPayload(res.stdout, null);
+      if (parsed && typeof parsed === 'object') {
+        psErrors = String(parsed.Errors || '');
+        psNotes = String(parsed.Notes || '');
+        usedModernStandby = Boolean(parsed.UsedModernStandby);
+        if (typeof parsed.ResolvedUltGuid === 'string') {
+          cachedSchemeGuids.ultimate = /^[0-9a-fA-F-]{36}$/.test(parsed.ResolvedUltGuid) ? parsed.ResolvedUltGuid : null;
+        }
+        if (parsed.BeforeState && typeof parsed.BeforeState === 'object') {
+          beforeState = parsed.BeforeState;
+        }
       }
     }
-  }
 
-  const after = typeof options.getStatusFn === 'function'
-    ? await options.getStatusFn()
-    : await getGamingUltraModeStatus({
-        forceRefresh: true,
-        runPowerShellFn: options.runPowerShellFn,
-        rigProfile: options.rigProfile
-      });
-  const success = after.active === Boolean(enable) && !psErrors;
+    const after = typeof options.getStatusFn === 'function'
+      ? await options.getStatusFn()
+      : await getGamingUltraModeStatus({
+          forceRefresh: true,
+          runPowerShellFn: options.runPowerShellFn,
+          rigProfile: options.rigProfile
+        });
+    const success = after.active === Boolean(enable) && !psErrors;
 
-  let ledgerWarning = null;
-  if (success && !options.skipLedger) {
-    const ledgerRes = await configLedger.recordSuiteChange({
-      id: 'gaming_ultra:global',
-      kind: 'gaming_ultra',
-      target: 'gaming_ultra',
-      label: 'Gaming Ultra Mode',
-      category: 'Gaming & Latency',
-      originalState: beforeState || { active: !Boolean(enable) },
-      currentState: { active: after.active },
-      reversible: true
-    }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
-    if (!ledgerRes?.success) {
-      ledgerWarning = ledgerRes?.error || 'Could not record Gaming Ultra Mode in Config Ledger.';
+    let ledgerWarning = null;
+    if (success && !options.skipLedger) {
+      const ledgerRes = await configLedger.recordSuiteChange({
+        id: 'gaming_ultra:global',
+        kind: 'gaming_ultra',
+        target: 'gaming_ultra',
+        label: 'Gaming Ultra Mode',
+        category: 'Gaming & Latency',
+        originalState: beforeState || { active: !Boolean(enable) },
+        currentState: { active: after.active },
+        reversible: true
+      }, options.userDataPath).catch((err) => ({ success: false, error: err?.message }));
+      if (!ledgerRes?.success) {
+        ledgerWarning = ledgerRes?.error || 'Could not record Gaming Ultra Mode in Config Ledger.';
+      }
     }
+
+    return {
+      success,
+      active: after.active,
+      powerScheme: after.powerScheme || '',
+      powerSchemeGuid: after.powerSchemeGuid || '',
+      activeSchemeGuid: after.powerSchemeGuid || '',
+      usedModernStandby,
+      checks: Array.isArray(after.checks) ? after.checks : [],
+      verifiedCount: after.verifiedCount ?? 0,
+      totalChecks: after.totalChecks ?? 0,
+      beforeState: beforeState || null,
+      note: psNotes || '',
+      ...(ledgerWarning ? { ledgerWarning } : {}),
+      error: success ? null : (psErrors || res?.stderr || "OS read-back verification failed — run SkullNeel's PC Suite as Administrator to apply Power Plan, PriorityControl & HKLM MMCSS tuning.")
+    };
+  });
+}
+
+/**
+ * Fast, lightweight HKCU-only read to detect whether an interrupted Gaming Ultra session left
+ * SessionActive=1 even if active_game_baseline.json was lost or corrupted. Zero powercfg spawns.
+ */
+async function getGamingUltraSessionMarker(options = {}) {
+  const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+  const script = `
+    $m = Get-ItemProperty -Path "HKCU:\\Software\\SkullNeelsPCSuite" -ErrorAction SilentlyContinue
+    [PSCustomObject]@{
+      SessionActive = [bool]($m -and $m.SessionActive -eq 1)
+      PrevPowerSchemeGuid = if ($m -and $m.PrevPowerSchemeGuid) { [string]$m.PrevPowerSchemeGuid } else { '' }
+      PrevAcMinCpu = if ($m -and $null -ne $m.PrevAcMinCpu) { [int]$m.PrevAcMinCpu } else { $null }
+      PrevCpMinCores = if ($m -and $null -ne $m.PrevCpMinCores) { [int]$m.PrevCpMinCores } else { $null }
+      PrevPrioritySep = if ($m -and $null -ne $m.PrevPrioritySep) { [int]$m.PrevPrioritySep } else { $null }
+      PrevWSearchRunning = if ($m -and $null -ne $m.PrevWSearchRunning) { [bool]($m.PrevWSearchRunning -eq 1) } else { $true }
+      UsedModernStandby = [bool]($m -and $m.GamingUltraFallback -eq 1)
+    } | ConvertTo-Json -Compress
+  `;
+  const res = await runPs(script);
+  const parsed = parseLastJsonPayload(res?.stdout || '', null);
+  if (!parsed || typeof parsed !== 'object') {
+    return { sessionActive: false };
+  }
+  return {
+    sessionActive: Boolean(parsed.SessionActive),
+    prevPowerSchemeGuid: safeStr(parsed.PrevPowerSchemeGuid),
+    prevAcMinCpu: Number.isFinite(Number(parsed.PrevAcMinCpu)) ? Number(parsed.PrevAcMinCpu) : null,
+    prevCpMinCores: Number.isFinite(Number(parsed.PrevCpMinCores)) ? Number(parsed.PrevCpMinCores) : null,
+    prevPrioritySep: Number.isFinite(Number(parsed.PrevPrioritySep)) ? Number(parsed.PrevPrioritySep) : null,
+    prevWSearchRunning: typeof parsed.PrevWSearchRunning === 'boolean' ? parsed.PrevWSearchRunning : true,
+    usedModernStandby: Boolean(parsed.UsedModernStandby)
+  };
+}
+
+/**
+ * Single-round-trip combined power plan + foreground scheduler priority apply for non-Ultra profiles.
+ * Eliminates the extra sequential PowerShell spawn when both powerPlan and priorityMode are set.
+ */
+async function applyProfileSystemTuning(profile = {}, options = {}) {
+  const planKind = String(profile?.powerPlan || '').trim();
+  const wantsPlan = Boolean(planKind && planKind !== 'unchanged');
+  const wantsPriority = String(profile?.priorityMode || '').trim().toLowerCase() === 'high_foreground';
+  if (!wantsPlan && !wantsPriority) {
+    return { success: true, applied: [], baseline: {}, error: '' };
+  }
+  if (wantsPlan && !wantsPriority) {
+    const planRes = await applyPowerPlanByKind(planKind, options);
+    return {
+      success: Boolean(planRes?.success),
+      applied: planRes?.success ? [`Power: ${planRes.powerScheme || planKind}`] : [],
+      baseline: {
+        previousSchemeGuid: planRes?.previousGuid || '',
+        previousAcMinCpu: planRes?.previousAcMinCpu ?? null,
+        usedModernStandby: Boolean(planRes?.usedModernStandby)
+      },
+      error: planRes?.error || ''
+    };
+  }
+  if (!wantsPlan && wantsPriority) {
+    const priRes = await applyGamingSchedulerPriority('high_foreground', options);
+    return {
+      success: Boolean(priRes?.success),
+      applied: priRes?.success ? ['Priority: High Foreground + MMCSS'] : [],
+      baseline: priRes?.success ? { priorityBaseline: priRes.baseline || { prioritySeparation: 2, gpuPriority: 8, priority: 2, schedulingCategory: 'Medium', sfioPriority: 'Normal' } } : {},
+      error: priRes?.error || ''
+    };
   }
 
-  return {
-    success,
-    active: after.active,
-    powerScheme: after.powerScheme || '',
-    powerSchemeGuid: after.powerSchemeGuid || '',
-    activeSchemeGuid: after.powerSchemeGuid || '',
-    checks: Array.isArray(after.checks) ? after.checks : [],
-    verifiedCount: after.verifiedCount ?? 0,
-    totalChecks: after.totalChecks ?? 0,
-    beforeState: beforeState || null,
-    note: psNotes || '',
-    ...(ledgerWarning ? { ledgerWarning } : {}),
-    error: success ? null : (psErrors || res?.stderr || "OS read-back verification failed — run SkullNeel's PC Suite as Administrator to apply Power Plan, PriorityControl & HKLM MMCSS tuning.")
-  };
+  return runGamingTransitionSerialized(async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+    const safeKind = escapePsSingle(planKind);
+    const cachedUltGuid = (cachedSchemeGuids.ultimate && /^[0-9a-fA-F-]{36}$/.test(cachedSchemeGuids.ultimate)) ? cachedSchemeGuids.ultimate : '';
+    const cachedHpGuid = (cachedSchemeGuids.high && /^[0-9a-fA-F-]{36}$/.test(cachedSchemeGuids.high)) ? cachedSchemeGuids.high : '';
+    const script = `
+      $errors = @()
+      $beforeOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+      $beforeGuid = if ($beforeOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+      $beforeAcMin = -1
+      $targetKind = '${safeKind}'
+      $targetGuid = $null
+      $resolvedUlt = '${cachedUltGuid}'
+      $resolvedHp = '${cachedHpGuid}'
+      $planApplied = $false
+      $usedFallback = $false
+
+      if ($targetKind -eq 'balanced') {
+        $targetGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
+        if ($beforeGuid -ieq $targetGuid) { $planApplied = $true }
+        else { powercfg /setactive $targetGuid 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { $planApplied = $true } }
+      } elseif ($targetKind -eq 'high_performance') {
+        if ($resolvedHp) { $targetGuid = $resolvedHp }
+        else {
+          $hp = (powercfg /list | Select-String -Pattern '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' | Select-Object -First 1)
+          if ($hp -and $hp.Line -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+          else {
+            $dup = (powercfg -duplicatescheme 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-String)
+            if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+          }
+        }
+        if ($targetGuid) {
+          if ($beforeGuid -ieq $targetGuid) { $planApplied = $true; $resolvedHp = $targetGuid }
+          else { powercfg /setactive $targetGuid 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { $planApplied = $true; $resolvedHp = $targetGuid } else { $resolvedHp = '' } }
+        }
+        if (-not $planApplied) {
+          try {
+            $qBefore = (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 2>&1 | Out-String)
+            if ($qBefore -match 'Current AC Power Setting Index:\\s*0x([0-9a-fA-F]+)') { $beforeAcMin = [Convert]::ToInt32($Matches[1], 16) }
+          } catch {}
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>&1 | Out-Null
+          powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { $planApplied = $true; $usedFallback = $true }
+        }
+      } elseif ($targetKind -eq 'ultimate_performance') {
+        if ($resolvedUlt) { $targetGuid = $resolvedUlt }
+        else {
+          $ult = (powercfg /list | Select-String -Pattern 'e9a42b02-d5df-448d-aa00-03f14749eb61' | Select-Object -First 1)
+          if ($ult -and $ult.Line -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+          else {
+            $dup = (powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>&1 | Out-String)
+            if ($dup -match '([0-9a-fA-F-]{36})') { $targetGuid = $Matches[1] }
+          }
+        }
+        if ($targetGuid) {
+          if ($beforeGuid -ieq $targetGuid) { $planApplied = $true; $resolvedUlt = $targetGuid }
+          else { powercfg /setactive $targetGuid 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { $planApplied = $true; $resolvedUlt = $targetGuid } else { $resolvedUlt = '' } }
+        }
+        if (-not $planApplied) {
+          powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { $planApplied = $true; $resolvedHp = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' }
+        }
+      }
+      $afterOut = if ($planApplied -and $targetGuid -and ($beforeGuid -ieq $targetGuid)) { $beforeOut } else { (powercfg /getactivescheme 2>&1 | Out-String).Trim() }
+      $afterName = if ($afterOut -match '\\(([^)]+)\\)') { $Matches[1] } else { $afterOut }
+
+      $priPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl'
+      $gamesPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games'
+      $gameBarPath = 'HKCU:\\Software\\Microsoft\\GameBar'
+      $beforePri = Get-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -ErrorAction SilentlyContinue
+      $beforePriSep = if ($beforePri -and $null -ne $beforePri.Win32PrioritySeparation) { [int]$beforePri.Win32PrioritySeparation } else { 2 }
+      $beforeGames = Get-ItemProperty -Path $gamesPath -ErrorAction SilentlyContinue
+      $beforeGpuPri = if ($beforeGames -and $null -ne $beforeGames.'GPU Priority') { [int]$beforeGames.'GPU Priority' } else { 8 }
+      $beforeCpuPri = if ($beforeGames -and $null -ne $beforeGames.Priority) { [int]$beforeGames.Priority } else { 2 }
+      $beforeSched = if ($beforeGames -and $beforeGames.'Scheduling Category') { [string]$beforeGames.'Scheduling Category' } else { 'Medium' }
+      $beforeSfio = if ($beforeGames -and $beforeGames.'SFIO Priority') { [string]$beforeGames.'SFIO Priority' } else { 'Normal' }
+      $beforeGb = Get-ItemProperty -Path $gameBarPath -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue
+      $beforeGm = if ($beforeGb -and $null -ne $beforeGb.AutoGameModeEnabled) { [int]$beforeGb.AutoGameModeEnabled } else { 1 }
+      $priApplied = $true
+      try {
+        if (!(Test-Path $priPath)) { New-Item -Path $priPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -Value 38 -Type DWord -Force -ErrorAction Stop
+      } catch {
+        $priApplied = $false
+        $errors += ('PriorityControl requires Administrator rights: ' + $_.Exception.Message)
+      }
+      try {
+        if (!(Test-Path $gamesPath)) { New-Item -Path $gamesPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $gamesPath -Name 'GPU Priority' -Value 8 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'Priority' -Value 6 -Type DWord -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value 'High' -Type String -Force -ErrorAction Stop
+        Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority' -Value 'High' -Type String -Force -ErrorAction Stop
+      } catch {
+        $priApplied = $false
+        $errors += ('MMCSS Games Priority requires Administrator rights: ' + $_.Exception.Message)
+      }
+      try {
+        if (!(Test-Path $gameBarPath)) { New-Item -Path $gameBarPath -Force -ErrorAction Stop | Out-Null }
+        Set-ItemProperty -Path $gameBarPath -Name 'AutoGameModeEnabled' -Value 1 -Type DWord -Force -ErrorAction Stop
+      } catch {}
+
+      [PSCustomObject]@{
+        PlanApplied = [bool]$planApplied
+        PriApplied = [bool]$priApplied
+        BeforeGuid = $beforeGuid
+        BeforeAcMin = $beforeAcMin
+        PowerScheme = $afterName
+        UsedFallback = $usedFallback
+        ResolvedUltGuid = $resolvedUlt
+        ResolvedHpGuid = $resolvedHp
+        Errors = ($errors -join '; ')
+        PriorityBaseline = [PSCustomObject]@{
+          prioritySeparation = $beforePriSep
+          gpuPriority = $beforeGpuPri
+          priority = $beforeCpuPri
+          schedulingCategory = $beforeSched
+          sfioPriority = $beforeSfio
+          autoGameModeEnabled = $beforeGm
+        }
+      } | ConvertTo-Json -Compress -Depth 3
+    `;
+    const res = await runPs(script);
+    gamingCache.invalidate();
+    const parsed = parseLastJsonPayload(res?.stdout || '', null);
+    if (!parsed) {
+      return { success: false, applied: [], baseline: {}, error: res?.stderr || 'Combined profile apply did not return status.' };
+    }
+    if (typeof parsed.ResolvedUltGuid === 'string') {
+      cachedSchemeGuids.ultimate = /^[0-9a-fA-F-]{36}$/.test(parsed.ResolvedUltGuid) ? parsed.ResolvedUltGuid : null;
+    }
+    if (typeof parsed.ResolvedHpGuid === 'string') {
+      cachedSchemeGuids.high = /^[0-9a-fA-F-]{36}$/.test(parsed.ResolvedHpGuid) ? parsed.ResolvedHpGuid : null;
+    }
+    const applied = [];
+    const baseline = {
+      previousSchemeGuid: safeStr(parsed.BeforeGuid),
+      previousAcMinCpu: Number.isFinite(Number(parsed.BeforeAcMin)) && Number(parsed.BeforeAcMin) >= 0 ? Number(parsed.BeforeAcMin) : null,
+      usedModernStandby: Boolean(parsed.UsedFallback)
+    };
+    if (parsed.PlanApplied) applied.push(`Power: ${safeStr(parsed.PowerScheme) || planKind}`);
+    if (parsed.PriApplied) {
+      baseline.priorityBaseline = parsed.PriorityBaseline || { prioritySeparation: 2, gpuPriority: 8, priority: 2, schedulingCategory: 'Medium', sfioPriority: 'Normal' };
+      applied.push('Priority: High Foreground + MMCSS');
+    }
+    const errText = safeStr(parsed.Errors);
+    return {
+      success: Boolean(parsed.PlanApplied && parsed.PriApplied && !errText),
+      applied,
+      baseline,
+      error: errText
+    };
+  });
+}
+
+/**
+ * Single-round-trip combined power plan + scheduler priority revert for non-Ultra profiles.
+ */
+async function revertProfileSystemTuning(baseline = {}, options = {}) {
+  const hasPlan = Boolean(baseline && baseline.previousSchemeGuid && /^[0-9a-fA-F-]{36}$/.test(baseline.previousSchemeGuid));
+  const hasPri = Boolean(baseline && baseline.priorityBaseline && typeof baseline.priorityBaseline === 'object');
+  if (!hasPlan && !hasPri) return { success: true, error: '' };
+  if (hasPlan && !hasPri) {
+    const res = await applyPowerPlanByKind(baseline.previousSchemeGuid, {
+      ...options,
+      restoreAcMinCpu: baseline.previousAcMinCpu,
+      restoreCpuFloors: Boolean(baseline.usedModernStandby)
+    });
+    return { success: Boolean(res?.success !== false), error: res?.error || '' };
+  }
+  if (!hasPlan && hasPri) {
+    const res = await applyGamingSchedulerPriority('restore', { ...options, baseline: baseline.priorityBaseline });
+    return { success: Boolean(res?.success !== false), error: res?.error || '' };
+  }
+
+  return runGamingTransitionSerialized(async () => {
+    const runPs = typeof options.runPowerShellFn === 'function' ? options.runPowerShellFn : runPowerShell;
+    const prevGuid = escapePsSingle(baseline.previousSchemeGuid);
+    const restoreAcMin = toFiniteIntInRange(baseline.previousAcMinCpu, 0, 100, -1);
+    const b = baseline.priorityBaseline;
+    const targetPriSep = toFiniteIntInRange(b.prioritySeparation, 0, 63, 2);
+    const targetGpuPri = toFiniteIntInRange(b.gpuPriority, 0, 31, 8);
+    const targetCpuPri = toFiniteIntInRange(b.priority, 1, 8, 2);
+    const targetSched = escapePsSingle(String(b.schedulingCategory || 'Medium').trim() || 'Medium');
+    const targetSfio = escapePsSingle(String(b.sfioPriority || 'Normal').trim() || 'Normal');
+    const targetGm = (typeof b.autoGameModeEnabled === 'number' && (b.autoGameModeEnabled === 0 || b.autoGameModeEnabled === 1))
+      ? b.autoGameModeEnabled
+      : null;
+
+    const script = `
+      $errors = @()
+      $beforeOut = (powercfg /getactivescheme 2>&1 | Out-String).Trim()
+      $beforeGuid = if ($beforeOut -match '([0-9a-fA-F-]{36})') { $Matches[1] } else { '' }
+      $prevGuid = '${prevGuid}'
+      if ($beforeGuid -ine $prevGuid) {
+        powercfg /setactive $prevGuid 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+          powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>&1 | Out-Null
+        }
+      }
+      if (${baseline.usedModernStandby ? '$true' : '$false'} -and ${restoreAcMin} -ge 0 -and ${restoreAcMin} -le 100) {
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN ${restoreAcMin} 2>&1 | Out-Null
+        if (${restoreAcMin} -lt 100) {
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 5 2>&1 | Out-Null
+        }
+        powercfg /setactive SCHEME_CURRENT 2>&1 | Out-Null
+      }
+      $priPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl'
+      $gamesPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games'
+      try {
+        if (Test-Path $priPath) {
+          Set-ItemProperty -Path $priPath -Name 'Win32PrioritySeparation' -Value ${targetPriSep} -Type DWord -Force -ErrorAction Stop
+        }
+      } catch {
+        $errors += ('PriorityControl restore failed: ' + $_.Exception.Message)
+      }
+      try {
+        if (Test-Path $gamesPath) {
+          Set-ItemProperty -Path $gamesPath -Name 'GPU Priority' -Value ${targetGpuPri} -Type DWord -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'Priority' -Value ${targetCpuPri} -Type DWord -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'Scheduling Category' -Value '${targetSched}' -Type String -Force -ErrorAction Stop
+          Set-ItemProperty -Path $gamesPath -Name 'SFIO Priority' -Value '${targetSfio}' -Type String -Force -ErrorAction Stop
+        }
+      } catch {
+        $errors += ('MMCSS Games restore failed: ' + $_.Exception.Message)
+      }
+      ${targetGm !== null ? `
+      try {
+        if (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar') {
+          Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value ${targetGm} -Type DWord -Force -ErrorAction SilentlyContinue
+        }
+      } catch {}
+      ` : ''}
+      [PSCustomObject]@{
+        Success = [bool]($errors.Count -eq 0)
+        Errors = ($errors -join '; ')
+      } | ConvertTo-Json -Compress
+    `;
+    const res = await runPs(script);
+    gamingCache.invalidate();
+    const parsed = parseLastJsonPayload(res?.stdout || '', null);
+    if (!parsed) {
+      return { success: false, error: res?.stderr || 'Combined profile revert did not return status.' };
+    }
+    return { success: Boolean(parsed.Success), error: safeStr(parsed.Errors) };
+  });
 }
 
 module.exports = {
@@ -2755,6 +3188,9 @@ module.exports = {
   setDebloaterTweak,
   applyPowerPlanByKind,
   applyGamingSchedulerPriority,
+  applyProfileSystemTuning,
+  revertProfileSystemTuning,
+  getGamingUltraSessionMarker,
   getGamingUltraModeStatus,
   setGamingUltraMode
 };

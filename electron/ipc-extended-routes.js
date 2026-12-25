@@ -75,6 +75,41 @@ function registerExtendedIpcRoutes({
   const gameProfileWatcher = gameProfiles.createGameProfileWatcher({
     userDataPath,
     getLatestTelemetry: () => hardware?.getLatest?.() || null,
+    capturePreApplyBaseline: () => {
+      try {
+        const curSettings = trayModule.loadSettings();
+        return {
+          statsHudCorner: curSettings.statsHudCorner || 'top-left',
+          statsHudMode: curSettings.statsHudMode || (curSettings.showStatsOverlay ? 'compact' : 'off'),
+          showStatsOverlay: Boolean(curSettings.showStatsOverlay || (curSettings.statsHudMode && curSettings.statsHudMode !== 'off'))
+        };
+      } catch {
+        return {};
+      }
+    },
+    onDetectOrphanedOsState: async () => {
+      if (typeof optimizer.getGamingUltraSessionMarker !== 'function') return { orphaned: false };
+      const marker = await optimizer.getGamingUltraSessionMarker({ userDataPath }).catch(() => ({ sessionActive: false }));
+      if (!marker || !marker.sessionActive) return { orphaned: false };
+      return {
+        orphaned: true,
+        profile: { id: 'os-marker-orphan', name: 'Previous Game Session', processName: '' },
+        baseline: {
+          gamingUltraActive: false,
+          previousSchemeGuid: marker.prevPowerSchemeGuid || '',
+          previousAcMinCpu: marker.prevAcMinCpu,
+          usedModernStandby: Boolean(marker.usedModernStandby),
+          ultraRestoreValues: {
+            powerSchemeGuid: marker.prevPowerSchemeGuid || '',
+            acMinCpu: marker.prevAcMinCpu,
+            cpMinCores: marker.prevCpMinCores,
+            prioritySeparation: marker.prevPrioritySep,
+            wsearchRunning: marker.prevWSearchRunning,
+            usedModernStandby: Boolean(marker.usedModernStandby)
+          }
+        }
+      };
+    },
     onApplyProfile: async (profile) => {
       const applied = [];
       const baseline = {};
@@ -166,17 +201,25 @@ function registerExtendedIpcRoutes({
             if (!baseline.gamingUltraActive && beforeState) {
               baseline.ultraRestoreValues = {
                 powerSchemeGuid: beforeState.powerSchemeGuid || '',
+                acMinCpu: beforeState.acMinCpu,
+                cpMinCores: beforeState.cpMinCores,
                 prioritySeparation: beforeState.prioritySeparation,
                 networkThrottlingIndex: beforeState.networkThrottlingIndex,
                 systemResponsiveness: beforeState.systemResponsiveness,
+                gpuPriority: beforeState.gpuPriority,
+                gamesPriority: beforeState.gamesPriority,
+                schedulingCategory: beforeState.schedulingCategory,
+                sfioPriority: beforeState.sfioPriority,
                 gameDvrEnabled: beforeState.gameDvrEnabled,
-                wsearchRunning: beforeState.wsearchRunning
+                autoGameModeEnabled: beforeState.autoGameModeEnabled,
+                wsearchRunning: beforeState.wsearchRunning,
+                usedModernStandby: Boolean(beforeState.usedModernStandby ?? ultraRes.usedModernStandby)
               };
             }
             gamingUltraHandledPowerAndPriority = true;
             applied.push(`Gaming Ultra Mode: ${ultraRes.active ? 'ON' : 'PARTIAL'}`);
             applied.push(`Power: ${ultraRes.powerScheme || 'Ultimate Performance'}`);
-            applied.push('Priority: High Foreground (0x26) + MMCSS');
+            applied.push('Priority: High Foreground + MMCSS');
           } else {
             if (ultraRes?.error) errors.push(ultraRes.error);
             if (profile.powerPlan && profile.powerPlan !== 'unchanged' && typeof optimizer.applyPowerPlanByKind === 'function') {
@@ -185,6 +228,7 @@ function registerExtendedIpcRoutes({
               if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined && baseline.previousAcMinCpu === null) {
                 baseline.previousAcMinCpu = planRes.previousAcMinCpu;
               }
+              if (planRes?.usedModernStandby) baseline.usedModernStandby = true;
               if (planRes?.success) {
                 applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
               } else if (planRes?.error) {
@@ -192,12 +236,24 @@ function registerExtendedIpcRoutes({
               }
             }
           }
+        } else if (typeof optimizer.applyProfileSystemTuning === 'function') {
+          // Fast path: single PowerShell round-trip for power plan + foreground scheduler priority
+          const combined = await optimizer.applyProfileSystemTuning(profile, { userDataPath }).catch((e) => ({ success: false, applied: [], baseline: {}, error: e?.message }));
+          if (combined?.baseline && typeof combined.baseline === 'object') {
+            Object.assign(baseline, combined.baseline);
+          }
+          if (Array.isArray(combined?.applied) && combined.applied.length > 0) {
+            applied.push(...combined.applied);
+          }
+          if (combined?.error) errors.push(combined.error);
+          gamingUltraHandledPowerAndPriority = true;
         } else if (profile.powerPlan && profile.powerPlan !== 'unchanged') {
           const planRes = await optimizer.applyPowerPlanByKind?.(profile.powerPlan, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
           if (planRes?.previousGuid) baseline.previousSchemeGuid = planRes.previousGuid;
           if (planRes?.previousAcMinCpu !== null && planRes?.previousAcMinCpu !== undefined) {
             baseline.previousAcMinCpu = planRes.previousAcMinCpu;
           }
+          if (planRes?.usedModernStandby) baseline.usedModernStandby = true;
           if (planRes?.success) {
             applied.push(`Power: ${planRes.powerScheme || profile.powerPlan}`);
           } else if (planRes?.error) {
@@ -209,7 +265,7 @@ function registerExtendedIpcRoutes({
           const priRes = await optimizer.applyGamingSchedulerPriority('high_foreground', { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
           if (priRes?.success) {
             baseline.priorityBaseline = priRes.baseline || { prioritySeparation: 2, gpuPriority: 8, priority: 2, schedulingCategory: 'Medium', sfioPriority: 'Normal' };
-            applied.push('Priority: High Foreground (0x26) + MMCSS');
+            applied.push('Priority: High Foreground + MMCSS');
           } else if (priRes?.error) {
             errors.push(priRes.error);
           }
@@ -278,19 +334,25 @@ function registerExtendedIpcRoutes({
           if (ultraOff?.error) revertErrors.push(ultraOff.error);
           restoredByUltra = Boolean(ultraOff?.success !== false);
         }
-        if (!restoredByUltra && baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
-          const priOff = await optimizer.applyGamingSchedulerPriority('restore', {
-            userDataPath,
-            baseline: baseline.priorityBaseline
-          }).catch((e) => ({ success: false, error: e?.message }));
-          if (priOff?.error) revertErrors.push(priOff.error);
-        }
-        if (!restoredByUltra && baseline && baseline.previousSchemeGuid) {
-          const planOff = await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
-            userDataPath,
-            restoreAcMinCpu: baseline.previousAcMinCpu
-          }).catch((e) => ({ success: false, error: e?.message }));
-          if (planOff?.error) revertErrors.push(planOff.error);
+        if (!restoredByUltra && baseline && typeof optimizer.revertProfileSystemTuning === 'function' && (baseline.priorityBaseline || baseline.previousSchemeGuid)) {
+          const combOff = await optimizer.revertProfileSystemTuning(baseline, { userDataPath }).catch((e) => ({ success: false, error: e?.message }));
+          if (combOff?.error) revertErrors.push(combOff.error);
+        } else {
+          if (!restoredByUltra && baseline && baseline.priorityBaseline && typeof optimizer.applyGamingSchedulerPriority === 'function') {
+            const priOff = await optimizer.applyGamingSchedulerPriority('restore', {
+              userDataPath,
+              baseline: baseline.priorityBaseline
+            }).catch((e) => ({ success: false, error: e?.message }));
+            if (priOff?.error) revertErrors.push(priOff.error);
+          }
+          if (!restoredByUltra && baseline && baseline.previousSchemeGuid) {
+            const planOff = await optimizer.applyPowerPlanByKind?.(baseline.previousSchemeGuid, {
+              userDataPath,
+              restoreAcMinCpu: baseline.previousAcMinCpu,
+              restoreCpuFloors: Boolean(baseline.usedModernStandby)
+            }).catch((e) => ({ success: false, error: e?.message }));
+            if (planOff?.error) revertErrors.push(planOff.error);
+          }
         }
       };
 
@@ -317,11 +379,21 @@ function registerExtendedIpcRoutes({
     }
   });
 
-  // Non-blocking startup recovery: if a previous run crashed mid-game while Auto-Switch tuned Windows, restore it cleanly.
+  // Non-blocking startup recovery with bounded retries if a transient OS/elevation error occurs.
   if (!isSmokeTest) {
-    recoveryTimer = setTimeout(() => {
+    const RECOVERY_RETRY_DELAYS_MS = [15000, 45000, 90000];
+    const runStartupRecovery = async (attemptIdx = 0) => {
       recoveryTimer = null;
-      void gameProfileWatcher.recoverOrphanedSession?.();
+      const res = await gameProfileWatcher.recoverOrphanedSession?.().catch(() => null);
+      if (res && res.error && attemptIdx < RECOVERY_RETRY_DELAYS_MS.length) {
+        recoveryTimer = setTimeout(() => {
+          void runStartupRecovery(attemptIdx + 1);
+        }, RECOVERY_RETRY_DELAYS_MS[attemptIdx]);
+        recoveryTimer.unref?.();
+      }
+    };
+    recoveryTimer = setTimeout(() => {
+      void runStartupRecovery(0);
     }, 1500);
     recoveryTimer.unref?.();
   }
@@ -334,15 +406,45 @@ function registerExtendedIpcRoutes({
     };
   }
 
+  const TREND_DEDUPE_WINDOW_MS = 6 * 60 * 60 * 1000;
   ipcMain.handle('system:getDiskSmartHealth', ipcValidator.guard('system:getDiskSmartHealth', async (_e, forceRefresh) => {
-    return await diskHealth.getDiskSmartHealth({ forceRefresh: Boolean(forceRefresh) });
+    const res = await diskHealth.getDiskSmartHealth({ forceRefresh: Boolean(forceRefresh) });
+    if (res && Array.isArray(res.drives)) {
+      for (const drv of res.drives) {
+        try {
+          rigTrends.recordSmartSnapshot({
+            driveId: drv.deviceId || drv.friendlyName,
+            model: drv.friendlyName || drv.deviceId,
+            wearPercent: drv.wearPercent,
+            tbwWrittenGB: null,
+            powerOnHours: drv.powerOnHours,
+            mediaErrors: (Number(drv.readErrorsTotal) || 0) + (Number(drv.writeErrorsTotal) || 0),
+            peakTempC: drv.temperatureC,
+            healthStatus: drv.healthStatus
+          }, userDataPath, { dedupeWindowMs: TREND_DEDUPE_WINDOW_MS });
+        } catch {}
+      }
+    }
+    return res;
   }));
   ipcMain.handle('storage:analyzeDiskSpaceTree', ipcValidator.guard('storage:analyzeDiskSpaceTree', async (_e, rootPath, options) => {
     return await diskHealth.analyzeDiskSpaceTree(rootPath, options || {});
   }));
   ipcMain.handle('storage:abortDiskTreeScan', () => diskHealth.abortDiskTreeScan());
   ipcMain.handle('system:getBatteryHealth', ipcValidator.guard('system:getBatteryHealth', async (_e, forceRefresh) => {
-    return await batteryHealth.getBatteryHealthReport({ forceRefresh: Boolean(forceRefresh) });
+    const res = await batteryHealth.getBatteryHealthReport({ forceRefresh: Boolean(forceRefresh) });
+    if (res && res.hasBattery && (res.wearPercent !== null || res.healthPercent !== null)) {
+      try {
+        rigTrends.recordBatteryTrend({
+          wearPercent: res.wearPercent,
+          healthPercent: res.healthPercent,
+          chargePercent: res.chargePercent,
+          cycleCount: res.cycleCount,
+          onAcPower: /charging|ac|plugged/i.test(String(res.statusLabel || '')) ? true : (/discharging/i.test(String(res.statusLabel || '')) ? false : null)
+        }, userDataPath, { dedupeWindowMs: TREND_DEDUPE_WINDOW_MS });
+      } catch {}
+    }
+    return res;
   }));
   ipcMain.handle('system:analyzeCrashes', ipcValidator.guard('system:analyzeCrashes', async (_e, options) => {
     return await crashDoctor.analyzeSystemCrashes(options || {});

@@ -2505,22 +2505,31 @@ export function createWebElectronAPI() {
     // Milestone 3.5: Rig Bottlenecks, Live Culprit Triage, Latency Stack, Health Confidence, Work Profiles, Trends & Opt-In Scans
     runBottleneckAudit: async () => ({
       ok: true,
-      auditedAt: new Date().toISOString(),
-      source: 'web-preview',
-      summary: { totalFindings: 1, criticalCount: 0, warningCount: 1, infoCount: 0, healthLabel: '1 Advisory' },
-      ram: { channelHint: 'Dual-Channel (2×16 GB)', configuredClockMHz: 6000 },
-      pcie: { available: false, label: 'Unavailable (browser preview)' },
-      pagefile: { available: true, automaticManaged: true, label: 'System Managed' },
-      thermal: { available: false, label: 'Unavailable (user-mode preview)' },
+      checkedAt: new Date().toISOString(),
+      sourceMode: 'user-mode-read-only',
+      summary: { totalFindings: 1, criticalCount: 0, warningCount: 1, infoCount: 0, healthLabel: 'Improvements Available' },
+      displays: [
+        { name: 'Primary Display (DP-1)', currentHz: 120, maxHz: 165, dpiScalePct: 100, hdrEnabled: true, hdrLabel: 'On' }
+      ],
+      ram: { moduleCount: 2, totalSlots: 4, channelHint: 'Dual/Multi-Channel', speedMHz: 6000, configuredClockMHz: 6000, totalGB: 32, xmpLikelyOff: false },
+      pcie: { available: false, label: 'Unavailable (browser preview)', devices: [] },
+      storage: [
+        { letter: 'C:', freePct: 28.4, freeGB: 264.2, totalGB: 930.0, mediaType: 'NVMe SSD' },
+        { letter: 'D:', freePct: 12.1, freeGB: 121.0, totalGB: 1000.0, mediaType: 'NVMe SSD' }
+      ],
+      pagefile: { configuredMB: 4096, peakUsedMB: 512, automaticManaged: true, label: '4096 MB' },
+      thermal: { available: false, cpuThrottling: null, gpuThrottling: null, powerLimitReason: null, label: 'Unavailable' },
+      unavailableMetrics: [{ metric: 'pcieLinkWidthGen', value: null, label: 'Unavailable' }, { metric: 'thermalThrottleBits', value: null, label: 'Unavailable' }],
       findings: [
         {
-          id: 'display-refresh-mismatch',
-          severity: 'warning',
+          id: 'display-hz-primary',
           category: 'Display',
-          title: 'Monitor running below maximum refresh rate',
-          detail: 'Primary display is set to 120 Hz while 165 Hz is supported.',
-          actionLabel: 'Open Display Settings',
-          fixTarget: { msSettingsUri: 'ms-settings:display-advanced' }
+          severity: 'warning',
+          title: 'Primary Display (DP-1) is running at 120 Hz (supports up to 165 Hz)',
+          impact: 'Lower refresh rate increases visible motion blur and display latency in games and desktop scrolling.',
+          recommendation: 'Switch Windows Display settings to 165 Hz.',
+          fixLabel: 'Open Display Settings',
+          fixTarget: { tab: 'gaming', subTab: 'latency', msSettingsUri: 'ms-settings:display-advanced' }
         }
       ]
     }),
@@ -2631,13 +2640,23 @@ export function createWebElectronAPI() {
     },
     getRigTrends: async () => ({
       ok: true,
-      smart: [{ ts: new Date().toISOString(), wearPercent: 4 }, { ts: new Date(Date.now() - 86400000 * 14).toISOString(), wearPercent: 3 }],
-      battery: [{ ts: new Date().toISOString(), wearPercent: 9 }, { ts: new Date(Date.now() - 86400000 * 14).toISOString(), wearPercent: 8 }],
-      benchmarks: [{ ts: new Date().toISOString(), overallScore: 5420 }, { ts: new Date(Date.now() - 86400000 * 10).toISOString(), overallScore: 5360 }],
+      smart: [
+        { ts: new Date().toISOString(), driveId: 'nvme0', model: 'NVMe SSD', wearPercent: 4, mediaErrors: 0, peakTempC: 44, healthStatus: 'Healthy', deltaWarnings: [] },
+        { ts: new Date(Date.now() - 86400000 * 14).toISOString(), driveId: 'nvme0', model: 'NVMe SSD', wearPercent: 3, mediaErrors: 0, peakTempC: 41, healthStatus: 'Healthy', deltaWarnings: [] }
+      ],
+      battery: [
+        { ts: new Date().toISOString(), wearPercent: 9, healthPercent: 91, cycleCount: 142, sleepDrainPctPerHr: 1.2 },
+        { ts: new Date(Date.now() - 86400000 * 14).toISOString(), wearPercent: 8, healthPercent: 92, cycleCount: 136, sleepDrainPctPerHr: 1.1 }
+      ],
+      benchmarks: [
+        { ts: new Date().toISOString(), overallScore: 5420, ioMode: 'buffered_os_cache', deltas: { overallPct: 1.1 } },
+        { ts: new Date(Date.now() - 86400000 * 10).toISOString(), overallScore: 5360, ioMode: 'buffered_os_cache', deltas: null }
+      ],
       networkScorecards: [],
       startupTimeline: [
         { id: 'st-1', name: 'Discord', location: 'HKCU Run', eventType: 'added', command: 'Discord.exe --start-minimized', ts: new Date(Date.now() - 86400000 * 2).toISOString() }
-      ]
+      ],
+      limits: { smart: 90, battery: 90, benchmarks: 60, networkScorecards: 60, startupTimeline: 120 }
     }),
     clearRigTrends: async (section = 'all') => ({ ok: true, cleared: section }),
     scanOldInstallersInDownloads: async (options = {}) => {

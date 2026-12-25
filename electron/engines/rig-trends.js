@@ -86,7 +86,16 @@ function computeDeltaWarnings(current, previous) {
   return warnings;
 }
 
-function recordSmartSnapshot(snapshot, userDataPath) {
+function shouldSkipDuplicate(previous, entry, fields, dedupeWindowMs) {
+  if (!previous || !(dedupeWindowMs > 0)) return false;
+  const prevMs = Date.parse(previous.ts || '');
+  const curMs = Date.parse(entry.ts || '');
+  if (!Number.isFinite(prevMs) || !Number.isFinite(curMs)) return false;
+  if (curMs - prevMs >= dedupeWindowMs || curMs < prevMs) return false;
+  return fields.every((k) => previous[k] === entry[k]);
+}
+
+function recordSmartSnapshot(snapshot, userDataPath, options = {}) {
   if (!snapshot || typeof snapshot !== 'object') {
     return { ok: false, error: 'Invalid SMART snapshot.' };
   }
@@ -106,6 +115,15 @@ function recordSmartSnapshot(snapshot, userDataPath) {
     healthStatus: String(snapshot.healthStatus || 'Unknown').slice(0, 40)
   };
   entry.deltaWarnings = computeDeltaWarnings(entry, previous);
+
+  const dedupeWindowMs = Number(options?.dedupeWindowMs) || 0;
+  if (
+    dedupeWindowMs > 0
+    && entry.deltaWarnings.length === 0
+    && shouldSkipDuplicate(previous, entry, ['wearPercent', 'mediaErrors', 'healthStatus', 'tbwWrittenGB'], dedupeWindowMs)
+  ) {
+    return { ok: true, skipped: true, entry: previous, count: store.smart.length };
+  }
 
   store.smart.unshift(entry);
   const saved = saveTrendsRaw(store, userDataPath);
@@ -130,11 +148,12 @@ function parseBatterySleepDrainFromReport(htmlText = '') {
   };
 }
 
-function recordBatteryTrend(sample, userDataPath) {
+function recordBatteryTrend(sample, userDataPath, options = {}) {
   if (!sample || typeof sample !== 'object') {
     return { ok: false, error: 'Invalid battery trend sample.' };
   }
   const store = loadTrendsRaw(userDataPath);
+  const previous = store.battery[0] || null;
   const parsedSleep = sample.batteryReportHtml
     ? parseBatterySleepDrainFromReport(sample.batteryReportHtml)
     : { sleepDrainPctPerHr: null, sleepDrainWatts: null };
@@ -149,6 +168,14 @@ function recordBatteryTrend(sample, userDataPath) {
     sleepDrainPctPerHr: toFiniteOrNull(sample.sleepDrainPctPerHr ?? parsedSleep.sleepDrainPctPerHr),
     sleepDrainWatts: toFiniteOrNull(sample.sleepDrainWatts ?? parsedSleep.sleepDrainWatts)
   };
+
+  const dedupeWindowMs = Number(options?.dedupeWindowMs) || 0;
+  if (
+    dedupeWindowMs > 0
+    && shouldSkipDuplicate(previous, entry, ['wearPercent', 'healthPercent', 'cycleCount', 'sleepDrainPctPerHr'], dedupeWindowMs)
+  ) {
+    return { ok: true, skipped: true, entry: previous, count: store.battery.length };
+  }
 
   store.battery.unshift(entry);
   const saved = saveTrendsRaw(store, userDataPath);

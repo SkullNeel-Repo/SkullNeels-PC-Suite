@@ -286,3 +286,50 @@ test('Track A Hardening: work-profiles preserves original baseline across profil
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Track A Hardening: rig-trends deduplicates unchanged snapshots within dedupeWindowMs and records deltas or expired entries', () => {
+  const dir = makeTempDir('sn-v35-dedupe-');
+  try {
+    const windowMs = 6 * 60 * 60 * 1000;
+    const t0 = new Date('2026-12-24T10:00:00.000Z').toISOString();
+    const t1 = new Date('2026-12-24T11:00:00.000Z').toISOString();
+    const t2 = new Date('2026-12-24T12:00:00.000Z').toISOString();
+    const t3 = new Date('2026-12-24T19:00:00.000Z').toISOString();
+
+    const s1 = rigTrends.recordSmartSnapshot({ ts: t0, driveId: 'ssd0', wearPercent: 5, mediaErrors: 0, healthStatus: 'Healthy' }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.skipped, undefined);
+
+    const s2 = rigTrends.recordSmartSnapshot({ ts: t1, driveId: 'ssd0', wearPercent: 5, mediaErrors: 0, healthStatus: 'Healthy' }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(s2.ok, true);
+    assert.equal(s2.skipped, true);
+    assert.equal(rigTrends.getRigTrends(dir).smart.length, 1);
+
+    // Media error jump bypasses dedupe immediately
+    const s3 = rigTrends.recordSmartSnapshot({ ts: t2, driveId: 'ssd0', wearPercent: 5, mediaErrors: 1, healthStatus: 'Warning' }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(s3.skipped, undefined);
+    assert.equal(s3.entry.deltaWarnings.length, 1);
+    assert.equal(rigTrends.getRigTrends(dir).smart.length, 2);
+
+    // Past 6h window records fresh snapshot even if unchanged
+    const s4 = rigTrends.recordSmartSnapshot({ ts: t3, driveId: 'ssd0', wearPercent: 5, mediaErrors: 1, healthStatus: 'Warning' }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(s4.skipped, undefined);
+    assert.equal(rigTrends.getRigTrends(dir).smart.length, 3);
+
+    // Battery dedupe works identically
+    rigTrends.recordBatteryTrend({ ts: t0, wearPercent: 12, healthPercent: 88, cycleCount: 200 }, dir, { dedupeWindowMs: windowMs });
+    const bSkip = rigTrends.recordBatteryTrend({ ts: t1, wearPercent: 12, healthPercent: 88, cycleCount: 200 }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(bSkip.skipped, true);
+    assert.equal(rigTrends.getRigTrends(dir).battery.length, 1);
+    const bChange = rigTrends.recordBatteryTrend({ ts: t2, wearPercent: 13, healthPercent: 87, cycleCount: 201 }, dir, { dedupeWindowMs: windowMs });
+    assert.equal(bChange.skipped, undefined);
+    assert.equal(rigTrends.getRigTrends(dir).battery.length, 2);
+
+    // Confirm IPC extended routes auto-record SMART and battery snapshots
+    const routesSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc-extended-routes.js'), 'utf8');
+    assert.match(routesSrc, /rigTrends\.recordSmartSnapshot\(/);
+    assert.match(routesSrc, /rigTrends\.recordBatteryTrend\(/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
