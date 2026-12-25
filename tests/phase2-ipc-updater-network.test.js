@@ -148,7 +148,7 @@ test('Phase 2 Updater: REPO_SLUG allowlist, duplicate SHA256SUMS rejection, dire
   const encMatch = /-EncodedCommand\s+([A-Za-z0-9+/=]+)/.exec(cmd.args[3] || '');
   assert.ok(encMatch, 'cmd.exe handoff must invoke powershell.exe with strictly base64 -EncodedCommand');
   const decoded = Buffer.from(encMatch[1], 'base64').toString('utf16le');
-  assert.match(decoded, /ReparsePoint/i);
+  assert.match(decoded, /Attributes-band 1024|ReparsePoint/i);
   assert.match(decoded, /Get-FileHash/i);
   assert.match(decoded, /1223/);
 });

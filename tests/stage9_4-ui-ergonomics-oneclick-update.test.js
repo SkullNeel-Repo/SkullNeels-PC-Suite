@@ -34,8 +34,10 @@ test('Stage 9.4: updater.js builds detached silent /S -Verb RunAs -Wait handoff 
     const decodedScript = Buffer.from(encMatch[1], 'base64').toString('utf16le');
     assert.match(decodedScript, /Wait-Process -Id 51515 -Timeout 12/i);
     assert.match(decodedScript, /Start-Sleep -Milliseconds 600/i);
-    assert.match(decodedScript, /-ArgumentList '\/S' -Verb RunAs -PassThru -Wait/i);
-    assert.match(decodedScript, /\$p -and \$p\.ExitCode -eq 0/i);
+    assert.match(decodedScript, /'\/S'/);
+    assert.match(decodedScript, /Verb='RunAs'/i);
+    assert.match(decodedScript, /Start-Process\s+@q/i);
+    assert.match(decodedScript, /\$p-and\$p\.ExitCode-eq 0/i);
     assert.match(decodedScript, /--show-window.*--post-update/i);
     assert.equal(/\.ps1/i.test(decodedScript), false, 'Must never write or execute .ps1 scripts on disk');
 

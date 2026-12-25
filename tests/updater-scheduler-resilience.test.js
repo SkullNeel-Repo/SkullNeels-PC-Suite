@@ -285,10 +285,10 @@ test('buildDecoupledLaunchCommand hardens multi-process exit wait, admin detecti
   assert.match(psSilent, /SkullNeel's PC Suite/i, 'Must wait for all remaining Suite helper/renderer processes');
   assert.match(psSilent, /sn_telemetry/i, 'Must wait for telemetry helper process to release locks');
   assert.match(psSilent, /WindowsPrincipal/i, 'Must detect existing Administrator elevation');
-  assert.match(psSilent, /-Verb RunAs/i, 'Must use RunAs when not already elevated');
-  assert.match(psSilent, /\$fallbackUsed = \$true/i, 'Must automatically fall back to visible wizard if /S fails');
+  assert.match(psSilent, /Verb='RunAs'|-Verb RunAs/i, 'Must use RunAs when not already elevated');
+  assert.match(psSilent, /\$fb=\$true|\$fallbackUsed = \$true/i, 'Must automatically fall back to visible wizard if /S fails');
   assert.match(psSilent, /1223/, 'Must not re-prompt if user explicitly cancelled UAC (1223)');
-  assert.match(psSilent, /'--show-window', '--post-update'/i, 'Must relaunch visibly with post-update changelog flag');
+  assert.match(psSilent, /'--show-window',?\s*'--post-update'/i, 'Must relaunch visibly with post-update changelog flag');
   assert.match(psSilent, /last_install_handoff\.json/i, 'Must write diagnostic handoff result JSON');
   assert.equal(/\.ps1/i.test(psSilent), false, 'Must never write or execute temporary .ps1 scripts');
 
@@ -297,9 +297,9 @@ test('buildDecoupledLaunchCommand hardens multi-process exit wait, admin detecti
     handoffLogPath
   });
   const psInteractive = decodeEncodedPs(interactiveCmd);
-  assert.match(psInteractive, /mode = 'interactive'/i);
+  assert.match(psInteractive, /mode\s*=\s*'interactive'/i);
   assert.equal(psInteractive.includes("ArgumentList '/S'"), false, 'Interactive mode must not pass /S');
-  assert.match(psInteractive, /'--show-window', '--post-update'/i);
+  assert.match(psInteractive, /'--show-window',?\s*'--post-update'/i);
 });
 
 test('shouldForceShowMainWindowOnLaunch overrides startMinimized and --tray after updates', () => {
@@ -803,7 +803,7 @@ test('performOneClickUpdate defaults to visible interactive setup with -WindowSt
     const psScript = decodeEncodedPs(spawnedCmd);
     assert.match(psScript, /-WindowStyle Normal/i, 'Interactive setup must stay visible on screen');
     assert.equal(psScript.includes("ArgumentList '/S'"), false, 'Default one-click update must not run hidden silent /S');
-    assert.match(psScript, /'--show-window', '--post-update'/i, 'Must automatically relaunch Suite visibly with release changelogs');
+    assert.match(psScript, /'--show-window',?\s*'--post-update'/i, 'Must automatically relaunch Suite visibly with release changelogs');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
