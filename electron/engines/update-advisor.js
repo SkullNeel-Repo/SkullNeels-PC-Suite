@@ -147,7 +147,7 @@ async function getUpdateAndDriverAdvisor(options = {}) {
         $_.DeviceClass -in @('DISPLAY', 'NET', 'MEDIA', 'SCSIADAPTER', 'SYSTEM') -and
         $_.DeviceName -and $_.DriverDate -and
         $_.DeviceName -notmatch 'WAN Miniport|Kernel Debug|Composite Bus|Microsoft Basic|Root Enumerator|Direct Access'
-      } | Sort-Object DriverDate -Ascending | Select-Object -First 24 | ForEach-Object {
+      } | Sort-Object DriverDate | Select-Object -First 24 | ForEach-Object {
         $iso = ''
         try { $iso = ([DateTime]$_.DriverDate).ToString('yyyy-MM-dd') } catch {}
         [PSCustomObject]@{
