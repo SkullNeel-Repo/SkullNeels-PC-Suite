@@ -316,5 +316,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRigTrends: () => ipcRenderer.invoke('system:getRigTrends'),
   clearRigTrends: (section = 'all') => ipcRenderer.invoke('system:clearRigTrends', section),
   scanOldInstallersInDownloads: (options = {}) => ipcRenderer.invoke('cleaner:scanOldInstallersInDownloads', options),
-  scanDevCachesAndGuides: () => ipcRenderer.invoke('cleaner:scanDevCachesAndGuides')
+  scanDevCachesAndGuides: () => ipcRenderer.invoke('cleaner:scanDevCachesAndGuides'),
+
+  // Browser Optimizer & Fault Doctor
+  scanBrowsers: () => ipcRenderer.invoke('browsers:scanAll'),
+  getBrowserCatalog: () => ipcRenderer.invoke('browsers:getCatalog'),
+  applyBrowserPreset: (browserId, preset, options = {}) => ipcRenderer.invoke('browsers:applyPreset', browserId, preset, options),
+  setBrowserToggle: (browserId, itemId, value) => ipcRenderer.invoke('browsers:setToggle', browserId, itemId, value),
+  fixBrowserFaults: (browserId, faultIds) => ipcRenderer.invoke('browsers:fixFaults', browserId, faultIds),
+  closeBrowserGracefully: (browserId, options = {}) => ipcRenderer.invoke('browsers:closeGracefully', browserId, options),
+  relaunchBrowser: (browserId) => ipcRenderer.invoke('browsers:relaunch', browserId),
+  revertBrowserChanges: (browserId) => ipcRenderer.invoke('browsers:revertBrowser', browserId),
+  revertAllBrowserChanges: () => ipcRenderer.invoke('browsers:revertAll')
 });

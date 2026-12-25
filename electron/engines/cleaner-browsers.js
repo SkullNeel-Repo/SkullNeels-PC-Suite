@@ -55,6 +55,7 @@ const KNOWN_CONFLICTING_APPS = [
   { id: 'brave', name: 'Brave Browser', processName: 'brave.exe', category: 'browser' },
   { id: 'chrome', name: 'Google Chrome', processName: 'chrome.exe', category: 'browser' },
   { id: 'firefox', name: 'Mozilla Firefox', processName: 'firefox.exe', category: 'browser' },
+  { id: 'waterfox', name: 'Waterfox', processName: 'waterfox.exe', category: 'browser' },
   { id: 'librewolf', name: 'LibreWolf', processName: 'librewolf.exe', category: 'browser' },
   { id: 'zen', name: 'Zen Browser', processName: 'zen.exe', category: 'browser' },
   { id: 'vivaldi', name: 'Vivaldi', processName: 'vivaldi.exe', category: 'browser' },
@@ -69,7 +70,7 @@ const KNOWN_CONFLICTING_APPS = [
 
 /**
  * Builds candidate browser definitions covering Chromium-based (Edge, Brave, Chrome,
- * Vivaldi, Arc, Opera, Opera GX) and Gecko-based (Firefox, LibreWolf, Zen Browser)
+ * Vivaldi, Arc, Opera, Opera GX) and Gecko-based (Firefox, Waterfox, LibreWolf, Zen Browser)
  * with accurate %LOCALAPPDATA% cache2 discovery for Gecko browsers.
  */
 function buildCandidateBrowsers(env = process.env) {
@@ -82,6 +83,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'edge',
       name: 'Microsoft Edge',
+      family: 'chromium',
+      tier: 'major',
       processName: 'msedge.exe',
       executables: [
         path.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
@@ -95,6 +98,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'brave',
       name: 'Brave Browser',
+      family: 'chromium',
+      tier: 'major',
       processName: 'brave.exe',
       executables: [
         path.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
@@ -107,6 +112,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'chrome',
       name: 'Google Chrome',
+      family: 'chromium',
+      tier: 'major',
       processName: 'chrome.exe',
       executables: [
         path.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
@@ -121,6 +128,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'vivaldi',
       name: 'Vivaldi',
+      family: 'chromium',
+      tier: 'power',
       processName: 'vivaldi.exe',
       executables: [
         path.join(localAppData, 'Vivaldi', 'Application', 'vivaldi.exe'),
@@ -133,6 +142,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'arc',
       name: 'Arc Browser',
+      family: 'chromium',
+      tier: 'power',
       processName: 'Arc.exe',
       executables: [
         path.join(localAppData, 'Programs', 'Arc', 'Arc.exe')
@@ -144,6 +155,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'firefox',
       name: 'Mozilla Firefox',
+      family: 'gecko',
+      tier: 'gecko',
       processName: 'firefox.exe',
       executables: [
         path.join(progFiles, 'Mozilla Firefox', 'firefox.exe'),
@@ -154,8 +167,25 @@ function buildCandidateBrowsers(env = process.env) {
       localProfilesDir: path.join(localAppData, 'Mozilla', 'Firefox', 'Profiles')
     },
     {
+      id: 'waterfox',
+      name: 'Waterfox',
+      family: 'gecko',
+      tier: 'gecko',
+      processName: 'waterfox.exe',
+      executables: [
+        path.join(progFiles, 'Waterfox', 'waterfox.exe'),
+        path.join(progFilesX86, 'Waterfox', 'waterfox.exe'),
+        path.join(localAppData, 'Waterfox', 'waterfox.exe')
+      ],
+      isFirefox: true,
+      profilesDir: path.join(appData, 'Waterfox', 'Profiles'),
+      localProfilesDir: path.join(localAppData, 'Waterfox', 'Profiles')
+    },
+    {
       id: 'zen',
       name: 'Zen Browser',
+      family: 'gecko',
+      tier: 'gecko',
       processName: 'zen.exe',
       executables: [
         path.join(progFiles, 'Zen Browser', 'zen.exe'),
@@ -168,6 +198,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'librewolf',
       name: 'LibreWolf',
+      family: 'gecko',
+      tier: 'gecko',
       processName: 'librewolf.exe',
       executables: [
         path.join(progFiles, 'LibreWolf', 'librewolf.exe'),
@@ -180,6 +212,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'opera',
       name: 'Opera',
+      family: 'chromium',
+      tier: 'power',
       processName: 'opera.exe',
       executables: [
         path.join(localAppData, 'Programs', 'Opera', 'launcher.exe'),
@@ -190,6 +224,8 @@ function buildCandidateBrowsers(env = process.env) {
     {
       id: 'operagx',
       name: 'Opera GX',
+      family: 'chromium',
+      tier: 'power',
       processName: 'opera.exe',
       executables: [
         path.join(localAppData, 'Programs', 'Opera GX', 'launcher.exe')

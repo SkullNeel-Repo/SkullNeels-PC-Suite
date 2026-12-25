@@ -6,6 +6,8 @@ const workProfiles = require('./engines/work-profiles');
 const culpritTriage = require('./engines/culprit-triage');
 const displayLatencyAudit = require('./engines/display-latency-audit');
 const systemHealthChecks = require('./engines/system-health-checks');
+const browserOptimizer = require('./engines/browser-optimizer');
+const browserPolicyMatrix = require('./engines/browser-policy-matrix');
 
 /**
  * Modular registration for Hardware Health, Disk Visualizer, Crash Doctor,
@@ -757,6 +759,39 @@ function registerExtendedIpcRoutes({
   }));
   ipcMain.handle('cleaner:scanDevCachesAndGuides', ipcValidator.guard('cleaner:scanDevCachesAndGuides', async () => {
     return await cleaner.scanDevCachesAndGuides();
+  }));
+
+  // Browser Optimizer & Fault Doctor (100% user-mode, Config Ledger reversible)
+  ipcMain.handle('browsers:scanAll', ipcValidator.guard('browsers:scanAll', async () => {
+    return await browserOptimizer.scanInstalledBrowsers({ userDataPath });
+  }));
+  ipcMain.handle('browsers:getCatalog', ipcValidator.guard('browsers:getCatalog', () => {
+    return {
+      ok: true,
+      capabilities: browserPolicyMatrix.BROWSER_CAPABILITIES,
+      rejectedTweaks: browserPolicyMatrix.REJECTED_TWEAKS_TRANSPARENCY
+    };
+  }));
+  ipcMain.handle('browsers:applyPreset', ipcValidator.guard('browsers:applyPreset', async (_e, browserId, preset, opts) => {
+    return await browserOptimizer.applyBrowserPreset(browserId, preset, { ...(opts || {}), userDataPath });
+  }));
+  ipcMain.handle('browsers:setToggle', ipcValidator.guard('browsers:setToggle', async (_e, browserId, itemId, value) => {
+    return await browserOptimizer.setBrowserOptimizationToggle(browserId, itemId, value, { userDataPath });
+  }));
+  ipcMain.handle('browsers:fixFaults', ipcValidator.guard('browsers:fixFaults', async (_e, browserId, faultIds) => {
+    return await browserOptimizer.fixBrowserFaults(browserId, faultIds, { userDataPath });
+  }));
+  ipcMain.handle('browsers:closeGracefully', ipcValidator.guard('browsers:closeGracefully', async (_e, browserId, opts) => {
+    return await browserOptimizer.closeBrowserGracefully(browserId, opts || {});
+  }));
+  ipcMain.handle('browsers:relaunch', ipcValidator.guard('browsers:relaunch', async (_e, browserId) => {
+    return await browserOptimizer.relaunchBrowser(browserId);
+  }));
+  ipcMain.handle('browsers:revertBrowser', ipcValidator.guard('browsers:revertBrowser', async (_e, browserId) => {
+    return await browserOptimizer.revertBrowserChanges(browserId, { userDataPath });
+  }));
+  ipcMain.handle('browsers:revertAll', ipcValidator.guard('browsers:revertAll', async () => {
+    return await browserOptimizer.revertAllBrowserChanges({ userDataPath });
   }));
 
   return {

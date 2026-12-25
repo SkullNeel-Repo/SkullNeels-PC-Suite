@@ -35,6 +35,7 @@ const NAV_SECTIONS = [
     secIcon: 'sec_perf',
     items: [
       { id: 'optimizer', icon: 'optimizer', label: 'PC Optimization', desc: 'RAM, Startup, Services & Debloat' },
+      { id: 'browsers', icon: 'browser', label: 'Browsers', desc: 'RAM/CPU/GPU Tune & Fault Doctor' },
       { id: 'gaming', icon: 'gaming', label: 'Gaming Hub', desc: 'Gaming Ultra, Profiles & Frame HUD' }
     ]
   },

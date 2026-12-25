@@ -1,0 +1,825 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  RefreshCw,
+  ShieldCheck,
+  Zap,
+  RotateCcw,
+  Wrench,
+  Search,
+  ChevronRight,
+  ChevronDown,
+  AlertTriangle,
+  CheckCircle2,
+  Ban
+} from 'lucide-react';
+import AppBrandLogo from '../components/appstore/AppBrandLogo';
+import BrowserInspectorDrawer from '../components/browsers/BrowserInspectorDrawer';
+import BrowserGracefulRestartModal from '../components/browsers/BrowserGracefulRestartModal';
+import BrowserProPreviewModal from '../components/browsers/BrowserProPreviewModal';
+import { useTheme } from '../context/ThemeContext';
+import {
+  formatBytes,
+  formatRamMb,
+  formatPolicySupportLabel,
+  formatPresetLabel,
+  computeFleetTotals,
+  filterBrowsers,
+  classifyPresetLocal,
+  computePresetDeltaLocal
+} from '../utils/browserViewModel.mjs';
+import { buildBrowserPreviewSnapshot } from '../utils/browserPreviewData.mjs';
+
+const FILTER_OPTIONS = [
+  { id: 'all', label: 'All' },
+  { id: 'chromium', label: 'Chromium' },
+  { id: 'gecko', label: 'Gecko' },
+  { id: 'running', label: 'Running' },
+  { id: 'needs_fix', label: 'Needs Fix' },
+  { id: 'policy', label: 'Policy-Capable' }
+];
+
+function hasElectronBrowserApi() {
+  return typeof window !== 'undefined' && typeof window.electronAPI?.scanBrowsers === 'function';
+}
+
+export default function BrowsersTab({ onLog }) {
+  const { themeId } = useTheme();
+  const isLight = themeId === 'daylight' || themeId === 'frost' || themeId === 'solar' || themeId === 'paper';
+
+  const [browsers, setBrowsers] = useState([]);
+  const [rejectedTweaks, setRejectedTweaks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isPreview, setIsPreview] = useState(false);
+  const [scannedAt, setScannedAt] = useState(null);
+
+  const [filter, setFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedBrowserId, setSelectedBrowserId] = useState(null);
+  const [busyKey, setBusyKey] = useState(null);
+  const [statusNotice, setStatusNotice] = useState(null);
+  const [showRejected, setShowRejected] = useState(false);
+
+  const [proPreview, setProPreview] = useState(null);
+  const [restartPrompt, setRestartPrompt] = useState(null);
+
+  const pushLog = useCallback((msg, type = 'info') => {
+    try { onLog?.(msg, type); } catch {}
+  }, [onLog]);
+
+  const runScan = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.scanBrowsers();
+        if (!res?.ok) throw new Error(res?.error || 'Failed to scan installed browsers.');
+        setBrowsers(Array.isArray(res.browsers) ? res.browsers : []);
+        setRejectedTweaks(Array.isArray(res.rejectedTweaks) ? res.rejectedTweaks : []);
+        setIsPreview(false);
+        setScannedAt(res.scannedAt || new Date().toISOString());
+      } else {
+        const snap = buildBrowserPreviewSnapshot();
+        setBrowsers(snap.browsers);
+        setRejectedTweaks(snap.rejectedTweaks);
+        setIsPreview(true);
+        setScannedAt(snap.scannedAt);
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to inspect browsers right now.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    runScan();
+  }, [runScan]);
+
+  const selectedBrowser = useMemo(
+    () => browsers.find((b) => b.id === selectedBrowserId) || null,
+    [browsers, selectedBrowserId]
+  );
+
+  const totals = useMemo(() => computeFleetTotals(browsers), [browsers]);
+  const filteredBrowsers = useMemo(
+    () => filterBrowsers(browsers, filter, searchQuery),
+    [browsers, filter, searchQuery]
+  );
+
+  // Local state mutation helper for preview mode
+  const applyLocalPresetState = useCallback((browserId, preset, includeMaintenance = false) => {
+    setBrowsers((prev) => prev.map((b) => {
+      if (b.id !== browserId) return b;
+      const nextValues = { ...(b.currentValues || {}) };
+      const nextEntries = [];
+      for (const def of b.optimizations || []) {
+        if (def.kind === 'maintenance') continue;
+        const tv = def.presetDefaults?.[preset] ?? null;
+        nextValues[def.id] = tv;
+        if (tv !== null) {
+          nextEntries.push({ id: `browser:${b.id}:${def.id}`, label: `${b.name} — ${def.label}` });
+        }
+      }
+      const nextCache = includeMaintenance
+        ? { http: 0, codeCache: 0, gpuShader: 0, serviceWorker: 0, crashReports: 0 }
+        : b.cacheSizes;
+      const nextFindings = includeMaintenance
+        ? (b.findings || []).filter((f) => !f.safeAutoFix)
+        : b.findings;
+      const nextTotalCache = Object.values(nextCache).reduce((a, v) => a + v, 0);
+      const updated = {
+        ...b,
+        currentValues: nextValues,
+        cacheSizes: nextCache,
+        totalCacheBytes: nextTotalCache,
+        findings: nextFindings,
+        health: includeMaintenance
+          ? {
+            totalFaults: nextFindings.filter((f) => f.severity === 'warning' || f.severity === 'critical').length,
+            criticalCount: nextFindings.filter((f) => f.severity === 'critical').length,
+            warningCount: nextFindings.filter((f) => f.severity === 'warning').length,
+            infoCount: nextFindings.filter((f) => f.severity === 'info').length,
+            reclaimableBytes: 0,
+            autoFixableCount: 0,
+            status: nextFindings.some((f) => f.severity === 'warning' || f.severity === 'critical') ? 'warning' : 'healthy'
+          }
+          : b.health,
+        managedEntries: preset === 'default' ? [] : nextEntries
+      };
+      return {
+        ...updated,
+        activePreset: classifyPresetLocal(updated)
+      };
+    }));
+  }, []);
+
+  const executePreset = useCallback(async (browser, preset, liveSafeOnly = true) => {
+    setBusyKey(`${browser.id}:preset:${preset}`);
+    setStatusNotice(null);
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.applyBrowserPreset(browser.id, preset, { liveSafeOnly });
+        if (!res?.ok && res?.errors?.length) {
+          setStatusNotice({ type: 'error', text: `${browser.name}: ${res.errors[0].error}` });
+        } else {
+          const freed = res?.freedBytes ? ` · ${formatBytes(res.freedBytes)} freed` : '';
+          const deferred = res?.deferred?.length ? ` · ${res.deferred.length} deferred until closed` : '';
+          setStatusNotice({
+            type: 'success',
+            text: `Applied ${formatPresetLabel(preset)} to ${browser.name}${freed}${deferred}.`
+          });
+          pushLog(`[Browsers] Applied ${formatPresetLabel(preset)} to ${browser.name}${freed}${deferred}`, 'success');
+        }
+        await runScan();
+      } else {
+        applyLocalPresetState(browser.id, preset, !liveSafeOnly || !browser.isRunning);
+        setStatusNotice({
+          type: 'success',
+          text: `Applied ${formatPresetLabel(preset)} to ${browser.name}.`
+        });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [applyLocalPresetState, pushLog, runScan]);
+
+  const handleRequestApplyPreset = useCallback((browser, preset) => {
+    if (preset === 'pro') {
+      const delta = computePresetDeltaLocal(browser, 'pro');
+      setProPreview({
+        mode: 'single',
+        browser,
+        deltas: [delta]
+      });
+      return;
+    }
+    if (browser.isRunning) {
+      setRestartPrompt({
+        browser,
+        kind: 'preset',
+        preset,
+        actionLabel: `Apply ${formatPresetLabel(preset)}`,
+        step: 'confirm'
+      });
+      return;
+    }
+    executePreset(browser, preset, false);
+  }, [executePreset]);
+
+  const handleRequestApplyAllPreset = useCallback((preset) => {
+    const targets = browsers.filter((b) => b.policySupport !== 'maintenance_only' || preset === 'pro');
+    if (preset === 'pro') {
+      setProPreview({
+        mode: 'all',
+        deltas: targets.map((b) => computePresetDeltaLocal(b, 'pro'))
+      });
+      return;
+    }
+    Promise.all(targets.map((b) => executePreset(b, preset, b.isRunning)));
+  }, [browsers, executePreset]);
+
+  const handleConfirmProPreview = useCallback(async () => {
+    const snap = proPreview;
+    setProPreview(null);
+    if (!snap) return;
+
+    if (snap.mode === 'single' && snap.browser) {
+      if (snap.browser.isRunning) {
+        setRestartPrompt({
+          browser: snap.browser,
+          kind: 'preset',
+          preset: 'pro',
+          actionLabel: 'Apply Pro Mode (Aggressive & Stable)',
+          step: 'confirm'
+        });
+      } else {
+        await executePreset(snap.browser, 'pro', false);
+      }
+      return;
+    }
+
+    const targets = browsers.filter((b) => snap.deltas.some((d) => d.browserId === b.id));
+    for (const b of targets) {
+      await executePreset(b, 'pro', b.isRunning);
+    }
+  }, [proPreview, browsers, executePreset]);
+
+  const handleToggleItem = useCallback(async (browser, item, value) => {
+    if (item.requiresClosed && browser.isRunning) {
+      setRestartPrompt({
+        browser,
+        kind: 'toggle',
+        item,
+        value,
+        actionLabel: item.label,
+        step: 'confirm'
+      });
+      return;
+    }
+    setBusyKey(`${browser.id}:${item.id}`);
+    setStatusNotice(null);
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.setBrowserToggle(browser.id, item.id, value);
+        if (!res?.ok) {
+          setStatusNotice({ type: 'error', text: res?.error || `Failed updating ${item.label}.` });
+        } else {
+          setStatusNotice({
+            type: 'success',
+            text: `${browser.name}: ${item.label} updated${res.freedBytes ? ` (${formatBytes(res.freedBytes)} freed)` : ''}.`
+          });
+        }
+        await runScan();
+      } else {
+        if (item.kind === 'maintenance') {
+          applyLocalPresetState(browser.id, browser.activePreset === 'maintenance_only' ? 'default' : browser.activePreset, true);
+          setStatusNotice({ type: 'success', text: `${browser.name}: ${item.label} completed.` });
+        } else {
+          setBrowsers((prev) => prev.map((b) => {
+            if (b.id !== browser.id) return b;
+            const nextValues = { ...(b.currentValues || {}), [item.id]: value };
+            const updated = {
+              ...b,
+              currentValues: nextValues,
+              managedEntries: Object.entries(nextValues)
+                .filter(([, v]) => v !== null && v !== undefined)
+                .map(([id]) => {
+                  const def = (b.optimizations || []).find((d) => d.id === id);
+                  return { id: `browser:${b.id}:${id}`, label: `${b.name} — ${def?.label || id}` };
+                })
+            };
+            return { ...updated, activePreset: classifyPresetLocal(updated) };
+          }));
+          setStatusNotice({ type: 'success', text: `${browser.name}: ${item.label} updated.` });
+        }
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [applyLocalPresetState, runScan]);
+
+  const handleFixFaults = useCallback(async (browser, faultIds) => {
+    if (!faultIds || faultIds.length === 0) return;
+    if (browser.isRunning) {
+      setRestartPrompt({
+        browser,
+        kind: 'faults',
+        faultIds,
+        actionLabel: `Repair ${faultIds.length} detected fault(s)`,
+        step: 'confirm'
+      });
+      return;
+    }
+    setBusyKey(`${browser.id}:faults`);
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.fixBrowserFaults(browser.id, faultIds);
+        if (!res?.ok) {
+          setStatusNotice({ type: 'error', text: res?.error || 'Could not complete selected repairs.' });
+        } else {
+          setStatusNotice({
+            type: 'success',
+            text: `Repaired ${res.fixed.length} issue(s) in ${browser.name}${res.freedBytes ? ` · ${formatBytes(res.freedBytes)} freed` : ''}.`
+          });
+        }
+        await runScan();
+      } else {
+        setBrowsers((prev) => prev.map((b) => {
+          if (b.id !== browser.id) return b;
+          const remaining = (b.findings || []).filter((f) => !faultIds.includes(f.id));
+          return {
+            ...b,
+            findings: remaining,
+            health: {
+              totalFaults: remaining.filter((f) => f.severity === 'warning' || f.severity === 'critical').length,
+              criticalCount: remaining.filter((f) => f.severity === 'critical').length,
+              warningCount: remaining.filter((f) => f.severity === 'warning').length,
+              infoCount: remaining.filter((f) => f.severity === 'info').length,
+              reclaimableBytes: remaining.reduce((a, f) => a + (f.reclaimableBytes || 0), 0),
+              autoFixableCount: remaining.filter((f) => f.safeAutoFix).length,
+              status: remaining.some((f) => f.severity === 'warning' || f.severity === 'critical') ? 'warning' : 'healthy'
+            }
+          };
+        }));
+        setStatusNotice({ type: 'success', text: `Repaired ${faultIds.length} issue(s) in ${browser.name}.` });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [runScan]);
+
+  const handleRevertBrowser = useCallback(async (browser) => {
+    setBusyKey(`${browser.id}:revert`);
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.revertBrowserChanges(browser.id);
+        setStatusNotice({
+          type: res?.ok ? 'success' : 'error',
+          text: res?.ok
+            ? `Reverted ${res.reverted.length} managed change(s) for ${browser.name}.`
+            : `Some changes could not be reverted for ${browser.name}.`
+        });
+        await runScan();
+      } else {
+        applyLocalPresetState(browser.id, 'default', false);
+        setStatusNotice({ type: 'success', text: `Reverted managed changes for ${browser.name}.` });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [applyLocalPresetState, runScan]);
+
+  const handleRevertAll = useCallback(async () => {
+    setBusyKey('global:revert');
+    try {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.revertAllBrowserChanges();
+        setStatusNotice({
+          type: res?.ok ? 'success' : 'error',
+          text: res?.ok
+            ? `Reverted ${res.reverted.length} browser change(s) via Config Ledger.`
+            : 'Some browser changes could not be reverted.'
+        });
+        await runScan();
+      } else {
+        browsers.forEach((b) => applyLocalPresetState(b.id, 'default', false));
+        setStatusNotice({ type: 'success', text: 'Reverted all managed browser changes.' });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  }, [applyLocalPresetState, browsers, runScan]);
+
+  // Graceful Close → Optimize → Relaunch lifecycle handler
+  const runGracefulSequence = useCallback(async (confirmForce = false) => {
+    const p = restartPrompt;
+    if (!p) return;
+    const browser = p.browser;
+
+    setRestartPrompt((cur) => cur ? { ...cur, step: 'closing', errorMessage: '' } : null);
+
+    if (hasElectronBrowserApi()) {
+      const closeRes = await window.electronAPI.closeBrowserGracefully(browser.id, { timeoutMs: 8000, confirmForce });
+      if (!closeRes?.closed) {
+        setRestartPrompt((cur) => cur ? {
+          ...cur,
+          step: 'stuck',
+          remainingCount: closeRes?.remainingPids?.length || 1,
+          errorMessage: closeRes?.error || 'Browser is still open.'
+        } : null);
+        return;
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    setRestartPrompt((cur) => cur ? { ...cur, step: 'optimizing' } : null);
+    let summaryText = '';
+
+    if (p.kind === 'preset') {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.applyBrowserPreset(browser.id, p.preset, { liveSafeOnly: false });
+        summaryText = `Applied ${formatPresetLabel(p.preset)}${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
+      } else {
+        await new Promise((r) => setTimeout(r, 350));
+        applyLocalPresetState(browser.id, p.preset, true);
+        summaryText = `Applied ${formatPresetLabel(p.preset)} and cleared disposable caches safely.`;
+      }
+    } else if (p.kind === 'faults') {
+      if (hasElectronBrowserApi()) {
+        const res = await window.electronAPI.fixBrowserFaults(browser.id, p.faultIds);
+        summaryText = `Repaired ${res?.fixed?.length || 0} fault(s)${res?.freedBytes ? ` and freed ${formatBytes(res.freedBytes)}` : ''}.`;
+      } else {
+        await new Promise((r) => setTimeout(r, 350));
+        summaryText = `Repaired ${p.faultIds.length} fault(s) cleanly.`;
+      }
+    } else if (p.kind === 'toggle' && p.item) {
+      if (hasElectronBrowserApi()) {
+        await window.electronAPI.setBrowserToggle(browser.id, p.item.id, p.value);
+      } else {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      summaryText = `Updated "${p.item.label}".`;
+    }
+
+    setRestartPrompt((cur) => cur ? { ...cur, step: 'relaunching' } : null);
+    if (hasElectronBrowserApi()) {
+      await window.electronAPI.relaunchBrowser(browser.id);
+      await runScan();
+    } else {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    setRestartPrompt((cur) => cur ? { ...cur, step: 'done', summaryText } : null);
+  }, [applyLocalPresetState, restartPrompt, runScan]);
+
+  const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
+  const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0e1522]/85 text-slate-100';
+  const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
+
+  return (
+    <div className="w-full max-w-[104rem] mx-auto space-y-6 pb-10">
+      {/* Page Header & Primary Preset Controls */}
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Browser Optimizer &amp; Fault Doctor</h1>
+          <p className={`mt-1 text-sm ${mutedCls}`}>
+            Credibility-verified RAM, CPU, and GPU optimization with safe rollback across all installed Chromium and Gecko browsers.
+            {scannedAt ? (
+              <span className="ml-2 tabular-nums opacity-75">
+                · {totals.browserCount} detected
+                {isPreview ? ' · Preview data' : ''}
+              </span>
+            ) : null}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || Boolean(busyKey)}
+            onClick={runScan}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${borderCls} ${isLight ? 'bg-white hover:bg-slate-50 text-slate-800' : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-100'}`}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Scan All
+          </button>
+
+          <button
+            type="button"
+            disabled={loading || Boolean(busyKey) || browsers.length === 0}
+            onClick={() => handleRequestApplyAllPreset('safe_balanced')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-emerald-500 disabled:opacity-45"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            1-Click Safe Balanced
+          </button>
+
+          <button
+            type="button"
+            disabled={loading || Boolean(busyKey) || browsers.length === 0}
+            onClick={() => handleRequestApplyAllPreset('pro')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-amber-500 disabled:opacity-45"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            Pro Mode
+          </button>
+
+          {totals.managedChanges > 0 && (
+            <button
+              type="button"
+              disabled={Boolean(busyKey)}
+              onClick={handleRevertAll}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${borderCls} ${isLight ? 'bg-white hover:bg-slate-50 text-slate-700' : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-200'}`}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Revert All ({totals.managedChanges})
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Inline Feedback Notice */}
+      {statusNotice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+            statusNotice.type === 'error'
+              ? isLight ? 'border-red-200 bg-red-50 text-red-800' : 'border-red-500/30 bg-red-500/10 text-red-200'
+              : isLight ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span>{statusNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-xs font-medium opacity-75 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className={`rounded-xl border p-4 text-sm ${isLight ? 'border-red-200 bg-red-50 text-red-800' : 'border-red-500/30 bg-red-500/10 text-red-200'}`}>
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Single-Elevation Summary KPI Strip */}
+      <section
+        aria-label="Browser resource summary"
+        className={`grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x rounded-2xl border ${surfaceCls} ${borderCls}`}
+      >
+        <div className="p-5">
+          <p className={`text-xs ${mutedCls}`}>Active Browser RAM</p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatRamMb(totals.totalRamMb)}</p>
+          <p className={`mt-1 text-xs tabular-nums ${mutedCls}`}>
+            {totals.runningCount} running · {totals.totalProcesses} processes
+          </p>
+        </div>
+        <div className="p-5">
+          <p className={`text-xs ${mutedCls}`}>Reclaimable Cache</p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatBytes(totals.reclaimableBytes)}</p>
+          <p className={`mt-1 text-xs ${mutedCls}`}>HTTP, Code, GPU/Dawn &amp; SW caches</p>
+        </div>
+        <div className="p-5">
+          <p className={`text-xs ${mutedCls}`}>Detected Faults</p>
+          <p className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${totals.criticalFaults > 0 ? 'text-red-500' : totals.totalFaults > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+            {totals.totalFaults}
+          </p>
+          <p className={`mt-1 text-xs ${mutedCls}`}>
+            {totals.totalFaults === 0 ? 'All inspected configs healthy' : 'Open a browser to Scan & Fix'}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className={`text-xs ${mutedCls}`}>Managed Rollback Entries</p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{totals.managedChanges}</p>
+          <p className={`mt-1 text-xs tabular-nums ${mutedCls}`}>
+            {totals.safeCount} Safe Balanced · {totals.proCount} Pro Mode
+          </p>
+        </div>
+      </section>
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          className={`flex flex-wrap items-center gap-1 rounded-xl border p-1 ${borderCls} ${isLight ? 'bg-slate-100/80' : 'bg-white/[0.03]'}`}
+          role="tablist"
+          aria-label="Filter detected browsers"
+        >
+          {FILTER_OPTIONS.map((opt) => {
+            const active = filter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setFilter(opt.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? isLight
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'bg-white/12 text-white'
+                    : isLight
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="relative flex items-center sm:w-64">
+          <Search className={`pointer-events-none absolute left-3 h-3.5 w-3.5 ${mutedCls}`} />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter browsers..."
+            aria-label="Filter browsers by name or family"
+            className={`h-9 w-full rounded-xl border pl-8 pr-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
+                : 'bg-white/[0.04] border-white/10 text-slate-100 placeholder:text-slate-500'
+            }`}
+          />
+        </label>
+      </div>
+
+      {/* Browser List (Clean Single-Elevation Rows) */}
+      {loading ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Scanning installed browsers">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className={`h-24 rounded-2xl border animate-pulse ${surfaceCls} ${borderCls}`} />
+          ))}
+        </div>
+      ) : filteredBrowsers.length === 0 ? (
+        <div className={`rounded-2xl border p-12 text-center ${surfaceCls} ${borderCls}`}>
+          <p className="text-sm font-medium">No matching installed browsers found</p>
+          <p className={`mt-1 text-xs ${mutedCls}`}>
+            Try clearing your search filter or run Scan All to check standard install locations.
+          </p>
+          <button
+            type="button"
+            onClick={() => { setFilter('all'); setSearchQuery(''); runScan(); }}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Re-Scan Browsers
+          </button>
+        </div>
+      ) : (
+        <div className={`divide-y rounded-2xl border overflow-hidden ${surfaceCls} ${borderCls}`}>
+          {filteredBrowsers.map((b) => {
+            const faults = b.health?.totalFaults || 0;
+            const statusTone = b.health?.criticalCount > 0
+              ? (isLight ? 'text-red-700' : 'text-red-400')
+              : faults > 0
+                ? (isLight ? 'text-amber-700' : 'text-amber-400')
+                : (isLight ? 'text-emerald-700' : 'text-emerald-400');
+
+            return (
+              <div
+                key={b.id}
+                className={`flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between transition-colors ${isLight ? 'hover:bg-slate-50/90' : 'hover:bg-white/[0.025]'}`}
+              >
+                <div className="flex items-start gap-4 min-w-0">
+                  <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.04]'}`}>
+                    <AppBrandLogo name={b.name} size={30} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold tracking-tight">{b.name}</h2>
+                      <span className={`text-xs ${mutedCls}`}>
+                        {b.family === 'gecko' ? 'Gecko' : 'Chromium'} · {formatPolicySupportLabel(b.policySupport)}
+                      </span>
+                    </div>
+                    <p className={`mt-1 text-xs flex flex-wrap items-center gap-1.5 tabular-nums ${mutedCls}`}>
+                      <span className={b.isRunning ? (isLight ? 'text-emerald-700 font-medium' : 'text-emerald-400 font-medium') : ''}>
+                        {b.isRunning ? `Running (${b.metrics.processCount} procs · ${formatRamMb(b.metrics.ramMb)})` : 'Closed'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatBytes(b.totalCacheBytes)} cache</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={statusTone}>
+                        {faults > 0 ? `${faults} fault(s)` : 'Healthy'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatPresetLabel(b.activePreset)}</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {b.policySupport !== 'maintenance_only' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleRequestApplyPreset(b, 'safe_balanced')}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                          b.activePreset === 'safe_balanced'
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : isLight
+                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                              : 'bg-white/[0.05] border-white/15 text-slate-100 hover:bg-white/10'
+                        }`}
+                      >
+                        Safe Balanced
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleRequestApplyPreset(b, 'pro')}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                          b.activePreset === 'pro'
+                            ? 'bg-amber-600 text-white border-amber-500'
+                            : isLight
+                              ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                              : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35 hover:bg-cyan-500/25'
+                        }`}
+                      >
+                        <Zap className="h-3 w-3" />
+                        Pro
+                      </button>
+                    </>
+                  )}
+
+                  {faults > 0 && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => handleFixFaults(b, (b.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id))}
+                      className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${isLight ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'}`}
+                    >
+                      <Wrench className="h-3 w-3" />
+                      Fix
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBrowserId(b.id)}
+                    aria-label={`Inspect and configure ${b.name}`}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${borderCls} ${isLight ? 'bg-white text-slate-800 hover:bg-slate-100' : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'}`}
+                  >
+                    Configure
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Transparency Drawer: Rejected Unsafe / Deprecated Tweaks */}
+      {rejectedTweaks.length > 0 && (
+        <section className={`rounded-2xl border ${surfaceCls} ${borderCls}`}>
+          <button
+            type="button"
+            aria-expanded={showRejected}
+            onClick={() => setShowRejected((v) => !v)}
+            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
+          >
+            <div className="flex items-center gap-2.5 text-sm font-medium">
+              <Ban className={`h-4 w-4 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+              <span>What We Intentionally Rejected ({rejectedTweaks.length} unsafe or deprecated tweaks)</span>
+            </div>
+            <ChevronDown className={`h-4 w-4 transition-transform ${showRejected ? 'rotate-180' : ''}`} />
+          </button>
+          {showRejected && (
+            <div className={`divide-y border-t px-5 ${borderCls}`}>
+              {rejectedTweaks.map((item) => (
+                <div key={item.name} className="py-3 text-xs">
+                  <p className="font-medium">{item.name}</p>
+                  <p className={`mt-0.5 leading-relaxed ${mutedCls}`}>{item.reason}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Inspector Drawer */}
+      <BrowserInspectorDrawer
+        browser={selectedBrowser}
+        isLight={isLight}
+        busyKey={busyKey}
+        onClose={() => setSelectedBrowserId(null)}
+        onApplyPreset={handleRequestApplyPreset}
+        onToggleItem={handleToggleItem}
+        onFixFaults={handleFixFaults}
+        onRevertBrowser={handleRevertBrowser}
+      />
+
+      {/* Pro Mode Delta Preview Modal */}
+      <BrowserProPreviewModal
+        preview={proPreview}
+        isLight={isLight}
+        onCancel={() => setProPreview(null)}
+        onConfirm={handleConfirmProPreview}
+      />
+
+      {/* Graceful Close, Optimize & Relaunch Modal */}
+      <BrowserGracefulRestartModal
+        promptState={restartPrompt}
+        isLight={isLight}
+        onCancel={() => setRestartPrompt(null)}
+        onApplyLiveSafeOnly={async () => {
+          const p = restartPrompt;
+          setRestartPrompt(null);
+          if (!p) return;
+          if (p.kind === 'preset') await executePreset(p.browser, p.preset, true);
+        }}
+        onGracefulOptimizeRelaunch={() => runGracefulSequence(false)}
+        onForceCloseRemaining={() => runGracefulSequence(true)}
+      />
+    </div>
+  );
+}

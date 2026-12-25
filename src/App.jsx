@@ -29,6 +29,7 @@ const loadSecurityHub = () => import('./tabs/SecurityHub');
 const loadAdvancedToolsTab = () => import('./tabs/AdvancedToolsTab');
 const loadAppStoreTab = () => import('./tabs/AppStoreTab');
 const loadSmartHealthTab = () => import('./tabs/SmartHealthTab');
+const loadBrowsersTab = () => import('./tabs/BrowsersTab');
 
 const ThemePickerModal = lazy(loadThemePickerModal);
 const AppGuideModal = lazy(loadAppGuideModal);
@@ -41,11 +42,13 @@ const SecurityHub = lazy(loadSecurityHub);
 const AdvancedToolsTab = lazy(loadAdvancedToolsTab);
 const AppStoreTab = lazy(loadAppStoreTab);
 const SmartHealthTab = lazy(loadSmartHealthTab);
+const BrowsersTab = lazy(loadBrowsersTab);
 
 const IDLE_PRELOAD_QUEUE = [
   loadCleanerHub,
   loadSmartHealthTab,
   loadOptimisationTab,
+  loadBrowsersTab,
   loadGamingHubTab,
   loadAppStoreTab,
   loadNetworkTroubleshootTab,
@@ -219,6 +222,8 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
       services: ['optimizer', 'services'],
       debloaters: ['optimizer', 'debloaters'],
       debloat: ['optimizer', 'debloaters'],
+      browsers: ['browsers', null],
+      'browser-optimizer': ['browsers', null],
       gaming: ['gaming', 'ultra'],
       'gaming-hub': ['gaming', 'ultra'],
       ultra: ['gaming', 'ultra'],
@@ -1171,6 +1176,9 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
                     initialSubTab={subTabNav.target || 'memory'}
                     subTabKey={subTabNav.seq}
                   />
+                )}
+                {activeTab === 'browsers' && (
+                  <BrowsersTab onLog={addLog} />
                 )}
                 {activeTab === 'gaming' && (
                   <GamingHubTab

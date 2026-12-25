@@ -1,0 +1,509 @@
+import React, { useState } from 'react';
+import {
+  X,
+  ShieldCheck,
+  AlertTriangle,
+  Wrench,
+  RotateCcw,
+  Cpu,
+  HardDrive,
+  Puzzle,
+  Undo2,
+  CheckCircle2,
+  Info,
+  Zap
+} from 'lucide-react';
+import AppBrandLogo from '../appstore/AppBrandLogo';
+import {
+  formatBytes,
+  formatRamMb,
+  formatPolicySupportLabel,
+  formatPresetLabel
+} from '../../utils/browserViewModel.mjs';
+
+const INSPECTOR_TABS = [
+  { id: 'memory', label: 'Memory' },
+  { id: 'cpu_bloat', label: 'CPU & Bloat' },
+  { id: 'gpu_hygiene', label: 'GPU & Hygiene' },
+  { id: 'doctor', label: 'Fault Doctor' },
+  { id: 'extensions', label: 'Extensions' },
+  { id: 'applied', label: 'Applied / Undo' }
+];
+
+function SettingToggle({ checked, disabled, label, onChange, isLight }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+        disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+      } ${
+        checked
+          ? 'bg-emerald-500 border-emerald-400'
+          : isLight
+            ? 'bg-slate-200 border-slate-300'
+            : 'bg-white/10 border-white/15'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+}
+
+export default function BrowserInspectorDrawer({
+  browser,
+  isLight,
+  busyKey,
+  onClose,
+  onApplyPreset,
+  onToggleItem,
+  onFixFaults,
+  onRevertBrowser
+}) {
+  const [subTab, setSubTab] = useState('memory');
+  const [selectedFaultIds, setSelectedFaultIds] = useState(() =>
+    (browser?.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id)
+  );
+
+  if (!browser) return null;
+
+  const borderCls = isLight ? 'border-slate-200' : 'border-white/10';
+  const surfaceCls = isLight ? 'bg-white text-slate-900' : 'bg-[#0b111b] text-slate-100';
+  const mutedCls = isLight ? 'text-slate-600' : 'text-slate-400';
+  const rowHoverCls = isLight ? 'hover:bg-slate-50' : 'hover:bg-white/[0.03]';
+
+  const fixableFindings = (browser.findings || []).filter((f) => f.safeAutoFix);
+  const categoryItems = (browser.optimizations || []).filter((item) => item.category === subTab);
+
+  const toggleFaultSelection = (fid) => {
+    setSelectedFaultIds((prev) =>
+      prev.includes(fid) ? prev.filter((id) => id !== fid) : [...prev, fid]
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${browser.name} optimizer and diagnostics`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className={`flex h-full w-full max-w-2xl flex-col border-l shadow-2xl ${surfaceCls} ${borderCls}`}
+      >
+        {/* Header */}
+        <header className={`flex items-start justify-between gap-4 border-b px-6 py-5 ${borderCls}`}>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.04]'}`}>
+              <AppBrandLogo name={browser.name} size={28} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold tracking-tight truncate">{browser.name}</h2>
+              <p className={`text-xs mt-0.5 flex flex-wrap items-center gap-1.5 ${mutedCls}`}>
+                <span className="capitalize">{browser.family}</span>
+                <span aria-hidden="true">·</span>
+                <span>{formatPolicySupportLabel(browser.policySupport)}</span>
+                <span aria-hidden="true">·</span>
+                <span className={browser.isRunning ? (isLight ? 'text-emerald-700 font-medium' : 'text-emerald-400 font-medium') : ''}>
+                  {browser.isRunning ? `Running (${browser.metrics.processCount} procs · ${formatRamMb(browser.metrics.ramMb)})` : 'Closed'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{formatPresetLabel(browser.activePreset)}</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Close ${browser.name} inspector`}
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${borderCls} ${rowHoverCls}`}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        {/* Honest Capability & Preset Strip */}
+        <div className={`border-b px-6 py-3.5 ${borderCls} ${isLight ? 'bg-slate-50/70' : 'bg-white/[0.02]'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className={`text-xs max-w-md leading-relaxed ${mutedCls}`}>
+              {browser.policyNotice}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {browser.policySupport !== 'maintenance_only' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => onApplyPreset(browser, 'safe_balanced')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      browser.activePreset === 'safe_balanced'
+                        ? 'bg-emerald-600 text-white border-emerald-500'
+                        : isLight
+                          ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                          : 'bg-white/[0.06] border-white/15 text-slate-100 hover:bg-white/10'
+                    }`}
+                  >
+                    Safe Balanced
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => onApplyPreset(browser, 'pro')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      browser.activePreset === 'pro'
+                        ? 'bg-amber-600 text-white border-amber-500'
+                        : isLight
+                          ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40 hover:bg-cyan-500/30'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Pro Mode
+                  </button>
+                </>
+              )}
+              {browser.managedEntries?.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyKey)}
+                  onClick={() => onRevertBrowser(browser)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${borderCls} ${rowHoverCls}`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Revert
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Sub-Tabs */}
+        <nav
+          className={`flex items-center gap-1 overflow-x-auto border-b px-6 py-2 ${borderCls}`}
+          aria-label="Browser inspector sections"
+        >
+          {INSPECTOR_TABS.map((t) => {
+            const active = subTab === t.id;
+            const badgeCount = t.id === 'doctor'
+              ? browser.health?.totalFaults || 0
+              : t.id === 'extensions'
+                ? browser.extensions?.length || 0
+                : t.id === 'applied'
+                  ? browser.managedEntries?.length || 0
+                  : 0;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                  active
+                    ? isLight
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white/12 text-white'
+                    : isLight
+                      ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+                }`}
+              >
+                {t.label}
+                {badgeCount > 0 ? <span className="ml-1.5 tabular-nums opacity-75">{badgeCount}</span> : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-1">
+          {(subTab === 'memory' || subTab === 'cpu_bloat' || subTab === 'gpu_hygiene') && (
+            <>
+              {subTab === 'gpu_hygiene' && (
+                <div className={`mb-4 rounded-xl border p-4 ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.025]'}`}>
+                  <div className="flex items-start gap-3">
+                    <Info className={`h-4 w-4 shrink-0 mt-0.5 ${isLight ? 'text-sky-700' : 'text-sky-400'}`} />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-medium">Hardware Acceleration stays ON (read-only audit)</p>
+                      <p className={`mt-0.5 ${mutedCls}`}>
+                        Turning off GPU acceleration shifts video decoding and WebGL onto the CPU, raising heat and lag. We only flag it if repeated GPU crash reports are detected.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {categoryItems.length === 0 ? (
+                <div className={`rounded-xl border p-8 text-center text-sm ${borderCls} ${mutedCls}`}>
+                  No {subTab === 'memory' ? 'memory policy' : 'CPU policy'} controls are supported by {browser.name} on Windows.
+                  Use <strong className={isLight ? 'text-slate-900' : 'text-white'}>GPU &amp; Hygiene</strong> or{' '}
+                  <strong className={isLight ? 'text-slate-900' : 'text-white'}>Fault Doctor</strong> for safe maintenance.
+                </div>
+              ) : (
+                <div className={`divide-y rounded-xl border ${borderCls}`}>
+                  {categoryItems.map((item) => {
+                    const currentVal = browser.currentValues?.[item.id] ?? null;
+                    const isToggleOn = item.kind === 'maintenance'
+                      ? false
+                      : currentVal === item.enabledValue;
+                    const isItemBusy = busyKey === `${browser.id}:${item.id}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex items-start justify-between gap-4 p-4 transition-colors ${rowHoverCls}`}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-medium">{item.label}</h3>
+                            <span className={`text-[11px] tabular-nums ${mutedCls}`}>
+                              {(item.impactTags || []).join(' · ')}
+                              {item.requiresClosed ? ' · Closed Only' : ''}
+                              {item.needsAdmin ? ' · May Need Admin' : ''}
+                            </span>
+                          </div>
+                          <p className={`text-xs leading-relaxed ${mutedCls}`}>{item.summary}</p>
+                          <p className={`text-[11px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
+                            {item.mechanism}
+                          </p>
+                          {item.tradeoff && (
+                            <p className={`text-[11px] ${isLight ? 'text-amber-700' : 'text-amber-400/90'}`}>
+                              Trade-off: {item.tradeoff}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="shrink-0 pt-0.5">
+                          {item.kind === 'maintenance' ? (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyKey)}
+                              onClick={() => onToggleItem(browser, item, true)}
+                              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${borderCls} ${rowHoverCls}`}
+                            >
+                              {isItemBusy ? 'Running...' : 'Run Now'}
+                            </button>
+                          ) : item.controlType === 'select' ? (
+                            <select
+                              aria-label={item.label}
+                              disabled={Boolean(busyKey)}
+                              value={currentVal === null || currentVal === undefined ? '__null__' : String(currentVal)}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const parsed = raw === '__null__' ? null : Number(raw);
+                                onToggleItem(browser, item, parsed);
+                              }}
+                              className={`h-8 rounded-lg border px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+                                isLight
+                                  ? 'bg-white border-slate-300 text-slate-900'
+                                  : 'bg-[#111927] border-white/15 text-slate-100'
+                              }`}
+                            >
+                              {(item.options || []).map((opt) => (
+                                <option key={String(opt.value)} value={opt.value === null ? '__null__' : String(opt.value)}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <SettingToggle
+                              label={item.label}
+                              checked={isToggleOn}
+                              disabled={Boolean(busyKey)}
+                              isLight={isLight}
+                              onChange={(next) =>
+                                onToggleItem(browser, item, next ? item.enabledValue : item.disabledValue)
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {subTab === 'doctor' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold">Scan &amp; Fix Fault Doctor</h3>
+                  <p className={`text-xs mt-0.5 tabular-nums ${mutedCls}`}>
+                    {browser.health?.totalFaults || 0} issue(s) · {formatBytes(browser.health?.reclaimableBytes || 0)} reclaimable
+                  </p>
+                </div>
+                {fixableFindings.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey) || selectedFaultIds.length === 0}
+                    onClick={() => onFixFaults(browser, selectedFaultIds)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    Fix Selected ({selectedFaultIds.length})
+                  </button>
+                )}
+              </div>
+
+              {(browser.findings || []).length === 0 ? (
+                <div className={`rounded-xl border p-8 text-center ${borderCls}`}>
+                  <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
+                  <p className="mt-2 text-sm font-medium">No faults detected in {browser.name}</p>
+                  <p className={`mt-1 text-xs ${mutedCls}`}>
+                    Config JSON, profile locks, cache thresholds, and databases look clean.
+                  </p>
+                </div>
+              ) : (
+                <div className={`divide-y rounded-xl border ${borderCls}`}>
+                  {browser.findings.map((f) => {
+                    const checked = selectedFaultIds.includes(f.id);
+                    const sevColor = f.severity === 'critical'
+                      ? (isLight ? 'text-red-700' : 'text-red-400')
+                      : f.severity === 'warning'
+                        ? (isLight ? 'text-amber-700' : 'text-amber-400')
+                        : (isLight ? 'text-sky-700' : 'text-sky-400');
+                    return (
+                      <label
+                        key={f.id}
+                        className={`flex items-start gap-3 p-4 ${f.safeAutoFix ? 'cursor-pointer' : 'opacity-90'} ${rowHoverCls}`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!f.safeAutoFix}
+                          checked={f.safeAutoFix && checked}
+                          onChange={() => toggleFaultSelection(f.id)}
+                          className="mt-1 h-4 w-4 accent-emerald-500"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-medium">{f.title}</span>
+                            <span className={`text-xs font-medium tabular-nums ${sevColor}`}>
+                              {f.severity}
+                              {f.reclaimableBytes > 0 ? ` · ${formatBytes(f.reclaimableBytes)}` : ''}
+                            </span>
+                          </div>
+                          <p className={`mt-0.5 text-xs ${mutedCls}`}>{f.summary}</p>
+                          <p className={`mt-1 text-[11px] ${mutedCls}`}>
+                            {f.recommendedAction}
+                            {f.requiresClosed ? ' · Requires browser closed' : ''}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {subTab === 'extensions' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold inline-flex items-center gap-1.5">
+                  <Puzzle className="h-4 w-4" />
+                  Installed Extensions (Read-Only Audit)
+                </h3>
+                <span className={`text-xs tabular-nums ${mutedCls}`}>
+                  {browser.extensions?.length || 0} found
+                </span>
+              </div>
+              {!browser.extensions || browser.extensions.length === 0 ? (
+                <div className={`rounded-xl border p-8 text-center text-xs ${borderCls} ${mutedCls}`}>
+                  No third-party extensions detected for {browser.name}.
+                </div>
+              ) : (
+                <div className={`divide-y rounded-xl border ${borderCls}`}>
+                  {browser.extensions.map((ext) => {
+                    const high = ext.riskLevel === 'high' || ext.risk === 'high';
+                    return (
+                      <div key={ext.id || ext.name} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{ext.name}</p>
+                          <p className={`${mutedCls} tabular-nums`}>
+                            {ext.version ? `v${ext.version}` : 'Unknown version'}
+                            {ext.permissionsCount ? ` · ${ext.permissionsCount} permissions` : ''}
+                          </p>
+                        </div>
+                        <span className={`font-medium shrink-0 ${high ? (isLight ? 'text-amber-700' : 'text-amber-400') : (isLight ? 'text-emerald-700' : 'text-emerald-400')}`}>
+                          {high ? 'Review Overhead' : 'Low Risk'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {subTab === 'applied' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold inline-flex items-center gap-1.5">
+                    <Undo2 className="h-4 w-4" />
+                    Config Ledger Rollback Entries
+                  </h3>
+                  <p className={`text-xs mt-0.5 ${mutedCls}`}>
+                    Every policy and preference edit saves its exact prior value for clean 1-click Undo.
+                  </p>
+                </div>
+                {browser.managedEntries?.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => onRevertBrowser(browser)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border ${borderCls} ${rowHoverCls}`}
+                  >
+                    Revert All for {browser.name}
+                  </button>
+                )}
+              </div>
+
+              {!browser.managedEntries || browser.managedEntries.length === 0 ? (
+                <div className={`rounded-xl border p-8 text-center text-xs ${borderCls} ${mutedCls}`}>
+                  No active managed changes recorded for {browser.name}.
+                </div>
+              ) : (
+                <div className={`divide-y rounded-xl border ${borderCls}`}>
+                  {browser.managedEntries.map((entry) => (
+                    <div key={entry.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{entry.label}</p>
+                        <p className={`font-mono text-[11px] truncate ${mutedCls}`}>{entry.id}</p>
+                      </div>
+                      <span className={isLight ? 'text-emerald-700 font-medium' : 'text-emerald-400 font-medium'}>
+                        Reversible
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Cache Breakdown */}
+        <footer className={`flex flex-wrap items-center justify-between gap-3 border-t px-6 py-3 text-[11px] tabular-nums ${borderCls} ${mutedCls}`}>
+          <span className="inline-flex items-center gap-1.5">
+            <HardDrive className="h-3.5 w-3.5" />
+            HTTP {formatBytes(browser.cacheSizes?.http || 0)} · Code {formatBytes(browser.cacheSizes?.codeCache || 0)} · GPU {formatBytes(browser.cacheSizes?.gpuShader || 0)} · SW {formatBytes(browser.cacheSizes?.serviceWorker || 0)}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+            100% User-Mode
+          </span>
+        </footer>
+      </aside>
+    </div>
+  );
+}

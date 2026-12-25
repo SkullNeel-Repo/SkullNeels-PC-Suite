@@ -12,7 +12,9 @@ const VALID_KINDS = new Set([
   'startup_item',
   'startup_delay',
   'startup_toggle',
-  'work_profile'
+  'work_profile',
+  'browser_policy',
+  'browser_pref'
 ]);
 
 const writeQueues = new Map();
@@ -442,6 +444,14 @@ function getDefaultHandlers(userDataPath) {
       const workProfiles = require('./work-profiles');
       const res = await workProfiles.revertWorkProfile({ userDataPath });
       return { success: Boolean(res?.ok), error: res?.revertError || '', result: res };
+    },
+    async browser_policy(entry) {
+      const browserOptimizer = require('./browser-optimizer');
+      return await browserOptimizer.revertManagedLedgerEntry(entry, { userDataPath });
+    },
+    async browser_pref(entry) {
+      const browserOptimizer = require('./browser-optimizer');
+      return await browserOptimizer.revertManagedLedgerEntry(entry, { userDataPath });
     }
   };
 }

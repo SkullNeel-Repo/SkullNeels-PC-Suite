@@ -1752,7 +1752,103 @@ const CHANNEL_VALIDATORS = {
       clean.downloadsDir = dirRes.value;
     }
     return ok([clean]);
-  }
+  },
+
+  'browsers:scanAll': () => ok([]),
+
+  'browsers:getCatalog': () => ok([]),
+
+  'browsers:applyPreset': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) {
+      return fail(`Unsupported browserId: ${browserId}`);
+    }
+    const preset = String(args[1] || 'safe_balanced').trim().toLowerCase();
+    if (!['default', 'safe_balanced', 'pro'].includes(preset)) {
+      return fail('preset must be default, safe_balanced, or pro.');
+    }
+    const opts = args[2];
+    const cleanOpts = {};
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.liveSafeOnly !== undefined) {
+        if (typeof opts.liveSafeOnly !== 'boolean') return fail('options.liveSafeOnly must be a boolean.');
+        cleanOpts.liveSafeOnly = opts.liveSafeOnly;
+      }
+    }
+    return ok([browserId, preset, cleanOpts]);
+  },
+
+  'browsers:setToggle': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) return fail(`Unsupported browserId: ${browserId}`);
+    const itemRes = validateString(args[1], { maxLength: 64, label: 'itemId' });
+    if (!itemRes.valid || !/^[a-z0-9_]+$/.test(itemRes.value)) {
+      return fail('itemId must be a safe alphanumeric identifier.');
+    }
+    const val = args[2];
+    const validScalar = val === null || val === undefined || typeof val === 'boolean' || (typeof val === 'number' && Number.isFinite(val));
+    if (!validScalar) return fail('value must be null, boolean, or finite number.');
+    return ok([browserId, itemRes.value, val === undefined ? null : val]);
+  },
+
+  'browsers:fixFaults': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) return fail(`Unsupported browserId: ${browserId}`);
+    const arrRes = validateArray(
+      args[1],
+      (fid) => {
+        const sRes = validateString(fid, { maxLength: 160, label: 'faultId' });
+        if (!sRes.valid) return sRes;
+        if (sRes.value.includes('..') || sRes.value.includes('/') || sRes.value.includes('\\')) {
+          return fail('faultId contains disallowed path characters.');
+        }
+        return ok(sRes.value);
+      },
+      { maxLength: 64, label: 'faultIds' }
+    );
+    return arrRes.valid ? ok([browserId, arrRes.value]) : arrRes;
+  },
+
+  'browsers:closeGracefully': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) return fail(`Unsupported browserId: ${browserId}`);
+    const opts = args[1];
+    const cleanOpts = {};
+    if (opts !== undefined && opts !== null) {
+      if (!isPlainObject(opts)) return fail('options must be a plain object.');
+      if (opts.timeoutMs !== undefined) {
+        const t = Number(opts.timeoutMs);
+        if (!Number.isInteger(t) || t < 2000 || t > 20000) return fail('timeoutMs must be 2000..20000.');
+        cleanOpts.timeoutMs = t;
+      }
+      if (opts.confirmForce !== undefined) {
+        if (typeof opts.confirmForce !== 'boolean') return fail('confirmForce must be a boolean.');
+        cleanOpts.confirmForce = opts.confirmForce;
+      }
+    }
+    return ok([browserId, cleanOpts]);
+  },
+
+  'browsers:relaunch': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) return fail(`Unsupported browserId: ${browserId}`);
+    return ok([browserId]);
+  },
+
+  'browsers:revertBrowser': (args) => {
+    const allowedBrowsers = new Set(['chrome', 'edge', 'brave', 'vivaldi', 'opera', 'operagx', 'arc', 'firefox', 'waterfox', 'librewolf', 'zen']);
+    const browserId = String(args[0] || '').trim().toLowerCase();
+    if (!allowedBrowsers.has(browserId)) return fail(`Unsupported browserId: ${browserId}`);
+    return ok([browserId]);
+  },
+
+  'browsers:revertAll': () => ok([])
 };
 
 function validateChannelArgs(channel, args = []) {
