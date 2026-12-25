@@ -8,6 +8,10 @@ const displayLatencyAudit = require('./engines/display-latency-audit');
 const systemHealthChecks = require('./engines/system-health-checks');
 const browserOptimizer = require('./engines/browser-optimizer');
 const browserPolicyMatrix = require('./engines/browser-policy-matrix');
+const sessionHistory = require('./engines/session-history');
+const crashLog = require('./engines/crash-log');
+const dnsVerifier = require('./engines/dns-verifier');
+const telemetryService = require('./engines/telemetry-service');
 
 /**
  * Modular registration for Hardware Health, Disk Visualizer, Crash Doctor,
@@ -792,6 +796,41 @@ function registerExtendedIpcRoutes({
   }));
   ipcMain.handle('browsers:revertAll', ipcValidator.guard('browsers:revertAll', async () => {
     return await browserOptimizer.revertAllBrowserChanges({ userDataPath });
+  }));
+
+  // Phase 8: Gaming Session History, Offline Crash Log, Network Scorecard, Boot Impact, Dry-Run Preview & Unbuffered Disk Bench
+  ipcMain.handle('gaming:getSessionHistory', ipcValidator.guard('gaming:getSessionHistory', (_e, opts) => {
+    return sessionHistory.getGamingSessionHistory({ ...(opts || {}), userDataPath });
+  }));
+  ipcMain.handle('gaming:setSessionHistoryEnabled', ipcValidator.guard('gaming:setSessionHistoryEnabled', (_e, enabled) => {
+    return sessionHistory.setGamingSessionHistoryEnabled(enabled, { userDataPath });
+  }));
+  ipcMain.handle('gaming:compareSessions', ipcValidator.guard('gaming:compareSessions', (_e, idA, idB) => {
+    return sessionHistory.compareGamingSessions(idA, idB, { userDataPath });
+  }));
+  ipcMain.handle('gaming:clearSessionHistory', ipcValidator.guard('gaming:clearSessionHistory', () => {
+    return sessionHistory.clearGamingSessionHistory({ userDataPath });
+  }));
+  ipcMain.handle('diagnostics:getCrashLog', ipcValidator.guard('diagnostics:getCrashLog', (_e, opts) => {
+    return crashLog.getCrashLog({ ...(opts || {}), userDataPath });
+  }));
+  ipcMain.handle('diagnostics:clearCrashLog', ipcValidator.guard('diagnostics:clearCrashLog', () => {
+    return crashLog.clearCrashLog({ userDataPath });
+  }));
+  ipcMain.handle('network:getScorecard', ipcValidator.guard('network:getScorecard', (_e, opts) => {
+    return dnsVerifier.getNetworkScorecard(userDataPath, opts || {});
+  }));
+  ipcMain.handle('network:clearScorecard', ipcValidator.guard('network:clearScorecard', () => {
+    return dnsVerifier.clearNetworkScorecard(userDataPath);
+  }));
+  ipcMain.handle('optimizer:getBootStartupImpact', ipcValidator.guard('optimizer:getBootStartupImpact', async () => {
+    return await optimizer.getBootStartupImpact();
+  }));
+  ipcMain.handle('debloater:previewChanges', ipcValidator.guard('debloater:previewChanges', (_e, ids) => {
+    return optimizer.previewDebloaterChanges(ids);
+  }));
+  ipcMain.handle('storage:benchDiskUnbuffered', ipcValidator.guard('storage:benchDiskUnbuffered', async (_e, opts) => {
+    return await telemetryService.runUnbufferedDiskBenchmark(opts || {});
   }));
 
   return {

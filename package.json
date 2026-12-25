@@ -9,7 +9,7 @@
     "dev": "tsx server.ts",
     "build:native": "node electron/engines/telemetry-service.js --precompile",
     "bake:icons3d": "node scripts/bake-3d-icons.mjs",
-    "build": "vite build && npm run build:native",
+    "build": "node scripts/gen-shared-contracts.mjs --write && vite build && npm run build:native",
     "verify:ac": "node scripts/verify-anticheat-policy.js",
     "lint": "eslint electron src scripts",
     "typecheck": "tsc -p tsconfig.json",

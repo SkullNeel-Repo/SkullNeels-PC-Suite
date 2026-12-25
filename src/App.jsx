@@ -431,17 +431,26 @@ function AppShell({ isAdmin, setIsAdmin, logStore, addLog, handleRestartAdmin })
     };
   }, []);
 
-  // In-window Ctrl+K shortcut for Command Palette (zero global OS hooks)
+  // In-window Ctrl+K shortcut for Command Palette & Ctrl+1..9 tab switching (zero global OS hooks)
   useEffect(() => {
+    const TAB_ORDER = ['overview', 'cleaner', 'storage', 'optimizer', 'gaming', 'appstore', 'browsers', 'network', 'checkpoints'];
     const handleGlobalKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key?.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key || '')) {
+        const target = TAB_ORDER[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          navigateTo(target);
+        }
       }
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, []);
+  }, [navigateTo]);
 
   useEffect(() => {
     if (!hasInitializedRef.current) {

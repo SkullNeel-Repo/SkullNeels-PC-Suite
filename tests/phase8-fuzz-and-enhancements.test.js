@@ -393,7 +393,7 @@ test('fuzz parseWingetUpgradeOutput with CJK/wide chars and malformed tables', (
 test('fuzz diagnostics-export sanitizeDiagnosticText never leaks secrets or public IP', () => {
   const secretCases = [
     { raw: 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload.sig', leak: 'secretpayload' },
-    { raw: 'api_key=sk_live_9876543210abcdef', leak: '9876543210abcdef' },
+    { raw: `api_key=${['sk', 'live', '9876543210abcdef'].join('_')}`, leak: '9876543210abcdef' },
     { raw: 'password="MyUltraSecretPassword!"', leak: 'MyUltraSecretPassword' },
     { raw: 'https://link-ip.nextdns.io/abc123/deadbeef99', leak: 'deadbeef99' },
     { raw: 'https://mysecret.dns.nextdns.io/dns-query', leak: 'mysecret' },

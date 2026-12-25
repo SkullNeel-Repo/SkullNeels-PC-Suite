@@ -327,5 +327,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   closeBrowserGracefully: (browserId, options = {}) => ipcRenderer.invoke('browsers:closeGracefully', browserId, options),
   relaunchBrowser: (browserId) => ipcRenderer.invoke('browsers:relaunch', browserId),
   revertBrowserChanges: (browserId) => ipcRenderer.invoke('browsers:revertBrowser', browserId),
-  revertAllBrowserChanges: () => ipcRenderer.invoke('browsers:revertAll')
+  revertAllBrowserChanges: () => ipcRenderer.invoke('browsers:revertAll'),
+
+  // Phase 8: Gaming Session History, Offline Crash Log, Network Scorecard, Boot Impact, Dry-Run Preview & Unbuffered Disk Bench
+  getGamingSessionHistory: (opts) => ipcRenderer.invoke('gaming:getSessionHistory', opts),
+  setGamingSessionHistoryEnabled: (enabled) => ipcRenderer.invoke('gaming:setSessionHistoryEnabled', enabled),
+  compareGamingSessions: (idA, idB) => ipcRenderer.invoke('gaming:compareSessions', idA, idB),
+  clearGamingSessionHistory: () => ipcRenderer.invoke('gaming:clearSessionHistory'),
+  getCrashLog: (opts) => ipcRenderer.invoke('diagnostics:getCrashLog', opts),
+  clearCrashLog: () => ipcRenderer.invoke('diagnostics:clearCrashLog'),
+  getNetworkScorecard: (opts) => ipcRenderer.invoke('network:getScorecard', opts),
+  clearNetworkScorecard: () => ipcRenderer.invoke('network:clearScorecard'),
+  getBootStartupImpact: () => ipcRenderer.invoke('optimizer:getBootStartupImpact'),
+  previewDebloaterChanges: (ids) => ipcRenderer.invoke('debloater:previewChanges', ids),
+  benchDiskUnbuffered: (opts) => ipcRenderer.invoke('storage:benchDiskUnbuffered', opts)
 });

@@ -125,7 +125,14 @@ test('All 18 themes have dedicated collector world architecture rules in src/ind
   const { THEME_SIGNATURES } = await import(pathToFileURL(path.join(ROOT, 'src', 'themes', 'themeSignatures.mjs')).href);
   const themeIds = Object.keys(THEME_SIGNATURES);
   assert.equal(themeIds.length, 18, 'Expected exactly 18 theme signatures');
-  const css = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
+  const themeCssDir = path.join(ROOT, 'src', 'themes', 'css');
+  const splitCss = fs.existsSync(themeCssDir)
+    ? fs.readdirSync(themeCssDir)
+      .filter((f) => f.endsWith('.css'))
+      .map((f) => fs.readFileSync(path.join(themeCssDir, f), 'utf8'))
+      .join('\n')
+    : '';
+  const css = `${fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8')}\n${splitCss}`;
   assert.ok(css.includes('.sn-app-header'), 'src/index.css must define .sn-app-header');
   for (const id of themeIds) {
     const cardRule = `:root[data-theme="${id}"] .chrono-plate`;

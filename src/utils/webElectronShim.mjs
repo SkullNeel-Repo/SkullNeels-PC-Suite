@@ -2737,7 +2737,20 @@ export function createWebElectronAPI() {
     revertAllBrowserChanges: async () => ({
       ok: true,
       reverted: 0
-    })
+    }),
+
+    // Phase 8: Gaming Session History, Offline Crash Log, Network Scorecard, Boot Impact, Dry-Run Preview & Unbuffered Disk Bench
+    getGamingSessionHistory: async () => ({ enabled: false, entries: [], total: 0 }),
+    setGamingSessionHistoryEnabled: async (enabled) => ({ success: true, enabled: Boolean(enabled) }),
+    compareGamingSessions: async () => ({ success: false, error: 'No sessions recorded in preview mode.' }),
+    clearGamingSessionHistory: async () => ({ success: true, cleared: 0 }),
+    getCrashLog: async () => ({ entries: [], total: 0 }),
+    clearCrashLog: async () => ({ success: true, cleared: 0 }),
+    getNetworkScorecard: async () => ({ entries: [], total: 0 }),
+    clearNetworkScorecard: async () => ({ success: true, cleared: 0 }),
+    getBootStartupImpact: async () => ({ available: false, reason: 'Preview mode (no Windows Event Log)', totalBootMs: null, entries: [] }),
+    previewDebloaterChanges: async () => ({ success: true, count: 0, items: [] }),
+    benchDiskUnbuffered: async () => ({ ok: false, unbuffered: true, error: 'Unavailable in preview mode.' })
   };
 }
 

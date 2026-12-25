@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const telemetryService = require(path.join(REPO_ROOT, 'electron', 'engines', 'telemetry-service.js'));
@@ -802,6 +802,19 @@ function checkJsonSchemasAndNative(rootDir = REPO_ROOT) {
       if (!attrRe.test(csText)) {
         violations.push(`telemetry_native.cs missing PE metadata attribute: [assembly: ${attr}(...)]`);
       }
+    }
+  }
+
+  // Single-source contract check (anticheat-guard C# regexes + appStoreCatalog.mjs)
+  const genScriptPath = path.join(rootDir, 'scripts', 'gen-shared-contracts.mjs');
+  if (fs.existsSync(genScriptPath)) {
+    const genRes = spawnSync(process.execPath, [genScriptPath, '--check'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      windowsHide: true
+    });
+    if (genRes.status !== 0) {
+      violations.push(`Shared contracts out of sync (run node scripts/gen-shared-contracts.mjs --write): ${(genRes.stderr || genRes.stdout || '').trim()}`);
     }
   }
 

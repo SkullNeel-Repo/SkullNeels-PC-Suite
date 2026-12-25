@@ -69,7 +69,31 @@ const universalSuite = require('./engines/universal-suite');
 const healthWizard = require('./engines/health-wizard');
 const profileBackup = require('./engines/profile-backup');
 const extensionsAudit = require('./engines/extensions-audit');
+const crashLog = require('./engines/crash-log');
+const scanWorker = require('./engines/scan-worker');
 const { suiteLogger } = require('./engines/engine-utils');
+
+// Structured offline crash logging (privacy-redacted, capped ring buffer)
+process.on('uncaughtException', (err) => {
+  try {
+    crashLog.recordCrashEvent({
+      source: 'main_uncaught',
+      reason: 'uncaughtException',
+      message: err?.message || String(err),
+      stack: err?.stack || ''
+    }, { userDataPath: app.getPath('userData') });
+  } catch {}
+});
+process.on('unhandledRejection', (reason) => {
+  try {
+    crashLog.recordCrashEvent({
+      source: 'main_unhandled_rejection',
+      reason: 'unhandledRejection',
+      message: reason?.message || String(reason),
+      stack: reason?.stack || ''
+    }, { userDataPath: app.getPath('userData') });
+  } catch {}
+});
 const { registerExtendedIpcRoutes } = require('./ipc-extended-routes');
 const overlay = require('./overlay');
 const trayModule = require('./tray');
@@ -378,6 +402,16 @@ function createWindow({ forceShow = false } = {}) {
   };
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    try {
+      crashLog.recordCrashEvent({
+        source: 'render_process_gone',
+        reason: details?.reason || 'unknown',
+        exitCode: typeof details?.exitCode === 'number' ? details.exitCode : null,
+        message: `Renderer process exited (${details?.reason || 'unknown'})`
+      }, { userDataPath: app.getPath('userData') });
+    } catch {}
+  });
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedNavigationUrl(targetUrl)) {
       event.preventDefault();
@@ -511,6 +545,9 @@ function shutdownApp({ releaseLock = false } = {}) {
   hardware.stop();
   try {
     telemetryService.stop();
+  } catch {}
+  try {
+    scanWorker.shutdownScanWorkerPool();
   } catch {}
   try {
     activeGameProfileWatcher?.destroy?.();

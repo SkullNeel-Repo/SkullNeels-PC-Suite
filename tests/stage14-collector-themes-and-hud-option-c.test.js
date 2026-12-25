@@ -123,7 +123,14 @@ test('Stage 14: Pure collector backdrops have zero legacy wireframe SVG overlap 
   assert.ok(backdropSrc.includes('data-pure-collector="true"'), 'ThemeSignatureBackdrop must render pure collector plates');
   assert.ok(!backdropSrc.includes('<Renderer '), 'ThemeSignatureBackdrop must NOT stack legacy wireframe SVG Renderer over collector artwork');
 
-  const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8');
+  const themeCssDir = path.join(ROOT, 'src', 'themes', 'css');
+  const splitCss = fs.existsSync(themeCssDir)
+    ? fs.readdirSync(themeCssDir)
+      .filter((f) => f.endsWith('.css'))
+      .map((f) => fs.readFileSync(path.join(themeCssDir, f), 'utf8'))
+      .join('\n')
+    : '';
+  const cssSrc = `${fs.readFileSync(path.join(ROOT, 'src', 'index.css'), 'utf8')}\n${splitCss}`;
   assert.ok(cssSrc.includes(':root[data-theme="ironman-mark85"] .sn-app-header'), 'Full-app theme-specific header chrome must be present');
   assert.ok(cssSrc.includes(':root[data-theme="doomsday-latveria"] [role="tablist"]'), 'Full-app theme-specific sub-tab chrome must be present');
   assert.ok(cssSrc.includes(':root[data-theme="spiderman-spiderverse"] .chrono-plate'), 'Full-app theme-specific card chrome must be present');

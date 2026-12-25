@@ -918,7 +918,7 @@ const CHANNEL_VALIDATORS = {
     const boolKeys = [
       'showStatsOverlay', 'showTraySpeedWidget', 'closeToTray', 'runAtStartup',
       'startMinimized', 'enablePerAppBandwidth', 'hibernateWindowInTray',
-      'autoCheckUpdatesWeekly'
+      'autoCheckUpdatesWeekly', 'hudGameOnly', 'firstRunWizardDone'
     ];
     for (const k of boolKeys) {
       if (partial[k] !== undefined && typeof partial[k] !== 'boolean') {
@@ -987,6 +987,7 @@ const CHANNEL_VALIDATORS = {
     }
     const strLimits = {
       theme: 64,
+      hudPreset: 32,
       lastUpdateCheckAt: 64,
       lastNotifiedVersion: 32,
       lastSeenAppVersion: 32,
@@ -1848,7 +1849,110 @@ const CHANNEL_VALIDATORS = {
     return ok([browserId]);
   },
 
-  'browsers:revertAll': () => ok([])
+  'browsers:revertAll': () => ok([]),
+
+  // Phase 8: Gaming Session History, Offline Crash Log, Network Scorecard, Boot Impact, Dry-Run Preview & Unbuffered Disk Bench
+  'gaming:getSessionHistory': (args) => {
+    const opts = args[0];
+    if (opts === undefined || opts === null) return ok([{}]);
+    if (!isPlainObject(opts)) return fail('session history options must be a plain object.');
+    const clean = {};
+    if (opts.profileId !== undefined) {
+      const r = validateString(opts.profileId, { allowEmpty: true, maxLength: 64, label: 'profileId' });
+      if (!r.valid) return r;
+      clean.profileId = r.value;
+    }
+    if (opts.gameName !== undefined) {
+      const r = validateString(opts.gameName, { allowEmpty: true, maxLength: 120, label: 'gameName' });
+      if (!r.valid) return r;
+      clean.gameName = r.value;
+    }
+    if (opts.limit !== undefined) {
+      const n = Number(opts.limit);
+      if (!Number.isInteger(n) || n < 1 || n > 100) return fail('limit must be an integer between 1 and 100.');
+      clean.limit = n;
+    }
+    return ok([clean]);
+  },
+  'gaming:setSessionHistoryEnabled': (args) => {
+    const b = validateBoolean(args[0], 'enabled');
+    return b.valid ? ok([b.value]) : b;
+  },
+  'gaming:compareSessions': (args) => {
+    const a = validateString(args[0], { maxLength: 80, label: 'idA' });
+    if (!a.valid) return a;
+    const b = validateString(args[1], { maxLength: 80, label: 'idB' });
+    if (!b.valid) return b;
+    return ok([a.value, b.value]);
+  },
+  'gaming:clearSessionHistory': () => ok([]),
+  'diagnostics:getCrashLog': (args) => {
+    const opts = args[0];
+    if (opts === undefined || opts === null) return ok([{}]);
+    if (!isPlainObject(opts)) return fail('crash log options must be a plain object.');
+    const clean = {};
+    if (opts.limit !== undefined) {
+      const n = Number(opts.limit);
+      if (!Number.isInteger(n) || n < 1 || n > 50) return fail('limit must be an integer between 1 and 50.');
+      clean.limit = n;
+    }
+    return ok([clean]);
+  },
+  'diagnostics:clearCrashLog': () => ok([]),
+  'network:getScorecard': (args) => {
+    const opts = args[0];
+    if (opts === undefined || opts === null) return ok([{}]);
+    if (!isPlainObject(opts)) return fail('scorecard options must be a plain object.');
+    const clean = {};
+    if (opts.adapter !== undefined) {
+      const r = validateString(opts.adapter, { allowEmpty: true, maxLength: 160, label: 'adapter' });
+      if (!r.valid) return r;
+      clean.adapter = r.value;
+    }
+    if (opts.dnsPreset !== undefined) {
+      const r = validateString(opts.dnsPreset, { allowEmpty: true, maxLength: 80, label: 'dnsPreset' });
+      if (!r.valid) return r;
+      clean.dnsPreset = r.value;
+    }
+    if (opts.limit !== undefined) {
+      const n = Number(opts.limit);
+      if (!Number.isInteger(n) || n < 1 || n > 60) return fail('limit must be an integer between 1 and 60.');
+      clean.limit = n;
+    }
+    return ok([clean]);
+  },
+  'network:clearScorecard': () => ok([]),
+  'optimizer:getBootStartupImpact': () => ok([]),
+  'debloater:previewChanges': (args) => {
+    const ids = args[0];
+    if (ids === undefined || ids === null) return ok([null]);
+    const arrRes = validateArray(ids, { maxLength: 200, label: 'ids' });
+    if (!arrRes.valid) return arrRes;
+    const clean = [];
+    for (let i = 0; i < arrRes.value.length; i++) {
+      const r = validateString(arrRes.value[i], { maxLength: 80, pattern: TWEAK_ID_RE, label: `ids[${i}]` });
+      if (!r.valid) return r;
+      clean.push(r.value);
+    }
+    return ok([clean]);
+  },
+  'storage:benchDiskUnbuffered': (args) => {
+    const opts = args[0];
+    if (opts === undefined || opts === null) return ok([{}]);
+    if (!isPlainObject(opts)) return fail('bench options must be a plain object.');
+    const clean = {};
+    if (opts.targetDir !== undefined && opts.targetDir !== null && opts.targetDir !== '') {
+      const p = validateWindowsPath(opts.targetDir, { allowUnc: false, label: 'targetDir' });
+      if (!p.valid) return p;
+      clean.targetDir = p.value;
+    }
+    if (opts.sizeMb !== undefined && opts.sizeMb !== null) {
+      const n = Number(opts.sizeMb);
+      if (!Number.isInteger(n) || n < 16 || n > 256) return fail('sizeMb must be an integer between 16 and 256.');
+      clean.sizeMb = n;
+    }
+    return ok([clean]);
+  }
 };
 
 function validateChannelArgs(channel, args = []) {
