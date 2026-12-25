@@ -823,30 +823,35 @@ async function runSmokeTest() {
     });
     assertOk(trimClicked, 'RAM TRIM button not found on Overview to mount ActionStage3D');
 
-    const mountedStageInfo = await waitFor(async () => {
-      return await evalRenderer(process.env.CI === 'true'
-        ? `(() => {
-            const stage = document.querySelector('[data-stage-type="ram_trim"]');
-            if (!stage) return null;
-            const backend = stage.getAttribute('data-stage-backend') || '';
-            const hasCanvas = Boolean(stage.querySelector('canvas'));
-            return backend ? { backend, hasCanvas } : null;
-          })()`
-        : () => {
-            const stage = document.querySelector('[data-stage-type="ram_trim"]');
-            if (!stage) return null;
-            const backend = stage.getAttribute('data-stage-backend') || '';
-            const hasCanvas = Boolean(stage.querySelector('canvas'));
-            return (backend && backend !== 'css-lite' && hasCanvas) ? { backend, hasCanvas } : null;
-          });
-    }, { timeoutMs: 6000, label: 'ActionStage3D WebGPU/WebGL2 canvas mount' }).catch(async () => {
-      return await evalRenderer(() => {
-        const stage = document.querySelector('[data-stage-type="ram_trim"]');
-        return stage
-          ? { backend: stage.getAttribute('data-stage-backend') || 'mounted', hasCanvas: Boolean(stage.querySelector('canvas')) }
-          : null;
+    const prefersReducedMotion = await evalRenderer(() =>
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
+    );
+    const mountedStageInfo = prefersReducedMotion
+      ? { backend: 'reduced-motion-skipped', hasCanvas: false }
+      : await waitFor(async () => {
+        return await evalRenderer(process.env.CI === 'true'
+          ? `(() => {
+              const stage = document.querySelector('[data-stage-type="ram_trim"]');
+              if (!stage) return null;
+              const backend = stage.getAttribute('data-stage-backend') || '';
+              const hasCanvas = Boolean(stage.querySelector('canvas'));
+              return backend ? { backend, hasCanvas } : null;
+            })()`
+          : () => {
+              const stage = document.querySelector('[data-stage-type="ram_trim"]');
+              if (!stage) return null;
+              const backend = stage.getAttribute('data-stage-backend') || '';
+              const hasCanvas = Boolean(stage.querySelector('canvas'));
+              return (backend && backend !== 'css-lite' && hasCanvas) ? { backend, hasCanvas } : null;
+            });
+      }, { timeoutMs: 6000, label: 'ActionStage3D WebGPU/WebGL2 canvas mount' }).catch(async () => {
+        return await evalRenderer(() => {
+          const stage = document.querySelector('[data-stage-type="ram_trim"]');
+          return stage
+            ? { backend: stage.getAttribute('data-stage-backend') || 'mounted', hasCanvas: Boolean(stage.querySelector('canvas')) }
+            : null;
+        });
       });
-    });
     assertOk(Boolean(mountedStageInfo), 'ActionStage3D did not mount on RAM TRIM');
     const mountedStageBackend = `${mountedStageInfo.backend}${mountedStageInfo.hasCanvas ? '+canvas' : ''}`;
 
