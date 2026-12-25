@@ -294,7 +294,13 @@ export default function FirstRunWizardModal({ isOpen, onClose, onCompleted }) {
                   <div className="chrono-well rounded-xl p-3.5 space-y-1">
                     <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>Memory &amp; OS</div>
                     <div className="font-bold truncate">
-                      {rigProfile?.memory?.totalGB ? `${rigProfile.memory.totalGB} GB RAM` : 'RAM unavailable'}
+                      {(() => {
+                        const gb = rigProfile?.ram?.totalGB ?? rigProfile?.memory?.totalGB;
+                        if (!gb) return 'RAM unavailable';
+                        const type = rigProfile?.ram?.memoryType ? ` ${rigProfile.ram.memoryType}` : '';
+                        const spd = rigProfile?.ram?.speedMHz ? ` @ ${rigProfile.ram.speedMHz} MHz` : '';
+                        return `${gb} GB${type}${spd}`;
+                      })()}
                     </div>
                     <div className="text-[10.5px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
                       {rigProfile?.os?.caption || rigProfile?.os?.version || 'Windows x64'}
