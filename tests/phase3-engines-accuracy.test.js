@@ -411,12 +411,20 @@ test('Phase 3 tools & universal-suite: separate aborts, hardlink/WINDOWS skip, s
     assert.match(toolsSrc, /Scripting\.FileSystemObject/);
     assert.equal(toolsSrc.includes('public static class SnShortPath'), false);
 
-    // 4. universal-suite runQuickRigBenchmark runs in worker_thread with buffered_os_cache disclosure
+    // 4. universal-suite runQuickRigBenchmark runs in worker_thread and prefers native unbuffered_direct on Windows
     const bench = await universalSuite.runQuickRigBenchmark();
     assert.equal(bench.ok, true);
     assert.equal(bench.run.executionMode, 'worker_thread');
-    assert.equal(bench.run.ssd.ioMode, 'buffered_os_cache');
+    assert.ok(
+      bench.run.ssd.ioMode === 'unbuffered_direct' || bench.run.ssd.ioMode === 'buffered_os_cache',
+      `Unexpected ioMode: ${bench.run.ssd.ioMode}`
+    );
     assert.ok(typeof bench.run.ssd.pageCacheNote === 'string' && bench.run.ssd.pageCacheNote.length > 10);
+
+    // 5. Explicit skipUnbuffered forces buffered_os_cache fallback
+    const benchBuf = await universalSuite.runQuickRigBenchmark({ skipUnbuffered: true });
+    assert.equal(benchBuf.ok, true);
+    assert.equal(benchBuf.run.ssd.ioMode, 'buffered_os_cache');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
