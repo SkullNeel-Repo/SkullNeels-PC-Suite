@@ -15,22 +15,28 @@ test('Header renders permanent Lightbulb App Guide button wired to onOpenGuide',
   assert.match(app, /lazy\(loadAppGuideModal\)/, 'AppGuideModal should stay lazy-loaded');
 });
 
-test('AppGuideModal is skippable, keyboard-accessible, and covers all 11 sections with zero duplicates', () => {
+test('AppGuideModal is a non-modal spotlight coachmark tour covering all 11 sections with zero duplicates', () => {
   const guide = fs.readFileSync(path.join(root, 'src/components/AppGuideModal.jsx'), 'utf8');
   assert.match(guide, /Skip Guide/, 'Guide must offer an explicit Skip Guide action');
   assert.match(guide, /e\.key === 'Escape'/, 'Guide must close/skip on Escape');
   assert.match(guide, /e\.key === 'ArrowRight'/, 'Guide must support ArrowRight navigation');
   assert.match(guide, /e\.key === 'ArrowLeft'/, 'Guide must support ArrowLeft navigation');
   assert.match(guide, /<dialog[\s\S]*aria-labelledby="app-guide-title"/, 'Guide must use accessible native dialog');
+  assert.match(guide, /aria-modal="false"/, 'Spotlight coachmark must be non-modal (not a blocking popup)');
+  assert.match(guide, /sn-tour-spotlight-mask/, 'Spotlight tour must render live SVG cutout mask');
+  assert.match(guide, /Alt\+Shift\+P/, 'Guide must document real HUD hotkey Alt+Shift+P');
+  assert.doesNotMatch(guide, /Alt\+Shift\+O/, 'Guide must not contain wrong Alt+Shift+O hotkey');
 
   const ids = [...guide.matchAll(/^\s{4}id:\s*'([^']+)'/gm)].map((m) => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'GUIDE_STEPS ids must be unique');
 
   const nav = fs.readFileSync(path.join(root, 'src/components/Navigation.jsx'), 'utf8');
+  assert.match(nav, /data-tour=\{tab\.id\}/, 'Navigation items must expose data-tour attribute for spotlight anchoring');
   const navIds = [...nav.matchAll(/\{\s*id:\s*'([^']+)',\s*icon:/g)].map((m) => m[1]);
   assert.equal(new Set(navIds).size, navIds.length, 'Navigation tab ids must have no duplicates');
   for (const tabId of navIds) {
     assert.ok(ids.includes(tabId), `AppGuideModal must cover Navigation tab "${tabId}"`);
+    assert.match(guide, new RegExp(`\\[data-tour="${tabId}"\\]`), `Guide must spotlight [data-tour="${tabId}"]`);
   }
 });
 

@@ -29,6 +29,7 @@ test('Stage 17: AppStore backend JSON catalog matches frontend ESM catalog with 
     'browsers',
     'office_business',
     'communication',
+    'streaming_creator',
     'media_players',
     'creative_design',
     'developer_tools',
@@ -56,7 +57,7 @@ test('Stage 17: AppStore backend JSON catalog matches frontend ESM catalog with 
   assert.ok(packBlob.includes('vcredist') && packBlob.includes('2005') && packBlob.includes('2022'), 'Missing VC++ 2005-2022 All-in-One runtimes');
   assert.ok(packBlob.includes('directx'), 'Missing DirectX 11 & 12 runtime pack');
 
-  // Curated catalog completeness across everyday, business, creator, dev, gaming & drivers
+  // Curated catalog completeness across everyday, business, creator, dev, gaming, streaming & drivers
   const appIds = new Set((jsonCatalog.apps || []).map((a) => a.id));
   const appBlob = JSON.stringify(jsonCatalog.apps || []).toLowerCase();
   for (const requiredId of [
@@ -66,6 +67,15 @@ test('Stage 17: AppStore backend JSON catalog matches frontend ESM catalog with 
     'notion',
     'microsoft-teams',
     'zoom-workplace',
+    'fluxer',
+    'streamlabs-desktop',
+    'meld-studio',
+    'elgato-stream-deck',
+    'elgato-wave-link',
+    'streamer-bot',
+    'chatterino',
+    'voicemeeter-potato',
+    'nvidia-broadcast',
     'vlc-media-player',
     'davinci-resolve',
     'blender',
@@ -75,13 +85,19 @@ test('Stage 17: AppStore backend JSON catalog matches frontend ESM catalog with 
     'valorant',
     'epic-games',
     'steam',
+    'gog-galaxy',
     'winrar',
     '7zip',
+    'wiztree',
     'nvidia-app',
     'amd-adrenalin',
     'amd-chipset',
     'intel-chipset',
     'corsair-icue',
+    'thermaltake-tt-rgb-plus',
+    'nzxt-cam',
+    'signalrgb',
+    'fancontrol',
     'lianli-lconnect3',
     'openrgb',
     'gigabyte-gcc'
@@ -91,6 +107,7 @@ test('Stage 17: AppStore backend JSON catalog matches frontend ESM catalog with 
   assert.ok(appBlob.includes('lian li l-connect 3'), 'Lian Li L-Connect 3 must be listed');
   assert.ok(appBlob.includes('openrgb'), 'OpenRGB must be listed');
   assert.ok(appBlob.includes('gigabyte control center'), 'Gigabyte Control Center (GCC) must be listed');
+  assert.ok(appBlob.includes('thermaltake tt rgb plus'), 'Thermaltake TT RGB Plus must be listed');
 });
 
 test('Stage 17: validateCustomInstallPath & buildWingetInstallArgs enforce safety rules and update-in-place semantics', () => {

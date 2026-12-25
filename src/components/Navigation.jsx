@@ -225,6 +225,7 @@ export default React.memo(function Navigation({
                   <button
                     key={tab.id}
                     type="button"
+                    data-tour={tab.id}
                     onClick={() => onSelectTab(tab.id)}
                     title={`${tab.label} — ${tab.desc}`}
                     className={`group w-full flex items-center justify-between px-2.5 py-[3.5px] [@media(min-height:960px)]:py-[5px] rounded-xl text-xs cursor-pointer text-left ${

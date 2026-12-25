@@ -6,17 +6,16 @@ import {
   Square,
   X,
   Terminal,
-  RefreshCw,
-  Zap,
-  Check,
   Power,
   Monitor,
   ArrowUpCircle,
   ArrowDownToLine,
-  Lightbulb
+  Lightbulb,
+  Settings,
+  ChevronRight,
+  RefreshCw
 } from 'lucide-react';
 
-import { useActionModal } from '../context/ActionModalContext';
 import { useTheme } from '../context/ThemeContext';
 import { getThemeSignature } from '../themes/themeSignatures.mjs';
 import Icon3D from './Icon3D';
@@ -27,6 +26,56 @@ const VISUAL_MODE_OPTIONS = [
   { id: 'lite', label: 'Lite' },
   { id: 'reduced_motion', label: 'Reduced' }
 ];
+
+const MOTION_MODE_OPTIONS = [
+  { id: 'animated', label: 'Animated' },
+  { id: 'static', label: 'Static' }
+];
+
+function SettingSwitch({ label, description, checked, onChange, isLight }) {
+  return (
+    <label
+      className={`flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-xl cursor-pointer transition-colors ${
+        isLight ? 'hover:bg-slate-100/80' : 'hover:bg-white/[0.04]'
+      }`}
+    >
+      <span className="min-w-0">
+        <span className={`block text-[12.5px] font-medium leading-tight ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+          {label}
+        </span>
+        {description && (
+          <span className={`block text-[11px] leading-snug mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+            {description}
+          </span>
+        )}
+      </span>
+      <span className="relative inline-flex items-center shrink-0">
+        <input
+          type="checkbox"
+          checked={Boolean(checked)}
+          onChange={(e) => onChange(e.target.checked)}
+          className="sr-only peer"
+        />
+        <span
+          className={`w-9 h-[20px] rounded-full transition-colors duration-200 flex items-center px-[2px] border peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--th-accent)]/60 ${
+            checked
+              ? 'border-transparent'
+              : isLight
+                ? 'bg-slate-200 border-slate-300'
+                : 'bg-white/[0.08] border-white/15'
+          }`}
+          style={checked ? { backgroundColor: 'var(--th-accent)' } : undefined}
+        >
+          <span
+            className={`w-4 h-4 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.28)] transition-transform duration-200 ${
+              checked ? 'translate-x-[14px]' : 'translate-x-0'
+            }`}
+          />
+        </span>
+      </span>
+    </label>
+  );
+}
 
 export default React.memo(function Header({
   appVersion = '',
@@ -59,7 +108,6 @@ export default React.memo(function Header({
   isOneClickUpdating = false,
   updateProgress = null
 }) {
-  const { showToast } = useActionModal();
   const {
     theme,
     themeId,
@@ -72,10 +120,8 @@ export default React.memo(function Header({
     selectVisualMode,
     selectThemeMotionMode
   } = useTheme();
+  const isLight = Boolean(theme?.isLight);
   const themeSig = getThemeSignature(themeId);
-  const [isFlushingRam, setIsFlushingRam] = useState(false);
-  const [flushSuccess, setFlushSuccess] = useState(false);
-  const [freedNotice, setFreedNotice] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [fetchedVersion, setFetchedVersion] = useState('');
   const settingsRef = useRef(null);
@@ -98,54 +144,48 @@ export default React.memo(function Header({
         setIsSettingsOpen(false);
       }
     };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        setIsSettingsOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
   }, [isSettingsOpen]);
 
   const handleMinimize = () => window.electronAPI?.minimizeWindow?.();
   const handleMaximize = () => window.electronAPI?.maximizeWindow?.();
   const handleClose = () => window.electronAPI?.closeWindow?.();
 
-  const handleFlushRam = async () => {
-    if (isFlushingRam) return;
-    setIsFlushingRam(true);
-    try {
-      const res = await window.electronAPI?.flushRamWorkingSet?.();
-      if (res && res.success) {
-        const freedMsg = res.freedBytes > 0 ? `-${res.freedFormatted}` : 'Trimmed';
-        setFreedNotice(freedMsg);
-        setFlushSuccess(true);
-        setTimeout(() => {
-          setFlushSuccess(false);
-          setFreedNotice(null);
-        }, 3000);
-
-        const msg = `Memory trimmed cleanly! Reclaimed ${res.freedFormatted || 'idle cached'} RAM. Available: ${res.newFreeGB || sysStats?.freeMemGB || ''} GB.`;
-        showToast?.({ title: 'RAM Working Set Trimmed', message: msg, type: 'success', statusLabel: 'COMPLETED' });
-        if (onLog) {
-          onLog({ title: 'Kernel RAM Working Set Flush', type: 'success', message: msg });
-        }
-        if (onRefreshStats) onRefreshStats();
-      } else {
-        const err = res?.error || 'Windows Memory Manager did not release additional pages.';
-        showToast?.({ title: 'RAM Trim Notice', message: err, type: 'warning', statusLabel: 'NOTICE' });
-        if (onRefreshStats) onRefreshStats();
-      }
-    } catch (e) {
-      showToast?.({ title: 'RAM Flush Failed', message: e.message, type: 'error', statusLabel: 'FAILED' });
-      if (onLog) {
-        onLog({ title: 'RAM Flush Failed', type: 'error', message: e.message });
-      }
-    } finally {
-      setIsFlushingRam(false);
-    }
-  };
-
-  const ramPercent = sysStats?.memUsagePercent || 0;
   const rawVersion = String(appVersion || fetchedVersion || '').trim();
   const versionBadgeText = rawVersion
     ? `v${rawVersion.replace(/^v/i, '')}`
     : '';
+  const visualStatusText = visualSleep
+    ? 'Sleeping · 0% GPU'
+    : prefersReducedMotion
+      ? 'OS reduced motion'
+      : effectiveVisualMode === 'full_3d'
+        ? 'Full GPU stage'
+        : effectiveVisualMode === 'lite'
+          ? 'Balanced load'
+          : 'Minimal effects';
+  const motionStatusText = visualSleep
+    ? 'Auto-paused'
+    : effectiveThemeMotion === 'animated'
+      ? 'Ambient kinetic'
+      : 'Static glow';
+
+  const dividerCls = isLight ? 'border-slate-200/90' : 'border-white/[0.08]';
+  const sectionLabelCls = `text-[11px] font-semibold tracking-[0.04em] ${isLight ? 'text-slate-500' : 'text-slate-400'}`;
+  const rowHoverCls = isLight ? 'hover:bg-slate-100/90' : 'hover:bg-white/[0.05]';
+  const segTrackCls = isLight
+    ? 'bg-slate-100 border border-slate-200/90'
+    : 'bg-black/35 border border-white/[0.08]';
 
   return (
     <header
@@ -199,7 +239,7 @@ export default React.memo(function Header({
         </div>
       </div>
 
-      {/* Uncluttered Right Bar: Command Palette + Telemetry + Quick Trim + Settings Gear + Window Controls */}
+      {/* Clean Streamlined Right Bar: Command Palette + Guide + Theme Icon + Settings Gear + Window Controls */}
       <div className="flex items-center space-x-2 text-xs" style={{ WebkitAppRegion: 'no-drag' }}>
         {onOpenCommandPalette && (
           <button
@@ -217,52 +257,6 @@ export default React.memo(function Header({
           </button>
         )}
 
-        {sysStats && (
-          <div className="hidden md:flex items-center space-x-2">
-            <div className="flex items-center space-x-2 chrono-well px-3 py-1.5 rounded-full">
-              <Icon3D name="ram" size={16} />
-
-              <div className="flex items-center space-x-1.5 font-mono leading-none">
-                <span className="text-[10px] text-slate-400 font-bold">RAM</span>
-                <span className="text-xs font-bold text-white">
-                  {sysStats.usedMemGB}<span className="text-slate-500 font-normal">/{sysStats.totalMemGB}G</span>
-                </span>
-                <span className="text-[10px] font-bold text-[#ff661a]">{ramPercent}%</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={onRefreshStats}
-                aria-label="Refresh hardware telemetry"
-                title="Refresh hardware telemetry"
-                className="hover:text-[#ff661a] text-slate-500 transition cursor-pointer p-0.5"
-              >
-                <RefreshCw className="w-3 h-3" aria-hidden="true" />
-              </button>
-            </div>
-
-            <button
-              onClick={handleFlushRam}
-              disabled={isFlushingRam}
-              title="Force Windows Memory Manager to trim idle working sets"
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold tracking-wider uppercase transition cursor-pointer ${
-                flushSuccess
-                  ? 'bg-emerald-950/90 border border-emerald-500 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
-                  : 'chrono-btn'
-              }`}
-            >
-              {flushSuccess ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Zap className={`w-3.5 h-3.5 ${isFlushingRam ? 'animate-bounce' : ''}`} />
-              )}
-              <span className="font-mono">
-                {isFlushingRam ? 'TRIMMING...' : flushSuccess ? (freedNotice || 'TRIMMED') : 'TRIM RAM'}
-              </span>
-            </button>
-          </div>
-        )}
-
         {/* Permanent App Guide / Walkthrough Bulb Icon — always accessible & skippable */}
         {onOpenGuide && (
           <button
@@ -271,27 +265,32 @@ export default React.memo(function Header({
             data-testid="header-guide-bulb"
             aria-label="Open App Guide & Walkthrough"
             aria-haspopup="dialog"
-            title="App Guide & Walkthrough (available anytime)"
-            className="w-8 h-8 flex items-center justify-center rounded-full chrono-btn-subtle border border-amber-400/30 text-amber-300 hover:text-amber-200 hover:border-amber-300/60 transition cursor-pointer shrink-0"
+            title="App Guide & Walkthrough"
+            className={`group w-8 h-8 flex items-center justify-center rounded-full border transition-all duration-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+              isLight
+                ? 'bg-amber-50 border-amber-400/60 text-amber-600 hover:bg-amber-100 hover:border-amber-500 shadow-[0_1px_4px_rgba(245,158,11,0.18)]'
+                : 'bg-amber-400/[0.11] border-amber-300/35 text-amber-300 hover:bg-amber-400/20 hover:border-amber-300/65 hover:text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.14)] hover:shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+            }`}
           >
-            <Lightbulb className="w-4 h-4" aria-hidden="true" />
+            <Lightbulb
+              className="w-[17px] h-[17px] transition-transform duration-200 group-hover:scale-110"
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
           </button>
         )}
 
-        {/* Active Theme Iconic World Crest — One-Click Theme Studio Trigger */}
+        {/* Icon-Only Theme Studio Trigger */}
         {onOpenThemePicker && (
           <button
             type="button"
             onClick={onOpenThemePicker}
             aria-label={`Open Theme Studio (Current: ${theme?.name || 'Forged Carbon'})`}
             title={`Theme Studio — ${theme?.name || 'Forged Carbon'} (${themeSig.motifTitle})`}
-            className="h-8 px-2.5 flex items-center space-x-1.5 rounded-full chrono-btn-subtle border transition cursor-pointer hover:scale-[1.03]"
+            className="w-8 h-8 flex items-center justify-center rounded-full chrono-btn-subtle border transition-all duration-200 cursor-pointer shrink-0 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)]/60"
             style={{ borderColor: `${theme?.accentHex || '#ff5500'}55` }}
           >
             <ThemeSignatureEmblem themeId={themeId} size={18} />
-            <span className="hidden xl:inline text-[10px] font-mono font-extrabold tracking-wider uppercase text-slate-200 max-w-[168px] truncate">
-              {themeSig.signatureLabel}
-            </span>
           </button>
         )}
 
@@ -299,291 +298,276 @@ export default React.memo(function Header({
         <div className="relative" ref={settingsRef}>
           <button
             type="button"
-            onClick={() => setIsSettingsOpen(v => !v)}
+            onClick={() => setIsSettingsOpen((v) => !v)}
             aria-expanded={isSettingsOpen}
             aria-controls="app-settings-popover"
-            aria-label="Open App Settings"
-            title="App Settings (Themes, Overlay Font Size, HUDs, System Tray, Startup & Diagnostics)"
-            className={`relative w-8 h-8 flex items-center justify-center rounded-full border transition cursor-pointer ${
+            aria-label="Open Settings"
+            title={isAdmin ? 'Settings' : 'Settings (Standard user — click to restart as Administrator)'}
+            className={`relative w-8 h-8 flex items-center justify-center rounded-full border transition-all duration-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)]/60 ${
               isSettingsOpen
-                ? 'bg-[#ff5500]/20 border-[#ff5500]/75 text-[#ff7029] shadow-[0_0_14px_rgba(255,85,0,0.3)]'
-                : 'chrono-btn-subtle text-slate-200 hover:text-white'
+                ? 'border-[var(--th-accent)] text-white shadow-[0_0_16px_color-mix(in_srgb,var(--th-accent)_32%,transparent)]'
+                : isLight
+                  ? 'bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                  : 'chrono-btn-subtle text-slate-200 hover:text-white'
             }`}
+            style={
+              isSettingsOpen
+                ? {
+                    backgroundColor: 'color-mix(in srgb, var(--th-accent) 20%, transparent)',
+                    color: isLight ? 'var(--accent-text, var(--th-accent))' : '#ffffff'
+                  }
+                : undefined
+            }
           >
-            <Icon3D name="settings" size={16} active={isSettingsOpen} className={`transition-transform duration-300 ${isSettingsOpen ? 'rotate-45' : ''}`} />
+            <Settings
+              className={`w-[17px] h-[17px] transition-transform duration-300 ${isSettingsOpen ? 'rotate-90' : ''}`}
+              strokeWidth={1.9}
+              aria-hidden="true"
+            />
             {!isAdmin && (
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400" />
+              <span
+                className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ${
+                  isLight ? 'ring-white' : 'ring-[#0a0f18]'
+                }`}
+              />
             )}
           </button>
 
           {isSettingsOpen && (
             <div
               id="app-settings-popover"
-              className="absolute right-0 mt-2.5 w-[25.5rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] overflow-y-auto chrono-popover rounded-2xl p-4 space-y-3.5 z-50 font-sans"
+              role="dialog"
+              aria-label="Settings"
+              className={`absolute right-0 mt-2.5 w-[23.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4.75rem)] overflow-y-auto rounded-2xl border z-50 font-sans backdrop-blur-xl transition-all ${
+                isLight
+                  ? 'bg-white/[0.97] border-slate-200/95 text-slate-900 shadow-[0_24px_60px_rgba(15,23,42,0.18),0_2px_10px_rgba(15,23,42,0.06)]'
+                  : 'bg-[#0b1019]/[0.96] border-white/[0.12] text-slate-100 shadow-[0_26px_70px_rgba(0,0,0,0.68),0_0_0_1px_rgba(255,255,255,0.03)_inset]'
+              }`}
             >
-              {/* Popover Title + Privilege Pill */}
-              <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                <div className="flex items-center space-x-2">
-                  <Icon3D name="settings" size={18} active />
-                  <span className="text-[11px] font-extrabold text-white uppercase tracking-wider">
-                    App &amp; Telemetry Settings
-                  </span>
+              {/* Popover Header */}
+              <div className={`px-5 pt-4 pb-3.5 flex items-center justify-between gap-3 border-b ${dividerCls}`}>
+                <div className="min-w-0">
+                  <div className={`text-[15px] font-semibold tracking-tight leading-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
+                    Settings
+                  </div>
+                  <div className={`text-[11.5px] leading-tight mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                    {versionBadgeText ? `SkullNeel's PC Suite ${versionBadgeText}` : 'Preferences & system tray'}
+                  </div>
                 </div>
                 {isAdmin ? (
-                  <span className="inline-flex items-center space-x-1 text-[9px] font-mono font-bold text-emerald-300 bg-emerald-950/75 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-                    <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />
-                    <span>ELEVATED</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 ${
+                      isLight ? 'text-emerald-700' : 'text-emerald-300'
+                    }`}
+                  >
+                    <ShieldCheck className={`w-3.5 h-3.5 ${isLight ? 'text-emerald-600' : 'text-emerald-400'}`} aria-hidden="true" />
+                    <span>Admin</span>
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={onRestartAdmin}
-                    className="inline-flex items-center space-x-1 text-[9px] font-mono font-bold text-amber-300 bg-amber-950/75 border border-amber-500/45 px-2 py-0.5 rounded-full hover:bg-amber-900/80 cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer shrink-0 ${
+                      isLight
+                        ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                        : 'bg-amber-500/10 border-amber-400/35 text-amber-300 hover:bg-amber-500/20'
+                    }`}
                   >
-                    <ShieldAlert className="w-2.5 h-2.5 text-amber-400" />
-                    <span>RESTART ADMIN</span>
+                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Restart Admin</span>
                   </button>
                 )}
               </div>
 
-              {/* UI Theme Switcher */}
-              <div className="space-y-1.5">
-                <div className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  Appearance & Icons
-                </div>
-                <button
-                  type="button"
-                  data-testid="open-theme-studio"
-                  aria-label="Open Theme Studio"
-                  onClick={() => {
-                    setIsSettingsOpen(false);
-                    onOpenThemePicker?.();
-                  }}
-                  className="w-full chrono-well hover:border-[#ff5500]/60 px-3 py-2 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
-                >
-                  <div className="flex items-center space-x-2 min-w-0">
-                    <ThemeSignatureEmblem themeId={themeId} size={18} className="shrink-0" />
-                    <div className="min-w-0 text-left">
-                      <div className="text-[11px] font-bold text-white truncate leading-tight">
-                        {theme?.name || 'Forged Carbon'}
-                      </div>
-                      <div className="text-[9px] font-mono text-slate-400 truncate leading-tight">
-                        {themeSig.motifTitle}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-mono text-[#ff7029] font-bold shrink-0 ml-2">
-                    STUDIO
-                  </span>
-                </button>
+              <div className="px-5 py-4 space-y-5">
+                {/* Appearance Section */}
+                <section className="space-y-3">
+                  <h3 className={sectionLabelCls}>Appearance</h3>
 
-                {/* 3D Visual Engine Mode */}
-                <div className="bg-black/35 border border-white/10 rounded-xl p-2 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-slate-300 font-bold uppercase tracking-wider">
-                      3D Visual Stage Mode
-                    </span>
-                    <span className="text-[9px] text-cyan-300 font-bold uppercase">
-                      {visualSleep ? 'SLEEP (0% GPU)' : (prefersReducedMotion ? 'OS REDUCED' : effectiveVisualMode.replace('_', ' '))}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 bg-black/45 p-1 rounded-lg border border-white/10" role="group" aria-label="3D visual engine mode">
-                    {VISUAL_MODE_OPTIONS.map((opt) => {
-                      const active = (traySettings.visualMode || visualMode) === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            selectVisualMode?.(opt.id);
-                            onUpdateTraySetting?.({ visualMode: opt.id });
-                          }}
-                          className={`py-1 rounded-md text-[10px] font-mono font-bold transition cursor-pointer ${
-                            active
-                              ? 'chrono-btn'
-                              : 'text-slate-400 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Theme Collector Motion: Animated A1 vs Static S1 */}
-                <div className="bg-black/35 border border-white/10 rounded-xl p-2 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-slate-300 font-bold uppercase tracking-wider">
-                      Theme Motion Style
-                    </span>
-                    <span className="text-[9px] text-emerald-300 font-bold uppercase">
-                      {visualSleep ? 'AUTO-FROZEN' : (effectiveThemeMotion === 'animated' ? 'A1 KINETIC' : 'S1 GLOW ONLY')}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 bg-black/45 p-1 rounded-lg border border-white/10" role="group" aria-label="Theme collector motion mode">
-                    {[
-                      { id: 'animated', label: 'Animated (A1)' },
-                      { id: 'static', label: 'Static (S1)' }
-                    ].map((opt) => {
-                      const active = (traySettings.themeMotionMode || themeMotionMode) === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            selectThemeMotionMode?.(opt.id);
-                            onUpdateTraySetting?.({ themeMotionMode: opt.id });
-                          }}
-                          className={`py-1 rounded-md text-[10px] font-mono font-bold transition cursor-pointer ${
-                            active
-                              ? 'chrono-btn'
-                              : 'text-slate-400 hover:text-white hover:bg-white/5'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Window, System Tray & HUD Studio Shortcut */}
-              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                {onOpenHudStudio && (
                   <button
                     type="button"
-                    data-testid="open-hud-studio"
+                    data-testid="open-theme-studio"
+                    aria-label="Open Theme Studio"
                     onClick={() => {
                       setIsSettingsOpen(false);
-                      onOpenHudStudio();
+                      onOpenThemePicker?.();
                     }}
-                    className="w-full chrono-well hover:border-[#ff5500]/60 px-3 py-2 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
+                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 -mx-2.5 rounded-xl transition cursor-pointer text-left ${rowHoverCls}`}
                   >
-                    <span className="flex items-center gap-2 text-[11px] font-bold text-white">
-                      <Monitor className="w-3.5 h-3.5 text-[#22f3c4]" />
-                      <span>In-Game HUD &amp; Overlay Studio</span>
-                    </span>
-                    <span className="text-[10px] font-mono text-[#ff7029] font-bold">
-                      GAMING HUB →
-                    </span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.04] border-white/10'
+                        }`}
+                      >
+                        <ThemeSignatureEmblem themeId={themeId} size={20} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className={`text-[13px] font-semibold truncate leading-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                          {theme?.name || 'Forged Carbon'}
+                        </div>
+                        <div className={`text-[11px] truncate leading-tight mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                          {themeSig.motifTitle} · Browse themes
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} aria-hidden="true" />
                   </button>
-                )}
 
-                <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">
-                  <span className="text-slate-200 text-[11px] font-medium">Close [X] hides to System Tray</span>
-                  <span className="relative inline-flex items-center shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(traySettings.closeToTray)}
-                      onChange={(e) => onUpdateTraySetting?.({ closeToTray: e.target.checked })}
-                      className="sr-only"
-                    />
-                    <span
-                      className={`w-9 h-5 rounded-full border transition-colors flex items-center px-0.5 ${
-                        traySettings.closeToTray
-                          ? 'bg-[var(--th-accent)] border-[var(--th-accent)]'
-                          : 'bg-black/45 border-white/15'
-                      }`}
+                  {/* Visual Quality Segmented Control */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className={`font-medium ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                        Visual quality
+                      </span>
+                      <span className={`text-[11px] tabular-nums ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {visualStatusText}
+                      </span>
+                    </div>
+                    <div
+                      className={`grid grid-cols-3 gap-0.5 p-0.5 rounded-xl ${segTrackCls}`}
+                      role="group"
+                      aria-label="Visual quality mode"
                     >
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
-                          traySettings.closeToTray ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">
-                  <span className="text-slate-200 text-[11px] font-medium">Launch on Windows Startup</span>
-                  <span className="relative inline-flex items-center shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(traySettings.runAtStartup)}
-                      onChange={(e) => onUpdateTraySetting?.({ runAtStartup: e.target.checked })}
-                      className="sr-only"
-                    />
-                    <span
-                      className={`w-9 h-5 rounded-full border transition-colors flex items-center px-0.5 ${
-                        traySettings.runAtStartup
-                          ? 'bg-[var(--th-accent)] border-[var(--th-accent)]'
-                          : 'bg-black/45 border-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
-                          traySettings.runAtStartup ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">
-                  <span className="text-slate-200 text-[11px] font-medium">Start minimized in Tray</span>
-                  <span className="relative inline-flex items-center shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(traySettings.startMinimized)}
-                      onChange={(e) => onUpdateTraySetting?.({ startMinimized: e.target.checked })}
-                      className="sr-only"
-                    />
-                    <span
-                      className={`w-9 h-5 rounded-full border transition-colors flex items-center px-0.5 ${
-                        traySettings.startMinimized
-                          ? 'bg-[var(--th-accent)] border-[var(--th-accent)]'
-                          : 'bg-black/45 border-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
-                          traySettings.startMinimized ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-center justify-between gap-2 cursor-pointer hover:bg-white/[0.04] px-2 py-1.5 rounded-xl transition">
-                  <div className="min-w-0">
-                    <div className="text-slate-200 text-[11px] font-medium">Hibernate window after 60s in Tray</div>
-                    <div className="text-[9px] font-mono text-slate-400">Destroys hidden window to minimize RAM; tray &amp; HUDs stay active</div>
+                      {VISUAL_MODE_OPTIONS.map((opt) => {
+                        const active = (traySettings.visualMode || visualMode) === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              selectVisualMode?.(opt.id);
+                              onUpdateTraySetting?.({ visualMode: opt.id });
+                            }}
+                            className={`py-1.5 rounded-[10px] text-[11.5px] font-medium transition-all cursor-pointer ${
+                              active
+                                ? isLight
+                                  ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.12)] font-semibold'
+                                  : 'bg-white/[0.14] text-white shadow-[0_1px_4px_rgba(0,0,0,0.35)] font-semibold'
+                                : isLight
+                                  ? 'text-slate-600 hover:text-slate-900'
+                                  : 'text-slate-400 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <span className="relative inline-flex items-center shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(traySettings.hibernateWindowInTray)}
-                      onChange={(e) => onUpdateTraySetting?.({ hibernateWindowInTray: e.target.checked })}
-                      className="sr-only"
-                    />
-                    <span
-                      className={`w-9 h-5 rounded-full border transition-colors flex items-center px-0.5 ${
-                        traySettings.hibernateWindowInTray
-                          ? 'bg-[var(--th-accent)] border-[var(--th-accent)]'
-                          : 'bg-black/45 border-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
-                          traySettings.hibernateWindowInTray ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                  </span>
-                </label>
-              </div>
 
-              {/* App Updates (Stable-Only) */}
-              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                <div className="flex items-center justify-between text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  <span>Suite Updates (Stable-Only)</span>
-                  {availableUpdate?.version && (
-                    <span className="text-emerald-300">v{availableUpdate.version} Ready</span>
+                  {/* Theme Motion Segmented Control */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className={`font-medium ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                        Theme motion
+                      </span>
+                      <span className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {motionStatusText}
+                      </span>
+                    </div>
+                    <div
+                      className={`grid grid-cols-2 gap-0.5 p-0.5 rounded-xl ${segTrackCls}`}
+                      role="group"
+                      aria-label="Theme collector motion mode"
+                    >
+                      {MOTION_MODE_OPTIONS.map((opt) => {
+                        const active = (traySettings.themeMotionMode || themeMotionMode) === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              selectThemeMotionMode?.(opt.id);
+                              onUpdateTraySetting?.({ themeMotionMode: opt.id });
+                            }}
+                            className={`py-1.5 rounded-[10px] text-[11.5px] font-medium transition-all cursor-pointer ${
+                              active
+                                ? isLight
+                                  ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.12)] font-semibold'
+                                  : 'bg-white/[0.14] text-white shadow-[0_1px_4px_rgba(0,0,0,0.35)] font-semibold'
+                                : isLight
+                                  ? 'text-slate-600 hover:text-slate-900'
+                                  : 'text-slate-400 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Behavior & Tray Section */}
+                <section className={`pt-4 border-t ${dividerCls}`}>
+                  <h3 className={`${sectionLabelCls} mb-1.5`}>Behavior &amp; Tray</h3>
+                  <div className={`divide-y ${isLight ? 'divide-slate-100' : 'divide-white/[0.05]'}`}>
+                    <SettingSwitch
+                      label="Hide to tray on close"
+                      checked={Boolean(traySettings.closeToTray)}
+                      onChange={(v) => onUpdateTraySetting?.({ closeToTray: v })}
+                      isLight={isLight}
+                    />
+                    <SettingSwitch
+                      label="Launch on Windows startup"
+                      checked={Boolean(traySettings.runAtStartup)}
+                      onChange={(v) => onUpdateTraySetting?.({ runAtStartup: v })}
+                      isLight={isLight}
+                    />
+                    <SettingSwitch
+                      label="Start minimized in tray"
+                      checked={Boolean(traySettings.startMinimized)}
+                      onChange={(v) => onUpdateTraySetting?.({ startMinimized: v })}
+                      isLight={isLight}
+                    />
+                    <SettingSwitch
+                      label="Hibernate after 60s in tray"
+                      description="Frees UI memory; HUD & tray stay live"
+                      checked={Boolean(traySettings.hibernateWindowInTray)}
+                      onChange={(v) => onUpdateTraySetting?.({ hibernateWindowInTray: v })}
+                      isLight={isLight}
+                    />
+                  </div>
+                </section>
+
+                {/* Overlays & Updates Section */}
+                <section className={`pt-4 border-t space-y-1 ${dividerCls}`}>
+                  <h3 className={`${sectionLabelCls} mb-2`}>Overlays &amp; Updates</h3>
+
+                  {onOpenHudStudio && (
+                    <button
+                      type="button"
+                      data-testid="open-hud-studio"
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        onOpenHudStudio();
+                      }}
+                      className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 -mx-2.5 rounded-xl transition cursor-pointer text-left ${rowHoverCls}`}
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                            isLight ? 'bg-teal-50 border-teal-200 text-teal-700' : 'bg-teal-400/10 border-teal-300/20 text-teal-300'
+                          }`}
+                        >
+                          <Monitor className="w-4 h-4" strokeWidth={1.85} aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className={`block text-[12.5px] font-semibold leading-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                            In-Game HUD Studio
+                          </span>
+                          <span className={`block text-[11px] leading-tight mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                            Toggle anytime with Alt+Shift+P
+                          </span>
+                        </span>
+                      </span>
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} aria-hidden="true" />
+                    </button>
                   )}
-                </div>
-                <div className="flex items-center gap-2">
+
                   <button
                     type="button"
                     onClick={() => {
@@ -592,65 +576,117 @@ export default React.memo(function Header({
                       onCheckUpdates?.();
                     }}
                     disabled={isCheckingUpdates}
-                    className="flex-1 chrono-well hover:border-[#ff5500]/60 px-3 py-1.5 rounded-xl flex items-center justify-between transition cursor-pointer border border-white/10"
+                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 -mx-2.5 rounded-xl transition cursor-pointer text-left disabled:opacity-60 ${rowHoverCls}`}
                   >
-                    <span className="flex items-center gap-2 text-[11px] font-bold text-white">
-                      <Icon3D name="suite_update" size={18} active={Boolean(availableUpdate?.version)} />
-                      <span>{isCheckingUpdates ? 'Checking...' : 'Check Updates'}</span>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                          availableUpdate?.version
+                            ? isLight
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                              : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            : isLight
+                              ? 'bg-slate-50 border-slate-200 text-slate-600'
+                              : 'bg-white/[0.04] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {isCheckingUpdates ? (
+                          <RefreshCw className="w-4 h-4 animate-spin" strokeWidth={1.85} aria-hidden="true" />
+                        ) : (
+                          <ArrowUpCircle className="w-4 h-4" strokeWidth={1.85} aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className={`block text-[12.5px] font-semibold leading-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                          {isCheckingUpdates ? 'Checking for updates...' : 'Suite Updates'}
+                        </span>
+                        <span
+                          className={`block text-[11px] leading-tight mt-0.5 ${
+                            availableUpdate?.version
+                              ? isLight
+                                ? 'text-emerald-700 font-medium'
+                                : 'text-emerald-300 font-medium'
+                              : isLight
+                                ? 'text-slate-500'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {availableUpdate?.version
+                            ? `v${availableUpdate.version} ready to install`
+                            : 'Stable release channel'}
+                        </span>
+                      </span>
                     </span>
-                    <span className="text-[10px] font-mono text-[#ff7029] font-bold">
-                      {availableUpdate?.version ? `v${availableUpdate.version}` : 'VIEW'}
-                    </span>
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${isLight ? 'text-slate-400' : 'text-slate-500'}`} aria-hidden="true" />
                   </button>
-                </div>
-                <label className="flex items-center justify-between cursor-pointer hover:bg-white/[0.04] px-2 py-1 rounded-xl transition">
-                  <span className="text-slate-300 text-[10.5px] font-medium">Weekly update check (notify only)</span>
-                  <input
-                    type="checkbox"
-                    checked={traySettings.autoCheckUpdatesWeekly !== false}
-                    onChange={(e) => onUpdateTraySetting?.({ autoCheckUpdatesWeekly: e.target.checked })}
-                    className="w-3.5 h-3.5 accent-[#ff5500] rounded cursor-pointer"
-                  />
-                </label>
+
+                  <div className="pt-0.5">
+                    <SettingSwitch
+                      label="Weekly update check"
+                      description="Notify only — never installs automatically"
+                      checked={traySettings.autoCheckUpdatesWeekly !== false}
+                      onChange={(v) => onUpdateTraySetting?.({ autoCheckUpdatesWeekly: v })}
+                      isLight={isLight}
+                    />
+                  </div>
+                </section>
               </div>
 
               {/* Footer Quick Utilities */}
-              <div className="pt-2.5 border-t border-white/10 grid grid-cols-3 gap-1.5 font-mono text-[10px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsSettingsOpen(false);
-                    onToggleLogs?.();
-                  }}
-                  className={`py-1.5 px-2 rounded-lg font-bold flex items-center justify-center space-x-1 cursor-pointer border ${
-                    isLogOpen
-                      ? 'bg-[#ff5500]/20 border-[#ff5500]/60 text-[#ff7029]'
-                      : 'chrono-btn-subtle text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Terminal className="w-3 h-3" />
-                  <span>CONSOLE</span>
-                </button>
+              <div
+                className={`px-4 py-3 border-t flex items-center justify-between gap-2 ${dividerCls} ${
+                  isLight ? 'bg-slate-50/90' : 'bg-black/25'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onToggleLogs?.();
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer border ${
+                      isLogOpen
+                        ? isLight
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white/[0.14] text-white border-white/25'
+                        : isLight
+                          ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Console</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsSettingsOpen(false);
-                    onHideToTray?.();
-                  }}
-                  className="py-1.5 px-2 rounded-lg chrono-btn-subtle text-cyan-300 hover:text-white font-bold flex items-center justify-center space-x-1 cursor-pointer"
-                >
-                  <ArrowDownToLine className="w-3 h-3" />
-                  <span>TRAY</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onHideToTray?.();
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer border ${
+                      isLight
+                        ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Tray</span>
+                  </button>
+                </div>
 
                 <button
                   type="button"
                   onClick={() => onQuitApp?.()}
-                  className="py-1.5 px-2 rounded-lg bg-rose-950/70 hover:bg-rose-600 border border-rose-500/45 text-rose-300 hover:text-white font-bold flex items-center justify-center space-x-1 transition cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer ${
+                    isLight
+                      ? 'text-rose-600 hover:bg-rose-50 hover:text-rose-700'
+                      : 'text-rose-300/90 hover:bg-rose-500/15 hover:text-rose-200'
+                  }`}
                 >
-                  <Power className="w-3 h-3" />
-                  <span>QUIT</span>
+                  <Power className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Quit</span>
                 </button>
               </div>
             </div>
