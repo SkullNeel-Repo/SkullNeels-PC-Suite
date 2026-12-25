@@ -191,8 +191,8 @@ export default function LiveCulpritPanel({ onLog }) {
           <div className="space-y-2">
             {rows.length === 0 ? (
               <div className="chrono-well rounded-xl p-3 text-xs text-slate-400">
-                {category === 'net' && snapshot?.networkMetricAvailable === false
-                  ? 'Per-process network rate is Unavailable in this snapshot — use the Per-App Bandwidth monitor in Network tab.'
+                {category === 'net'
+                  ? 'Per-process network rate is opt-in (0% idle CPU) — enable Per-App Bandwidth in Network & DNS to rank live network apps.'
                   : (snapshot?.unavailableReason || 'No active process samples available yet.')}
               </div>
             ) : (

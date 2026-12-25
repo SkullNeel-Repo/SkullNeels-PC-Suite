@@ -106,6 +106,23 @@ async function runReadOnlyComponentHealthCheck(options = {}) {
   }
 
   try {
+    // Fast native read-only servicing lock check: avoid spinning DISM/SFC while Windows Update (TiWorker/TrustedInstaller) is active.
+    try {
+      const telemetryService = require('./telemetry-service');
+      const lockRes = await telemetryService.checkWindowsUpdateLockNative?.({ timeoutMs: 2500 });
+      const activeProcs = Array.isArray(lockRes?.activeProcesses) ? lockRes.activeProcesses : [];
+      if (lockRes?.ok && activeProcs.length > 0) {
+        return {
+          ok: true,
+          checkedAt: new Date().toISOString(),
+          dismStatus: 'busy',
+          sfcStatus: 'busy',
+          overall: 'busy',
+          verdict: `Skipped while Windows Update servicing is active (${activeProcs.join(', ')}). Re-run after the update finishes.`,
+          readOnly: true
+        };
+      }
+    } catch {}
     const dismBin = resolveSystemBinary('dism.exe');
     const sfcBin = resolveSystemBinary('sfc.exe');
     // Run sequentially: Windows CBS/TrustedInstaller takes an exclusive servicing lock.

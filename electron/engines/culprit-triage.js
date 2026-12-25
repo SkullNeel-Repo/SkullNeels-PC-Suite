@@ -103,7 +103,7 @@ function analyzeCulpritSnapshot(rawProcesses = [], options = {}) {
         diskMBps,
         netMBps,
         protected: protectedProc,
-        canRestart: !protectedProc && pid !== process.pid && !/^(system|idle|registry|memory compression)$/i.test(base),
+        canRestart: !protectedProc && pid !== process.pid && !/^(system|idle|registry|memory compression|tiworker|trustedinstaller|mousocoreworker|wuauclt)$/i.test(base),
         canOpenLocation: Boolean(filePath && !isUncPath(filePath))
       };
     })
@@ -294,8 +294,12 @@ async function restartUserProcess({ pid, name, executablePath }, options = {}) {
     return { ok: false, error: 'Refused: cannot restart SkullNeel\'s PC Suite itself.' };
   }
   const cleanName = normalizeBaseName(name);
-  if (!cleanName || anticheatGuard.isProtectedProcessName(cleanName)) {
-    return { ok: false, error: 'Refused: OS core, security, launcher, and anti-cheat processes cannot be restarted.' };
+  if (
+    !cleanName ||
+    anticheatGuard.isProtectedProcessName(cleanName) ||
+    /^(tiworker|trustedinstaller|mousocoreworker|wuauclt)$/i.test(cleanName)
+  ) {
+    return { ok: false, error: 'Refused: OS core, servicing, security, launcher, and anti-cheat processes cannot be restarted.' };
   }
   if (executablePath && (isUncPath(executablePath) || anticheatGuard.isProtectedPath(executablePath))) {
     return { ok: false, error: 'Refused: executable path is UNC or protected.' };
