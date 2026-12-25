@@ -15,7 +15,6 @@ import DiskVisualizerPanel from '../components/tools/DiskVisualizerPanel';
 import GameCapturesPanel from '../components/tools/GameCapturesPanel';
 
 const DevCacheAndInstallersPanel = lazy(() => import('../components/tools/DevCacheAndInstallersPanel'));
-const StartupTimelineCard = lazy(() => import('../components/tools/StartupTimelineCard'));
 
 const SECTION_DEFAULT_SUBTAB = {
   storage: 'visualizer',
@@ -385,14 +384,6 @@ export default function AdvancedToolsTab({
           onRemoveTask={scheduler.handleRemoveTask}
           onCreateTask={scheduler.handleCreateTask}
         />
-      )}
-
-      {sectionMode === 'apps' && (
-        <div className="mt-4">
-          <Suspense fallback={null}>
-            <StartupTimelineCard />
-          </Suspense>
-        </div>
       )}
     </div>
   );

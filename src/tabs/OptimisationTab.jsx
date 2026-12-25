@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { 
   Cpu, 
   Trash2, 
@@ -21,6 +21,8 @@ import { useActionModal } from '../context/ActionModalContext';
 import { useSafetyAndRig, isHddRig } from '../hooks/useSafetyAndRig';
 import { getTabCache, patchTabCache } from '../utils/tabDataCache';
 import WindowsDebloaterTab from './WindowsDebloaterTab';
+
+const StartupTimelineCard = lazy(() => import('../components/tools/StartupTimelineCard'));
 
 const getStartupStatus = (item) => {
   if (item?.Status === 'delayed' || Number(item?.DelayedSeconds) > 0) return 'delayed';
@@ -739,6 +741,11 @@ export default function OptimisationTab({ onLog, isAdmin, onRestartAdmin, sysSta
               icon: <Trash2 className="w-3.5 h-3.5" />
             }}
           />
+
+          {/* Startup Change Timeline (Watchdog diff log) */}
+          <Suspense fallback={null}>
+            <StartupTimelineCard />
+          </Suspense>
         </div>
       )}
 

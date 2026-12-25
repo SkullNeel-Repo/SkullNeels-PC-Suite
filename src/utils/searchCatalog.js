@@ -862,10 +862,10 @@ export const SEARCH_CATALOG = [
   {
     id: 'feat:startup-timeline',
     kind: 'navigate',
-    tab: 'apps',
-    subTab: 'scheduler',
+    tab: 'optimizer',
+    subTab: 'startup',
     focusTargetId: 'tools-startup-timeline',
-    breadcrumb: 'Scheduler -> Startup Change Timeline',
+    breadcrumb: 'Optimizer -> Startup Apps -> Startup Change Timeline',
     title: 'Startup Change Timeline',
     subtitle: 'Chronological log of added, removed, and modified startup entries from Startup Watchdog',
     icon: 'startup',
