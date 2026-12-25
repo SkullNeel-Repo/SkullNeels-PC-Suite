@@ -683,7 +683,18 @@ function getAppVersionShort() {
   }
 }
 
-function applyStatsOverlaySettings(settings) {
+function isGameActiveForHud(hw = null) {
+  try {
+    const status = activeGameProfileWatcher?.getStatus?.();
+    if (status?.activeProfile) return true;
+  } catch {}
+  const stats = hw || hardware.getLatest?.() || {};
+  if (stats?.d3dFullscreen) return true;
+  if (stats?.fpsApp && Number(stats?.fps) > 0) return true;
+  return false;
+}
+
+function applyStatsOverlaySettings(settings, hw = null) {
   if (!settings) return;
   const mode = normalizeTelemetryDeckMode(settings.statsHudMode, settings.showStatsOverlay ? 'compact' : 'off');
   overlay.updateOverlayCorner(settings.statsHudCorner);
@@ -692,8 +703,12 @@ function applyStatsOverlaySettings(settings) {
   overlay.updateOverlayOpacity(settings.hudOpacity);
   overlay.updateOverlayHotkey?.(settings.hudToggleHotkey);
   overlay.updateOverlayVisualMode?.(settings.visualMode);
+  const hideForDesktop = Boolean(settings.hudGameOnly) && !isGameActiveForHud(hw);
   if (mode === 'off') {
     hardware.setOverlayActive(false);
+    overlay.destroyOverlay();
+  } else if (hideForDesktop) {
+    hardware.setOverlayActive(true);
     overlay.destroyOverlay();
   } else {
     hardware.setOverlayActive(true);
@@ -706,7 +721,7 @@ function applyStatsOverlaySettings(settings) {
       offsetY: settings.statsHudOffsetY ?? 0,
       hotkey: settings.hudToggleHotkey,
       version: getAppVersionShort(),
-      stats: enrichStatsForOverlay(hardware.getLatest())
+      stats: enrichStatsForOverlay(hw || hardware.getLatest())
     });
   }
 }
@@ -913,7 +928,18 @@ app.whenReady().then(() => {
   });
 
   let lastSentHwSig = '';
+  let lastHudGameActive = null;
   hardware.on('stats', (hw) => {
+    const curSettings = trayModule.loadSettings();
+    if (curSettings?.hudGameOnly) {
+      const gameNow = isGameActiveForHud(hw);
+      if (gameNow !== lastHudGameActive) {
+        lastHudGameActive = gameNow;
+        applyStatsOverlaySettings(curSettings, hw);
+      }
+    } else {
+      lastHudGameActive = null;
+    }
     if (overlay.isOverlayVisible?.()) {
       overlay.updateOverlayStats(enrichStatsForOverlay(hw));
     }
@@ -1205,7 +1231,11 @@ function setupIpc() {
     if (safePartial?.hudFontSize) {
       trayManager?.updateFontSize?.(next.hudFontSize);
     }
-    if (safePartial?.statsHudMode !== undefined || typeof safePartial?.showStatsOverlay === 'boolean') {
+    if (
+      safePartial?.statsHudMode !== undefined ||
+      typeof safePartial?.showStatsOverlay === 'boolean' ||
+      typeof safePartial?.hudGameOnly === 'boolean'
+    ) {
       applyStatsOverlaySettings(next);
     }
     if (safePartial?.statsHudScale !== undefined) {

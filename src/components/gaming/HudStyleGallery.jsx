@@ -56,95 +56,6 @@ const DEFAULT_NET_METRICS = {
   ping: false
 };
 
-const HUD_PRESETS = [
-  {
-    id: 'esports_minimal',
-    label: 'Esports Minimal',
-    summary: 'FPS + 1% Low + Ping',
-    patch: {
-      hudPreset: 'esports_minimal',
-      statsHudMode: 'compact',
-      showStatsOverlay: true,
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: true,
-        ping: true,
-        cpuTemp: false,
-        gpuTemp: false,
-        cpuUsage: false,
-        gpuUsage: false,
-        cpuClock: false,
-        gpuClock: false,
-        frameTime: false,
-        vram: false
-      },
-      netHudMetrics: {
-        download: false,
-        upload: false,
-        sessionTotal: false,
-        sparkline: false,
-        autoDimIdle: true,
-        ping: true
-      }
-    }
-  },
-  {
-    id: 'thermal_watch',
-    label: 'Thermal Watch',
-    summary: 'CPU Temp + GPU Temp + Usage + Clock',
-    patch: {
-      hudPreset: 'thermal_watch',
-      statsHudMode: 'important',
-      showStatsOverlay: true,
-      statsHudMetrics: {
-        fps: false,
-        fps1Low: false,
-        ping: false,
-        cpuTemp: true,
-        gpuTemp: true,
-        cpuUsage: true,
-        gpuUsage: true,
-        cpuClock: true,
-        gpuClock: true,
-        frameTime: false,
-        vram: false
-      }
-    }
-  },
-  {
-    id: 'stream_creator',
-    label: 'Stream / Creator',
-    summary: 'Frame Time + VRAM + Net Up/Down',
-    patch: {
-      hudPreset: 'stream_creator',
-      statsHudMode: 'detailed',
-      showStatsOverlay: true,
-      showTraySpeedWidget: true,
-      statsHudMetrics: {
-        fps: true,
-        fps1Low: false,
-        ping: false,
-        cpuTemp: false,
-        gpuTemp: false,
-        cpuUsage: false,
-        gpuUsage: false,
-        cpuClock: false,
-        gpuClock: false,
-        frameTime: true,
-        vram: true
-      },
-      netHudMetrics: {
-        download: true,
-        upload: true,
-        sessionTotal: true,
-        sparkline: true,
-        autoDimIdle: true,
-        ping: false
-      }
-    }
-  }
-];
-
 function mapKeyEventToAccelerator(e) {
   const rawKey = e.key || '';
   if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(rawKey)) {
@@ -254,18 +165,6 @@ export default function HudStyleGallery({
     });
   }, [applySettingPatch, showToast]);
 
-  const handleApplyPreset = useCallback(async (preset) => {
-    await applySettingPatch(preset.patch);
-    setLocalOverlayEnabled(true);
-    showToast?.({
-      title: `HUD Preset: ${preset.label}`,
-      message: preset.summary,
-      type: 'success',
-      statusLabel: 'PRESET APPLIED'
-    });
-  }, [applySettingPatch, showToast]);
-
-  const activePresetId = traySettings.hudPreset || '';
   const hudGameOnly = Boolean(traySettings.hudGameOnly);
 
   const handleCycleMode = useCallback(async () => {
@@ -361,6 +260,16 @@ export default function HudStyleGallery({
               One translucent glass HUD with real app logo watermark, accurate active game title (blank when idle), online-only game ping, dynamic color coding, and customizable single-hotkey cycling.
             </p>
           </div>
+          <label className="inline-flex items-center gap-2 text-[11px] font-mono text-slate-200 px-3 py-1.5 rounded-lg chrono-well border border-white/10 hover:border-cyan-400/40 transition cursor-pointer select-none shrink-0">
+            <input
+              type="checkbox"
+              checked={hudGameOnly}
+              onChange={(e) => applySettingPatch({ hudGameOnly: e.target.checked })}
+              data-testid="hud-game-only-toggle"
+              className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer shrink-0"
+            />
+            <span>Show only in games (hide on desktop)</span>
+          </label>
         </div>
 
 
@@ -389,52 +298,6 @@ export default function HudStyleGallery({
               </button>
             );
           })}
-        </div>
-
-        {/* One-Click HUD Profile Presets + Game-Only Visibility Toggle */}
-        <div className="pt-3 border-t border-white/[0.08] space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <span className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-slate-300">
-              One-Click HUD Profile Presets
-            </span>
-            <label className="inline-flex items-center gap-2 text-[11px] font-mono text-slate-200 px-2.5 py-1.5 rounded-lg chrono-well border border-white/10 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={hudGameOnly}
-                onChange={(e) => applySettingPatch({ hudGameOnly: e.target.checked })}
-                data-testid="hud-game-only-toggle"
-                className="w-3.5 h-3.5 accent-cyan-400 rounded cursor-pointer shrink-0"
-              />
-              <span>Show only in games (hide on desktop)</span>
-            </label>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {HUD_PRESETS.map((preset) => {
-              const isActive = activePresetId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  data-testid={`hud-preset-${preset.id}`}
-                  onClick={() => handleApplyPreset(preset)}
-                  className={`text-left rounded-xl p-3 border transition cursor-pointer ${
-                    isActive
-                      ? 'sn-tone-info border-cyan-400/70'
-                      : 'border-white/10 bg-black/25 hover:border-white/25'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold">{preset.label}</span>
-                    {isActive && (
-                      <span className="text-[9.5px] font-mono font-bold text-emerald-300">ACTIVE</span>
-                    )}
-                  </div>
-                  <div className="text-[10.5px] font-mono text-slate-400 mt-1">{preset.summary}</div>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
 

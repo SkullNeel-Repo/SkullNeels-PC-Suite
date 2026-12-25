@@ -542,3 +542,15 @@ test('Phase 9 regression: MAHMSharedMemory signature uses 0x4D41484Du (not byte-
   assert.match(cs, /h\.sig\s*==\s*0x4D41484Du/, 'MAHMSharedMemory magic must match MSI Afterburner 0x4D41484D');
   assert.doesNotMatch(cs, /0x4D48414Du/, 'Byte-swapped MAHM signature silently breaks CPU temp reads');
 });
+
+test('Phase 9 regression: hudGameOnly is enforced in main.js and HudStyleGallery has no duplicate preset row', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'electron', 'main.js'), 'utf8');
+  assert.match(mainSrc, /function isGameActiveForHud\(/);
+  assert.match(mainSrc, /hideForDesktop\s*=\s*Boolean\(settings\.hudGameOnly\)\s*&&\s*!isGameActiveForHud/);
+  assert.match(mainSrc, /typeof safePartial\?\.hudGameOnly === 'boolean'/);
+  assert.match(mainSrc, /curSettings\?\.hudGameOnly/);
+
+  const gallerySrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'gaming', 'HudStyleGallery.jsx'), 'utf8');
+  assert.ok(gallerySrc.includes('data-testid="hud-game-only-toggle"'));
+  assert.equal(gallerySrc.includes('One-Click HUD Profile Presets'), false, 'Duplicate preset row must be removed');
+});
