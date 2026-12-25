@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.4.0",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.4.0 — Maintenance & Feature Release",
+      "changes": [
+        "Phase 8 & 9 release: adds Snapshot Diff modal with per-row Undo, 6s Undo Last Action toast, 3 HUD presets (Esports Minimal, Thermal Watch, Stream/Creator) with game-only visibility toggle, skippable First-Run Rig Check wizard, SafetyTierBadge in Ctrl+K + Ctrl+1..9 tab switching, opt-in Gaming Session History, Network DNS & Route Compare scorecard, read-only Windows boot startup impact (Event IDs 100-110), privacy-redacted offline Crash Log, dry-run preview helpers, reusable 15s idle-terminating scan worker pool, unbuffered NVMe/SSD benchmark mode, single-source contract codegen, lazy per-theme CSS splitting, CI smoke test, and deterministic temp-path test parity."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.3.2",
       "date": "2026-12-24",
       "title": "SkullNeel's PC Suite v2.3.2 — Maintenance & Feature Release",

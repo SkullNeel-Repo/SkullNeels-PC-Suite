@@ -398,6 +398,23 @@ export function syncVersion({
     }
   }
 
+  // 4c. src/utils/webElectronShim.mjs (keep preview APP_VERSION in sync)
+  const shimPath = path.join(rootDir, 'src', 'utils', 'webElectronShim.mjs');
+  if (fs.existsSync(shimPath)) {
+    const original = fs.readFileSync(shimPath, 'utf8');
+    const updated = original.replace(
+      /^(const APP_VERSION = ')[^']+(';)/m,
+      `$1${target}$2`
+    );
+    if (updated !== original) {
+      violations.push(`src/utils/webElectronShim.mjs APP_VERSION out of sync with ${target}`);
+      if (!check && !dryRun) {
+        fs.writeFileSync(shimPath, updated, 'utf8');
+      }
+      updatedFiles.push('src/utils/webElectronShim.mjs');
+    }
+  }
+
   if (check) {
     const inSync = violations.length === 0;
     if (!inSync) {
