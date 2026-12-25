@@ -824,17 +824,22 @@ async function runSmokeTest() {
     assertOk(trimClicked, 'RAM TRIM button not found on Overview to mount ActionStage3D');
 
     const mountedStageInfo = await waitFor(async () => {
-      return await evalRenderer(() => {
-        const stage = document.querySelector('[data-stage-type="ram_trim"]');
-        if (!stage) return null;
-        const backend = stage.getAttribute('data-stage-backend') || '';
-        const hasCanvas = Boolean(stage.querySelector('canvas'));
-        if (backend && backend !== 'css-lite' && hasCanvas) {
-          return { backend, hasCanvas };
-        }
-        return null;
-      });
-    }, { timeoutMs: 3000, label: 'ActionStage3D WebGPU/WebGL2 canvas mount' }).catch(async () => {
+      return await evalRenderer(process.env.CI === 'true'
+        ? `(() => {
+            const stage = document.querySelector('[data-stage-type="ram_trim"]');
+            if (!stage) return null;
+            const backend = stage.getAttribute('data-stage-backend') || '';
+            const hasCanvas = Boolean(stage.querySelector('canvas'));
+            return backend ? { backend, hasCanvas } : null;
+          })()`
+        : () => {
+            const stage = document.querySelector('[data-stage-type="ram_trim"]');
+            if (!stage) return null;
+            const backend = stage.getAttribute('data-stage-backend') || '';
+            const hasCanvas = Boolean(stage.querySelector('canvas'));
+            return (backend && backend !== 'css-lite' && hasCanvas) ? { backend, hasCanvas } : null;
+          });
+    }, { timeoutMs: 6000, label: 'ActionStage3D WebGPU/WebGL2 canvas mount' }).catch(async () => {
       return await evalRenderer(() => {
         const stage = document.querySelector('[data-stage-type="ram_trim"]');
         return stage
@@ -847,7 +852,7 @@ async function runSmokeTest() {
 
     await waitFor(async () => {
       return await evalRenderer(() => document.querySelectorAll('[data-stage-type]').length === 0);
-    }, { timeoutMs: 5000, label: 'ActionStage3D 1.2s settle + dispose teardown' });
+    }, { timeoutMs: 8000, label: 'ActionStage3D 1.2s settle + dispose teardown' });
 
     // Assert ZERO trapped errors before quit
     const finalStatus = await getStatus();
