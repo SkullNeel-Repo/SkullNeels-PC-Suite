@@ -374,17 +374,15 @@
       var opStr = String(clampedOpacity);
       if (opStr !== _lastOpacity) {
         _lastOpacity = opStr;
-        // Apply opacity to the card background only so text, numbers & bars stay razor-sharp
-        if (clampedOpacity <= 0) {
-          root.style.opacity = '0';
-        } else {
-          root.style.opacity = '1';
-          if (root.style.setProperty) {
-            var bgAlpha = Math.max(0.45, Math.min(0.97, clampedOpacity)).toFixed(2);
-            var bgAlphaAlt = Math.max(0.40, Math.min(0.94, clampedOpacity - 0.03)).toFixed(2);
-            root.style.setProperty('--hud-bg-alpha', bgAlpha);
-            root.style.setProperty('--hud-bg-alpha-alt', bgAlphaAlt);
-          }
+        // Text, numbers, icons & bars stay 100% opaque always — opacity controls glass BG only
+        root.style.opacity = '1';
+        if (root.style.setProperty) {
+          var bgAlpha = (clampedOpacity * 0.72).toFixed(2);
+          var bgAlphaAlt = (clampedOpacity * 0.62).toFixed(2);
+          var borderAlpha = (clampedOpacity <= 0 ? 0 : Math.max(0.10, clampedOpacity * 0.34)).toFixed(2);
+          root.style.setProperty('--hud-bg-alpha', bgAlpha);
+          root.style.setProperty('--hud-bg-alpha-alt', bgAlphaAlt);
+          root.style.setProperty('--hud-border-alpha', borderAlpha);
         }
       }
     }

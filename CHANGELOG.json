@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.6.4",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.6.4 — True Glass HUD Background Opacity",
+      "changes": [
+        "HUD Opacity slider now controls true translucent smoked-glass background opacity (0% clear floating text → 61% smoked glass at 85% → 72% rich dark glass at 100%) with matching dynamic glass border alpha."
+      ],
+      "fixes": [
+        "Texts, numbers, icons, and bars now stay 100% visible and razor-sharp at every opacity level (including 0% background opacity) with a tight 2px legibility shadow and zero outer rectangular shadow bleed."
+      ]
+    },
+    {
       "version": "2.6.3",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.6.3 — Benchmark Accuracy, HUD Clarity & Tab Reorganization",
