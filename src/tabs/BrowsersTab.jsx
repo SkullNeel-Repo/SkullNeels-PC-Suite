@@ -538,9 +538,11 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
       </div>
 
       {/* Sub-tab bar: Browser Optimizer | Browser Extensions */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div role="tablist" aria-label="Browser views" className="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'optimizer'}
           onClick={() => setActiveSubTab('optimizer')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all border ${
             activeSubTab === 'optimizer'
@@ -553,6 +555,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'extensions'}
           onClick={() => setActiveSubTab('extensions')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all border ${
             activeSubTab === 'extensions'
