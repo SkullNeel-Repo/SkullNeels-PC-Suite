@@ -2,6 +2,17 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.6.1",
+      "date": "2026-12-25",
+      "title": "SkullNeel's PC Suite v2.6.1 — Release CI Smoke Alignment",
+      "changes": [
+        "All v2.6.0 features and fixes: Browser Extensions moved into Browsers tab, Startup Change Timeline moved into PC Optimization → Startup, real read-only VRR/NIC EEE/BT Hands-Free latency audits, unbuffered NVMe/SSD Rig Benchmark with warmup + median-of-5 sampling, WinSxS background progress widget, HUD shadow/clarity overhaul, and fail-safe BrowserGracefulRestartModal abort."
+      ],
+      "fixes": [
+        "Updated isolated Electron smoke test routePlan to match the new Browsers (Browser Optimizer | Browser Extensions) and Scheduler tab labels."
+      ]
+    },
+    {
       "version": "2.6.0",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.6.0 — Benchmark Accuracy, HUD Clarity & Tab Reorganization",
