@@ -32,6 +32,19 @@ test('Stage 9.8: buildDecoupledLaunchCommand uses cmd.exe /d /s /c powershell.ex
   }
 });
 
+test('Stage 9.8: buildDecoupledLaunchCommand stays safely under Windows cmd.exe 8191-char limit', () => {
+  const cmd = updater.buildDecoupledLaunchCommand(
+    'C:\\Users\\ExampleUser\\AppData\\Roaming\\SkullNeelsPCSuite\\updates\\SkullNeels-PC-Suite-Setup-2.5.0-x64.exe',
+    42424,
+    {
+      expectedSha256: '3b43630c50a5c507939b313a0d9d6164716dac565f96a047438f37cd8aeeff87',
+      relaunchExePath: "C:\\Program Files\\SkullNeel's PC Suite\\SkullNeel's PC Suite.exe"
+    }
+  );
+  const fullArgsLen = cmd.args.join(' ').length;
+  assert.ok(fullArgsLen < 7500, `cmd.exe args length (${fullArgsLen}) too close to 8191-char limit`);
+});
+
 test('Stage 9.8: launchVerifiedInstaller fails fast when child exits prematurely with code 0 before settle window', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-stage98-early-exit-'));
   try {

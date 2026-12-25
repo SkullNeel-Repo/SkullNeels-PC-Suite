@@ -1963,58 +1963,49 @@ function buildDecoupledLaunchCommand(verifiedPath, pid = process.pid, options = 
   // write diagnostic JSON to updates/last_install_handoff.json, and always relaunch visibly with --show-window.
   const toctouCheckSnippet = safeExpectedSha
     ? [
-        "$toctouOk = $false; $errMsg = ''; $errHResult = 0; $errNative = 0",
-        `try { $it = Get-Item -LiteralPath '${escapedPath}' -Force -ErrorAction Stop; if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $errMsg = 'Refused: installer is a reparse point.'; } else { $h = (Get-FileHash -LiteralPath '${escapedPath}' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant(); if ($h -ne '${safeExpectedSha}') { $errMsg = 'Refused: installer SHA-256 mismatch before launch.'; try { Remove-Item -LiteralPath '${escapedPath}' -Force -ErrorAction SilentlyContinue } catch {} } else { $toctouOk = $true } } } catch { $errMsg = $_.Exception.Message }`
+        "$ok=0;$em='';$eh=0;$en=0",
+        `try{$i=gi -LiteralPath $f -Force -EA Stop;if($i.Attributes-band 1024){$em='Refused: reparse point.'}elseif((Get-FileHash -LiteralPath $f -A SHA256 -EA Stop).Hash.ToLower()-ne'${safeExpectedSha}'){$em='Refused: SHA-256 mismatch.';ri -LiteralPath $f -Force -EA 0}else{$ok=1}}catch{$em=$_.Exception.Message}`
       ]
     : [
-        "$toctouOk = $true; $errMsg = ''; $errHResult = 0; $errNative = 0",
-        `try { $it = Get-Item -LiteralPath '${escapedPath}' -Force -ErrorAction Stop; if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $errMsg = 'Refused: installer is a reparse point.'; $toctouOk = $false } } catch { $errMsg = $_.Exception.Message; $toctouOk = $false }`
+        "$ok=1;$em='';$eh=0;$en=0",
+        "try{$i=gi -LiteralPath $f -Force -EA Stop;if($i.Attributes-band 1024){$em='Refused: reparse point.';$ok=0}}catch{$em=$_.Exception.Message;$ok=0}"
       ];
+
+  const runHelper = "$r={param($a)$q=@{FilePath=$f;PassThru=1;Wait=1};if($a){$q.ArgumentList=$a}else{$q.WindowStyle='Normal'};if(-not$ad){$q.Verb='RunAs'};try{Start-Process @q}catch{$script:em=$_.Exception.Message;$script:eh=$_.Exception.HResult;$script:en=try{[int]$_.Exception.NativeErrorCode}catch{0};$null}}";
 
   const launchSnippet = mode === 'interactive'
     ? [
-        "$p = $null; $fallbackUsed = $false",
+        `$f='${escapedPath}';$p=$null;$fb=$false`,
+        runHelper,
         ...toctouCheckSnippet,
-        "if ($toctouOk) {",
-        `  if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
-        "}"
+        'if($ok){$p=&$r $null}'
       ]
     : [
-        "$p = $null; $fallbackUsed = $false",
+        `$f='${escapedPath}';$p=$null;$fb=$false`,
+        runHelper,
         ...toctouCheckSnippet,
-        "if ($toctouOk) {",
-        `  if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -ArgumentList '/S' -Verb RunAs -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
-        "  $uacCancelled = ($errNative -eq 1223 -or $errHResult -eq -2147023673 -or $errMsg -match 'canceled by the user|cancelled by the user|\\b1223\\b|0x800704C7')",
-        "  if ((-not $p -or $p.ExitCode -ne 0) -and -not $uacCancelled) {",
-        "    $fallbackUsed = $true",
-        `    if ($isAdmin) { try { $p = Start-Process -FilePath '${escapedPath}' -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } } else { try { $p = Start-Process -FilePath '${escapedPath}' -Verb RunAs -WindowStyle Normal -PassThru -Wait } catch { $errMsg = $_.Exception.Message; $errHResult = $_.Exception.HResult; $errNative = try { [int]$_.Exception.NativeErrorCode } catch { 0 }; $p = $null } }`,
-        "  }",
-        "}"
+        "if($ok){$p=&$r '/S';$uc=($en-eq 1223 -or $eh-eq -2147023673 -or $em-match'cancel|1223|0x800704C7');if((!$p -or $p.ExitCode-ne 0)-and !$uc){$fb=$true;$p=&$r $null}}"
       ];
 
   const logWriteSnippet = escapedLogPath
-    ? `$rec = @{ startedAt = $startedAt; finishedAt = (Get-Date).ToString('o'); mode = '${mode}'; isAdmin = $isAdmin; exitCode = $exitCode; fallbackUsed = $fallbackUsed; error = $errMsg; relaunchedExe = [string]$exe } | ConvertTo-Json -Compress; try { [System.IO.File]::WriteAllText('${escapedLogPath}', $rec) } catch {}`
+    ? `$rec=@{startedAt=$sa;finishedAt=(Get-Date).ToString('o');mode='${mode}';isAdmin=$ad;exitCode=$ec;fallbackUsed=$fb;error=$em;relaunchedExe=[string]$e}|ConvertTo-Json -Compress;try{[IO.File]::WriteAllText('${escapedLogPath}',$rec)}catch{}`
     : '';
 
   const psScript = [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    "$startedAt = (Get-Date).ToString('o')",
-    `Wait-Process -Id ${safePid} -Timeout 12 -ErrorAction SilentlyContinue`,
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$sa=(Get-Date).ToString('o')",
+    `Wait-Process -Id ${safePid} -Timeout 12`,
     'Start-Sleep -Milliseconds 600',
-    "$waitEnd = (Get-Date).AddSeconds(12); while ((Get-Date) -lt $waitEnd) { $rem = @(Get-Process -Name \"SkullNeel's PC Suite\", 'sn_telemetry' -ErrorAction SilentlyContinue); if ($rem.Count -eq 0) { break }; Start-Sleep -Milliseconds 250 }",
+    "$we=(Get-Date).AddSeconds(12);while((Get-Date)-lt$we){if(-not(Get-Process \"SkullNeel's PC Suite\",'sn_telemetry')){break};sleep -Milliseconds 250}",
     'Start-Sleep -Milliseconds 600',
-    '$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+    '$ad=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)',
     ...launchSnippet,
-    '$exitCode = if ($p) { [int]$p.ExitCode } else { -1 }',
-    "$regExe = $null; foreach ($rk in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) { $loc = (Get-ItemProperty $rk -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*SkullNeel*' -and $_.InstallLocation } | Select-Object -First 1 -ExpandProperty InstallLocation); if ($loc) { $cand = Join-Path $loc \"SkullNeel's PC Suite.exe\"; if (Test-Path $cand) { $regExe = $cand; break } } }",
-    `$exe = @(${candidateExprs.join(', ')}) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1`,
+    '$ec=if($p){[int]$p.ExitCode}else{-1}',
+    "$regExe=$null;foreach($k in 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'){$l=gp $k|?{$_.DisplayName-like'*SkullNeel*'-and$_.InstallLocation}|select -f 1 -exp InstallLocation;if($l){$c=Join-Path $l \"SkullNeel's PC Suite.exe\";if(Test-Path $c){$regExe=$c;break}}}",
+    `$e=@(${candidateExprs.join(',')})|?{$_-and(Test-Path $_)}|select -f 1`,
     ...(logWriteSnippet ? [logWriteSnippet] : []),
-    'if ($p -and $p.ExitCode -eq 0) {',
-    "  if ($exe) { Start-Process -FilePath $exe -ArgumentList '--show-window', '--post-update' -WindowStyle Normal }",
-    '} elseif ($exe) {',
-    "  Start-Process -FilePath $exe -ArgumentList '--show-window' -WindowStyle Normal",
-    '}'
-  ].join('; ');
+    "if($e){$ra=if($p-and$p.ExitCode-eq 0){'--show-window','--post-update'}else{'--show-window'};Start-Process -FilePath $e -ArgumentList $ra -WindowStyle Normal}"
+  ].join(';');
   const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
   const winDir = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
   const fullPsPath = path.join(winDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
