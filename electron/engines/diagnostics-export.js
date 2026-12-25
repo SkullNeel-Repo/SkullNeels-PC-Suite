@@ -11,6 +11,7 @@ const speedtest = require('./speedtest');
 const optimizer = require('./optimizer');
 const scheduler = require('./scheduler');
 const configLedger = require('./config-ledger');
+const crashLog = require('./crash-log');
 const hardware = require('./hardware');
 const engineUtils = require('./engine-utils');
 
@@ -330,6 +331,17 @@ function formatReportAsMarkdown(report) {
   lines.push(`- **Startup Programs Count:** ${report.maintenance.startupCount}`);
   lines.push(`- **Maintenance Scheduler:** ${report.maintenance.scheduler.exists ? `${report.maintenance.scheduler.state || 'Registered'} (${report.maintenance.scheduler.frequency || 'daily'}${report.maintenance.scheduler.time ? ` @ ${report.maintenance.scheduler.time}` : ''}, RunLevel ${report.maintenance.scheduler.runLevel || 'Limited'})` : 'Not Scheduled'}`);
   lines.push(`- **Config Ledger Counts:** ${report.maintenance.ledger.activeCount} active / ${report.maintenance.ledger.totalCount} total (${report.maintenance.ledger.reversibleActiveCount} reversible, ${report.maintenance.ledger.revertedCount} reverted)`);
+  if (report.crashLog) {
+    lines.push('');
+    lines.push('## Offline Crash Log Summary');
+    lines.push(`- **Recorded Events:** ${report.crashLog.totalCount}`);
+    lines.push(`- **Last Crash Event:** ${report.crashLog.lastCrashAt || 'None'}`);
+    if (Array.isArray(report.crashLog.recentEvents) && report.crashLog.recentEvents.length > 0) {
+      for (const ev of report.crashLog.recentEvents.slice(0, 5)) {
+        lines.push(`- **${ev.timestamp} [${ev.source}]:** ${ev.message || ev.reason || 'Recorded event'}${ev.exitCode !== null ? ` (exit ${ev.exitCode})` : ''}`);
+      }
+    }
+  }
 
   return `${lines.join('\n')}\n`;
 }
@@ -388,6 +400,10 @@ async function generateDiagnosticReport(options = {}) {
   const ledger = options.ledgerData
     ? options.ledgerData
     : configLedger.getSuiteConfigLedger(userDataPath);
+
+  const crashLogData = options.crashLogData
+    ? options.crashLogData
+    : crashLog.getCrashLog({ userDataPath, limit: 10 });
 
   const knownPublicIps = collectKnownPublicIps({
     adapters,
@@ -539,6 +555,12 @@ async function generateDiagnosticReport(options = {}) {
       },
       recentDiagnosticLogs: engineUtils.createSuiteLogger({ userDataPath }).readRecent(40)
     },
+    crashLog: {
+      totalCount: Number(crashLogData?.summary?.totalCount ?? crashLogData?.totalCount) || 0,
+      bySource: (crashLogData?.summary?.bySource && typeof crashLogData.summary.bySource === 'object') ? crashLogData.summary.bySource : {},
+      lastCrashAt: crashLogData?.summary?.lastCrashAt || null,
+      recentEvents: Array.isArray(crashLogData?.entries) ? crashLogData.entries.slice(0, 10) : []
+    },
     // Optional diagnostic extra text (e.g. from test fixtures) is also sanitized if supplied
     ...(options.extraDiagnosticContext ? { notes: options.extraDiagnosticContext } : {})
   };
@@ -558,6 +580,94 @@ async function generateDiagnosticReport(options = {}) {
   };
 }
 
+/**
+ * Filters a cleaner dry-run preview list to items at or above `thresholdBytes` (default 50 MB),
+ * sorted largest-first so users can inspect large deletions before confirming.
+ */
+function filterLargeCleanerDryRunItems(items, thresholdBytes = 50 * 1024 * 1024) {
+  const threshold = Number.isFinite(Number(thresholdBytes)) && Number(thresholdBytes) >= 0
+    ? Number(thresholdBytes)
+    : 50 * 1024 * 1024;
+  const list = Array.isArray(items) ? items : [];
+  const matched = list
+    .filter(item => item && typeof item === 'object')
+    .map(item => ({
+      path: String(item.path || ''),
+      sizeBytes: Math.max(0, Number(item.sizeBytes ?? item.size ?? 0) || 0),
+      category: String(item.category || item.targetId || 'cleanup'),
+      isSymlink: Boolean(item.isSymlink)
+    }))
+    .filter(item => item.sizeBytes >= threshold)
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+  const totalBytes = matched.reduce((sum, item) => sum + item.sizeBytes, 0);
+  return {
+    thresholdBytes: threshold,
+    totalCount: matched.length,
+    totalBytes,
+    items: matched
+  };
+}
+
+/**
+ * Formats an exportable, privacy-redacted uninstaller leftover preview report before deletion.
+ */
+function formatUninstallerLeftoverReport(appName, leftovers = [], options = {}) {
+  const format = options.format === 'json' ? 'json' : 'markdown';
+  const sanitizeOpts = {
+    includePublicIp: false,
+    extraUsernames: Array.isArray(options.extraUsernames) ? options.extraUsernames : []
+  };
+  const safeAppName = sanitizeDiagnosticText(String(appName || 'Application'), sanitizeOpts);
+  const items = (Array.isArray(leftovers) ? leftovers : [])
+    .filter(x => x && typeof x === 'object')
+    .map(x => ({
+      type: String(x.type || x.kind || 'file').toUpperCase(),
+      path: sanitizeDiagnosticText(String(x.path || x.target || ''), sanitizeOpts),
+      risk: String(x.risk || x.confidence || 'normal'),
+      sizeBytes: Math.max(0, Number(x.sizeBytes ?? x.size ?? 0) || 0)
+    }));
+
+  const payload = {
+    generatedAt: options.generatedAt || new Date().toISOString(),
+    appName: safeAppName,
+    totalCount: items.length,
+    totalBytes: items.reduce((sum, i) => sum + i.sizeBytes, 0),
+    items
+  };
+
+  if (format === 'json') {
+    return {
+      success: true,
+      format: 'json',
+      report: payload,
+      content: JSON.stringify(payload, null, 2)
+    };
+  }
+
+  const lines = [
+    `# Uninstaller Leftover Preview — ${safeAppName}`,
+    '',
+    `- **Generated:** ${payload.generatedAt}`,
+    `- **Items Found:** ${payload.totalCount}`,
+    `- **Estimated Size:** ${(payload.totalBytes / (1024 * 1024)).toFixed(2)} MB`,
+    ''
+  ];
+  if (items.length === 0) {
+    lines.push('No leftover files, registry keys, or tasks detected.');
+  } else {
+    for (const item of items) {
+      const sizeStr = item.sizeBytes > 0 ? ` (${(item.sizeBytes / (1024 * 1024)).toFixed(2)} MB)` : '';
+      lines.push(`- **[${item.type}]** \`${item.path}\`${sizeStr} — risk: ${item.risk}`);
+    }
+  }
+  return {
+    success: true,
+    format: 'markdown',
+    report: payload,
+    content: `${lines.join('\n')}\n`
+  };
+}
+
 module.exports = {
   redactMacAddress,
   redactNextDnsSecrets,
@@ -566,5 +676,7 @@ module.exports = {
   sanitizeDiagnosticText,
   sanitizeValue,
   formatReportAsMarkdown,
-  generateDiagnosticReport
+  generateDiagnosticReport,
+  filterLargeCleanerDryRunItems,
+  formatUninstallerLeftoverReport
 };
