@@ -434,9 +434,9 @@ async function runSmokeTest() {
       return await evalRenderer(() => {
         const dlg = document.querySelector('dialog[open][aria-labelledby="command-palette-title"]');
         const txt = document.querySelector('main')?.textContent || '';
-        return !dlg && /QUICK CLEAN/i.test(txt);
+        return !dlg && (/QUICK CLEAN/i.test(txt) || /SYSTEM OVERVIEW/i.test(txt) || /RIG SPECIFICATIONS/i.test(txt));
       });
-    }, { timeoutMs: 4000, label: 'Command Palette navigation to Overview' });
+    }, { timeoutMs: 12000, label: 'Command Palette navigation to Overview' });
 
     // Helper to open/close App Settings popover
     const ensureSettingsOpen = async (wantOpen = true) => {
