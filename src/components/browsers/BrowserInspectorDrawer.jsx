@@ -89,9 +89,9 @@ export default function BrowserInspectorDrawer({
   if (!browser) return null;
 
   const borderCls = 'border-white/[0.08]';
-  const surfaceCls = 'chrono-plate text-white';
+  const surfaceCls = isLight ? 'bg-white/95 text-slate-900' : 'bg-[#0c1118]/95 text-white';
   const mutedCls = 'text-slate-400';
-  const rowHoverCls = 'hover:bg-white/[0.03]';
+  const rowHoverCls = 'hover:bg-white/[0.04]';
 
   const fixableFindings = (browser.findings || []).filter((f) => f.safeAutoFix);
   const categoryItems = (browser.optimizations || []).filter((item) => item.category === subTab);
@@ -116,7 +116,7 @@ export default function BrowserInspectorDrawer({
         className={`flex h-full max-h-screen w-full max-w-2xl flex-col border-l shadow-2xl overflow-hidden ${surfaceCls} ${borderCls}`}
       >
         {/* Header */}
-        <header className={`shrink-0 flex items-start justify-between gap-4 border-b px-6 py-5 ${borderCls}`}>
+        <div className={`shrink-0 flex items-start justify-between gap-4 border-b px-6 py-5 ${borderCls}`}>
           <div className="flex items-center gap-3.5 min-w-0">
             <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${borderCls} ${isLight ? 'bg-slate-50' : 'bg-white/[0.04]'}`}>
               <AppBrandLogo name={browser.name} size={28} />
@@ -144,7 +144,7 @@ export default function BrowserInspectorDrawer({
           >
             <X className="h-4 w-4" />
           </button>
-        </header>
+        </div>
 
         {/* Honest Capability & Preset Strip */}
         <div className={`shrink-0 border-b px-6 py-3.5 ${borderCls} ${isLight ? 'bg-slate-50/70' : 'bg-white/[0.02]'}`}>
@@ -216,14 +216,10 @@ export default function BrowserInspectorDrawer({
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-xl border whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? isLight
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white/12 text-white'
-                    : isLight
-                      ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+                    ? 'chrono-btn font-bold border-transparent shadow-[0_6px_16px_rgba(var(--th-accent-rgb),0.28)]'
+                    : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.07] hover:border-white/[0.14]'
                 }`}
               >
                 {t.label}
@@ -258,7 +254,7 @@ export default function BrowserInspectorDrawer({
                   <strong className={isLight ? 'text-slate-900' : 'text-white'}>Fault Doctor</strong> for safe maintenance.
                 </div>
               ) : (
-                <div className={`divide-y rounded-xl border ${borderCls}`}>
+                <div className="space-y-2.5">
                   {categoryItems.map((item) => {
                     const currentVal = browser.currentValues?.[item.id] ?? null;
                     const isToggleOn = item.kind === 'maintenance'
@@ -268,7 +264,7 @@ export default function BrowserInspectorDrawer({
                     return (
                       <div
                         key={item.id}
-                        className={`flex items-start justify-between gap-4 p-4 transition-colors ${rowHoverCls}`}
+                        className="chrono-well rounded-xl border border-white/[0.07] flex items-start justify-between gap-4 p-4 transition-colors hover:border-white/[0.14]"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -296,7 +292,7 @@ export default function BrowserInspectorDrawer({
                               type="button"
                               disabled={Boolean(busyKey)}
                               onClick={() => onToggleItem(browser, item, true)}
-                              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${borderCls} ${rowHoverCls}`}
+                              className="chrono-btn-subtle px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl transition cursor-pointer whitespace-nowrap disabled:opacity-45"
                             >
                               {isItemBusy ? 'Running...' : 'Run Now'}
                             </button>
@@ -356,7 +352,7 @@ export default function BrowserInspectorDrawer({
                     type="button"
                     disabled={Boolean(busyKey) || selectedFaultIds.length === 0}
                     onClick={() => onFixFaults(browser, selectedFaultIds)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-xl border sn-tone-success px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider transition hover:brightness-110 cursor-pointer disabled:opacity-45 whitespace-nowrap"
                   >
                     <Wrench className="h-3.5 w-3.5" />
                     Fix Selected ({selectedFaultIds.length})

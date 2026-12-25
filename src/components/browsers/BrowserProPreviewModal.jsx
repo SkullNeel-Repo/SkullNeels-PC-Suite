@@ -69,12 +69,12 @@ export default function BrowserProPreviewModal({
 
           {preview.deltas.map((d) => (
             <section key={d.browserId} className={`rounded-xl border ${borderCls}`}>
-              <header className={`flex items-center justify-between border-b px-4 py-2.5 ${borderCls}`}>
+              <div className={`flex items-center justify-between border-b px-4 py-2.5 ${borderCls}`}>
                 <h3 className="text-sm font-semibold">{d.browserName}</h3>
                 <span className={`text-[11px] tabular-nums ${mutedCls}`}>
                   {d.items.length} change(s){d.isRunning ? ' · Currently running' : ''}
                 </span>
-              </header>
+              </div>
               {d.items.length === 0 ? (
                 <p className={`px-4 py-3 text-xs ${mutedCls}`}>Already aligned with Pro Mode.</p>
               ) : (

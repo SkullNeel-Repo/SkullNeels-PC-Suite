@@ -464,17 +464,17 @@ export default function BrowsersTab({ onLog }) {
 
   return (
     <div className="w-full max-w-[104rem] mx-auto space-y-5 pb-10 font-sans">
-      {/* Page Header & Primary Preset Controls */}
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/[0.08] pb-4">
+      {/* Page Title Row (matches Recovery, Cleaner & Optimizer tabs — transparent, no <header> bar) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="flex items-center space-x-3 min-w-0">
           <Icon3D name="browser" size={34} active className="shrink-0" />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-extrabold uppercase tracking-wider text-white font-sans">
+            <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+              <h2 className="text-base font-extrabold uppercase tracking-wider text-white font-sans whitespace-nowrap">
                 Browser Optimizer &amp; Fault Doctor
               </h2>
               {scannedAt && (
-                <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono">
+                <span className="chrono-badge bg-[#ff5500]/15 text-[#ff5500] border border-[#ff5500]/40 font-mono whitespace-nowrap shrink-0">
                   {totals.browserCount} DETECTED{isPreview ? ' · PREVIEW' : ''}
                 </span>
               )}
@@ -484,6 +484,15 @@ export default function BrowsersTab({ onLog }) {
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Action Toolbar Row (matches Recovery & Cleaner tabs) */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <SafetyTierBadge
+          compact
+          tier="safe_recommended"
+          plainSummary="Uses official per-user browser policies with Config Ledger rollback. Never force-closes running browsers silently."
+        />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
@@ -528,14 +537,7 @@ export default function BrowsersTab({ onLog }) {
             </button>
           )}
         </div>
-      </header>
-
-      {/* Policy / Safety Strip */}
-      <SafetyTierBadge
-        compact
-        tier="safe_recommended"
-        plainSummary="Uses official per-user browser policies with Config Ledger rollback. Never force-closes running browsers silently."
-      />
+      </div>
 
       {/* Inline Feedback Notice */}
       {statusNotice && (
@@ -562,59 +564,55 @@ export default function BrowsersTab({ onLog }) {
         </div>
       )}
 
-      {/* Summary KPI Strip */}
+      {/* Summary KPI Strip (single outer plate with 4 subtle inner wells) */}
       <section
         aria-label="Browser resource summary"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-3.5"
+        className="chrono-plate rounded-2xl p-4 grid grid-cols-2 lg:grid-cols-4 gap-3"
       >
-        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+        <div className="chrono-well rounded-xl p-3.5 border border-white/[0.06]">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Active Browser RAM</p>
-            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-[#ff5500]">
-              <Cpu className="h-3.5 w-3.5" />
-            </span>
+            <Cpu className="h-3.5 w-3.5 text-[#ff5500] shrink-0" />
           </div>
-          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatRamMb(totals.totalRamMb)}</p>
-          <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-400">
+          <p className="mt-1.5 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatRamMb(totals.totalRamMb)}</p>
+          <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400">
             {totals.runningCount} running · {totals.totalProcesses} processes
           </p>
         </div>
 
-        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+        <div className="chrono-well rounded-xl p-3.5 border border-white/[0.06]">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Reclaimable Cache</p>
-            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-sky-400">
-              <HardDrive className="h-3.5 w-3.5" />
-            </span>
+            <HardDrive className="h-3.5 w-3.5 text-sky-400 shrink-0" />
           </div>
-          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatBytes(totals.reclaimableBytes)}</p>
-          <p className="mt-1 text-[11px] font-mono text-slate-400">HTTP, Code, GPU/Dawn &amp; SW caches</p>
+          <p className="mt-1.5 text-xl font-extrabold tracking-tight tabular-nums text-white">{formatBytes(totals.reclaimableBytes)}</p>
+          <p className="mt-0.5 text-[11px] font-mono text-slate-400">HTTP, Code, GPU/Dawn &amp; SW caches</p>
         </div>
 
-        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+        <div className="chrono-well rounded-xl p-3.5 border border-white/[0.06]">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Detected Faults</p>
-            <span className={`p-1.5 rounded-lg border ${totals.criticalFaults > 0 ? 'sn-tone-danger' : totals.totalFaults > 0 ? 'sn-tone-warn' : 'sn-tone-success'}`}>
-              {totals.totalFaults > 0 ? <AlertTriangle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-            </span>
+            {totals.totalFaults > 0 ? (
+              <AlertTriangle className={`h-3.5 w-3.5 shrink-0 ${totals.criticalFaults > 0 ? 'text-rose-400' : 'text-amber-400'}`} />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+            )}
           </div>
-          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">
+          <p className="mt-1.5 text-xl font-extrabold tracking-tight tabular-nums text-white">
             {totals.totalFaults}
           </p>
-          <p className="mt-1 text-[11px] font-mono text-slate-400">
+          <p className="mt-0.5 text-[11px] font-mono text-slate-400">
             {totals.totalFaults === 0 ? 'All inspected configs healthy' : 'Open a browser to Scan & Fix'}
           </p>
         </div>
 
-        <div className="chrono-plate rounded-2xl p-4 border border-white/[0.08]">
+        <div className="chrono-well rounded-xl p-3.5 border border-white/[0.06]">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Rollback Entries</p>
-            <span className="p-1.5 rounded-lg chrono-well border border-white/[0.07] text-emerald-400">
-              <RotateCcw className="h-3.5 w-3.5" />
-            </span>
+            <RotateCcw className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
           </div>
-          <p className="mt-2 text-xl font-extrabold tracking-tight tabular-nums text-white">{totals.managedChanges}</p>
-          <p className="mt-1 text-[11px] font-mono tabular-nums text-slate-400">
+          <p className="mt-1.5 text-xl font-extrabold tracking-tight tabular-nums text-white">{totals.managedChanges}</p>
+          <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400">
             {totals.safeCount} Safe Balanced · {totals.proCount} Pro Mode
           </p>
         </div>
@@ -636,10 +634,10 @@ export default function BrowsersTab({ onLog }) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilter(opt.id)}
-                className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl border transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#ff5500]/20 text-white border border-[#ff5500]/55 shadow-[0_0_12px_rgba(var(--th-accent-rgb),0.18)]'
-                    : 'border border-transparent text-slate-400 hover:text-white'
+                    ? 'chrono-btn border-transparent shadow-[0_6px_16px_rgba(var(--th-accent-rgb),0.28)]'
+                    : 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.07] hover:border-white/[0.14]'
                 }`}
               >
                 {opt.label}
@@ -693,7 +691,7 @@ export default function BrowsersTab({ onLog }) {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="chrono-plate rounded-2xl p-4 space-y-2.5">
           {filteredBrowsers.map((b) => {
             const faults = b.health?.totalFaults || 0;
             const faultToneCls = b.health?.criticalCount > 0
@@ -705,7 +703,7 @@ export default function BrowsersTab({ onLog }) {
             return (
               <div
                 key={b.id}
-                className="chrono-plate rounded-2xl border border-white/[0.08] p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between transition-colors hover:border-white/[0.16]"
+                className="chrono-well rounded-xl border border-white/[0.06] p-3.5 flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between transition-colors hover:border-white/[0.14]"
               >
                 <div className="flex items-start gap-3.5 min-w-0">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl chrono-well border border-white/[0.08]">
