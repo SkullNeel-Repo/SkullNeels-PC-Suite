@@ -364,7 +364,7 @@ async function runSmokeTest() {
       { nav: 'Gaming Hub', subtabs: ['Gaming Ultra Mode', 'In-Game HUD & Overlay', 'Frame Pacing & Lows', 'Game Profiles & Auto-Switch', 'Rig Benchmark'] },
       { nav: 'Browsers', subtabs: ['Browser Optimizer', 'Browser Extensions'] },
       { nav: 'AppStore', subtabs: ['Browse', 'Updates', 'Uninstall'] },
-      { nav: 'Scheduler', subtabs: ['Maintenance Scheduler'] },
+      { nav: 'Scheduler', subtabs: [] },
       { nav: 'Network & DNS', subtabs: ['Socket Guard', 'DNS & DoH', 'IP Repairs', 'Route Loss', 'Wi-Fi Keys'] },
       { nav: 'Speedtest', subtabs: [] },
       { nav: 'Recovery & Backups', subtabs: [] }
