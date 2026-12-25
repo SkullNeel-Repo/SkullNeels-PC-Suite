@@ -340,3 +340,52 @@ test('Stage 17+ regressions: IPC validator parity for cleaner/TASK leftovers, ju
   assert.ok(nativeSrc.includes('_thermPollIntervalMs') && nativeSrc.includes('[ThreadStatic]'), 'telemetry_native.cs must apply ACPI backoff and ThreadStatic buffer reuse');
   assert.ok(smokeSrc.includes("subtabs: ['Browse', 'Updates', 'Uninstall']"), 'smoke-test.js AppStore subtabs must match AppStoreTab');
 });
+
+test('AppStore logo parity & verified VPN category with pricing tiers', () => {
+  const catalog = appstore.getCatalog();
+  const logoSrc = readRepo('src/components/appstore/AppBrandLogo.jsx');
+  const browseSrc = readRepo('src/components/appstore/AppStoreBrowsePanel.jsx');
+
+  const svgCases = new Set([...logoSrc.matchAll(/case\s+'([^']+)'/g)].map((m) => m[1]));
+  const matchersBlock = logoSrc.split('const BRAND_MATCHERS = [')[1].split('];')[0];
+  const matcherKeys = new Set([...matchersBlock.matchAll(/key:\s*'([^']+)'/g)].map((m) => m[1]));
+
+  const missingSvg = (catalog.apps || []).filter((a) => !a.iconKey || !svgCases.has(a.iconKey));
+  assert.deepEqual(
+    missingSvg.map((a) => `${a.id}:${a.iconKey}`),
+    [],
+    'Every catalog app must have a dedicated SVG logo in AppBrandLogo.jsx'
+  );
+
+  const missingPacks = (catalog.runtimePacks || []).filter((p) => !p.iconKey || !svgCases.has(p.iconKey));
+  assert.deepEqual(
+    missingPacks.map((p) => `${p.id}:${p.iconKey}`),
+    [],
+    'Every runtime pack must have a dedicated SVG logo in AppBrandLogo.jsx'
+  );
+
+  const missingMatchers = [...svgCases].filter((k) => k !== 'amd_chipset' && !matcherKeys.has(k));
+  assert.deepEqual(missingMatchers, [], 'Every SVG logo case must have a BRAND_MATCHERS entry for Updates/Uninstall/Browsers');
+
+  const categoryIds = (catalog.categories || []).map((c) => c.id);
+  assert.ok(categoryIds.includes('vpn'), 'AppStore catalog must include a vpn category');
+
+  const vpnApps = (catalog.apps || []).filter((a) => a.category === 'vpn');
+  assert.equal(vpnApps.length, 21, 'VPN category must contain all 21 verified VPN listings');
+
+  const validTiers = new Set(['free', 'free_account', 'trial', 'paid']);
+  for (const vpn of vpnApps) {
+    assert.ok(validTiers.has(vpn.pricingTier), `VPN "${vpn.id}" must declare valid pricingTier`);
+    assert.ok(vpn.pricingLabel, `VPN "${vpn.id}" must declare pricingLabel`);
+  }
+
+  const tunnelBear = vpnApps.find((a) => a.id === 'tunnelbear');
+  assert.equal(tunnelBear?.wingetId, 'TunnelBear.TunnelBear', 'TunnelBear must use verified winget ID');
+
+  const psiphon = vpnApps.find((a) => a.id === 'psiphon');
+  assert.equal(psiphon?.wingetId, null, 'Psiphon is absent from Winget and must use official portal download');
+  assert.equal(psiphon?.vendorPortalOnly, true, 'Psiphon must set vendorPortalOnly: true');
+
+  assert.ok(browseSrc.includes('appstore-vpn-tier-'), 'AppStoreBrowsePanel must render VPN pricing tier filters');
+  assert.ok(browseSrc.includes('appstore-tier-badge-'), 'AppStoreBrowsePanel must render pricing tier badges');
+});

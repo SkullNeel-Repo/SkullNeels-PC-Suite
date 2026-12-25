@@ -2689,6 +2689,56 @@ export function createWebElectronAPI() {
       shaderRebuildInfo: {
         note: 'Rebuilding shader caches is opt-in and games will briefly recompile shaders on next launch.'
       }
+    }),
+    scanBrowsers: async () => {
+      const { buildBrowserPreviewSnapshot } = await import('./browserPreviewData.mjs');
+      return buildBrowserPreviewSnapshot();
+    },
+    getBrowserCatalog: async () => {
+      const { buildBrowserPreviewSnapshot } = await import('./browserPreviewData.mjs');
+      const snap = buildBrowserPreviewSnapshot();
+      return { ok: true, browsers: snap.browsers, rejectedTweaks: snap.rejectedTweaks };
+    },
+    applyBrowserPreset: async (browserId, preset, options = {}) => ({
+      ok: true,
+      browserId,
+      preset,
+      liveSafeOnly: Boolean(options.liveSafeOnly),
+      applied: [],
+      errors: []
+    }),
+    setBrowserToggle: async (browserId, itemId, value) => ({
+      ok: true,
+      browserId,
+      itemId,
+      value
+    }),
+    fixBrowserFaults: async (browserId, faultIds = []) => ({
+      ok: true,
+      browserId,
+      fixed: Array.isArray(faultIds) ? faultIds : [],
+      errors: [],
+      freedBytes: 0
+    }),
+    closeBrowserGracefully: async (browserId) => ({
+      ok: true,
+      browserId,
+      closed: true,
+      remainingPids: []
+    }),
+    relaunchBrowser: async (browserId) => ({
+      ok: true,
+      browserId,
+      relaunched: true
+    }),
+    revertBrowserChanges: async (browserId) => ({
+      ok: true,
+      browserId,
+      reverted: 0
+    }),
+    revertAllBrowserChanges: async () => ({
+      ok: true,
+      reverted: 0
     })
   };
 }

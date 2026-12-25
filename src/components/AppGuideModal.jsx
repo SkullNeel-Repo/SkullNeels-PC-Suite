@@ -221,6 +221,23 @@ export const GUIDE_STEPS = [
     target: { tab: 'apps', subTab: 'extensions', label: 'Open Apps & Scheduler' }
   },
   {
+    id: 'browsers',
+    group: 'Apps & Automation',
+    icon: 'browser',
+    selector: '[data-tour="browsers"]',
+    placement: 'right',
+    title: 'Browser Optimizer & Fault Doctor',
+    kicker: '11 Browsers · Safe Balanced · Pro Mode',
+    summary:
+      'Detect installed Chromium and Gecko browsers, apply verified per-user memory and bloat policies with Config Ledger rollback, and repair caches, locks, and SQLite databases safely.',
+    tip: 'Running browsers never force-close silently — choose Live-Safe only or Graceful Close & Relaunch.',
+    keywords: 'browsers chrome edge brave vivaldi opera arc firefox waterfox librewolf zen memory saver sleeping tabs fault doctor vacuum',
+    tools: [
+      { label: 'Browser Optimizer', tab: 'browsers', subTab: null }
+    ],
+    target: { tab: 'browsers', subTab: null, label: 'Open Browsers' }
+  },
+  {
     id: 'network',
     group: 'Network & Speed',
     icon: 'network',

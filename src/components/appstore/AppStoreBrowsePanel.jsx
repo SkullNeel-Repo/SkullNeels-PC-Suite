@@ -37,6 +37,33 @@ function validateClientCustomPath(raw) {
   return { valid: true, message: '' };
 }
 
+const VPN_TIER_FILTERS = [
+  { id: 'all', label: 'All Tiers' },
+  { id: 'free', label: 'Free' },
+  { id: 'free_account', label: 'Free + Account' },
+  { id: 'trial', label: 'Trial' },
+  { id: 'paid', label: 'Paid' }
+];
+
+const PRICING_TIER_META = {
+  free: {
+    label: 'FREE',
+    className: 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300'
+  },
+  free_account: {
+    label: 'FREE + ACCOUNT',
+    className: 'bg-cyan-950/70 border-cyan-500/45 text-cyan-300'
+  },
+  trial: {
+    label: 'TRIAL',
+    className: 'bg-amber-950/70 border-amber-500/45 text-amber-300'
+  },
+  paid: {
+    label: 'PAID',
+    className: 'bg-rose-950/70 border-rose-500/45 text-rose-300'
+  }
+};
+
 export default React.memo(function AppStoreBrowsePanel({
   catalog = APPSTORE_CATALOG,
   installedApps = [],
@@ -53,6 +80,7 @@ export default React.memo(function AppStoreBrowsePanel({
 }) {
   const [selectedPersona, setSelectedPersona] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [selectedPricingTier, setSelectedPricingTier] = useState('all');
   const [localSearchQuery, setLocalSearchQuery] = useState('');
   const [installModalApp, setInstallModalApp] = useState(null);
   const [pathMode, setPathMode] = useState('default'); // 'default' | 'custom'
@@ -152,20 +180,34 @@ export default React.memo(function AppStoreBrowsePanel({
     });
   }, [runtimePacks, effectiveSearchQuery]);
 
+  const pricingTierCounts = useMemo(() => {
+    const counts = { all: 0, free: 0, free_account: 0, trial: 0, paid: 0 };
+    if (selectedCategory !== 'vpn') return counts;
+    for (const app of catalogApps) {
+      if (app.category !== 'vpn') continue;
+      if (selectedPersona !== 'all' && !(app.roles || []).includes(selectedPersona)) continue;
+      counts.all += 1;
+      const tier = app.pricingTier;
+      if (tier && counts[tier] !== undefined) counts[tier] += 1;
+    }
+    return counts;
+  }, [catalogApps, selectedCategory, selectedPersona]);
+
   const filteredApps = useMemo(() => {
     const q = effectiveSearchQuery.trim().toLowerCase();
     return catalogApps.filter((app) => {
       if (selectedPersona !== 'all' && !(app.roles || []).includes(selectedPersona)) return false;
       if (selectedCategory !== 'all' && app.category !== selectedCategory) return false;
+      if (selectedCategory === 'vpn' && selectedPricingTier !== 'all' && app.pricingTier !== selectedPricingTier) return false;
       if (!q) return true;
       const catText = categorySearchMap.get(app.category) || app.category || '';
       const roleText = (app.roles || []).map((r) => personaSearchMap.get(r) || r).join(' ');
       return matchesQueryNormalized(
-        [app.id, app.name, app.publisher, app.description, app.wingetId, catText, roleText, ...(app.tags || [])],
+        [app.id, app.name, app.publisher, app.description, app.wingetId, app.pricingLabel, app.pricingTier, catText, roleText, ...(app.tags || [])],
         q
       );
     });
-  }, [catalogApps, categorySearchMap, effectiveSearchQuery, personaSearchMap, selectedCategory, selectedPersona]);
+  }, [catalogApps, categorySearchMap, effectiveSearchQuery, personaSearchMap, selectedCategory, selectedPersona, selectedPricingTier]);
 
   const openInstallModal = (app) => {
     if (!app || isBusy) return;
@@ -395,7 +437,10 @@ export default React.memo(function AppStoreBrowsePanel({
                   type="button"
                   aria-pressed={active}
                   title={cat.description}
-                  onClick={() => setSelectedCategory(cat.id)}
+                  onClick={() => {
+                    setSelectedCategory(cat.id);
+                    if (cat.id !== 'vpn') setSelectedPricingTier('all');
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold transition cursor-pointer border inline-flex items-center gap-1.5 ${
                     active
                       ? 'chrono-btn border-transparent'
@@ -410,6 +455,37 @@ export default React.memo(function AppStoreBrowsePanel({
           </div>
         </div>
 
+        {/* VPN Pricing Tier Filter Bar */}
+        {selectedCategory === 'vpn' && (
+          <div className="space-y-1.5 pt-1">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">
+              VPN Pricing &amp; Account Tier
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter VPNs by pricing tier">
+              {VPN_TIER_FILTERS.map((tf) => {
+                const active = selectedPricingTier === tf.id;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`appstore-vpn-tier-${tf.id}`}
+                    onClick={() => setSelectedPricingTier(tf.id)}
+                    className={`px-3 py-1 rounded-xl text-[10.5px] font-mono font-bold transition cursor-pointer border inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-[#ff5500]/20 border-[#ff5500]/65 text-[#ff884d]'
+                        : 'chrono-btn-subtle text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span>{tf.label}</span>
+                    <span className="text-[10px] opacity-80 tabular-nums">({pricingTierCounts[tf.id] ?? 0})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Catalog Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
           {filteredApps.length === 0 ? (
@@ -422,6 +498,7 @@ export default React.memo(function AppStoreBrowsePanel({
                 onClick={() => {
                   setSelectedPersona('all');
                   setSelectedCategory('all');
+                  setSelectedPricingTier('all');
                   setLocalSearchQuery('');
                   onClearSearch?.();
                 }}
@@ -434,6 +511,7 @@ export default React.memo(function AppStoreBrowsePanel({
             filteredApps.map((app) => {
               const isInstalled = installedMatchSet.has(app.id);
               const isVendorPortal = Boolean(app.vendorPortalOnly && !app.wingetId);
+              const tierMeta = app.pricingTier ? PRICING_TIER_META[app.pricingTier] : null;
 
               return (
                 <div
@@ -451,6 +529,14 @@ export default React.memo(function AppStoreBrowsePanel({
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[13px] font-bold text-white truncate">{app.name}</span>
+                        {tierMeta && (
+                          <span
+                            data-testid={`appstore-tier-badge-${app.id}`}
+                            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide ${tierMeta.className}`}
+                          >
+                            {app.pricingLabel || tierMeta.label}
+                          </span>
+                        )}
                         {isInstalled && (
                           <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 inline-flex items-center gap-1">
                             <CheckCircle2 className="w-2.5 h-2.5" />

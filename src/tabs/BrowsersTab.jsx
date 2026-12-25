@@ -43,8 +43,8 @@ function hasElectronBrowserApi() {
 }
 
 export default function BrowsersTab({ onLog }) {
-  const { themeId } = useTheme();
-  const isLight = themeId === 'daylight' || themeId === 'frost' || themeId === 'solar' || themeId === 'paper';
+  const { theme } = useTheme();
+  const isLight = Boolean(theme?.isLight);
 
   const [browsers, setBrowsers] = useState([]);
   const [rejectedTweaks, setRejectedTweaks] = useState([]);

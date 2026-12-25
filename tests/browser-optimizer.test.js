@@ -1,20 +1,19 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import {
-  formatBytes,
-  formatRamMb,
-  computeFleetTotals,
-  filterBrowsers,
-  classifyPresetLocal,
-  computePresetDeltaLocal
-} from '../src/utils/browserViewModel.mjs';
-import { buildBrowserPreviewSnapshot } from '../src/utils/browserPreviewData.mjs';
+'use strict';
 
-const require = createRequire(import.meta.url);
-const matrix = require('../electron/engines/browser-policy-matrix');
-const { buildCandidateBrowsers } = require('../electron/engines/cleaner-browsers');
-const ipcValidator = require('../electron/ipc-validator');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const ROOT = path.resolve(__dirname, '..');
+const matrix = require(path.join(ROOT, 'electron', 'engines', 'browser-policy-matrix.js'));
+const { buildCandidateBrowsers } = require(path.join(ROOT, 'electron', 'engines', 'cleaner-browsers.js'));
+const ipcValidator = require(path.join(ROOT, 'electron', 'ipc-validator.js'));
+
+async function loadMjs(relPath) {
+  return import(pathToFileURL(path.join(ROOT, relPath)).href);
+}
 
 test('buildCandidateBrowsers includes all 11 Chromium and Gecko browsers including Waterfox', () => {
   const list = buildCandidateBrowsers({ LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local', APPDATA: 'C:\\Users\\Test\\AppData\\Roaming' });
@@ -107,7 +106,17 @@ test('IPC validator enforces strict allowlists on browsers:* channels', () => {
   assert.equal(ipcValidator.validateChannelArgs('browsers:closeGracefully', ['chrome', { timeoutMs: 999999 }]).valid, false);
 });
 
-test('browserViewModel formats metrics, filters browsers, and computes preview deltas cleanly', () => {
+test('browserViewModel formats metrics, filters browsers, and computes preview deltas cleanly', async () => {
+  const {
+    formatBytes,
+    formatRamMb,
+    computeFleetTotals,
+    filterBrowsers,
+    classifyPresetLocal,
+    computePresetDeltaLocal
+  } = await loadMjs('src/utils/browserViewModel.mjs');
+  const { buildBrowserPreviewSnapshot } = await loadMjs('src/utils/browserPreviewData.mjs');
+
   assert.equal(formatBytes(0), '0 MB');
   assert.equal(formatBytes(512 * 1024), '512 KB');
   assert.equal(formatBytes(250 * 1024 * 1024), '250 MB');
@@ -129,4 +138,13 @@ test('browserViewModel formats metrics, filters browsers, and computes preview d
   const delta = computePresetDeltaLocal(chrome, 'pro');
   assert.ok(delta.items.length > 0);
   assert.equal(delta.requiresClosed, true);
+});
+
+test('stale_lock repair enforces strict lock-file allowlist and BrowsersTab uses theme.isLight', () => {
+  const engineSrc = fs.readFileSync(path.join(ROOT, 'electron', 'engines', 'browser-optimizer.js'), 'utf8');
+  assert.ok(engineSrc.includes('allowedLockNames.has(lockName)'), 'stale_lock repair must validate lockName against allowlist');
+  assert.ok(engineSrc.includes('Refused to delete non-allowlisted lock file name'), 'non-allowlisted lock file deletion must fail closed');
+
+  const tabSrc = fs.readFileSync(path.join(ROOT, 'src', 'tabs', 'BrowsersTab.jsx'), 'utf8');
+  assert.ok(tabSrc.includes('Boolean(theme?.isLight)'), 'BrowsersTab must derive isLight from theme.isLight');
 });

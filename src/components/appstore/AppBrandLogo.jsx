@@ -122,7 +122,61 @@ const BRAND_MATCHERS = [
   { key: 'capcut', re: /\bcapcut\b/i },
   { key: 'canva', re: /\bcanva\b/i },
   { key: 'github', re: /\bgithub\b/i },
-  { key: 'wireshark', re: /\bwireshark\b/i }
+  { key: 'wireshark', re: /\bwireshark\b/i },
+  { key: 'librewolf', re: /\blibrewolf\b/i },
+  { key: 'zenbrowser', re: /\bzen\s*browser\b/i },
+  { key: 'sumatrapdf', re: /\bsumatra\s*pdf\b/i },
+  { key: 'keepassxc', re: /\bkeepassxc\b/i },
+  { key: 'onepassword', re: /\b1password\b/i },
+  { key: 'googledrive', re: /\bgoogle\s*drive\b/i },
+  { key: 'dropbox', re: /\bdropbox\b/i },
+  { key: 'anki', re: /\banki\b/i },
+  { key: 'calibre', re: /\bcalibre\b/i },
+  { key: 'zotero', re: /\bzotero\b/i },
+  { key: 'anydesk', re: /\banydesk\b/i },
+  { key: 'xsplit', re: /\bxsplit\b/i },
+  { key: 'prismlive', re: /\bprism\s*live\b/i },
+  { key: 'equalizerapo', re: /\bequalizer\s*apo\b/i },
+  { key: 'soundswitch', re: /\bsoundswitch\b/i },
+  { key: 'eartrumpet', re: /\beartrumpet\b/i },
+  { key: 'aimp', re: /\baimp\b/i },
+  { key: 'stremio', re: /\bstremio\b/i },
+  { key: 'plex', re: /\bplex\b/i },
+  { key: 'jellyfin', re: /\bjellyfin\b/i },
+  { key: 'paintnet', re: /\bpaint\.net\b/i },
+  { key: 'darktable', re: /\bdarktable\b/i },
+  { key: 'jetbrains', re: /\bjetbrains\b/i },
+  { key: 'sublime', re: /\bsublime\s*text\b/i },
+  { key: 'bruno', re: /\bbruno\b/i },
+  { key: 'dbeaver', re: /\bdbeaver\b/i },
+  { key: 'winscp', re: /\bwinscp\b/i },
+  { key: 'filezilla', re: /\bfilezilla\b/i },
+  { key: 'vortex', re: /\bvortex\b/i },
+  { key: 'prismlauncher', re: /\bprism\s*launcher\b/i },
+  { key: 'modrinth', re: /\bmodrinth\b/i },
+  { key: 'windirstat', re: /\bwindirstat\b/i },
+  { key: 'ventoy', re: /\bventoy\b/i },
+  { key: 'autohotkey', re: /\bautohotkey\b/i },
+  { key: 'tourbox', re: /\btourbox\b/i },
+  { key: 'riseupvpn', re: /\briseup\s*vpn\b/i },
+  { key: 'psiphon', re: /\bpsiphon\b/i },
+  { key: 'wireguard', re: /\bwireguard\b/i },
+  { key: 'openvpn', re: /\bopenvpn\b/i },
+  { key: 'hideme', re: /\bhide\.?me\b/i },
+  { key: 'windscribe', re: /\bwindscribe\b/i },
+  { key: 'privadovpn', re: /\bprivado\s*vpn\b/i },
+  { key: 'adguardvpn', re: /\badguard\s*vpn\b/i },
+  { key: 'tunnelbear', re: /\btunnelbear\b/i },
+  { key: 'zerotier', re: /\bzerotier\b/i },
+  { key: 'cyberghost', re: /\bcyberghost\b/i },
+  { key: 'pia', re: /\bprivate\s*internet\s*access\b/i },
+  { key: 'nordvpn', re: /\bnord\s*vpn\b/i },
+  { key: 'surfshark', re: /\bsurfshark\b/i },
+  { key: 'expressvpn', re: /\bexpress\s*vpn\b/i },
+  { key: 'ivpn', re: /\bivpn\b/i },
+  { key: 'airvpn', re: /\b(airvpn|eddie\s*-?\s*vpn)\b/i },
+  { key: 'arc', re: /\barc(\s*browser)?\b/i },
+  { key: 'waterfox', re: /\bwaterfox\b/i }
 ];
 
 export function resolveBrandKey(name = '', publisher = '', explicitKey = '') {
@@ -1110,6 +1164,462 @@ function renderBrandSvg(key, uid = '') {
         <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
           <rect x="3" y="4" width="30" height="28" rx="6" fill="#0284C7" />
           <path d="M7 24h6c0-7 4-12 10-13-2 4-1.5 9 1.5 13H29" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'librewolf':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#00ACFF" />
+          <path d="M10.5 11.5 15 14h6l4.5-2.5-1.2 6.5 2.2 2.5-4 1.5L18 26.5 13.5 22l-4-1.5 2.2-2.5Z" fill="#0F172A" />
+          <path d="M14.2 17.5h2.2l-.8 1.5Zm7.6 0h-2.2l.8 1.5Z" fill="#38BDF8" />
+          <path d="M16.5 21.8h3L18 23.8Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'zenbrowser':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#18181B" />
+          <circle cx="18" cy="18" r="10.5" fill="none" stroke="#F76F53" strokeWidth="2.6" />
+          <circle cx="18" cy="18" r="6.5" fill="none" stroke="#FFFFFF" strokeWidth="2.2" />
+          <circle cx="18" cy="18" r="2.8" fill="#F76F53" />
+        </svg>
+      );
+    case 'sumatrapdf':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="6" y="4" width="24" height="28" rx="4" fill="#FACC15" />
+          <rect x="6" y="4" width="5.5" height="28" rx="2" fill="#B91C1C" />
+          <path d="M15 12h11M15 17h11M15 22h7" stroke="#78350F" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'keepassxc':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#6CAC4D" />
+          <circle cx="18" cy="18" r="10.5" fill="none" stroke="#FFFFFF" strokeWidth="1.6" opacity="0.6" />
+          <circle cx="18" cy="13.5" r="4" fill="none" stroke="#FFFFFF" strokeWidth="2.5" />
+          <path d="M18 17.5v8.5m0-3h3.2m-3.2 2.5h2.4" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'onepassword':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#0572EC" />
+          <circle cx="18" cy="18" r="9" fill="#FFFFFF" />
+          <rect x="15.5" y="10.5" width="5" height="15" rx="2.5" fill="#0A2D4D" />
+          <path d="M15.5 16h2v4h-2Z" fill="#0572EC" />
+        </svg>
+      );
+    case 'googledrive':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M13.5 6h9l9.5 16.5-4.5 7.5-9.5-16.5Z" fill="#FBBC04" />
+          <path d="M13.5 6 4 22.5 8.5 30 18 13.5Z" fill="#34A853" />
+          <path d="M8.5 30h19l4.5-7.5H13Z" fill="#4285F4" />
+        </svg>
+      );
+    case 'dropbox':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M11.5 6 4 11l7.5 5 6.5-4.5Zm13 0L18 11.5l6.5 4.5 7.5-5ZM4 21l7.5 5 6.5-4.5-6.5-5Zm28 0-7.5-4.5-6.5 5 6.5 4.5ZM18 23.2l-6.5 4.5L18 32l6.5-4.3Z" fill="#0061FF" />
+        </svg>
+      );
+    case 'anki':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#1E293B" stroke="#38BDF8" strokeWidth="1.6" />
+          <path d="m18 7 3.2 6.8 7.5 1-5.5 5.2 1.4 7.4L18 23.8l-6.6 3.6 1.4-7.4-5.5-5.2 7.5-1Z" fill="#38BDF8" stroke="#E0F2FE" strokeWidth="1.2" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'calibre':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="5" y="5" width="7" height="26" rx="1.8" fill="#B91C1C" />
+          <rect x="13.5" y="8" width="7" height="23" rx="1.8" fill="#16A34A" />
+          <path d="m22 9 7 1.8-4.5 20.2-7-1.6Z" fill="#2563EB" />
+          <rect x="5" y="29" width="26" height="3" rx="1" fill="#FDE047" />
+        </svg>
+      );
+    case 'zotero':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="4" y="3" width="28" height="30" rx="6" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.2" />
+          <path d="M10 9.5h16v3.6L15.6 23H26v3.8H10v-3.6L20.4 13.3H10Z" fill="#CC2936" />
+        </svg>
+      );
+    case 'anydesk':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#EF443B" />
+          <path d="m14.5 10.5 7.5 7.5-7.5 7.5L7 18Z" fill="#FFFFFF" />
+          <path d="m21.5 10.5 7.5 7.5-7.5 7.5-2.2-2.2 5.3-5.3-5.3-5.3Z" fill="#FFFFFF" opacity="0.88" />
+        </svg>
+      );
+    case 'xsplit':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#0F172A" stroke="#38BDF8" strokeWidth="1.8" />
+          <path d="M9 9h5.8l3.2 5.2L21.2 9H27l-6.2 9L27 27h-5.8L18 21.8 14.8 27H9l6.2-9Z" fill="#38BDF8" />
+        </svg>
+      );
+    case 'prismlive':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#111827" />
+          <path d="M18 6 30 28H6Z" fill="none" stroke="#FACC15" strokeWidth="2.8" strokeLinejoin="round" />
+          <path d="M18 11 25.5 25H10.5Z" fill="#F43F5E" opacity="0.85" />
+          <path d="M18 15 22 23h-8Z" fill="#38BDF8" />
+        </svg>
+      );
+    case 'equalizerapo':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="4" width="30" height="28" rx="6" fill="#0F172A" stroke="#22D3EE" strokeWidth="1.6" />
+          <rect x="8" y="18" width="3.5" height="9" rx="1" fill="#38BDF8" />
+          <rect x="13.5" y="10" width="3.5" height="17" rx="1" fill="#22C55E" />
+          <rect x="19" y="14" width="3.5" height="13" rx="1" fill="#FACC15" />
+          <rect x="24.5" y="9" width="3.5" height="18" rx="1" fill="#F43F5E" />
+        </svg>
+      );
+    case 'soundswitch':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#0F172A" stroke="#06B6D4" strokeWidth="1.8" />
+          <path d="M10 14h14l-3.5-3.5M26 22H12l3.5 3.5" fill="none" stroke="#22D3EE" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'eartrumpet':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="4" width="30" height="28" rx="7" fill="#1E293B" />
+          <path d="M7 15h4.5l6.5-5v16l-6.5-5H7Z" fill="#38BDF8" />
+          <path d="M21 14c1.6 1.5 2.5 2.8 2.5 4s-.9 2.5-2.5 4m3.8-7c2.4 2.2 3.7 4.4 3.7 7s-1.3 4.8-3.7 7" fill="none" stroke="#F8FAFC" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'aimp':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#F97316" />
+          <circle cx="18" cy="18" r="10.2" fill="#18181B" />
+          <path d="M15 12v12l10-6Z" fill="#FDBA74" />
+        </svg>
+      );
+    case 'stremio':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="7" y="7" width="22" height="22" rx="4" transform="rotate(45 18 18)" fill="#7B5BF5" />
+          <path d="M15 12.5v11l9.5-5.5Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'plex':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#1F2326" />
+          <path d="M12 8h6.5L26 18l-7.5 10H12l7.5-10Z" fill="#E5A00D" />
+        </svg>
+      );
+    case 'jellyfin':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#111827" />
+          <path d="M18 6c4.5 0 11 12.5 11 16.5S24.5 29 18 29 7 26.5 7 22.5 13.5 6 18 6Z" fill="none" stroke="#AA5CC3" strokeWidth="3.2" />
+          <path d="M18 13c2.2 0 5 5.5 5 7.5s-2.2 3-5 3-5-1-5-3 2.8-7.5 5-7.5Z" fill="#00A4DC" />
+        </svg>
+      );
+    case 'paintnet':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#0F172A" />
+          <path d="M7 22C11 9 19 6 28 8c-1 8-6 15-16 17Z" fill="#38BDF8" />
+          <path d="m11 26 9-9 4 4-9 9Z" fill="#EF4444" />
+          <circle cx="24" cy="24" r="4" fill="#FACC15" />
+        </svg>
+      );
+    case 'darktable':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#18181B" />
+          <path d="M18 4a14 14 0 0 1 11 5.5L18 16Z" fill="#EF4444" />
+          <path d="M29 9.5a14 14 0 0 1 2.2 12L20 18Z" fill="#F97316" />
+          <path d="M31.2 21.5A14 14 0 0 1 20 31.8L18 20Z" fill="#FACC15" />
+          <path d="M20 31.8A14 14 0 0 1 6.5 26L16 19Z" fill="#22C55E" />
+          <path d="M6.5 26A14 14 0 0 1 5.2 13L16 17Z" fill="#38BDF8" />
+          <path d="M5.2 13A14 14 0 0 1 18 4v11Z" fill="#A855F7" />
+          <circle cx="18" cy="18" r="4.2" fill="#18181B" />
+        </svg>
+      );
+    case 'jetbrains':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M5 7 23 4l8 16-14 12Z" fill="#FF318C" />
+          <path d="M23 4 31 20 14 19Z" fill="#FE8803" />
+          <rect x="8.5" y="9" width="19" height="19" rx="2" fill="#000000" />
+          <rect x="11.5" y="23" width="9" height="2" fill="#FFFFFF" />
+          <text x="11.2" y="18.5" fill="#FFFFFF" fontSize="8" fontWeight="bold" fontFamily="monospace">JB</text>
+        </svg>
+      );
+    case 'sublime':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#292929" />
+          <path d="M9 12.5 27 7v5.5L9 18Zm0 11L27 18v5.5L9 29Z" fill="#FF9800" />
+          <path d="M9 12.5 27 18v5.5L9 18Z" fill="#FFB74D" opacity="0.92" />
+        </svg>
+      );
+    case 'bruno':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#F4AA41" />
+          <path d="M10 11c2-2 5 0 6 2h4c1-2 4-4 6-2 1.8 1.8 1.5 6-.5 8 0 4.5-3.3 8-7.5 8s-7.5-3.5-7.5-8c-2-2-2.3-6.2-.5-8Z" fill="#5C3A21" />
+          <circle cx="14.5" cy="18" r="1.7" fill="#FFFFFF" />
+          <circle cx="21.5" cy="18" r="1.7" fill="#FFFFFF" />
+          <ellipse cx="18" cy="21.8" rx="2.4" ry="1.6" fill="#18181B" />
+        </svg>
+      );
+    case 'dbeaver':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#3D2B1F" stroke="#D97706" strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="3" fill="#A16207" />
+          <circle cx="24" cy="12" r="3" fill="#A16207" />
+          <ellipse cx="18" cy="20" rx="9" ry="7.8" fill="#B45309" />
+          <circle cx="14.8" cy="18" r="1.5" fill="#18181B" />
+          <circle cx="21.2" cy="18" r="1.5" fill="#18181B" />
+          <rect x="16" y="23" width="1.8" height="3" rx="0.5" fill="#FFFFFF" />
+          <rect x="18.2" y="23" width="1.8" height="3" rx="0.5" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'winscp':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="4" width="30" height="28" rx="6" fill="#0F172A" stroke="#38BDF8" strokeWidth="1.6" />
+          <path d="M9 13h14l-3.5-3.5M27 23H13l3.5 3.5" fill="none" stroke="#38BDF8" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="26" cy="13" r="2.2" fill="#22C55E" />
+          <circle cx="10" cy="23" r="2.2" fill="#FACC15" />
+        </svg>
+      );
+    case 'filezilla':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="7" fill="#BF0000" />
+          <path d="M9 26V10h13l-1 4h-8v3h8l-1 4h-7v5Zm11 0 5-7h-5v-3h10l-5.5 7.5H29V26Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'vortex':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#18181B" stroke="#D98F40" strokeWidth="1.6" />
+          <path d="M18 7a11 11 0 1 1-9.5 16.5M18 12a6 6 0 1 1-5 9.2" fill="none" stroke="#D98F40" strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="18" cy="18" r="2.5" fill="#FBBF24" />
+        </svg>
+      );
+    case 'prismlauncher':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M18 4 30 11v14l-12 7L6 25V11Z" fill="#22C55E" />
+          <path d="M18 4 30 11 18 18 6 11Z" fill="#86EFAC" />
+          <path d="M18 18 30 11v14l-12 7Z" fill="#3B82F6" />
+          <path d="M18 18 6 11v14l12 7Z" fill="#F59E0B" />
+        </svg>
+      );
+    case 'modrinth':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#1BD96A" />
+          <path d="M12 22.5v-6a6 6 0 0 1 12 0v6" fill="none" stroke="#0B1610" strokeWidth="3" strokeLinecap="round" />
+          <path d="M18 10v13.5m0 0-3-3m3 3 3-3" fill="none" stroke="#0B1610" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'windirstat':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="4" width="30" height="28" rx="6" fill="#0F172A" />
+          <circle cx="12" cy="14" r="5" fill="#2563EB" />
+          <circle cx="24" cy="14" r="5" fill="#22C55E" />
+          <circle cx="18" cy="24" r="5" fill="#EF4444" />
+          <path d="M12 14 24 14 18 24Z" fill="none" stroke="#FACC15" strokeWidth="2" />
+        </svg>
+      );
+    case 'ventoy':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#16A34A" />
+          <path d="M9.5 11h5.2l3.3 10.5L21.3 11h5.2L20.5 26h-5Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'autohotkey':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="4" y="4" width="28" height="28" rx="6" fill="#334433" stroke="#70B77E" strokeWidth="2" />
+          <path d="M11 10v16M25 10v16M11 18h14" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'tourbox':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#18181B" stroke="#94A3B8" strokeWidth="1.6" />
+          <circle cx="14" cy="15" r="5" fill="#334155" stroke="#E2E8F0" strokeWidth="1.8" />
+          <circle cx="24" cy="14" r="3" fill="#38BDF8" />
+          <rect x="10" y="23" width="16" height="4" rx="2" fill="#E2E8F0" />
+        </svg>
+      );
+    case 'riseupvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#111827" stroke="#EF4444" strokeWidth="1.6" />
+          <path d="M18 7c3.2 4 6 8.5 6 12.5a6 6 0 1 1-12 0C12 15.5 14.8 11 18 7Z" fill="#EF4444" />
+          <path d="m14 20 4-6 4 6-4-1.6Z" fill="#111827" />
+        </svg>
+      );
+    case 'psiphon':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#D92D20" />
+          <path d="M12 26V10h7.2a5.5 5.5 0 0 1 0 11H16v5Z" fill="#FFFFFF" />
+          <circle cx="20" cy="15.5" r="2.2" fill="#D92D20" />
+        </svg>
+      );
+    case 'wireguard':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#88171A" />
+          <circle cx="18" cy="18" r="9.5" fill="none" stroke="#FFFFFF" strokeWidth="2.8" strokeDasharray="44 18" />
+          <path d="M14 14.5c2.5-2.5 7.5-1.5 8 2 .5 3-3.5 3.5-3.5 6.5" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="18.5" cy="25.5" r="1.6" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'openvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#1E293B" />
+          <circle cx="18" cy="16.5" r="8.5" fill="none" stroke="#EA7E20" strokeWidth="3" />
+          <circle cx="18" cy="16.5" r="3" fill="#EA7E20" />
+          <path d="m16.2 18.5-2.2 9h8l-2.2-9Z" fill="#EA7E20" />
+        </svg>
+      );
+    case 'hideme':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#0F172A" stroke="#00C4B4" strokeWidth="1.6" />
+          <path d="M18 7 28 11v8c0 5.8-4.2 9.4-10 11-5.8-1.6-10-5.2-10-11v-8Z" fill="#00C4B4" />
+          <path d="M12.5 18.5c2.5-3.5 8.5-3.5 11 0-2.5 3.5-8.5 3.5-11 0Z" fill="#0F172A" />
+          <circle cx="18" cy="18.5" r="1.8" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'windscribe':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#006AFF" />
+          <path d="M7.5 12.5 12 24.5l6-9.5 6 9.5 4.5-12" fill="none" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'privadovpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M18 4 30 8.5v9c0 6.5-5 11.2-12 14C11 28.7 6 24 6 17.5v-9Z" fill="#4338CA" />
+          <circle cx="18" cy="16" r="3.4" fill="#FFFFFF" />
+          <path d="m16.4 18.5-.9 6h5l-.9-6Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'adguardvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <path d="M18 4 30 8.5v9c0 6.5-5 11.2-12 14C11 28.7 6 24 6 17.5v-9Z" fill="#67B279" />
+          <path d="m12.5 18 3.6 3.8 7.4-7.6" fill="none" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'tunnelbear':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#5C3D2E" />
+          <circle cx="11.5" cy="12" r="3.5" fill="#C69C6D" />
+          <circle cx="24.5" cy="12" r="3.5" fill="#C69C6D" />
+          <circle cx="18" cy="19.5" r="8.5" fill="#D4A373" />
+          <ellipse cx="18" cy="22" rx="4" ry="2.8" fill="#FDE68A" />
+          <circle cx="14.5" cy="17.8" r="1.4" fill="#18181B" />
+          <circle cx="21.5" cy="17.8" r="1.4" fill="#18181B" />
+          <circle cx="18" cy="21" r="1.4" fill="#18181B" />
+        </svg>
+      );
+    case 'zerotier':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#18181B" />
+          <path d="M9 10h18M18 10v16" stroke="#FFB441" strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="18" cy="19.5" r="5.5" fill="none" stroke="#FFB441" strokeWidth="2.8" />
+        </svg>
+      );
+    case 'cyberghost':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#FFCC00" />
+          <path d="M18 8a7 7 0 0 0-7 7v12l3.5-2.5 3.5 2.5 3.5-2.5L25 27V15a7 7 0 0 0-7-7Z" fill="#18181B" />
+          <circle cx="15.5" cy="15.5" r="1.5" fill="#FFCC00" />
+          <circle cx="20.5" cy="15.5" r="1.5" fill="#FFCC00" />
+        </svg>
+      );
+    case 'pia':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#4BB749" />
+          <path d="M12.5 16v-3.2a5.5 5.5 0 0 1 11 0V16" fill="none" stroke="#FFFFFF" strokeWidth="2.8" strokeLinecap="round" />
+          <rect x="9.5" y="15.5" width="17" height="12.5" rx="3" fill="#FFFFFF" />
+          <circle cx="15" cy="21" r="1.6" fill="#4BB749" />
+          <circle cx="21" cy="21" r="1.6" fill="#4BB749" />
+        </svg>
+      );
+    case 'nordvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#4687FF" />
+          <path d="M6.5 25a12.5 12.5 0 1 1 23 0L23 15.5l-2.5 3.8-2.5-5.3-3.5 6-2-3Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'surfshark':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#111D21" stroke="#2DD4BF" strokeWidth="1.5" />
+          <path d="M10 24c2.5-8.5 9-14 15-15-2.2 4.5-1.2 10 1.5 15-5-2-11-2-16.5 0Z" fill="#2DD4BF" />
+        </svg>
+      );
+    case 'expressvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#DA3940" />
+          <path d="M18 9 28 24H8Z" fill="none" stroke="#FFFFFF" strokeWidth="2.8" strokeLinejoin="round" />
+          <path d="m14 21 4-6.5 4 6.5" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'ivpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#1F2937" stroke="#EF4444" strokeWidth="1.8" />
+          <rect x="9.5" y="10" width="4" height="16" rx="1" fill="#EF4444" />
+          <path d="m15.5 10 5.5 16 5.5-16h-4L21 17.5 19.5 10Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'airvpn':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#0284C7" />
+          <path d="M9 21.5h17.5a3.5 3.5 0 0 0-.5-7 5.5 5.5 0 0 0-10.5-1.2A4 4 0 0 0 9 21.5Z" fill="#FFFFFF" />
+          <path d="M13 24.5h10" stroke="#BAE6FD" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'arc':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="30" rx="8" fill="#1E1B4B" stroke="#818CF8" strokeWidth="1.6" />
+          <path d="M9 24c1-11 6-16 9-16s8 5 9 16" fill="none" stroke="#F472B6" strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M13 24c.8-6 3-9.5 5-9.5s4.2 3.5 5 9.5" fill="none" stroke="#60A5FA" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'waterfox':
+      return (
+        <svg viewBox="0 0 36 36" className="w-full h-full" aria-hidden="true">
+          <circle cx="18" cy="18" r="14.5" fill="#0284C7" />
+          <path d="M9 19c0-5.5 4.2-9.8 9.8-9.8 2.8 0 5.3 1.1 7.1 3-3.2-.6-5.5 1-5.5 3.8 0 2.5 2.2 4.2 5 4.2 1 0 1.9-.2 2.7-.6-1.4 4.8-5.6 8.2-10.6 8.2C12.7 27.8 9 23.9 9 19Z" fill="#E0F2FE" />
+          <circle cx="17.5" cy="19.2" r="4.5" fill="#0C4A6E" />
         </svg>
       );
     default:

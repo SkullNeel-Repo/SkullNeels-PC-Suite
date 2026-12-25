@@ -990,8 +990,16 @@ async function fixBrowserFaults(browserId, faultIds = [], options = {}) {
         if (res.ok) { freedBytes += res.freedBytes || 0; fixed.push(fid); }
         else errors.push({ id: fid, error: res.error });
       } else if (fid.includes(':stale_lock:')) {
-        const lockName = fid.split(':').pop();
+        const parts = fid.split(':');
+        const lockName = parts.pop();
+        const targetProfileBase = parts.length >= 3 ? parts[2] : null;
+        const allowedLockNames = new Set(browser.isFirefox ? GECKO_LOCK_FILES : CHROMIUM_LOCK_FILES);
+        if (!allowedLockNames.has(lockName)) {
+          errors.push({ id: fid, error: `Refused to delete non-allowlisted lock file name: ${lockName}` });
+          continue;
+        }
         for (const p of browser.profilePaths) {
+          if (targetProfileBase && path.basename(p).toLowerCase() !== targetProfileBase.toLowerCase()) continue;
           const target = path.join(p, lockName);
           if (fs.existsSync(target) && isStrictlyInside(target, p)) {
             try { fs.unlinkSync(target); fixed.push(fid); } catch (err) { errors.push({ id: fid, error: err.message }); }

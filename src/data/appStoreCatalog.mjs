@@ -89,6 +89,11 @@ export const APPSTORE_CATALOG = {
       "description": "Archivers, instant file search, window tiling & sensor diagnostics"
     },
     {
+      "id": "vpn",
+      "label": "VPN",
+      "description": "Verified Free, Free + Account, Trial & Paid VPN clients and mesh tunnels"
+    },
+    {
       "id": "gpu_drivers",
       "label": "GPU Drivers",
       "description": "Official NVIDIA, AMD Radeon & Intel Arc WHQL packages"
@@ -4053,7 +4058,7 @@ export const APPSTORE_CATALOG = {
       "id": "tailscale",
       "name": "Tailscale",
       "publisher": "Tailscale Inc.",
-      "category": "tools",
+      "category": "vpn",
       "roles": [
         "developer",
         "office_business",
@@ -4064,7 +4069,7 @@ export const APPSTORE_CATALOG = {
       "versionHint": "WireGuard Mesh",
       "supportsCustomPath": false,
       "officialUrl": "https://tailscale.com/download/windows",
-      "description": "Zero-config WireGuard mesh VPN for private homelab, remote desktop & LAN co-op access.",
+      "description": "Zero-config WireGuard mesh VPN via SSO login for homelab, remote desktop & LAN co-op.",
       "matchPatterns": [
         "tailscale"
       ],
@@ -4075,13 +4080,15 @@ export const APPSTORE_CATALOG = {
         "network",
         "homelab",
         "privacy"
-      ]
+      ],
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT"
     },
     {
       "id": "cloudflare-warp",
       "name": "Cloudflare WARP",
       "publisher": "Cloudflare Inc.",
-      "category": "tools",
+      "category": "vpn",
       "roles": [
         "everyday",
         "office_business",
@@ -4092,7 +4099,7 @@ export const APPSTORE_CATALOG = {
       "versionHint": "1.1.1.1",
       "supportsCustomPath": false,
       "officialUrl": "https://one.one.one.one/",
-      "description": "Fast encrypted 1.1.1.1 DNS & routing tunnel protecting public Wi-Fi and reducing DNS leaks.",
+      "description": "Fast encrypted 1.1.1.1 DNS & routing tunnel protecting public Wi-Fi. No account required.",
       "matchPatterns": [
         "cloudflare warp"
       ],
@@ -4102,13 +4109,15 @@ export const APPSTORE_CATALOG = {
         "privacy",
         "network",
         "cloudflare"
-      ]
+      ],
+      "pricingTier": "free",
+      "pricingLabel": "FREE"
     },
     {
       "id": "proton-vpn",
       "name": "Proton VPN",
       "publisher": "Proton AG",
-      "category": "tools",
+      "category": "vpn",
       "roles": [
         "everyday",
         "office_business",
@@ -4119,7 +4128,7 @@ export const APPSTORE_CATALOG = {
       "versionHint": "Stable",
       "supportsCustomPath": true,
       "officialUrl": "https://protonvpn.com/download-windows",
-      "description": "Audited Swiss no-logs VPN with WireGuard, NetShield blocker & free unlimited tier.",
+      "description": "Audited Swiss no-logs VPN with unlimited free tier (Proton account required) & WireGuard.",
       "matchPatterns": [
         "proton vpn",
         "protonvpn"
@@ -4130,13 +4139,15 @@ export const APPSTORE_CATALOG = {
         "security",
         "wireguard",
         "network"
-      ]
+      ],
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT"
     },
     {
       "id": "mullvad-vpn",
       "name": "Mullvad VPN",
       "publisher": "Mullvad VPN AB",
-      "category": "tools",
+      "category": "vpn",
       "roles": [
         "everyday",
         "developer"
@@ -4146,7 +4157,7 @@ export const APPSTORE_CATALOG = {
       "versionHint": "Audited",
       "supportsCustomPath": true,
       "officialUrl": "https://mullvad.net/en/download/vpn/windows",
-      "description": "Account-number anonymous privacy VPN built on RAM-only servers and WireGuard.",
+      "description": "Flat-rate anonymous account-number VPN built on RAM-only servers and WireGuard.",
       "matchPatterns": [
         "mullvad vpn",
         "mullvad"
@@ -4157,7 +4168,9 @@ export const APPSTORE_CATALOG = {
         "anonymous",
         "wireguard",
         "security"
-      ]
+      ],
+      "pricingTier": "paid",
+      "pricingLabel": "PAID"
     },
     {
       "id": "thermaltake-tt-rgb-plus",
@@ -4583,6 +4596,494 @@ export const APPSTORE_CATALOG = {
         "editor",
         "color grading",
         "peripheral"
+      ]
+    },
+    {
+      "id": "riseup-vpn",
+      "name": "RiseupVPN",
+      "publisher": "LEAP Encryption Access Project",
+      "category": "vpn",
+      "pricingTier": "free",
+      "pricingLabel": "FREE",
+      "roles": [
+        "everyday",
+        "developer"
+      ],
+      "wingetId": "Riseup.RiseupVPN",
+      "iconKey": "riseupvpn",
+      "versionHint": "Open Source",
+      "supportsCustomPath": true,
+      "officialUrl": "https://riseup.net/en/windows",
+      "description": "Open-source, no-account encrypted VPN maintained by the LEAP Encryption Access Project.",
+      "matchPatterns": [
+        "riseupvpn",
+        "riseup vpn"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "open source",
+        "privacy",
+        "no account"
+      ]
+    },
+    {
+      "id": "psiphon",
+      "name": "Psiphon",
+      "publisher": "Psiphon Inc.",
+      "category": "vpn",
+      "pricingTier": "free",
+      "pricingLabel": "FREE",
+      "roles": [
+        "everyday"
+      ],
+      "wingetId": null,
+      "vendorPortalOnly": true,
+      "iconKey": "psiphon",
+      "versionHint": "Open Source",
+      "supportsCustomPath": false,
+      "officialUrl": "https://psiphon.ca/en/download.html",
+      "description": "Open-source censorship-circumvention proxy/VPN. No account required (direct download; not on Winget).",
+      "matchPatterns": [
+        "psiphon"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "open source",
+        "proxy",
+        "no account"
+      ]
+    },
+    {
+      "id": "wireguard",
+      "name": "WireGuard",
+      "publisher": "WireGuard LLC",
+      "category": "vpn",
+      "pricingTier": "free",
+      "pricingLabel": "FREE",
+      "roles": [
+        "developer",
+        "office_business",
+        "gamer"
+      ],
+      "wingetId": "WireGuard.WireGuard",
+      "iconKey": "wireguard",
+      "versionHint": "Open Source",
+      "supportsCustomPath": false,
+      "officialUrl": "https://www.wireguard.com/install/",
+      "description": "Fast, minimal kernel-free/user-friendly bring-your-own-config WireGuard VPN tunnel client.",
+      "matchPatterns": [
+        "wireguard"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "wireguard",
+        "byo",
+        "open source"
+      ]
+    },
+    {
+      "id": "openvpn-connect",
+      "name": "OpenVPN Connect",
+      "publisher": "OpenVPN Inc.",
+      "category": "vpn",
+      "pricingTier": "free",
+      "pricingLabel": "FREE",
+      "roles": [
+        "developer",
+        "office_business"
+      ],
+      "wingetId": "OpenVPNTechnologies.OpenVPNConnect",
+      "iconKey": "openvpn",
+      "versionHint": "Official Client",
+      "supportsCustomPath": true,
+      "officialUrl": "https://openvpn.net/client/",
+      "description": "Official OpenVPN desktop client for bring-your-own .ovpn server profiles and corporate gateways.",
+      "matchPatterns": [
+        "openvpn connect",
+        "openvpn"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "openvpn",
+        "byo",
+        "business"
+      ]
+    },
+    {
+      "id": "hideme-vpn",
+      "name": "hide.me VPN",
+      "publisher": "eVenture Limited",
+      "category": "vpn",
+      "pricingTier": "free",
+      "pricingLabel": "FREE",
+      "roles": [
+        "everyday",
+        "office_business"
+      ],
+      "wingetId": "eVenture.HideMe",
+      "iconKey": "hideme",
+      "versionHint": "Freemium",
+      "supportsCustomPath": true,
+      "officialUrl": "https://hide.me",
+      "description": "Zero-log VPN with a free tier that requires no signup or account; paid upgrades available.",
+      "matchPatterns": [
+        "hide.me vpn",
+        "hide.me"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "privacy",
+        "no account",
+        "wireguard"
+      ]
+    },
+    {
+      "id": "windscribe",
+      "name": "Windscribe",
+      "publisher": "Windscribe Limited",
+      "category": "vpn",
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT",
+      "roles": [
+        "everyday",
+        "office_business",
+        "gamer"
+      ],
+      "wingetId": "Windscribe.Windscribe",
+      "iconKey": "windscribe",
+      "versionHint": "2–10 GB/mo Free",
+      "supportsCustomPath": true,
+      "officialUrl": "https://windscribe.com/",
+      "description": "Privacy VPN & ad blocker with free account tier (2 GB/mo, or 10 GB/mo with verified email).",
+      "matchPatterns": [
+        "windscribe"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "account",
+        "privacy",
+        "adblock"
+      ]
+    },
+    {
+      "id": "privadovpn",
+      "name": "PrivadoVPN",
+      "publisher": "Privado Networks AG",
+      "category": "vpn",
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT",
+      "roles": [
+        "everyday",
+        "office_business"
+      ],
+      "wingetId": "PrivadoNetworksAG.PrivadoVPN",
+      "iconKey": "privadovpn",
+      "versionHint": "10 GB/mo Free",
+      "supportsCustomPath": true,
+      "officialUrl": "https://privadovpn.com/",
+      "description": "Swiss privacy VPN offering a 10 GB/month free tier when signed into a free account.",
+      "matchPatterns": [
+        "privadovpn",
+        "privado vpn"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "account",
+        "swiss",
+        "privacy"
+      ]
+    },
+    {
+      "id": "adguard-vpn",
+      "name": "AdGuard VPN",
+      "publisher": "Adguard Software Limited",
+      "category": "vpn",
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT",
+      "roles": [
+        "everyday",
+        "office_business"
+      ],
+      "wingetId": "AdGuard.AdGuardVPN",
+      "iconKey": "adguardvpn",
+      "versionHint": "Data-Capped Free",
+      "supportsCustomPath": true,
+      "officialUrl": "https://adguard-vpn.com/",
+      "description": "Proprietary-protocol VPN with a data-capped free tier (AdGuard account required) & split tunneling.",
+      "matchPatterns": [
+        "adguard vpn"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "account",
+        "adguard",
+        "privacy"
+      ]
+    },
+    {
+      "id": "tunnelbear",
+      "name": "TunnelBear",
+      "publisher": "TunnelBear",
+      "category": "vpn",
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT",
+      "roles": [
+        "everyday"
+      ],
+      "wingetId": "TunnelBear.TunnelBear",
+      "iconKey": "tunnelbear",
+      "versionHint": "500 MB/mo Free",
+      "supportsCustomPath": true,
+      "officialUrl": "https://www.tunnelbear.com/",
+      "description": "Beginner-friendly audited VPN with a 500 MB/month free tier (account required).",
+      "matchPatterns": [
+        "tunnelbear"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "account",
+        "privacy",
+        "easy"
+      ]
+    },
+    {
+      "id": "zerotier-one",
+      "name": "ZeroTier One",
+      "publisher": "ZeroTier, Inc.",
+      "category": "vpn",
+      "pricingTier": "free_account",
+      "pricingLabel": "FREE + ACCOUNT",
+      "roles": [
+        "developer",
+        "office_business",
+        "gamer"
+      ],
+      "wingetId": "ZeroTier.ZeroTierOne",
+      "iconKey": "zerotier",
+      "versionHint": "Up to 25 Devices",
+      "supportsCustomPath": false,
+      "officialUrl": "https://www.zerotier.com/download",
+      "description": "Software-defined virtual LAN & mesh VPN, free for up to 25 devices with a ZeroTier account.",
+      "matchPatterns": [
+        "zerotier one",
+        "zerotier"
+      ],
+      "tags": [
+        "vpn",
+        "free",
+        "account",
+        "mesh",
+        "lan",
+        "homelab"
+      ]
+    },
+    {
+      "id": "cyberghost-vpn",
+      "name": "CyberGhost VPN",
+      "publisher": "CyberGhost S.R.L.",
+      "category": "vpn",
+      "pricingTier": "trial",
+      "pricingLabel": "TRIAL",
+      "roles": [
+        "everyday",
+        "gamer"
+      ],
+      "wingetId": "CyberGhost.CyberGhost",
+      "iconKey": "cyberghost",
+      "versionHint": "24-hr Desktop Trial",
+      "supportsCustomPath": true,
+      "officialUrl": "https://www.cyberghostvpn.com/download",
+      "description": "No-logs streaming & gaming VPN with a 24-hour free desktop trial (no card required).",
+      "matchPatterns": [
+        "cyberghost"
+      ],
+      "tags": [
+        "vpn",
+        "trial",
+        "privacy",
+        "streaming",
+        "gaming"
+      ]
+    },
+    {
+      "id": "private-internet-access",
+      "name": "Private Internet Access",
+      "publisher": "Private Internet Access, Inc.",
+      "category": "vpn",
+      "pricingTier": "trial",
+      "pricingLabel": "TRIAL / PAID",
+      "roles": [
+        "everyday",
+        "developer"
+      ],
+      "wingetId": "PrivateInternetAccess.PrivateInternetAccess",
+      "iconKey": "pia",
+      "versionHint": "7-day Mobile Trial",
+      "supportsCustomPath": true,
+      "officialUrl": "https://www.privateinternetaccess.com/",
+      "description": "Open-source VPN client with 7-day mobile trial and 30-day money-back guarantee on desktop.",
+      "matchPatterns": [
+        "private internet access",
+        "pia vpn"
+      ],
+      "tags": [
+        "vpn",
+        "trial",
+        "paid",
+        "open source",
+        "privacy"
+      ]
+    },
+    {
+      "id": "nordvpn",
+      "name": "NordVPN",
+      "publisher": "Nord Security",
+      "category": "vpn",
+      "pricingTier": "paid",
+      "pricingLabel": "PAID",
+      "roles": [
+        "everyday",
+        "office_business",
+        "gamer"
+      ],
+      "wingetId": "NordSecurity.NordVPN",
+      "iconKey": "nordvpn",
+      "versionHint": "Subscription",
+      "supportsCustomPath": true,
+      "officialUrl": "https://nordvpn.com/download/windows/",
+      "description": "High-speed NordLynx (WireGuard) VPN with threat protection. Subscription required (30-day guarantee).",
+      "matchPatterns": [
+        "nordvpn"
+      ],
+      "tags": [
+        "vpn",
+        "paid",
+        "privacy",
+        "wireguard",
+        "streaming"
+      ]
+    },
+    {
+      "id": "surfshark",
+      "name": "Surfshark",
+      "publisher": "Surfshark",
+      "category": "vpn",
+      "pricingTier": "paid",
+      "pricingLabel": "PAID",
+      "roles": [
+        "everyday",
+        "office_business",
+        "gamer"
+      ],
+      "wingetId": "Surfshark.Surfshark",
+      "iconKey": "surfshark",
+      "versionHint": "Subscription",
+      "supportsCustomPath": true,
+      "officialUrl": "https://surfshark.com/",
+      "description": "Unlimited-device VPN with CleanWeb ad blocking. Subscription required (30-day guarantee).",
+      "matchPatterns": [
+        "surfshark"
+      ],
+      "tags": [
+        "vpn",
+        "paid",
+        "unlimited devices",
+        "privacy",
+        "adblock"
+      ]
+    },
+    {
+      "id": "expressvpn",
+      "name": "ExpressVPN",
+      "publisher": "Expressco Services, LLC",
+      "category": "vpn",
+      "pricingTier": "paid",
+      "pricingLabel": "PAID",
+      "roles": [
+        "everyday",
+        "office_business"
+      ],
+      "wingetId": "ExpressVPN.ExpressVPN",
+      "iconKey": "expressvpn",
+      "versionHint": "Subscription",
+      "supportsCustomPath": true,
+      "officialUrl": "https://www.expressvpn.com/",
+      "description": "TrustedServer RAM-only VPN with Lightway protocol. Subscription required (30-day guarantee).",
+      "matchPatterns": [
+        "expressvpn"
+      ],
+      "tags": [
+        "vpn",
+        "paid",
+        "privacy",
+        "lightway",
+        "streaming"
+      ]
+    },
+    {
+      "id": "ivpn",
+      "name": "IVPN",
+      "publisher": "IVPN Limited",
+      "category": "vpn",
+      "pricingTier": "paid",
+      "pricingLabel": "PAID",
+      "roles": [
+        "everyday",
+        "developer"
+      ],
+      "wingetId": "IVPN.IVPN",
+      "iconKey": "ivpn",
+      "versionHint": "Subscription",
+      "supportsCustomPath": true,
+      "officialUrl": "https://www.ivpn.net/apps-windows/",
+      "description": "Privacy-focused open-source VPN with anonymous sign-up and multi-hop. No permanent free tier.",
+      "matchPatterns": [
+        "ivpn"
+      ],
+      "tags": [
+        "vpn",
+        "paid",
+        "open source",
+        "privacy",
+        "wireguard"
+      ]
+    },
+    {
+      "id": "airvpn-eddie",
+      "name": "AirVPN (Eddie)",
+      "publisher": "AirVPN",
+      "category": "vpn",
+      "pricingTier": "paid",
+      "pricingLabel": "PAID",
+      "roles": [
+        "developer",
+        "everyday"
+      ],
+      "wingetId": "AirVPN.Eddie",
+      "iconKey": "airvpn",
+      "versionHint": "Subscription",
+      "supportsCustomPath": true,
+      "officialUrl": "https://airvpn.org/download",
+      "description": "Open-source Eddie VPN client supporting OpenVPN & WireGuard with port forwarding. Paid subscription.",
+      "matchPatterns": [
+        "eddie",
+        "airvpn"
+      ],
+      "tags": [
+        "vpn",
+        "paid",
+        "open source",
+        "wireguard",
+        "openvpn"
       ]
     }
   ]
