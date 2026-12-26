@@ -113,8 +113,9 @@ export default function BrowserProPreviewModal({
           </button>
           <button
             type="button"
+            disabled={totalItems === 0}
             onClick={onConfirm}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-500"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Zap className="h-3.5 w-3.5" />
             Apply Pro Mode

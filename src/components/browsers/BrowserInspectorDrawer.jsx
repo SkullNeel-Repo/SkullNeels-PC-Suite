@@ -74,6 +74,19 @@ export default function BrowserInspectorDrawer({
     (browser?.findings || []).filter((f) => f.safeAutoFix).map((f) => f.id)
   );
 
+  // Sync fault selection whenever switching browsers or after a scan refreshes findings
+  const findingsSignature = (browser?.findings || [])
+    .filter((f) => f.safeAutoFix)
+    .map((f) => f.id)
+    .join('|');
+  useEffect(() => {
+    setSelectedFaultIds(findingsSignature ? findingsSignature.split('|') : []);
+  }, [browser?.id, findingsSignature]);
+
+  useEffect(() => {
+    setSubTab('memory');
+  }, [browser?.id]);
+
   useEffect(() => {
     if (!browser) return undefined;
     const onKeyDown = (e) => {
@@ -93,7 +106,8 @@ export default function BrowserInspectorDrawer({
   const mutedCls = 'text-slate-400';
   const rowHoverCls = 'hover:bg-white/[0.04]';
 
-  const fixableFindings = (browser.findings || []).filter((f) => f.safeAutoFix);
+  const allFindings = browser.findings || [];
+  const fixableFindings = allFindings.filter((f) => f.safeAutoFix);
   const categoryItems = (browser.optimizations || []).filter((item) => item.category === subTab);
 
   const toggleFaultSelection = (fid) => {
@@ -360,7 +374,7 @@ export default function BrowserInspectorDrawer({
                 )}
               </div>
 
-              {fixableFindings.length === 0 ? (
+              {allFindings.length === 0 ? (
                 <div className={`rounded-xl border p-8 text-center ${borderCls}`}>
                   <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
                   <p className="mt-2 text-sm font-medium">No faults detected in {browser.name}</p>
@@ -370,7 +384,7 @@ export default function BrowserInspectorDrawer({
                 </div>
               ) : (
                 <div className={`divide-y rounded-xl border ${borderCls}`}>
-                  {fixableFindings.map((f) => {
+                  {allFindings.map((f) => {
                     const checked = selectedFaultIds.includes(f.id);
                     const sevColor = f.severity === 'critical'
                       ? (isLight ? 'text-red-700' : 'text-red-400')
@@ -393,7 +407,7 @@ export default function BrowserInspectorDrawer({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-sm font-medium">{f.title}</span>
                             <span className={`text-xs font-medium tabular-nums ${sevColor}`}>
-                              {f.severity}
+                              {f.safeAutoFix ? f.severity : `${f.severity} · manual review`}
                               {f.reclaimableBytes > 0 ? ` · ${formatBytes(f.reclaimableBytes)}` : ''}
                             </span>
                           </div>

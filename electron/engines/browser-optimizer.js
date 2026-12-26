@@ -225,9 +225,18 @@ function splitMatchingProcesses(browser, procMap) {
   return candidates;
 }
 
-async function readHkcuDword(policyRoot, valueName) {
+const POLICY_AUTO_FIX_ALLOWLIST = new Set([
+  'HighEfficiencyModeEnabled',
+  'EfficiencyModeEnabled',
+  'BrowserSignin',
+  'SigninAllowed',
+  'BlockThirdPartyCookies',
+  'ForceYouTubeRestrict'
+]);
+
+async function readHkcuDwordRaw(policyRoot, valueName) {
   if (process.platform !== 'win32' || !policyRoot || !valueName) return null;
-  if (matrix.isRejectedLegacyPolicy(valueName)) return null;
+  if (!policyRoot.startsWith('HKCU\\SOFTWARE\\Policies\\')) return null;
   const regBin = resolveSystemBinary('reg.exe');
   try {
     const { stdout } = await execFileAsync(regBin, ['query', policyRoot, '/v', valueName], {
@@ -241,6 +250,34 @@ async function readHkcuDword(policyRoot, valueName) {
   } catch {
     return null;
   }
+}
+
+async function deleteHkcuValueRaw(policyRoot, valueName) {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'Windows registry policies are only available on Windows.' };
+  }
+  if (!policyRoot || !policyRoot.startsWith('HKCU\\SOFTWARE\\Policies\\')) {
+    return { ok: false, error: 'Refused non-allowlisted registry hive/path.' };
+  }
+  if (!POLICY_AUTO_FIX_ALLOWLIST.has(valueName)) {
+    return { ok: false, error: `Refused non-allowlisted policy delete: ${valueName}` };
+  }
+  const regBin = resolveSystemBinary('reg.exe');
+  try {
+    await execFileAsync(regBin, ['delete', policyRoot, '/v', valueName, '/f'], {
+      timeout: 4000,
+      windowsHide: true
+    });
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+
+async function readHkcuDword(policyRoot, valueName) {
+  if (process.platform !== 'win32' || !policyRoot || !valueName) return null;
+  if (matrix.isRejectedLegacyPolicy(valueName)) return null;
+  return await readHkcuDwordRaw(policyRoot, valueName);
 }
 
 async function writeHkcuDword(policyRoot, valueName, value) {
@@ -499,6 +536,20 @@ async function detectBrowserFaults(browser, isRunning, cacheSizes, extCountMap) 
       recommendedAction: 'Clear cache contents while keeping logins and history'
     });
   }
+  if (cacheSizes.codeCache > 100 * 1024 * 1024) {
+    findings.push({
+      id: `${browser.id}:bloat_cache:code`,
+      browserId: browser.id,
+      severity: cacheSizes.codeCache > 350 * 1024 * 1024 ? 'warning' : 'info',
+      kind: 'bloat_cache',
+      title: 'Large compiled JS Code Cache',
+      summary: `${Math.round(cacheSizes.codeCache / (1024 * 1024))} MB of stale compiled JS bytecode cache.`,
+      reclaimableBytes: cacheSizes.codeCache,
+      requiresClosed: true,
+      safeAutoFix: true,
+      recommendedAction: 'Prune stale V8 Code Cache (rebuilds cleanly on next visit)'
+    });
+  }
   if (cacheSizes.gpuShader > 64 * 1024 * 1024) {
     findings.push({
       id: `${browser.id}:shader_bloat:gpu`,
@@ -585,6 +636,67 @@ async function detectBrowserFaults(browser, isRunning, cacheSizes, extCountMap) 
     });
   }
 
+  // 6. Deprecated/legacy or sign-in blocking HKCU policies
+  if (browser.caps.policySupport === 'hkcu_full' && process.platform === 'win32') {
+    const deprecatedKeys = ['HighEfficiencyModeEnabled', 'EfficiencyModeEnabled'];
+    for (const dk of deprecatedKeys) {
+      const val = await readHkcuDwordRaw(browser.caps.policyRoot, dk);
+      if (val !== null) {
+        findings.push({
+          id: `${browser.id}:policy_fix:${dk}`,
+          browserId: browser.id,
+          severity: 'warning',
+          kind: 'policy_conflict',
+          title: `Deprecated legacy policy (${dk})`,
+          summary: `${dk} = ${val} is obsolete in current Chromium builds and should be removed.`,
+          reclaimableBytes: 0,
+          requiresClosed: false,
+          safeAutoFix: true,
+          recommendedAction: `Remove deprecated ${dk} registry policy`
+        });
+      }
+    }
+    const authBlockingChecks = [
+      { key: 'BrowserSignin', badValue: 0, label: 'Browser sign-in disabled by policy' },
+      { key: 'SigninAllowed', badValue: 0, label: 'Account sign-in blocked by policy' },
+      { key: 'BlockThirdPartyCookies', badValue: 1, label: 'Third-party cookies blocked by policy (breaks Google/YouTube login)' },
+      { key: 'ForceYouTubeRestrict', badValue: 2, label: 'YouTube strict restriction forced by policy' }
+    ];
+    for (const chk of authBlockingChecks) {
+      const val = await readHkcuDwordRaw(browser.caps.policyRoot, chk.key);
+      if (val === chk.badValue) {
+        findings.push({
+          id: `${browser.id}:policy_fix:${chk.key}`,
+          browserId: browser.id,
+          severity: 'warning',
+          kind: 'policy_conflict',
+          title: chk.label,
+          summary: `${chk.key} = ${val} in ${browser.caps.policyRoot} can cause YouTube / Google login errors (youtube.com/oops).`,
+          reclaimableBytes: 0,
+          requiresClosed: false,
+          safeAutoFix: true,
+          recommendedAction: `Remove conflicting ${chk.key} policy override`
+        });
+      }
+    }
+  }
+
+  // 7. Conflicting ad-blocker notice on Brave (advisory only — never auto-disable user extensions)
+  if (browser.id === 'brave' && extInfo && extInfo.adblockOverlap) {
+    findings.push({
+      id: `${browser.id}:adblock_overlap`,
+      browserId: browser.id,
+      severity: 'warning',
+      kind: 'extension_conflict',
+      title: 'Third-party adblocker overlaps with Brave Shields',
+      summary: `${extInfo.adblockOverlap} requests cookie/all-site access alongside Brave Shields, which can trigger YouTube login redirects (youtube.com/oops).`,
+      reclaimableBytes: 0,
+      requiresClosed: false,
+      safeAutoFix: false,
+      recommendedAction: 'Temporarily disable the extra adblocker on youtube.com / accounts.google.com or rely on Brave Shields'
+    });
+  }
+
   return findings;
 }
 
@@ -629,12 +741,23 @@ async function scanInstalledBrowsers(options = {}) {
     const bid = String(ext.browserId || '').toLowerCase();
     if (!extByBrowser.has(bid)) {
       extByBrowser.set(bid, []);
-      extCounts.set(bid, { total: 0, highRisk: 0 });
+      extCounts.set(bid, { total: 0, highRisk: 0, adblockOverlap: null });
     }
     extByBrowser.get(bid).push(ext);
     const c = extCounts.get(bid);
     c.total++;
-    if (ext.riskLevel === 'high' || ext.risk === 'high') c.highRisk++;
+    const isHigh = ext.riskLevel === 'high' || ext.risk === 'high';
+    if (isHigh) c.highRisk++;
+    const extName = String(ext.name || '');
+    const perms = Array.isArray(ext.flaggedPermissions) ? ext.flaggedPermissions : [];
+    if (
+      bid === 'brave'
+      && /adblock/i.test(extName)
+      && perms.includes('cookies')
+      && !c.adblockOverlap
+    ) {
+      c.adblockOverlap = extName;
+    }
   }
 
   const ledger = configLedger.getSuiteConfigLedger(options.userDataPath);
@@ -656,7 +779,7 @@ async function scanInstalledBrowsers(options = {}) {
     const health = matrix.scoreBrowserFaults(findings);
 
     const managedEntries = browserLedgerEntries.filter(
-      (e) => e.status === 'active' && String(e.target || '').startsWith(`${b.id}:`)
+      (e) => e.status !== 'reverted' && String(e.target || '').startsWith(`${b.id}:`)
     );
 
     results.push({
@@ -710,7 +833,7 @@ async function applySingleItem(browser, def, desiredValue, options = {}) {
     const res = await writeHkcuDword(browser.caps.policyRoot, def.policyKey, desiredValue);
     if (!res.ok) return res;
     if (!skipLedger) {
-      await configLedger.recordLedgerEntry({
+      await configLedger.recordSuiteChange({
         id: ledgerId,
         kind: 'browser_policy',
         target: `${browser.id}:${def.id}`,
@@ -731,7 +854,7 @@ async function applySingleItem(browser, def, desiredValue, options = {}) {
     const res = writeManagedUserJsPref(primaryProfile, def.prefKey, desiredValue);
     if (!res.ok) return res;
     if (!skipLedger) {
-      await configLedger.recordLedgerEntry({
+      await configLedger.recordSuiteChange({
         id: ledgerId,
         kind: 'browser_pref',
         target: `${browser.id}:${def.id}`,
@@ -752,7 +875,7 @@ async function applySingleItem(browser, def, desiredValue, options = {}) {
     const res = writeGeckoPoliciesBundle(browser.exePath, def.policyBundle, remove);
     if (!res.ok) return res;
     if (!skipLedger) {
-      await configLedger.recordLedgerEntry({
+      await configLedger.recordSuiteChange({
         id: ledgerId,
         kind: 'browser_policy',
         target: `${browser.id}:${def.id}`,
@@ -919,9 +1042,13 @@ async function applyBrowserPreset(browserId, preset = 'safe_balanced', options =
         continue;
       }
 
-      const res = await applySingleItem(browser, def, targetVal, { userDataPath: options.userDataPath });
-      if (res.ok) applied.push({ itemId: def.id, label: def.label, value: targetVal });
-      else errors.push({ itemId: def.id, label: def.label, error: res.error });
+      try {
+        const res = await applySingleItem(browser, def, targetVal, { userDataPath: options.userDataPath });
+        if (res.ok) applied.push({ itemId: def.id, label: def.label, value: targetVal });
+        else errors.push({ itemId: def.id, label: def.label, error: res.error });
+      } catch (err) {
+        errors.push({ itemId: def.id, label: def.label, error: err?.message || `Failed to apply ${def.label}.` });
+      }
     }
 
     return {
@@ -964,7 +1091,10 @@ async function fixBrowserFaults(browserId, faultIds = [], options = {}) {
     if (!browser) return { ok: false, error: `Browser not installed: ${browserId}` };
     const procMap = await queryRunningBrowserProcesses([browser.processName]);
     const isRunning = splitMatchingProcesses(browser, procMap).length > 0;
-    if (isRunning) {
+    const allLiveSafePolicyFixes = Array.isArray(faultIds)
+      && faultIds.length > 0
+      && faultIds.every((fid) => String(fid).includes(':policy_fix:'));
+    if (isRunning && !allLiveSafePolicyFixes) {
       return { ok: false, requiresClose: true, error: `${browser.name} is still running. Close it gracefully first.` };
     }
 
@@ -980,6 +1110,19 @@ async function fixBrowserFaults(browserId, faultIds = [], options = {}) {
       } else if (fid.includes(':shader_bloat:gpu')) {
         const res = await applyMaintenanceAction(browser, 'maint_gpu_shader_cache');
         if (res.ok) { freedBytes += res.freedBytes || 0; fixed.push(fid); }
+        else errors.push({ id: fid, error: res.error });
+      } else if (fid.includes(':bloat_cache:code')) {
+        const res = await applyMaintenanceAction(browser, 'maint_code_cache');
+        if (res.ok) { freedBytes += res.freedBytes || 0; fixed.push(fid); }
+        else errors.push({ id: fid, error: res.error });
+      } else if (fid.includes(':policy_fix:')) {
+        const policyKey = fid.split(':').pop();
+        if (!POLICY_AUTO_FIX_ALLOWLIST.has(policyKey) || browser.caps.policySupport !== 'hkcu_full') {
+          errors.push({ id: fid, error: `Refused non-allowlisted policy repair: ${policyKey}` });
+          continue;
+        }
+        const res = await deleteHkcuValueRaw(browser.caps.policyRoot, policyKey);
+        if (res.ok) fixed.push(fid);
         else errors.push({ id: fid, error: res.error });
       } else if (fid.includes(':bloat_cache:sw')) {
         const res = await applyMaintenanceAction(browser, 'maint_service_worker_cache');
@@ -1011,8 +1154,12 @@ async function fixBrowserFaults(browserId, faultIds = [], options = {}) {
           : browser.profilePaths
             .map((p) => path.join(p, 'Preferences'))
             .find((fp) => {
-              if (!fs.existsSync(fp)) return false;
-              return !matrix.validateJsonHealth(fs.readFileSync(fp, 'utf8')).valid;
+              try {
+                if (!fs.existsSync(fp)) return false;
+                return !matrix.validateJsonHealth(fs.readFileSync(fp, 'utf8')).valid;
+              } catch {
+                return false;
+              }
             });
         if (targetFile) {
           const bak = `${targetFile}.corrupt.${Date.now()}.bak`;
@@ -1137,7 +1284,7 @@ async function revertBrowserChanges(browserId, options = {}) {
   const ledger = configLedger.getSuiteConfigLedger(options.userDataPath);
   const targets = (ledger.entries || []).filter(
     (e) => (e.kind === 'browser_policy' || e.kind === 'browser_pref')
-      && e.status === 'active'
+      && e.status !== 'reverted'
       && String(e.target || '').startsWith(`${browserId}:`)
   );
   const reverted = [];
@@ -1153,7 +1300,7 @@ async function revertBrowserChanges(browserId, options = {}) {
 async function revertAllBrowserChanges(options = {}) {
   const ledger = configLedger.getSuiteConfigLedger(options.userDataPath);
   const targets = (ledger.entries || []).filter(
-    (e) => (e.kind === 'browser_policy' || e.kind === 'browser_pref') && e.status === 'active'
+    (e) => (e.kind === 'browser_policy' || e.kind === 'browser_pref') && e.status !== 'reverted'
   );
   const reverted = [];
   const errors = [];

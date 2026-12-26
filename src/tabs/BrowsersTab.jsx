@@ -170,31 +170,50 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
     }));
   }, []);
 
-  const executePreset = useCallback(async (browser, preset, liveSafeOnly = true) => {
+  const executePreset = useCallback(async (browser, preset, liveSafeOnly = true, { skipScan = false } = {}) => {
     setBusyKey(`${browser.id}:preset:${preset}`);
     setStatusNotice(null);
     try {
       if (hasElectronBrowserApi()) {
         const res = await window.electronAPI.applyBrowserPreset(browser.id, preset, { liveSafeOnly });
-        if (!res?.ok && res?.errors?.length) {
-          setStatusNotice({ type: 'error', text: `${browser.name}: ${res.errors[0].error}` });
-        } else {
-          const freed = res?.freedBytes ? ` · ${formatBytes(res.freedBytes)} freed` : '';
-          const deferred = res?.deferred?.length ? ` · ${res.deferred.length} deferred until closed` : '';
+        if (!res?.ok) {
+          const errText = res?.errors?.[0]?.error || res?.error || 'Could not apply preset.';
+          setStatusNotice({ type: 'error', text: `${browser.name}: ${errText}` });
+          pushLog(`[Browsers] Failed applying ${formatPresetLabel(preset)} to ${browser.name}: ${errText}`, 'error');
+          if (!skipScan) await runScan();
+          return { ok: false, error: errText, freedBytes: 0, appliedCount: 0, deferredCount: 0 };
+        }
+        const freed = res?.freedBytes ? ` · ${formatBytes(res.freedBytes)} freed` : '';
+        const deferred = res?.deferred?.length ? ` · ${res.deferred.length} deferred until closed` : '';
+        const appliedCount = res?.applied?.length || 0;
+        if (!skipScan) {
           setStatusNotice({
             type: 'success',
-            text: `Applied ${formatPresetLabel(preset)} to ${browser.name}${freed}${deferred}.`
+            text: `Applied ${formatPresetLabel(preset)} to ${browser.name} (${appliedCount} change(s))${freed}${deferred}.`
           });
-          pushLog(`[Browsers] Applied ${formatPresetLabel(preset)} to ${browser.name}${freed}${deferred}`, 'success');
         }
-        await runScan();
-      } else {
-        applyLocalPresetState(browser.id, preset, !liveSafeOnly || !browser.isRunning);
+        pushLog(`[Browsers] Applied ${formatPresetLabel(preset)} to ${browser.name} (${appliedCount} change(s))${freed}${deferred}`, 'success');
+        if (!skipScan) await runScan();
+        return {
+          ok: true,
+          freedBytes: Number(res?.freedBytes || 0),
+          appliedCount,
+          deferredCount: res?.deferred?.length || 0
+        };
+      }
+      applyLocalPresetState(browser.id, preset, !liveSafeOnly || !browser.isRunning);
+      if (!skipScan) {
         setStatusNotice({
           type: 'success',
           text: `Applied ${formatPresetLabel(preset)} to ${browser.name}.`
         });
       }
+      return { ok: true, freedBytes: 0, appliedCount: 1, deferredCount: 0 };
+    } catch (err) {
+      const msg = err?.message || 'Unexpected error applying browser preset.';
+      setStatusNotice({ type: 'error', text: `${browser.name}: ${msg}` });
+      pushLog(`[Browsers] Error applying ${formatPresetLabel(preset)} to ${browser.name}: ${msg}`, 'error');
+      return { ok: false, error: msg, freedBytes: 0, appliedCount: 0, deferredCount: 0 };
     } finally {
       setBusyKey(null);
     }
@@ -223,6 +242,35 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
     executePreset(browser, preset, false);
   }, [executePreset]);
 
+  const runPresetBatch = useCallback(async (targets, preset) => {
+    if (!targets || targets.length === 0) return;
+    let totalApplied = 0;
+    let totalDeferred = 0;
+    let totalFreed = 0;
+    const failed = [];
+    for (const b of targets) {
+      const r = await executePreset(b, preset, b.isRunning, { skipScan: true });
+      if (r?.ok) {
+        totalApplied += r.appliedCount || 0;
+        totalDeferred += r.deferredCount || 0;
+        totalFreed += r.freedBytes || 0;
+      } else {
+        failed.push(`${b.name}: ${r?.error || 'failed'}`);
+      }
+    }
+    if (hasElectronBrowserApi()) await runScan();
+    if (failed.length > 0) {
+      setStatusNotice({ type: 'error', text: `Failed on ${failed.join(' · ')}` });
+    } else {
+      const freed = totalFreed ? ` · ${formatBytes(totalFreed)} freed` : '';
+      const deferred = totalDeferred ? ` · ${totalDeferred} deferred until closed` : '';
+      setStatusNotice({
+        type: 'success',
+        text: `Applied ${formatPresetLabel(preset)} across ${targets.length} browser(s) (${totalApplied} change(s))${freed}${deferred}.`
+      });
+    }
+  }, [executePreset, runScan]);
+
   const handleRequestApplyAllPreset = useCallback((preset) => {
     const targets = browsers.filter((b) => b.policySupport !== 'maintenance_only' || preset === 'pro');
     if (preset === 'pro') {
@@ -232,8 +280,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
       });
       return;
     }
-    Promise.all(targets.map((b) => executePreset(b, preset, b.isRunning)));
-  }, [browsers, executePreset]);
+    runPresetBatch(targets, preset);
+  }, [browsers, runPresetBatch]);
 
   const handleConfirmProPreview = useCallback(async () => {
     const snap = proPreview;
@@ -256,10 +304,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
     }
 
     const targets = browsers.filter((b) => snap.deltas.some((d) => d.browserId === b.id));
-    for (const b of targets) {
-      await executePreset(b, 'pro', b.isRunning);
-    }
-  }, [proPreview, browsers, executePreset]);
+    await runPresetBatch(targets, 'pro');
+  }, [proPreview, browsers, executePreset, runPresetBatch]);
 
   const handleToggleItem = useCallback(async (browser, item, value) => {
     if (item.requiresClosed && browser.isRunning) {
@@ -310,6 +356,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
           setStatusNotice({ type: 'success', text: `${browser.name}: ${item.label} updated.` });
         }
       }
+    } catch (err) {
+      setStatusNotice({ type: 'error', text: `${browser.name}: ${err?.message || `Failed updating ${item.label}.`}` });
     } finally {
       setBusyKey(null);
     }
@@ -317,7 +365,11 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
 
   const handleFixFaults = useCallback(async (browser, faultIds) => {
     if (!faultIds || faultIds.length === 0) return;
-    if (browser.isRunning) {
+    const allLiveSafe = faultIds.every((fid) => {
+      const match = (browser.findings || []).find((f) => f.id === fid);
+      return match ? !match.requiresClosed : false;
+    });
+    if (browser.isRunning && !allLiveSafe) {
       setRestartPrompt({
         browser,
         kind: 'faults',
@@ -360,10 +412,81 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
         }));
         setStatusNotice({ type: 'success', text: `Repaired ${faultIds.length} issue(s) in ${browser.name}.` });
       }
+    } catch (err) {
+      setStatusNotice({ type: 'error', text: `${browser.name}: ${err?.message || 'Could not complete selected repairs.'}` });
     } finally {
       setBusyKey(null);
     }
   }, [runScan]);
+
+  const totalAutoFixable = useMemo(
+    () => browsers.reduce((acc, b) => acc + Number(b.health?.autoFixableCount || 0), 0),
+    [browsers]
+  );
+
+  const handleAutoFixAll = useCallback(async () => {
+    const withFixes = browsers.filter((b) => (b.findings || []).some((f) => f.safeAutoFix));
+    if (withFixes.length === 0) return;
+    let totalFixed = 0;
+    let totalFreed = 0;
+    const errors = [];
+    const deferredRunning = [];
+
+    setBusyKey('global:autofix');
+    try {
+      for (const b of withFixes) {
+        const fixable = (b.findings || []).filter((f) => f.safeAutoFix);
+        const liveIds = fixable.filter((f) => !f.requiresClosed).map((f) => f.id);
+        const closedIds = fixable.filter((f) => f.requiresClosed).map((f) => f.id);
+        const runIds = b.isRunning ? liveIds : [...liveIds, ...closedIds];
+
+        if (runIds.length > 0) {
+          if (hasElectronBrowserApi()) {
+            const res = await window.electronAPI.fixBrowserFaults(b.id, runIds);
+            if (res?.ok) {
+              totalFixed += res.fixed?.length || 0;
+              totalFreed += Number(res.freedBytes || 0);
+            } else {
+              errors.push(`${b.name}: ${res?.error || 'repair failed'}`);
+            }
+          } else {
+            totalFixed += runIds.length;
+          }
+        }
+        if (b.isRunning && closedIds.length > 0) {
+          deferredRunning.push({ browser: b, faultIds: closedIds });
+        }
+      }
+
+      if (hasElectronBrowserApi()) await runScan();
+      if (errors.length > 0) {
+        setStatusNotice({ type: 'error', text: `Auto-fix errors: ${errors.join(' · ')}` });
+      } else {
+        const freed = totalFreed ? ` · ${formatBytes(totalFreed)} freed` : '';
+        const pending = deferredRunning.length
+          ? ` · ${deferredRunning.length} running browser(s) need close & restart`
+          : '';
+        setStatusNotice({
+          type: 'success',
+          text: `Auto-fixed ${totalFixed} issue(s)${freed}${pending}.`
+        });
+      }
+      if (deferredRunning.length > 0) {
+        const first = deferredRunning[0];
+        setRestartPrompt({
+          browser: first.browser,
+          kind: 'faults',
+          faultIds: first.faultIds,
+          actionLabel: `Repair ${first.faultIds.length} detected fault(s)`,
+          step: 'confirm'
+        });
+      }
+    } catch (err) {
+      setStatusNotice({ type: 'error', text: err?.message || 'Unexpected error during auto-fix.' });
+    } finally {
+      setBusyKey(null);
+    }
+  }, [browsers, runScan]);
 
   const handleRevertBrowser = useCallback(async (browser) => {
     setBusyKey(`${browser.id}:revert`);
@@ -381,6 +504,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
         applyLocalPresetState(browser.id, 'default', false);
         setStatusNotice({ type: 'success', text: `Reverted managed changes for ${browser.name}.` });
       }
+    } catch (err) {
+      setStatusNotice({ type: 'error', text: `${browser.name}: ${err?.message || 'Could not revert changes.'}` });
     } finally {
       setBusyKey(null);
     }
@@ -402,6 +527,8 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
         browsers.forEach((b) => applyLocalPresetState(b.id, 'default', false));
         setStatusNotice({ type: 'success', text: 'Reverted all managed browser changes.' });
       }
+    } catch (err) {
+      setStatusNotice({ type: 'error', text: err?.message || 'Could not revert browser changes.' });
     } finally {
       setBusyKey(null);
     }
@@ -616,6 +743,18 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
             <Zap className="h-3.5 w-3.5" />
             <span>Pro Mode</span>
           </button>
+
+          {totalAutoFixable > 0 && (
+            <button
+              type="button"
+              disabled={loading || Boolean(busyKey)}
+              onClick={handleAutoFixAll}
+              className="inline-flex items-center gap-1.5 rounded-xl border sn-tone-info px-3.5 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider whitespace-nowrap transition hover:brightness-110 cursor-pointer disabled:opacity-45"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span>Auto-Fix All ({totalAutoFixable})</span>
+            </button>
+          )}
 
           {totals.managedChanges > 0 && (
             <button
@@ -855,7 +994,7 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
                     </>
                   )}
 
-                  {faults > 0 && (
+                  {(b.health?.autoFixableCount || 0) > 0 && (
                     <button
                       type="button"
                       disabled={Boolean(busyKey)}
@@ -863,7 +1002,7 @@ export default function BrowsersTab({ onLog, initialSubTab = 'optimizer', subTab
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-mono font-bold uppercase tracking-wider rounded-xl border sn-tone-warn hover:brightness-110 transition cursor-pointer whitespace-nowrap disabled:opacity-45"
                     >
                       <Wrench className="h-3 w-3" />
-                      <span>Fix</span>
+                      <span>Fix ({b.health.autoFixableCount})</span>
                     </button>
                   )}
 
