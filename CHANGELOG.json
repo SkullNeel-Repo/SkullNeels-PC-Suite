@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.6.6",
+      "date": "2026-12-26",
+      "title": "SkullNeel's PC Suite v2.6.6 — Maintenance & Feature Release",
+      "changes": [],
+      "fixes": [
+        "repair preset ledger recording, add auto-fix all, and surface login conflicts"
+      ]
+    },
+    {
       "version": "2.6.5",
       "date": "2026-12-25",
       "title": "SkullNeel's PC Suite v2.6.5 — High-Contrast HUD Text Over Glass",
