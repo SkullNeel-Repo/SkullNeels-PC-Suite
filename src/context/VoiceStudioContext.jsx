@@ -4,6 +4,7 @@ import {
   CUSTOM_PRESETS_STORAGE_KEY,
   VOICE_PRESETS,
   VOICE_FOCUS_MODES,
+  PODCAST_MASTERING_PROFILE,
   RING_BUFFER_PROFILES,
   DEFAULT_VOICE_PREFS,
   sanitizeVoicePrefs,
@@ -160,6 +161,10 @@ export function VoiceStudioProvider({ children, onLog }) {
   const cleanAnalyserRef = useRef(null);
   const inputGainRef = useRef(null);
   const hpNodeRef = useRef(null);
+  const hum50Ref = useRef(null);
+  const hum60Ref = useRef(null);
+  const hum120Ref = useRef(null);
+  const mudCutRef = useRef(null);
   const rnnoiseNodeRef = useRef(null);
   const eqLowRef = useRef(null);
   const eqMidRef = useRef(null);
@@ -893,6 +898,13 @@ export function VoiceStudioProvider({ children, onLog }) {
     if (hpNodeRef.current) {
       hpNodeRef.current.frequency.setTargetAtTime(!activeBypass && prefs.highPassOn ? prefs.highPassHz : 20, t, 0.025);
     }
+    const useHumNotch = !activeBypass && prefs.humFilterOn !== false;
+    if (hum50Ref.current) hum50Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    if (hum60Ref.current) hum60Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    if (hum120Ref.current) hum120Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    if (mudCutRef.current) {
+      mudCutRef.current.gain.setTargetAtTime(!activeBypass && prefs.eqOn ? PODCAST_MASTERING_PROFILE.mudCutDb : 0, t, 0.025);
+    }
     if (eqLowRef.current && eqMidRef.current && eqHighRef.current) {
       eqLowRef.current.gain.setTargetAtTime(!activeBypass && prefs.eqOn ? prefs.eqLowDb : 0, t, 0.025);
       eqMidRef.current.gain.setTargetAtTime(!activeBypass && prefs.eqOn ? prefs.eqMidDb : 0, t, 0.025);
@@ -1013,6 +1025,10 @@ export function VoiceStudioProvider({ children, onLog }) {
     cleanAnalyserRef.current = null;
     inputGainRef.current = null;
     hpNodeRef.current = null;
+    hum50Ref.current = null;
+    hum60Ref.current = null;
+    hum120Ref.current = null;
+    mudCutRef.current = null;
     eqLowRef.current = null;
     eqMidRef.current = null;
     eqHighRef.current = null;
@@ -1189,6 +1205,30 @@ export function VoiceStudioProvider({ children, onLog }) {
       hp.Q.value = 0.707;
       hpNodeRef.current = hp;
 
+      // Surgical 50/60/120 Hz ground-hum notch filters (eliminates buzzing with zero vocal coloration)
+      const useHumInit = curPrefs.humFilterOn !== false;
+      const makeHumNotch = (freq) => {
+        const n = ctx.createBiquadFilter();
+        n.type = 'notch';
+        n.frequency.value = freq;
+        n.Q.value = useHumInit ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001;
+        return n;
+      };
+      const hum50 = makeHumNotch(PODCAST_MASTERING_PROFILE.humNotchHz[0]);
+      const hum60 = makeHumNotch(PODCAST_MASTERING_PROFILE.humNotchHz[1]);
+      const hum120 = makeHumNotch(PODCAST_MASTERING_PROFILE.humNotchHz[2]);
+      hum50Ref.current = hum50;
+      hum60Ref.current = hum60;
+      hum120Ref.current = hum120;
+
+      // Light mud cut at 280 Hz keeps voice clear and podcast-crisp without thinning chest tone
+      const mudCut = ctx.createBiquadFilter();
+      mudCut.type = 'peaking';
+      mudCut.frequency.value = PODCAST_MASTERING_PROFILE.mudCutHz;
+      mudCut.Q.value = PODCAST_MASTERING_PROFILE.mudCutQ;
+      mudCut.gain.value = curPrefs.eqOn ? PODCAST_MASTERING_PROFILE.mudCutDb : 0;
+      mudCutRef.current = mudCut;
+
       // Optional dedicated AudioWorklet RNNoise WASM processor (zero allocations on audio thread)
       let rnnoiseNode = null;
       if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
@@ -1276,8 +1316,8 @@ export function VoiceStudioProvider({ children, onLog }) {
 
       const eqMid = ctx.createBiquadFilter();
       eqMid.type = 'peaking';
-      eqMid.frequency.value = 1800;
-      eqMid.Q.value = 1.0;
+      eqMid.frequency.value = PODCAST_MASTERING_PROFILE.presenceHz;
+      eqMid.Q.value = PODCAST_MASTERING_PROFILE.presenceQ;
       eqMid.gain.value = curPrefs.eqOn ? curPrefs.eqMidDb : 0;
       eqMidRef.current = eqMid;
 
@@ -1322,15 +1362,19 @@ export function VoiceStudioProvider({ children, onLog }) {
       const bridgeDest = ctx.createMediaStreamDestination();
       bridgeDestRef.current = bridgeDest;
 
-      // Connect graph cleanly
+      // Connect graph cleanly: inputGain -> HPF -> 50/60/120 Hz hum notches -> RNNoise -> mud cut -> EQ -> de-esser -> soft gate -> true-peak ceiling
       source.connect(inputGain);
       inputGain.connect(hp);
+      hp.connect(hum50);
+      hum50.connect(hum60);
+      hum60.connect(hum120);
       if (rnnoiseNode) {
-        hp.connect(rnnoiseNode);
-        rnnoiseNode.connect(eqLow);
+        hum120.connect(rnnoiseNode);
+        rnnoiseNode.connect(mudCut);
       } else {
-        hp.connect(eqLow);
+        hum120.connect(mudCut);
       }
+      mudCut.connect(eqLow);
       eqLow.connect(eqMid);
       eqMid.connect(eqHigh);
       eqHigh.connect(deEsser);

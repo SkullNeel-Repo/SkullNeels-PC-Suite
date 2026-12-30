@@ -30,6 +30,8 @@ const LOW_LPF_ALPHA = 0.031; // ~240 Hz 1-pole low-band tracker @ 48 kHz (chest 
 const LEVELER_TARGET_RMS = 0.1585; // -16 dBFS target vocal level
 const LEVELER_MIN_GAIN = 0.75; // -2.5 dB max cut (prevents bass pumping)
 const LEVELER_MAX_GAIN = 1.45; // +3.2 dB max boost (keeps natural dynamics)
+const VAD_HANG_FRAMES = 18; // 180 ms hold @ 10 ms/frame — eliminates mid-word chop & breathing tails
+const MAX_ACTIVE_VOWEL_MIX = 0.72; // Cap denoising on active vowels so natural timbre stays intact
 
 const LATENCY_PROFILES = {
   ultra_low: { prefillSamples: FRAME_SIZE, maxQueuedSamples: FRAME_SIZE * 2, label: 'Ultra-Low (10 ms)' },
@@ -91,6 +93,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.lastVadReportAt = 0;
     this.lastStatsReportAt = 0;
     this.lastVad = 0;
+    this.vadHangRemaining = 0;
     this.procCount = 0;
     this.procUsSum = 0;
     this.procUsPeak = 0;
@@ -253,15 +256,26 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const vad = this.wasmExports.j(this.state, this.outPtr, this.inPtr);
     this.lastVad = vad;
 
-    // VAD-guided adaptive wet/dry mix preserves speaker's natural timbre during speech
+    // 180 ms VAD hangtime hysteresis prevents snapping shut mid-word or causing breathing tails
+    if (vad >= 0.45) {
+      this.vadHangRemaining = VAD_HANG_FRAMES;
+    } else if (this.vadHangRemaining > 0) {
+      this.vadHangRemaining -= 1;
+    }
+    const isSpeechActive = vad >= 0.45 || this.vadHangRemaining > 0;
+
+    // VAD-guided adaptive wet/dry mix preserves speaker's natural timbre during speech (no robotic thinning)
     let targetMix = this.strength;
     if (this.toneGuardOn && this.tonePreserve > 0.001) {
-      const speechFactor = Math.max(0, Math.min(1, (vad - 0.2) / 0.45));
-      const maxRetain = this.tonePreserve * 0.42;
+      const speechFactor = isSpeechActive ? Math.max(0.55, Math.min(1, (vad - 0.15) / 0.45)) : 0;
+      const maxRetain = this.tonePreserve * 0.44;
       targetMix = this.strength * (1.0 - maxRetain * speechFactor);
+      if (isSpeechActive && targetMix > MAX_ACTIVE_VOWEL_MIX) {
+        targetMix = MAX_ACTIVE_VOWEL_MIX;
+      }
     }
-    // Smooth attack (retains voice quickly) and gentle release (zero pumping in pauses)
-    const smoothRate = targetMix < this.smoothedMix ? 0.35 : 0.14;
+    // Smooth attack (protects voice onset) and gentle release (zero pumping/breathing in pauses)
+    const smoothRate = targetMix < this.smoothedMix ? 0.28 : (isSpeechActive ? 0.08 : 0.06);
     this.smoothedMix += (targetMix - this.smoothedMix) * smoothRate;
     const mix = this.smoothedMix;
     const dryMix = 1.0 - mix;

@@ -1001,6 +1001,59 @@ test('Pillar 3: verifyBridgeLoopback sends tone to bridge output, reads exact pa
   }
 });
 
+test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural vowel band, 180 ms VAD hangtime, zero allocs', async () => {
+  const { PODCAST_MASTERING_PROFILE, computeBiquadMagnitudeDb, DEFAULT_VOICE_PREFS, sanitizeVoicePrefs } = await loadDspMath();
+  const root = path.join(__dirname, '..');
+  const sr = 48000;
+
+  assert.equal(DEFAULT_VOICE_PREFS.humFilterOn, true);
+  assert.equal(DEFAULT_VOICE_PREFS.highPassHz, 80);
+  assert.equal(sanitizeVoicePrefs({}).humFilterOn, true);
+  assert.equal(sanitizeVoicePrefs({ humFilterOn: false }).humFilterOn, false);
+
+  // 1. Surgical 50/60/120 Hz hum notch rejection >= 18 dB at exact hum frequencies
+  for (const hz of PODCAST_MASTERING_PROFILE.humNotchHz) {
+    const attenDb = computeBiquadMagnitudeDb('notch', hz, PODCAST_MASTERING_PROFILE.humNotchQ, 0, sr, hz);
+    assert.ok(attenDb <= -18, `expected ${hz} Hz notch attenuation <= -18 dB, got ${attenDb.toFixed(2)} dB`);
+  }
+
+  // 2. Natural vowel core (500 Hz & 1000 Hz) stays within +-1.5 dB of flat across full chain
+  const totalChainDb = (f) => (
+    computeBiquadMagnitudeDb('highpass', PODCAST_MASTERING_PROFILE.hpHz, 0.707, 0, sr, f) +
+    computeBiquadMagnitudeDb('notch', 50, PODCAST_MASTERING_PROFILE.humNotchQ, 0, sr, f) +
+    computeBiquadMagnitudeDb('notch', 60, PODCAST_MASTERING_PROFILE.humNotchQ, 0, sr, f) +
+    computeBiquadMagnitudeDb('notch', 120, PODCAST_MASTERING_PROFILE.humNotchQ, 0, sr, f) +
+    computeBiquadMagnitudeDb('peaking', PODCAST_MASTERING_PROFILE.mudCutHz, PODCAST_MASTERING_PROFILE.mudCutQ, PODCAST_MASTERING_PROFILE.mudCutDb, sr, f) +
+    computeBiquadMagnitudeDb('peaking', PODCAST_MASTERING_PROFILE.presenceHz, PODCAST_MASTERING_PROFILE.presenceQ, PODCAST_MASTERING_PROFILE.presenceDb, sr, f) +
+    computeBiquadMagnitudeDb('peaking', PODCAST_MASTERING_PROFILE.deEsserHz, PODCAST_MASTERING_PROFILE.deEsserQ, PODCAST_MASTERING_PROFILE.deEsserDb, sr, f)
+  );
+  assert.ok(Math.abs(totalChainDb(500)) <= 1.5, `500 Hz vowel band drifted: ${totalChainDb(500).toFixed(2)} dB`);
+  assert.ok(Math.abs(totalChainDb(1000)) <= 1.5, `1000 Hz vowel band drifted: ${totalChainDb(1000).toFixed(2)} dB`);
+
+  // 3. Mud cut clears boxiness around 280 Hz & presence lifts speech clarity around 3200 Hz
+  const mud = totalChainDb(280);
+  const pres = totalChainDb(3200);
+  assert.ok(mud <= -1.0 && mud >= -2.0, `expected 280 Hz mud cut in [-2.0, -1.0], got ${mud.toFixed(2)} dB`);
+  assert.ok(pres >= 0.8 && pres <= 1.6, `expected 3200 Hz presence in [0.8, 1.6], got ${pres.toFixed(2)} dB`);
+
+  // 4. Worklet implements 180 ms VAD hangtime, vowel suppression cap (0.72), and zero allocations inside process()
+  const workletSrc = fs.readFileSync(path.join(root, 'public', 'rnnoise-worklet.js'), 'utf8');
+  assert.match(workletSrc, /const VAD_HANG_FRAMES = 18;/);
+  assert.match(workletSrc, /const MAX_ACTIVE_VOWEL_MIX = 0\.72;/);
+  const processMatch = workletSrc.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(processMatch, 'process() method must exist');
+  assert.equal(/\bnew\s+/.test(processMatch[0]), false, 'process() must perform zero heap allocations');
+
+  // 5. Context wires & cleanly tears down all 3 hum notches + mud cut
+  const ctxSrc = fs.readFileSync(path.join(root, 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  assert.match(ctxSrc, /hp\.connect\(hum50\);/);
+  assert.match(ctxSrc, /hum50\.connect\(hum60\);/);
+  assert.match(ctxSrc, /hum60\.connect\(hum120\);/);
+  assert.match(ctxSrc, /mudCut\.connect\(eqLow\);/);
+  assert.match(ctxSrc, /hum50Ref\.current = null;/);
+  assert.match(ctxSrc, /mudCutRef\.current = null;/);
+});
+
 
 
 

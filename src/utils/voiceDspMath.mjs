@@ -83,6 +83,64 @@ const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
 const VALID_LATENCY_PROFILES = new Set(RING_BUFFER_PROFILES.map((p) => p.id));
 
+export const PODCAST_MASTERING_PROFILE = Object.freeze({
+  hpHz: 80,
+  humNotchHz: Object.freeze([50, 60, 120]),
+  humNotchQ: 10,
+  mudCutHz: 280,
+  mudCutDb: -1.5,
+  mudCutQ: 1.2,
+  presenceHz: 3200,
+  presenceDb: 1.2,
+  presenceQ: 1.0,
+  deEsserHz: 6500,
+  deEsserDb: -3.5,
+  deEsserQ: 2.2,
+  limiterThresholdDb: -0.8,
+  limiterRatio: 20
+});
+
+/**
+ * Pure analytical RBJ Audio EQ Cookbook biquad magnitude response (dB) for DSP verification tests.
+ */
+export function computeBiquadMagnitudeDb(type, freqHz, q, gainDb, sampleRate, testFreqHz) {
+  const sr = Number(sampleRate) || 48000;
+  const f0 = Math.max(10, Math.min(sr * 0.49, Number(freqHz) || 1000));
+  const fTest = Math.max(1, Math.min(sr * 0.499, Number(testFreqHz) || 1000));
+  const Q = Math.max(0.1, Number(q) || 0.707);
+  const A = Math.pow(10, (Number(gainDb) || 0) / 40);
+  const w0 = (2 * Math.PI * f0) / sr;
+  const cosw0 = Math.cos(w0);
+  const sinw0 = Math.sin(w0);
+  const alpha = sinw0 / (2 * Q);
+
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+  if (type === 'notch') {
+    b0 = 1; b1 = -2 * cosw0; b2 = 1;
+    a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+  } else if (type === 'highpass') {
+    b0 = (1 + cosw0) / 2; b1 = -(1 + cosw0); b2 = (1 + cosw0) / 2;
+    a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+  } else if (type === 'peaking') {
+    b0 = 1 + alpha * A; b1 = -2 * cosw0; b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A; a1 = -2 * cosw0; a2 = 1 - alpha / A;
+  } else {
+    return 0;
+  }
+
+  const w = (2 * Math.PI * fTest) / sr;
+  const cosw = Math.cos(w);
+  const sinw = Math.sin(w);
+  const cos2w = Math.cos(2 * w);
+  const sin2w = Math.sin(2 * w);
+  const numR = b0 + b1 * cosw + b2 * cos2w;
+  const numI = -(b1 * sinw + b2 * sin2w);
+  const denR = a0 + a1 * cosw + a2 * cos2w;
+  const denI = -(a1 * sinw + a2 * sin2w);
+  const mag = Math.sqrt((numR * numR + numI * numI) / Math.max(1e-18, denR * denR + denI * denI));
+  return 20 * Math.log10(Math.max(1e-9, mag));
+}
+
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'balanced',
   voiceFocusMode: 'balanced', // 'gentle' | 'balanced' | 'strong'
@@ -97,14 +155,15 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   inputGainDb: 0,
   limiterOn: true,
   highPassOn: true,
-  highPassHz: 85,
+  highPassHz: PODCAST_MASTERING_PROFILE.hpHz,
+  humFilterOn: true, // Surgical 50/60/120 Hz notch filters eliminate electrical buzzing with zero vocal coloration
   eqOn: true,
   eqLowDb: 0,
-  eqMidDb: 1.0,
-  eqHighDb: 1.0,
+  eqMidDb: PODCAST_MASTERING_PROFILE.presenceDb,
+  eqHighDb: 0.5,
   deEsserOn: true,
-  deEsserDb: -4,
-  noiseGateOn: false,
+  deEsserDb: PODCAST_MASTERING_PROFILE.deEsserDb,
+  noiseGateOn: false, // Off by default when RNNoise is active; gentle soft expander (-6 dB floor) prevents chopping quiet speech
   gateThresholdDb: -60,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: true, // Auto output voice-leak protection when OS loopback ref is unavailable
@@ -152,6 +211,7 @@ export function sanitizeVoicePrefs(raw) {
     limiterOn: typeof raw.limiterOn === 'boolean' ? raw.limiterOn : true,
     highPassOn: typeof raw.highPassOn === 'boolean' ? raw.highPassOn : true,
     highPassHz: clampInt(raw.highPassHz, 40, 180, DEFAULT_VOICE_PREFS.highPassHz),
+    humFilterOn: typeof raw.humFilterOn === 'boolean' ? raw.humFilterOn : DEFAULT_VOICE_PREFS.humFilterOn,
     eqOn: typeof raw.eqOn === 'boolean' ? raw.eqOn : true,
     eqLowDb: clampFloat(raw.eqLowDb, -12, 12, DEFAULT_VOICE_PREFS.eqLowDb),
     eqMidDb: clampFloat(raw.eqMidDb, -12, 12, DEFAULT_VOICE_PREFS.eqMidDb),
