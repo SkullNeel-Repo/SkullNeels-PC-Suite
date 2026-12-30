@@ -625,16 +625,31 @@ export default function VoiceInputStudioPanel() {
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={!isActive || recording}
-              onClick={() => recordSideBySideSample?.()}
-              title={isActive ? 'Record a quick sample to compare raw vs cleaned voice' : 'Start Auto Studio first to test your mic'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${btnCls}`}
-            >
-              <Mic className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
-              {recording ? 'Testing...' : 'Test My Mic (3s)'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                title="Keep OFF for headsets/headphones so game or Discord audio never ducks or eats your words. Turn ON only if using open speakers."
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer whitespace-nowrap ${btnCls}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs.echoCancel)}
+                  onChange={(e) => updatePrefs({ echoCancel: e.target.checked })}
+                  className="accent-[var(--th-accent)] cursor-pointer"
+                />
+                Echo Cancel (Speakers)
+              </label>
+
+              <button
+                type="button"
+                disabled={!isActive || recording}
+                onClick={() => recordSideBySideSample?.()}
+                title={isActive ? 'Record a quick sample to compare raw vs cleaned voice' : 'Start Auto Studio first to test your mic'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${btnCls}`}
+              >
+                <Mic className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+                {recording ? 'Testing...' : 'Test My Mic (3s)'}
+              </button>
+            </div>
           </div>
 
           {/* Minimal Waveform / Spectrum Canvas */}

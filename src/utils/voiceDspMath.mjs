@@ -166,7 +166,7 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   noiseGateOn: false, // Off by default when RNNoise is active; gentle soft expander (-6 dB floor) prevents chopping quiet speech
   gateThresholdDb: -60,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
-  echoCancel: true, // Auto output voice-leak protection when OS loopback ref is unavailable
+  echoCancel: false, // Off by default for headsets so Chromium AEC never ducks/eats words during game/call audio
   autoGain: false,
   selectedDeviceId: '',
   selectedDeviceLabel: '',
@@ -221,7 +221,7 @@ export function sanitizeVoicePrefs(raw) {
     noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
     gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
     webrtcNs: typeof raw.webrtcNs === 'boolean' ? raw.webrtcNs : false,
-    echoCancel: typeof raw.echoCancel === 'boolean' ? raw.echoCancel : true,
+    echoCancel: typeof raw.echoCancel === 'boolean' ? raw.echoCancel : DEFAULT_VOICE_PREFS.echoCancel,
     autoGain: typeof raw.autoGain === 'boolean' ? raw.autoGain : false,
     selectedDeviceId: typeof raw.selectedDeviceId === 'string' ? raw.selectedDeviceId : '',
     selectedDeviceLabel: typeof raw.selectedDeviceLabel === 'string' ? raw.selectedDeviceLabel.slice(0, 120) : '',

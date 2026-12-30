@@ -34,9 +34,9 @@ const VAD_HANG_FRAMES = 18; // 180 ms hold @ 10 ms/frame — eliminates mid-word
 const MAX_ACTIVE_VOWEL_MIX = 0.72; // Cap denoising on active vowels so natural timbre stays intact
 
 const LATENCY_PROFILES = {
-  ultra_low: { prefillSamples: FRAME_SIZE, maxQueuedSamples: FRAME_SIZE * 2, label: 'Ultra-Low (10 ms)' },
-  balanced: { prefillSamples: FRAME_SIZE * 2, maxQueuedSamples: FRAME_SIZE * 4, label: 'Gaming Smooth (20 ms)' },
-  safe_burst: { prefillSamples: FRAME_SIZE * 3, maxQueuedSamples: FRAME_SIZE * 6, label: 'Heavy AAA (30 ms)' }
+  ultra_low: { prefillSamples: FRAME_SIZE * 2, maxQueuedSamples: FRAME_SIZE * 4, label: 'Ultra-Low (20 ms)' },
+  balanced: { prefillSamples: FRAME_SIZE * 3, maxQueuedSamples: FRAME_SIZE * 6, label: 'Gaming Smooth (30 ms)' },
+  safe_burst: { prefillSamples: FRAME_SIZE * 4, maxQueuedSamples: FRAME_SIZE * 8, label: 'Heavy AAA (40 ms)' }
 };
 
 function getClockMs() {
@@ -82,6 +82,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.outCount = 0;
     this.primed = false;
     this.lastOutSample = 0;
+    this.fadeInRemaining = 0;
+    this.fadeFromSample = 0;
 
     // 1-pole low-band trackers for honest voice tone preservation measurement
     this.dryLowLp = 0;
@@ -402,9 +404,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this._processOneFrame();
     }
 
-    // 4. Trim runaway output ring buffer cleanly if audio callback stalled briefly
+    // 4. Trim runaway output ring buffer cleanly with crossfade (zero clicks or eaten syllables)
     if (this.outCount > this.maxQueuedSamples) {
       const drop = this.outCount - this.prefillSamples;
+      this.fadeFromSample = this.lastOutSample;
+      this.fadeInRemaining = 128;
       this.outRead = (this.outRead + drop) & BUF_MASK;
       this.outCount -= drop;
       this.overruns += 1;
@@ -413,12 +417,19 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     // 5. Prime up to configured target before switching to queued wet output
     if (!this.primed && this.outCount >= this.prefillSamples) {
       this.primed = true;
+      this.fadeFromSample = this.lastOutSample;
+      this.fadeInRemaining = 128;
     }
 
     if (this.primed && this.outCount >= n) {
       let outRd = this.outRead;
       for (let i = 0; i < n; i += 1) {
-        const s = outBuf[outRd];
+        let s = outBuf[outRd];
+        if (this.fadeInRemaining > 0) {
+          const alpha = (128 - this.fadeInRemaining) / 128;
+          s = this.fadeFromSample * (1 - alpha) + s * alpha;
+          this.fadeInRemaining -= 1;
+        }
         output[i] = s;
         outRd = (outRd + 1) & BUF_MASK;
       }
@@ -431,14 +442,17 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       }
       this.lastOutSample = output[n - 1];
     } else {
-      // Transient gaming underrun: smooth exponential tail decay avoids audible crackle/zipper
+      // Zero-dropout underrun safety net: smoothly crossfade into live dry input (never eat words!)
       this.underruns += 1;
-      let s = this.lastOutSample;
+      this.primed = false;
+      const fromS = this.lastOutSample;
+      const invN = 1 / n;
       for (let i = 0; i < n; i += 1) {
-        s *= 0.92;
-        output[i] = s;
+        const dry = this._applyTonePreservingGain(input[i]);
+        const alpha = i * invN;
+        output[i] = fromS * (1 - alpha) + dry * alpha;
       }
-      this.lastOutSample = s;
+      this.lastOutSample = output[n - 1];
     }
 
     const elapsedUs = (getClockMs() - t0) * 1000;

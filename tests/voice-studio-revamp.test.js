@@ -1054,6 +1054,27 @@ test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural v
   assert.match(ctxSrc, /mudCutRef\.current = null;/);
 });
 
+test('Zero-dropout underrun crossfade & headset-safe echoCancel default prevent eaten words', async () => {
+  const { DEFAULT_VOICE_PREFS, sanitizeVoicePrefs } = await loadDspMath();
+  const root = path.join(__dirname, '..');
+
+  assert.equal(DEFAULT_VOICE_PREFS.echoCancel, false);
+  assert.equal(sanitizeVoicePrefs({}).echoCancel, false);
+  assert.equal(sanitizeVoicePrefs({ echoCancel: true }).echoCancel, true);
+
+  const workletSrc = fs.readFileSync(path.join(root, 'public', 'rnnoise-worklet.js'), 'utf8');
+  assert.equal(/s \*= 0\.92;/.test(workletSrc), false, 'Underrun must NEVER decay live voice to silence');
+  assert.match(workletSrc, /balanced:\s*\{\s*prefillSamples:\s*FRAME_SIZE \* 3,\s*maxQueuedSamples:\s*FRAME_SIZE \* 6/);
+  assert.match(workletSrc, /this\.primed = false;/);
+  assert.match(workletSrc, /const dry = this\._applyTonePreservingGain\(input\[i\]\);/);
+  assert.match(workletSrc, /this\.fadeInRemaining = 128;/);
+  const processMatch = workletSrc.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(processMatch && !/\bnew\s+/.test(processMatch[0]), 'process() must stay allocation-free');
+
+  const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
+  assert.match(panelSrc, /Echo Cancel \(Speakers\)/);
+});
+
 
 
 
