@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
 import { getCleanVirtualBridgeOutputs } from '../../utils/webGpuVoiceEngine.mjs';
 
 export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
