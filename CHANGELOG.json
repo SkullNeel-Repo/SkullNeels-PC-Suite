@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.8",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.8 — Auto-Armed Discord Bridge, Voice Focus & Live Mic Recovery",
+      "changes": [
+        "Auto-armed the Discord virtual bridge by default (bridgeAutoOn: true) so cleaned 48 kHz voice streams immediately to Voicemeeter Input / CABLE Input when Start Auto Studio runs, with safety checks preventing accidental speaker feedback.",
+        "Added 3-mode Voice Focus selector (Gentle / Balanced / Strong) pairing RNNoise WASM strength, tone preservation, and high-pass cutoffs (75 / 85 / 95 Hz); automatically bypassed when NVIDIA Broadcast or AMD Noise Suppression is already active.",
+        "Added one-click Auto-Find Live Mic recovery when the active mic stays silent (-90 dB), plus a one-click Test My Mic (3s) button right in the Voice Studio panel.",
+        "Verified live Electron 45 sink routing (setSinkId, 48 kHz live MediaStreamDestination track, unmuted playback) and added the Verify Voice Pipeline test suite across Rig A and Rig B device matrices."
+      ],
+      "fixes": [
+        "Fixed sanitizeVoicePrefs() hardcoding rnnoiseOn: false, which blocked RNNoise noise suppression even after toggling it on.",
+        "Turned autoLevelOn off by default and set default inputGainDb and eqLowDb to 0 dB so manual Gain sweeps stay strictly linear below the -0.8 dBFS ceiling with zero bass pumping."
+      ]
+    },
+    {
       "version": "2.8.7",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.7 — Clean Bridge Pairing, RNNoise Voice Focus & Zero Bass Pumping",
