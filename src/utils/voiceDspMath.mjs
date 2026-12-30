@@ -104,8 +104,8 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   eqHighDb: 1.0,
   deEsserOn: true,
   deEsserDb: -4,
-  noiseGateOn: true,
-  gateThresholdDb: -48,
+  noiseGateOn: false,
+  gateThresholdDb: -60,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: true, // Auto output voice-leak protection when OS loopback ref is unavailable
   autoGain: false,
@@ -158,7 +158,7 @@ export function sanitizeVoicePrefs(raw) {
     eqHighDb: clampFloat(raw.eqHighDb, -12, 12, DEFAULT_VOICE_PREFS.eqHighDb),
     deEsserOn: typeof raw.deEsserOn === 'boolean' ? raw.deEsserOn : true,
     deEsserDb: clampFloat(raw.deEsserDb, -12, 0, DEFAULT_VOICE_PREFS.deEsserDb),
-    noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : true,
+    noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
     gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
     webrtcNs: typeof raw.webrtcNs === 'boolean' ? raw.webrtcNs : false,
     echoCancel: typeof raw.echoCancel === 'boolean' ? raw.echoCancel : true,
@@ -191,6 +191,37 @@ export function dbToGain(db) {
 export function rmsToDb(rms) {
   if (!Number.isFinite(rms) || rms <= 0.00001) return -90;
   return Math.max(-90, Math.min(0, 20 * Math.log10(rms)));
+}
+
+/**
+ * Computes the smooth target linear gain for the post-denoise gate / soft expander.
+ * - bypassAll: always 1.0
+ * - rnnoiseActive && !noiseGateOn: gentle soft expander from 1.0 above threshold down to 0.5 (-6 dB) floor
+ * - noiseGateOn (with or without RNNoise): standard gate with 0.15 (-16 dB) floor so quiet speech is never crushed
+ * - !rnnoiseActive && !noiseGateOn: always 1.0
+ */
+export function computeGateTargetGain(rawDb, {
+  noiseGateOn = false,
+  gateThresholdDb = DEFAULT_VOICE_PREFS.gateThresholdDb,
+  bypassAll = false,
+  rnnoiseActive = false
+} = {}) {
+  if (bypassAll) return 1.0;
+  const db = Number.isFinite(rawDb) ? rawDb : -90;
+  const thresh = Number.isFinite(gateThresholdDb) ? gateThresholdDb : DEFAULT_VOICE_PREFS.gateThresholdDb;
+
+  if (rnnoiseActive && !noiseGateOn) {
+    if (db >= thresh) return 1.0;
+    const kneeDb = 18;
+    const t = Math.max(0, Math.min(1, (db - (thresh - kneeDb)) / kneeDb));
+    return 0.5 + 0.5 * t;
+  }
+
+  if (noiseGateOn) {
+    return db >= thresh ? 1.0 : 0.15;
+  }
+
+  return 1.0;
 }
 
 /**

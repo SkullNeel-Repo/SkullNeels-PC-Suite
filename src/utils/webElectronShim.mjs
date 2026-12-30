@@ -3526,6 +3526,8 @@ export function createWebElectronAPI() {
           sampleRateHz: 48000,
           source: 'preview'
         },
+        voicemeeterRunning: Boolean(st.voicemeeterRunning),
+        voicemeeterExePath: '',
         micChecks: [
           {
             id: 'comms_ducking',
@@ -3641,6 +3643,7 @@ export function createWebElectronAPI() {
       st.duckingOriginal = null;
       return { ok: true, value: st.ducking };
     },
+    launchVoicemeeter: async () => ({ ok: false, error: 'Voicemeeter launch is unavailable in web preview.' }),
     setVoiceStudioActive: async (active) => ({ ok: true, active: Boolean(active) }),
     setVoiceStudioHotkeys: async (enabled) => ({ ok: true, enabled: Boolean(enabled) }),
     onVoiceStudioHotkey: () => () => {},

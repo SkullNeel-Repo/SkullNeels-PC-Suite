@@ -6,20 +6,21 @@ import {
   ShieldCheck,
   CheckCircle2,
   AlertTriangle,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Play
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
 
 /**
- * Dedicated 1-click VB-Audio Voicemeeter / standalone VB-CABLE installer helper card
- * for the Voice Input Studio fallback section.
+ * Dedicated 1-click VB-CABLE (recommended passive direct wire) / VB-Audio Voicemeeter
+ * (optional mixer) installer helper card for the Voice Input Studio fallback section.
  *
  * Anti-cheat & security invariants:
  *  - Zero custom kernel drivers (.sys) bundled inside SkullNeel's PC Suite
  *  - Zero %TEMP% elevated script execution
- *  - Voicemeeter installs strictly via allowlisted official Winget ID `VB-Audio.Voicemeeter`
  *  - Standalone VB-CABLE opens strictly `https://vb-audio.com/Cable/`
+ *  - Voicemeeter installs strictly via allowlisted official Winget ID `VB-Audio.Voicemeeter`
  */
 export default function VirtualBridgeInstallerCard({ compact = false }) {
   const { theme } = useTheme();
@@ -28,6 +29,8 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
   const {
     autoVoiceRoute,
     virtualCableOutputs,
+    voicemeeterRunning,
+    launchVoicemeeter,
     bridgeInstallState,
     bridgeInstallPct,
     bridgeInstallNote,
@@ -64,7 +67,7 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-bold">
             <Radio className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-            <span>1-Click Virtual Bridge Installer (Voicemeeter / VB-CABLE)</span>
+            <span>Virtual Audio Bridge (VB-CABLE / Voicemeeter)</span>
             <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold ${
               isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-emerald-500/12 border-emerald-400/30 text-emerald-300'
             }`}>
@@ -74,8 +77,8 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
           </div>
           <p className="text-[12px] leading-relaxed" style={{ color: mutedColor }}>
             {hasCable
-              ? `Detected ${virtualCableOutputs.map((c) => c.label).join(', ')}. You can reinstall or switch bridges below anytime.`
-              : 'No NVIDIA Broadcast or AMD Noise Suppression virtual mic was detected. Add a free WHQL-signed virtual audio bridge so Discord can select your cleaned Voice Studio mic.'}
+              ? `Detected ${virtualCableOutputs.map((c) => c.label).join(', ')}. VB-CABLE is recommended for zero-setup direct routing.`
+              : 'No NVIDIA Broadcast or AMD Noise Suppression virtual mic was detected. Add VB-CABLE (recommended passive direct wire: CABLE Input → CABLE Output, zero mixer app required) so Discord receives your cleaned mic.'}
           </p>
         </div>
 
@@ -102,32 +105,94 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
         </div>
       </div>
 
-      {/* Two-Option Installer Grid */}
+      {/* Two-Option Installer Grid: VB-CABLE Primary, Voicemeeter Optional */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* Option 1: 1-Click Winget Install for VB-Audio Voicemeeter */}
+        {/* Option 1 (Primary): Standalone VB-CABLE (Passive Direct Wire) */}
         <div className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${tileCls}`}>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-bold">VB-CABLE (Standalone)</span>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase border ${
+                hasVbCable
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
+                  : 'bg-[var(--th-accent)]/15 text-[var(--th-accent)] border-[var(--th-accent)]/35'
+              }`}>
+                {hasVbCable ? 'Detected · Direct Wire' : 'Recommended (Direct Wire)'}
+              </span>
+            </div>
+            <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Passive direct wire (<strong>CABLE Input → CABLE Output</strong>) — no mixer app needed, always active. Opens VB-Audio&apos;s official page; install it, then click Re-Scan Devices.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openVbCableUrl}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--th-accent)] text-slate-950 text-[12px] font-semibold cursor-pointer hover:opacity-95 transition-opacity"
+          >
+            {hasVbCable ? 'VB-CABLE Portal (Reinstall)' : 'Get Recommended VB-CABLE'}
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Option 2 (Optional Alternative): VB-Audio Voicemeeter */}
+        <div className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${tileCls}`}>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-bold">VB-Audio Voicemeeter</span>
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase border ${
                 hasVoicemeeter
                   ? 'bg-emerald-500/15 text-emerald-400 border-emerald-400/35'
                   : needsRescanAfterInstall
                     ? 'bg-amber-500/15 text-amber-400 border-amber-400/35'
-                    : 'bg-[var(--th-accent)]/15 text-[var(--th-accent)] border-[var(--th-accent)]/35'
+                    : isLight ? 'bg-slate-100 border-slate-200 text-slate-600' : 'bg-white/[0.06] border-white/15 text-slate-300'
               }`}>
-                {hasVoicemeeter ? 'Detected' : needsRescanAfterInstall ? 'Reboot / Re-Scan' : 'Recommended · 1-Click'}
+                {hasVoicemeeter ? 'Detected' : needsRescanAfterInstall ? 'Reboot / Re-Scan' : 'Optional Mixer'}
               </span>
             </div>
             <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              Free, WHQL-signed virtual audio bridge installed directly via official Windows Package Manager (<span className="font-mono">VB-Audio.Voicemeeter</span>). Auto-rescans devices when done.
+              Optional mixer alternative installed via Winget (<span className="font-mono">VB-Audio.Voicemeeter</span>). <strong>Requires Voicemeeter running + B1 ON</strong> to send audio to Discord.
             </p>
+
+            {/* Live Voicemeeter Running Status Badge & 1-Click Launch */}
+            {hasVoicemeeter && (
+              <div className={`rounded-lg border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                voicemeeterRunning === true
+                  ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-300'
+                  : 'bg-amber-500/12 border-amber-400/40 text-amber-300'
+              }`}>
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    {voicemeeterRunning === true
+                      ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      : <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    <span>
+                      {voicemeeterRunning === true
+                        ? 'Voicemeeter Running'
+                        : "Voicemeeter Not Running — B1 won't send audio"}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] opacity-90">
+                    Turn ON B1 on Virtual Input
+                  </div>
+                </div>
+                {voicemeeterRunning !== true && (
+                  <button
+                    type="button"
+                    onClick={() => launchVoicemeeter?.()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300/50 bg-amber-400/20 text-[11px] font-semibold cursor-pointer hover:bg-amber-400/30 whitespace-nowrap"
+                  >
+                    <Play className="w-3 h-3" aria-hidden="true" />
+                    Open Voicemeeter
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <button
             type="button"
             disabled={isInstalling}
             onClick={installVoicemeeterBridge}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--th-accent)] text-slate-950 text-[12px] font-semibold cursor-pointer disabled:opacity-55 hover:opacity-95 transition-opacity"
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer disabled:opacity-55 ${btnCls}`}
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             {bridgeInstallState === 'installing'
@@ -138,34 +203,7 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
                   ? 'Detected — Reinstall'
                   : needsRescanAfterInstall
                     ? 'Installed — Reboot or Re-Scan'
-                    : '1-Click Install Voicemeeter'}
-          </button>
-        </div>
-
-        {/* Option 2: Standalone VB-CABLE (Official VB-Audio Portal) */}
-        <div className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${tileCls}`}>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-bold">VB-CABLE (Standalone)</span>
-              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase border ${
-                hasVbCable
-                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
-                  : isLight ? 'bg-slate-100 border-slate-200 text-slate-600' : 'bg-white/[0.06] border-white/15 text-slate-300'
-              }`}>
-                {hasVbCable ? 'Detected' : 'Official Portal'}
-              </span>
-            </div>
-            <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              Simple single virtual mic cable (no mixer UI). Standalone VB-CABLE is not on Winget, so this opens VB-Audio&apos;s official page — install it, then click Re-Scan Devices.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={openVbCableUrl}
-            className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer ${btnCls}`}
-          >
-            Get Official VB-CABLE
-            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    : 'Install Optional Voicemeeter'}
           </button>
         </div>
       </div>
@@ -202,9 +240,9 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
 
       {/* Quick 3-Step Verification Strip */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]" style={{ color: mutedColor }}>
-        <span><strong>1.</strong> Install Voicemeeter or VB-CABLE</span>
+        <span><strong>1.</strong> Install VB-CABLE (direct wire) or Voicemeeter</span>
         <span><strong>2.</strong> Click <strong>Re-Scan Devices</strong></span>
-        <span><strong>3.</strong> Pick <strong>{autoVoiceRoute?.discordInputDevice || 'Voicemeeter Out / CABLE Output'}</strong> in Discord</span>
+        <span><strong>3.</strong> Pick <strong>{autoVoiceRoute?.discordInputDevice || 'CABLE Output / Voicemeeter Out'}</strong> in Discord</span>
       </div>
     </section>
   );

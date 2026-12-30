@@ -17,6 +17,7 @@ import {
   isVirtualCableLabel,
   dbToGain,
   rmsToDb,
+  computeGateTargetGain,
   resolveProcessingEngine,
   computeTwoStepCalibration
 } from '../utils/voiceDspMath.mjs';
@@ -109,6 +110,8 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [bridgeInstallState, setBridgeInstallState] = useState('idle'); // 'idle' | 'installing' | 'rescanning' | 'ready' | 'error'
   const [bridgeInstallPct, setBridgeInstallPct] = useState(0);
   const [bridgeInstallNote, setBridgeInstallNote] = useState('');
+  const [bridgeLoopbackState, setBridgeLoopbackState] = useState('idle'); // 'idle' | 'testing' | 'pass' | 'fail' | 'missing'
+  const [bridgeLoopbackResult, setBridgeLoopbackResult] = useState(null);
   const [discordScan, setDiscordScan] = useState(null);
   const [validatingDiscord, setValidatingDiscord] = useState(false);
   const [discordValidatedAt, setDiscordValidatedAt] = useState(null);
@@ -1377,12 +1380,18 @@ export function VoiceStudioProvider({ children, onLog }) {
           silentTicks = 0;
           warnedSilence = false;
         }
-        const shouldOpen = s.bypassAll || !s.prefs.noiseGateOn || rawDbVal >= s.prefs.gateThresholdDb;
+        const rnnoiseActive = Boolean(rnnoiseNodeRef.current && !s.engine.gpuOffloadActive && s.prefs.rnnoiseOn);
+        const targetGain = computeGateTargetGain(rawDbVal, {
+          noiseGateOn: s.prefs.noiseGateOn,
+          gateThresholdDb: s.prefs.gateThresholdDb,
+          bypassAll: s.bypassAll,
+          rnnoiseActive
+        });
+        const shouldOpen = targetGain >= 0.99;
         if (shouldOpen !== gateStateRef.current) {
           gateStateRef.current = shouldOpen;
           setGateOpen(shouldOpen);
         }
-        const targetGain = shouldOpen ? 1.0 : 0.06;
         gateGainRef.current?.gain.setTargetAtTime(targetGain, ctxRef.current.currentTime, shouldOpen ? 0.005 : 0.055);
 
         if (calibDataRef.current.phase === 'quiet') {
@@ -1603,6 +1612,221 @@ export function VoiceStudioProvider({ children, onLog }) {
     startSession({ isReconnect: true });
   }, [startSession]);
 
+  const voicemeeterRunning = audioStatus?.voicemeeterRunning;
+
+  const launchVoicemeeter = useCallback(async () => {
+    if (!window.electronAPI?.launchVoicemeeter) {
+      return { ok: false, error: 'Launching Voicemeeter requires the Windows Desktop app.' };
+    }
+    try {
+      const res = await window.electronAPI.launchVoicemeeter();
+      if (res?.ok) {
+        setStatusNote('Launching Voicemeeter — make sure B1 is turned ON on Virtual Input.');
+        setTimeout(() => { refreshAudioStatus(); }, 1800);
+      } else if (res?.error) {
+        setErrorNote(res.error);
+      }
+      return res;
+    } catch (err) {
+      const error = err?.message || 'Could not launch Voicemeeter.';
+      setErrorNote(error);
+      return { ok: false, error };
+    }
+  }, [refreshAudioStatus]);
+
+  const verifyBridgeLoopback = useCallback(async () => {
+    if (bridgeLoopbackState === 'testing') return null;
+    const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
+    const hasRealBridge = outputDevices.some((o) => isValidVirtualBridgeOutputLabel(o.label));
+    const effectiveTarget = (selectedOutObj && isValidVirtualBridgeOutputLabel(selectedOutObj.label))
+      ? selectedOutObj
+      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : null);
+
+    if (!effectiveTarget) {
+      const res = {
+        ok: false,
+        peakDb: -90,
+        targetOutput: '',
+        discordMic: '',
+        message: 'No virtual bridge output found. Install VB-CABLE (direct wire) or Voicemeeter, then click Re-Scan.'
+      };
+      setBridgeLoopbackState('missing');
+      setBridgeLoopbackResult(res);
+      return res;
+    }
+
+    const targetOutput = stripChromiumDevicePrefix(effectiveTarget.label);
+    const expectedDiscordName = getDiscordPairForBridgeOutput(effectiveTarget.label) || '';
+    const normExpected = expectedDiscordName.toLowerCase().trim();
+    const concreteInputs = inputDevices.filter(
+      (d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'
+    );
+    const searchPool = concreteInputs.length > 0 ? concreteInputs : inputDevices;
+    const pairedMic = normExpected
+      ? (searchPool.find((d) => stripChromiumDevicePrefix(d.label).toLowerCase().trim() === normExpected)
+        || searchPool.find((d) => stripChromiumDevicePrefix(d.label).toLowerCase().includes(normExpected)))
+      : null;
+
+    if (!pairedMic) {
+      const res = {
+        ok: false,
+        peakDb: -90,
+        targetOutput,
+        discordMic: expectedDiscordName,
+        message: `Paired Discord mic${expectedDiscordName ? ` "${expectedDiscordName}"` : ''} was not found for ${targetOutput}. Click Re-Scan after checking Windows Sound Recording devices.`
+      };
+      setBridgeLoopbackState('missing');
+      setBridgeLoopbackResult(res);
+      return res;
+    }
+
+    const discordMic = stripChromiumDevicePrefix(pairedMic.label) || expectedDiscordName;
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      const res = {
+        ok: false,
+        peakDb: -90,
+        targetOutput,
+        discordMic,
+        message: 'Microphone loopback testing is unavailable in this environment.'
+      };
+      setBridgeLoopbackState('fail');
+      setBridgeLoopbackResult(res);
+      return res;
+    }
+
+    setBridgeLoopbackState('testing');
+    setBridgeLoopbackResult(null);
+
+    let tempCtx = null;
+    let osc = null;
+    let toneGain = null;
+    let dest = null;
+    let tempAudio = null;
+    let captureStream = null;
+    let captureSrc = null;
+    let analyser = null;
+
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      tempCtx = new AudioCtx();
+      if (tempCtx.state === 'suspended') {
+        await tempCtx.resume().catch(() => {});
+      }
+
+      osc = tempCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 440;
+
+      toneGain = tempCtx.createGain();
+      toneGain.gain.value = 0.18;
+
+      dest = tempCtx.createMediaStreamDestination();
+      osc.connect(toneGain);
+      toneGain.connect(dest);
+
+      tempAudio = new Audio();
+      if (typeof tempAudio.setSinkId !== 'function') {
+        const res = {
+          ok: false,
+          peakDb: -90,
+          targetOutput,
+          discordMic,
+          message: 'Output routing (setSinkId) requires the Windows Desktop app or Chromium.'
+        };
+        setBridgeLoopbackState('fail');
+        setBridgeLoopbackResult(res);
+        return res;
+      }
+
+      await tempAudio.setSinkId(effectiveTarget.deviceId);
+      tempAudio.srcObject = dest.stream;
+      tempAudio.muted = false;
+      tempAudio.volume = 1.0;
+
+      captureStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: pairedMic.deviceId },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+
+      captureSrc = tempCtx.createMediaStreamSource(captureStream);
+      analyser = tempCtx.createAnalyser();
+      analyser.fftSize = 512;
+      captureSrc.connect(analyser);
+
+      await tempAudio.play();
+      osc.start();
+
+      const buf = new Float32Array(analyser.fftSize);
+      let maxDb = -90;
+      const startedAt = performance.now();
+      while (performance.now() - startedAt < 450) {
+        await new Promise((r) => setTimeout(r, 45));
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
+        const db = rmsToDb(Math.sqrt(sum / buf.length));
+        if (db > maxDb) maxDb = db;
+      }
+
+      const peakDb = Math.round(maxDb * 10) / 10;
+      const ok = peakDb > -52;
+      const res = {
+        ok,
+        peakDb,
+        targetOutput,
+        discordMic,
+        message: ok
+          ? `Loopback verified — audio is arriving at ${discordMic}`
+          : `No signal arrived at ${discordMic}. If using Voicemeeter, make sure Voicemeeter is running and B1 is turned ON — or install VB-CABLE (direct wire).`
+      };
+      setBridgeLoopbackState(ok ? 'pass' : 'fail');
+      setBridgeLoopbackResult(res);
+      return res;
+    } catch (err) {
+      const res = {
+        ok: false,
+        peakDb: -90,
+        targetOutput,
+        discordMic,
+        message: err?.message || `Could not complete loopback check for ${discordMic}.`
+      };
+      setBridgeLoopbackState('fail');
+      setBridgeLoopbackResult(res);
+      return res;
+    } finally {
+      if (osc) {
+        try { osc.stop(); } catch {}
+        try { osc.disconnect(); } catch {}
+      }
+      if (toneGain) {
+        try { toneGain.disconnect(); } catch {}
+      }
+      if (captureSrc) {
+        try { captureSrc.disconnect(); } catch {}
+      }
+      if (analyser) {
+        try { analyser.disconnect(); } catch {}
+      }
+      if (tempAudio) {
+        try { tempAudio.pause(); } catch {}
+        try { tempAudio.srcObject = null; } catch {}
+      }
+      if (dest?.stream) {
+        try { dest.stream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); } catch {}
+      }
+      if (captureStream) {
+        try { captureStream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); } catch {}
+      }
+      if (tempCtx) {
+        try { await tempCtx.close(); } catch {}
+      }
+    }
+  }, [bridgeLoopbackState, outputDevices, inputDevices, prefs.selectedOutputId]);
+
   const openMicPrivacy = useCallback(() => {
     window.electronAPI?.openWindowsSettings?.('ms-settings:privacy-microphone').catch(() => {});
   }, []);
@@ -1647,6 +1871,11 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeInstallNote,
     installVoicemeeterBridge,
     openVbCableUrl,
+    voicemeeterRunning,
+    launchVoicemeeter,
+    bridgeLoopbackState,
+    bridgeLoopbackResult,
+    verifyBridgeLoopback,
     discordScan,
     validatingDiscord,
     discordValidatedAt,
@@ -1747,6 +1976,11 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeInstallNote,
     installVoicemeeterBridge,
     openVbCableUrl,
+    voicemeeterRunning,
+    launchVoicemeeter,
+    bridgeLoopbackState,
+    bridgeLoopbackResult,
+    verifyBridgeLoopback,
     discordScan,
     validatingDiscord,
     discordValidatedAt,

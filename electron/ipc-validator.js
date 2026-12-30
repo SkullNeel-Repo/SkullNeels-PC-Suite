@@ -1737,6 +1737,7 @@ const CHANNEL_VALIDATORS = {
     return ok([v]);
   },
   'audio:revertDucking': () => ok([]),
+  'audio:launchVoicemeeter': () => ok([]),
   'audio:setStudioActive': (args) => ok([Boolean(args[0])]),
   'audio:setHotkeys': (args) => ok([Boolean(args[0])]),
   'profiles:loadWorkProfiles': () => ok([]),

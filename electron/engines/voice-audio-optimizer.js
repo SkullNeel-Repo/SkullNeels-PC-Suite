@@ -13,7 +13,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const configLedger = require('./config-ledger');
 const { resolveSystemBinary } = require('./engine-utils');
@@ -225,6 +225,35 @@ function recommendDiscordSensitivityDb(noiseFloorDb = -65, speechPeakDb = -18) {
   };
 }
 
+const VOICEMEETER_EXE_CANDIDATES = Object.freeze([
+  'voicemeeter8.exe',
+  'voicemeeterpro.exe',
+  'voicemeeter.exe',
+  'voicemeeter8x64.exe',
+  'voicemeeterpro_x64.exe',
+  'voicemeeter_x64.exe'
+]);
+
+const VOICEMEETER_PROCESS_RE = /^voicemeeter(?:pro|8)?(?:_?x64)?(?:\.exe)?$/i;
+
+function findVoicemeeterExePath(env = process.env, fsMod = fs) {
+  const pf = env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const dirs = [
+    path.join(pf, 'VB', 'Voicemeeter'),
+    path.join(pf86, 'VB', 'Voicemeeter')
+  ];
+  for (const dir of dirs) {
+    for (const exe of VOICEMEETER_EXE_CANDIDATES) {
+      const candidate = path.join(dir, exe);
+      try {
+        if (fsMod.existsSync(candidate)) return candidate;
+      } catch {}
+    }
+  }
+  return '';
+}
+
 function detectInstalledAudioCompanions(env = process.env, fsMod = fs) {
   const pf = env.ProgramFiles || 'C:\\Program Files';
   const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
@@ -241,9 +270,69 @@ function detectInstalledAudioCompanions(env = process.env, fsMod = fs) {
     vbCable:
       exists(path.join(pf, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe')) ||
       exists(path.join(pf86, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe')) ||
-      exists(path.join(pf, 'VB', 'Voicemeeter', 'voicemeeter.exe')) ||
-      exists(path.join(pf86, 'VB', 'Voicemeeter', 'voicemeeter.exe'))
+      Boolean(findVoicemeeterExePath(env, fsMod))
   };
+}
+
+async function detectVoicemeeterRunning(deps = {}) {
+  if (typeof deps.detectVoicemeeterRunning === 'function') {
+    return Boolean(await deps.detectVoicemeeterRunning());
+  }
+  if (typeof deps.listProcesses === 'function') {
+    try {
+      const raw = await deps.listProcesses();
+      const names = Array.isArray(raw)
+        ? raw.map((item) => String(item || '').trim())
+        : String(raw || '').split(/\r?\n/).map((line) => {
+            const trimmed = line.trim();
+            const m = trimmed.match(/^"([^"]+)"/);
+            return m ? m[1].trim() : trimmed.split(',')[0].trim();
+          });
+      return names.some((name) => name && VOICEMEETER_PROCESS_RE.test(name));
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform !== 'win32') return false;
+  try {
+    const tasklistExe = resolveSystemBinary('tasklist.exe');
+    const { stdout } = await execFileAsync(tasklistExe, ['/FO', 'CSV', '/NH'], { timeout: 3000, windowsHide: true });
+    const lines = String(stdout || '').split(/\r?\n/);
+    for (const line of lines) {
+      const m = line.trim().match(/^"([^"]+)"/);
+      if (m && VOICEMEETER_PROCESS_RE.test(m[1].trim())) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function launchVoicemeeter(deps = {}) {
+  const spawnFn = deps.spawn || spawn;
+  if (process.platform !== 'win32' && !deps.spawn) {
+    return { ok: false, error: 'Voicemeeter launch is only supported on Windows.' };
+  }
+  const exePath = findVoicemeeterExePath(deps.env || process.env, deps.fs || fs);
+  if (!exePath) {
+    return { ok: false, error: 'Voicemeeter executable not found in Program Files.' };
+  }
+  try {
+    const child = spawnFn(exePath, [], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+    if (child && typeof child.on === 'function') {
+      child.on('error', () => {});
+    }
+    if (child && typeof child.unref === 'function') {
+      child.unref();
+    }
+    return { ok: true, error: '' };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Could not launch Voicemeeter.' };
+  }
 }
 
 async function queryRegString(key, valueName) {
@@ -432,15 +521,17 @@ async function readWindowsAudioEndpoints(deps = {}) {
 
 async function getAudioStatus(deps = {}) {
   const ledgerMod = deps.ledger || configLedger;
-  const [ducking, micPrivacy, defaultMic, windowsEndpoints] = await Promise.all([
+  const [ducking, micPrivacy, defaultMic, windowsEndpoints, voicemeeterRunning] = await Promise.all([
     readDuckingPreference(deps),
     readMicPrivacyStatus(deps),
     readDefaultMicDevice(deps),
-    readWindowsAudioEndpoints(deps)
+    readWindowsAudioEndpoints(deps),
+    detectVoicemeeterRunning(deps)
   ]);
   const ledger = ledgerMod.readLedger(deps.userDataPath);
   const duckEntry = (ledger.entries || []).find((e) => e.id === DUCKING_LEDGER_ID);
   const companions = detectInstalledAudioCompanions(deps.env || process.env, deps.fs || fs);
+  const voicemeeterExePath = findVoicemeeterExePath(deps.env || process.env, deps.fs || fs);
   const gpuInfo = Object.prototype.hasOwnProperty.call(deps, 'gpuInfo') ? deps.gpuInfo : null;
   const guidance = buildVoiceCompanionGuidance(gpuInfo, companions);
 
@@ -501,6 +592,8 @@ async function getAudioStatus(deps = {}) {
     micPrivacy,
     defaultMic,
     windowsEndpoints,
+    voicemeeterRunning: Boolean(voicemeeterRunning),
+    voicemeeterExePath,
     micChecks,
     troubleshooting: VOICE_TROUBLESHOOTING_CHECKLIST,
     guidance
@@ -551,7 +644,10 @@ module.exports = {
   classifyGpuHardware,
   buildVoiceCompanionGuidance,
   recommendDiscordSensitivityDb,
+  findVoicemeeterExePath,
   detectInstalledAudioCompanions,
+  detectVoicemeeterRunning,
+  launchVoicemeeter,
   readMicPrivacyStatus,
   classifyWindowsEndpointNames,
   readWindowsAudioEndpoints,

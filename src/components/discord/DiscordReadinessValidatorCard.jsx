@@ -9,7 +9,9 @@ import {
   Check,
   SlidersHorizontal,
   Radio,
-  Lock
+  Lock,
+  Activity,
+  Play
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -55,10 +57,20 @@ export default function DiscordReadinessValidatorCard() {
     discordValidatedAt,
     validateDiscordVoice,
     confirmDiscordMicBound,
+    outputDevices,
+    prefs,
+    voicemeeterRunning,
+    launchVoicemeeter,
+    bridgeLoopbackState,
+    bridgeLoopbackResult,
+    verifyBridgeLoopback,
     setWizardOpen,
     openSoundSettings,
     openMicPrivacy
   } = useVoiceStudio();
+
+  const selectedOutputObj = (outputDevices || []).find((o) => o.deviceId === prefs?.selectedOutputId);
+  const selectedIsVoicemeeter = /voicemeeter/i.test(String(selectedOutputObj?.label || discordReadiness?.expectedDevice || ''));
 
   const [copied, setCopied] = useState(false);
 
@@ -135,6 +147,21 @@ export default function DiscordReadinessValidatorCard() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={bridgeLoopbackState === 'testing'}
+            onClick={() => verifyBridgeLoopback?.()}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+              bridgeLoopbackState === 'pass'
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                : bridgeLoopbackState === 'fail' || bridgeLoopbackState === 'missing'
+                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                  : btnCls
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+            {bridgeLoopbackState === 'testing' ? 'Testing...' : 'Verify Bridge Loopback'}
+          </button>
+          <button
+            type="button"
             onClick={handleCopyDevice}
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer ${btnCls}`}
           >
@@ -164,6 +191,43 @@ export default function DiscordReadinessValidatorCard() {
           </button>
         </div>
       </div>
+
+      {/* Live Bridge Loopback Result & Voicemeeter Not-Running Warning */}
+      {(bridgeLoopbackState && bridgeLoopbackState !== 'idle') && (
+        <div className={`rounded-xl border px-3 py-2 text-[11.5px] font-medium flex flex-wrap items-center gap-2 ${
+          bridgeLoopbackState === 'pass'
+            ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-300'
+            : bridgeLoopbackState === 'testing'
+              ? wellCls
+              : 'bg-amber-500/12 border-amber-400/35 text-amber-300'
+        }`}>
+          {bridgeLoopbackState === 'pass' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+          {(bridgeLoopbackState === 'fail' || bridgeLoopbackState === 'missing') && <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+          <span>
+            {bridgeLoopbackState === 'testing' && 'Testing bridge loopback signal...'}
+            {bridgeLoopbackState === 'pass' && `PASS · ${typeof bridgeLoopbackResult?.peakDb === 'number' ? `${bridgeLoopbackResult.peakDb.toFixed(1)} dB` : 'signal ok'}`}
+            {bridgeLoopbackState === 'fail' && 'FAIL — check Voicemeeter B1 or use VB-CABLE'}
+            {bridgeLoopbackState === 'missing' && (bridgeLoopbackResult?.message || 'Paired Discord mic not found')}
+          </span>
+        </div>
+      )}
+
+      {selectedIsVoicemeeter && voicemeeterRunning === false && (
+        <div className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-amber-300">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Voicemeeter Not Running — B1 won&apos;t send audio. Turn ON B1 on Virtual Input.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => launchVoicemeeter?.()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300/50 bg-amber-400/20 text-[11px] font-semibold cursor-pointer hover:bg-amber-400/30 whitespace-nowrap"
+          >
+            <Play className="w-3 h-3" aria-hidden="true" />
+            Open Voicemeeter
+          </button>
+        </div>
+      )}
 
       {/* 5-Check Validation Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">

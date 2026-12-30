@@ -868,6 +868,139 @@ test('Verify Voice Pipeline: Voice Focus modes, linear Gain flatness, Auto-Find 
   assert.match(panelSrc, /VOICE_FOCUS_MODES\.map/);
 });
 
+test('Pillar 1: Voicemeeter user-mode detection, safe Program Files-only launch, IPC parity, and VB-CABLE primary recommendation', async () => {
+  const voiceAudio = require('../electron/engines/voice-audio-optimizer');
+  const root = path.join(__dirname, '..');
+
+  // 1. findVoicemeeterExePath checks ONLY Program Files / Program Files (x86), never LOCALAPPDATA/TEMP
+  const fakeEnv = {
+    ProgramFiles: 'C:\\FakePF',
+    'ProgramFiles(x86)': 'C:\\FakePF86',
+    LOCALAPPDATA: 'C:\\FakeLocalAppData',
+    TEMP: 'C:\\FakeTemp'
+  };
+  const checkedPaths = [];
+  const fakeFs = {
+    existsSync(p) {
+      checkedPaths.push(p);
+      return p.endsWith(path.join('FakePF', 'VB', 'Voicemeeter', 'voicemeeterpro.exe'));
+    }
+  };
+  const foundExe = voiceAudio.findVoicemeeterExePath(fakeEnv, fakeFs);
+  assert.equal(foundExe, path.join('C:\\FakePF', 'VB', 'Voicemeeter', 'voicemeeterpro.exe'));
+  assert.equal(checkedPaths.some((p) => /FakeLocalAppData|FakeTemp/i.test(p)), false);
+
+  const missingExe = voiceAudio.findVoicemeeterExePath(fakeEnv, { existsSync: () => false });
+  assert.equal(missingExe, '');
+
+  // 2. detectVoicemeeterRunning parses CSV/array process lists safely in user-mode
+  assert.equal(await voiceAudio.detectVoicemeeterRunning({ listProcesses: async () => '"explorer.exe","123"\n"voicemeeterpro.exe","456"' }), true);
+  assert.equal(await voiceAudio.detectVoicemeeterRunning({ listProcesses: async () => ['voicemeeter8.exe'] }), true);
+  assert.equal(await voiceAudio.detectVoicemeeterRunning({ listProcesses: async () => ['voicemeeter.exe'] }), true);
+  assert.equal(await voiceAudio.detectVoicemeeterRunning({ listProcesses: async () => ['discord.exe', 'notvoicemeeter.exe'] }), false);
+  assert.equal(await voiceAudio.detectVoicemeeterRunning({ listProcesses: async () => { throw new Error('boom'); } }), false);
+
+  // 3. launchVoicemeeter spawns ONLY verified Program Files exe (detached + unref) and refuses when missing
+  let spawnCall = null;
+  let unreffed = false;
+  const okLaunch = await voiceAudio.launchVoicemeeter({
+    env: fakeEnv,
+    fs: fakeFs,
+    spawn: (cmd, args, opts) => {
+      spawnCall = { cmd, args, opts };
+      return { on() {}, unref() { unreffed = true; } };
+    }
+  });
+  assert.deepEqual(okLaunch, { ok: true, error: '' });
+  assert.equal(spawnCall.cmd, foundExe);
+  assert.deepEqual(spawnCall.args, []);
+  assert.equal(spawnCall.opts.detached, true);
+  assert.equal(spawnCall.opts.stdio, 'ignore');
+  assert.equal(unreffed, true);
+
+  const failLaunch = await voiceAudio.launchVoicemeeter({
+    env: fakeEnv,
+    fs: { existsSync: () => false },
+    spawn: () => { throw new Error('should not spawn'); }
+  });
+  assert.equal(failLaunch.ok, false);
+  assert.match(failLaunch.error, /not found/i);
+
+  // 4. Validator, handler, preload, and webElectronShim parity for audio:launchVoicemeeter
+  const validated = CHANNEL_VALIDATORS['audio:launchVoicemeeter'](['C:\\evil.exe']);
+  assert.equal(validated.valid, true);
+  assert.deepEqual(validated.value, []);
+
+  const routesSrc = fs.readFileSync(path.join(root, 'electron', 'ipc-extended-routes.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
+  const shimSrc = fs.readFileSync(path.join(root, 'src', 'utils', 'webElectronShim.mjs'), 'utf8');
+  assert.match(routesSrc, /ipcMain\.handle\('audio:launchVoicemeeter'/);
+  assert.match(preloadSrc, /launchVoicemeeter:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('audio:launchVoicemeeter'\)/);
+  assert.match(shimSrc, /launchVoicemeeter:\s*async/);
+  assert.match(shimSrc, /voicemeeterRunning:\s*Boolean\(st\.voicemeeterRunning\)/);
+
+  // 5. VirtualBridgeInstallerCard recommends VB-CABLE as primary & shows Voicemeeter status/launch
+  const cardSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VirtualBridgeInstallerCard.jsx'), 'utf8');
+  assert.match(cardSrc, /Recommended \(Direct Wire\)/);
+  assert.match(cardSrc, /Voicemeeter Running/);
+  assert.match(cardSrc, /Voicemeeter Not Running — B1 won't send audio/);
+  assert.match(cardSrc, /Open Voicemeeter/);
+  assert.match(cardSrc, /launchVoicemeeter\?\.\(\)/);
+});
+
+test('Pillar 2: computeGateTargetGain soft-expander never crushes -57 dB speech and DEFAULT_VOICE_PREFS.noiseGateOn is false', async () => {
+  const { DEFAULT_VOICE_PREFS, sanitizeVoicePrefs, computeGateTargetGain } = await loadDspMath();
+
+  assert.equal(DEFAULT_VOICE_PREFS.noiseGateOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.gateThresholdDb, -60);
+  assert.equal(sanitizeVoicePrefs({}).noiseGateOn, false);
+
+  // With RNNoise active and noiseGateOn false: soft expander never drops below 0.5 (-6 dB)
+  assert.equal(computeGateTargetGain(-57, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: true }), 1.0);
+  assert.equal(computeGateTargetGain(-60, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: true }), 1.0);
+  const mid = computeGateTargetGain(-69, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: true });
+  assert.ok(mid > 0.7 && mid < 0.8, `expected mid soft-expander gain ~0.75, got ${mid}`);
+  assert.equal(computeGateTargetGain(-90, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: true }), 0.5);
+
+  // Bypass always returns 1.0
+  assert.equal(computeGateTargetGain(-90, { noiseGateOn: true, gateThresholdDb: -40, bypassAll: true, rnnoiseActive: false }), 1.0);
+
+  // Explicit noiseGateOn uses 0.15 floor (never 0.06 / -24 dB)
+  assert.equal(computeGateTargetGain(-57, { noiseGateOn: true, gateThresholdDb: -60, rnnoiseActive: false }), 1.0);
+  assert.equal(computeGateTargetGain(-70, { noiseGateOn: true, gateThresholdDb: -60, rnnoiseActive: false }), 0.15);
+
+  // Both off -> unity gain
+  assert.equal(computeGateTargetGain(-90, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: false }), 1.0);
+
+  // Context 80ms loop calls computeGateTargetGain
+  const ctxSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  assert.match(ctxSrc, /computeGateTargetGain\(rawDbVal,[\s\S]{0,200}rnnoiseActive\b/);
+});
+
+test('Pillar 3: verifyBridgeLoopback sends tone to bridge output, reads exact paired mic, cleans up in finally, and UI surfaces status', () => {
+  const root = path.join(__dirname, '..');
+  const ctxSrc = fs.readFileSync(path.join(root, 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
+  const validatorSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'DiscordReadinessValidatorCard.jsx'), 'utf8');
+
+  assert.match(ctxSrc, /const verifyBridgeLoopback = useCallback/);
+  assert.match(ctxSrc, /getDiscordPairForBridgeOutput\(effectiveTarget\.label\)/);
+  assert.match(ctxSrc, /osc\.frequency\.value = 440;/);
+  assert.match(ctxSrc, /toneGain\.gain\.value = 0\.18;/);
+  assert.match(ctxSrc, /await tempAudio\.setSinkId\(effectiveTarget\.deviceId\)/);
+  assert.match(ctxSrc, /deviceId: \{ exact: pairedMic\.deviceId \}/);
+  assert.match(ctxSrc, /const ok = peakDb > -52;/);
+  assert.match(ctxSrc, /finally \{[\s\S]*osc\.stop\(\)[\s\S]*captureStream\.getTracks\(\)\.forEach[\s\S]*tempCtx\.close\(\)/);
+
+  for (const src of [panelSrc, validatorSrc]) {
+    assert.match(src, /Verify Bridge Loopback/);
+    assert.match(src, /verifyBridgeLoopback\?\.\(\)/);
+    assert.match(src, /FAIL — check Voicemeeter B1 or use VB-CABLE/);
+    assert.match(src, /Voicemeeter Not Running — B1 won&apos;t send audio/);
+    assert.match(src, /Open Voicemeeter/);
+  }
+});
+
 
 
 

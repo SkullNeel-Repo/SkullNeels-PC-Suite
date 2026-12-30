@@ -17,7 +17,8 @@ import {
   AudioWaveform,
   Keyboard,
   Sparkles,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Play
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -115,6 +116,11 @@ export default function VoiceInputStudioPanel() {
     setListenMode,
     bridgeStatus,
     bridgeNote,
+    voicemeeterRunning,
+    launchVoicemeeter,
+    bridgeLoopbackState,
+    bridgeLoopbackResult,
+    verifyBridgeLoopback,
     inputDb,
     outputDb,
     gateOpen,
@@ -252,6 +258,7 @@ export default function VoiceInputStudioPanel() {
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
   const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
   const outputIsVirtualCable = selectedOutObj ? isVirtualCableLabel(selectedOutObj.label) : false;
+  const outputIsVoicemeeter = selectedOutObj ? /voicemeeter/i.test(String(selectedOutObj.label || '')) : false;
   const hasVendorGpuMic = prioritizedInputDevices.some(
     (d) => d.vendorPriority === 'nvidia_broadcast' || d.vendorPriority === 'amd_noise_suppression'
   );
@@ -463,24 +470,75 @@ export default function VoiceInputStudioPanel() {
 
               {/* Separate Output Mic / Virtual Bridge (what Discord should select as its Input Device) */}
               {autoVoiceRoute?.discordInputDevice && (
-                <div className={`rounded-xl border px-3 py-2 text-[11.5px] flex flex-wrap items-center justify-between gap-2 ${wellCls}`}>
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
-                      Output Mic (Discord Input):
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 font-mono text-[10.5px] text-emerald-300 truncate">
-                      {autoVoiceRoute.discordInputDevice}
-                    </span>
+                <div className={`rounded-xl border px-3 py-2 text-[11.5px] space-y-1.5 ${wellCls}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                        Output Mic (Discord Input):
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 font-mono text-[10.5px] text-emerald-300 truncate">
+                        {autoVoiceRoute.discordInputDevice}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={bridgeLoopbackState === 'testing'}
+                        onClick={() => verifyBridgeLoopback?.()}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                          bridgeLoopbackState === 'pass'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            : bridgeLoopbackState === 'fail' || bridgeLoopbackState === 'missing'
+                              ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                              : btnCls
+                        }`}
+                      >
+                        <Activity className="w-3 h-3" aria-hidden="true" />
+                        {bridgeLoopbackState === 'testing' ? 'Testing...' : 'Verify Bridge Loopback'}
+                      </button>
+                      {winFallbackMics.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={openSoundSettings}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--th-accent)] hover:underline cursor-pointer shrink-0"
+                        >
+                          Windows Sound
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {winFallbackMics.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={openSoundSettings}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--th-accent)] hover:underline cursor-pointer shrink-0"
-                    >
-                      Windows Sound
-                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                    </button>
+
+                  {bridgeLoopbackState && bridgeLoopbackState !== 'idle' && (
+                    <div className={`text-[11px] font-medium ${
+                      bridgeLoopbackState === 'pass'
+                        ? 'text-emerald-400'
+                        : bridgeLoopbackState === 'testing'
+                          ? ''
+                          : 'text-amber-400'
+                    }`} style={bridgeLoopbackState === 'testing' ? { color: 'var(--text-muted)' } : undefined}>
+                      {bridgeLoopbackState === 'testing' && 'Testing loopback signal...'}
+                      {bridgeLoopbackState === 'pass' && `PASS · ${typeof bridgeLoopbackResult?.peakDb === 'number' ? `${bridgeLoopbackResult.peakDb.toFixed(1)} dB` : 'signal ok'}`}
+                      {bridgeLoopbackState === 'fail' && 'FAIL — check Voicemeeter B1 or use VB-CABLE'}
+                      {bridgeLoopbackState === 'missing' && (bridgeLoopbackResult?.message || 'Paired Discord mic not found')}
+                    </div>
+                  )}
+
+                  {outputIsVoicemeeter && voicemeeterRunning === false && (
+                    <div className="rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-300">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Voicemeeter Not Running — B1 won&apos;t send audio. Turn ON B1 on Virtual Input.</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => launchVoicemeeter?.()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300/50 bg-amber-400/20 text-[10.5px] font-semibold cursor-pointer hover:bg-amber-400/30 whitespace-nowrap"
+                      >
+                        <Play className="w-3 h-3" aria-hidden="true" />
+                        Open Voicemeeter
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -967,6 +1025,54 @@ export default function VoiceInputStudioPanel() {
                           Discord Input pair: <strong className="font-mono">{selectedBridgeObj.discordPair}</strong>
                         </p>
                       )}
+                      {outputIsVoicemeeter && voicemeeterRunning === false && (
+                        <div className="rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-300">
+                          <span className="flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Voicemeeter Not Running — B1 won&apos;t send audio. Turn ON B1 on Virtual Input.</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => launchVoicemeeter?.()}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300/50 bg-amber-400/20 text-[10.5px] font-semibold cursor-pointer hover:bg-amber-400/30 whitespace-nowrap"
+                          >
+                            <Play className="w-3 h-3" aria-hidden="true" />
+                            Open Voicemeeter
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={bridgeLoopbackState === 'testing'}
+                          onClick={() => verifyBridgeLoopback?.()}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                            bridgeLoopbackState === 'pass'
+                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                              : bridgeLoopbackState === 'fail' || bridgeLoopbackState === 'missing'
+                                ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                                : btnCls
+                          }`}
+                        >
+                          <Activity className="w-3 h-3" aria-hidden="true" />
+                          {bridgeLoopbackState === 'testing' ? 'Testing...' : 'Verify Bridge Loopback'}
+                        </button>
+                        {bridgeLoopbackState === 'pass' && (
+                          <span className="text-[11px] font-semibold text-emerald-400">
+                            PASS · {typeof bridgeLoopbackResult?.peakDb === 'number' ? `${bridgeLoopbackResult.peakDb.toFixed(1)} dB` : 'signal ok'}
+                          </span>
+                        )}
+                        {bridgeLoopbackState === 'fail' && (
+                          <span className="text-[11px] font-semibold text-amber-400">
+                            FAIL — check Voicemeeter B1 or use VB-CABLE
+                          </span>
+                        )}
+                        {bridgeLoopbackState === 'missing' && (
+                          <span className="text-[11px] font-semibold text-amber-400">
+                            {bridgeLoopbackResult?.message || 'Paired Discord mic not found'}
+                          </span>
+                        )}
+                      </div>
                       {prefs.selectedOutputId && !outputIsVirtualCable && (
                         <p className="text-[11px] text-amber-400">
                           Tip: pick a virtual cable input (not speakers) to avoid feedback.

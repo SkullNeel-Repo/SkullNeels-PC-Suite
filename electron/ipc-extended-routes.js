@@ -1361,6 +1361,9 @@ function registerExtendedIpcRoutes({
     const res = await configLedger.revertLedgerEntry(voiceAudioOptimizer.DUCKING_LEDGER_ID, { userDataPath });
     return { ok: Boolean(res?.success || res?.ok), ...res };
   }));
+  ipcMain.handle('audio:launchVoicemeeter', ipcValidator.guard('audio:launchVoicemeeter', async () => {
+    return await voiceAudioOptimizer.launchVoicemeeter();
+  }));
   ipcMain.handle('browsers:revertBrowser', ipcValidator.guard('browsers:revertBrowser', async (_e, browserId) => {
     return await browserOptimizer.revertBrowserChanges(browserId, { userDataPath });
   }));

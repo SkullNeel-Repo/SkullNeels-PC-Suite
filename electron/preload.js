@@ -351,6 +351,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAudioStatus: () => ipcRenderer.invoke('audio:getStatus'),
   setCommunicationsDucking: (value) => ipcRenderer.invoke('audio:setDucking', value),
   revertCommunicationsDucking: () => ipcRenderer.invoke('audio:revertDucking'),
+  launchVoicemeeter: () => ipcRenderer.invoke('audio:launchVoicemeeter'),
   setVoiceStudioActive: (active) => ipcRenderer.invoke('audio:setStudioActive', Boolean(active)),
   setVoiceStudioHotkeys: (enabled) => ipcRenderer.invoke('audio:setHotkeys', Boolean(enabled)),
   onVoiceStudioHotkey: (callback) => subscribeChannel('audio:hotkey', callback),
