@@ -765,6 +765,32 @@ test('getCleanVirtualBridgeOutputs filters monitors/headphones/In 1..5 clutter a
   assert.equal(clean[2].discordPair, 'Voicemeeter Out B3 (VB-Audio Voicemeeter VAIO3)');
 });
 
+test('VoiceStudio eliminates bass pumping, enables RNNoise only when GPU driver absent, and hot-switches mic', () => {
+  const workletSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'rnnoise-worklet.js'), 'utf8');
+  const ctxSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
+
+  // Worklet auto-leveler must be gentle & slow so low-end bass never pumps on gain changes
+  assert.match(workletSrc, /LEVELER_MIN_GAIN = 0\.75/);
+  assert.match(workletSrc, /LEVELER_MAX_GAIN = 1\.45/);
+  assert.match(workletSrc, /desired < this\.levelerGain \? 0\.025 : 0\.012/);
+
+  // Limiter must be a transparent -0.8 dBFS true-peak safety ceiling (not -6 dB ratio 12)
+  assert.match(ctxSrc, /limiter\.threshold\.value = curPrefs\.limiterOn \? -0\.8 : 0;/);
+  assert.match(ctxSrc, /const thresh = !useLim \? 0 : -0\.8;/);
+
+  // RNNoise worklet must run when no GPU vendor driver is active (zero double suppression)
+  assert.match(ctxSrc, /const useWorkletDenoise = !activeBypass && !engine\.gpuOffloadActive && Boolean\(prefs\.rnnoiseOn\);/);
+  assert.match(ctxSrc, /const useWorkletDenoise = !liveSettingsRef\.current\.bypassAll && !curEngine\.gpuOffloadActive && Boolean\(curPrefs\.rnnoiseOn\);/);
+
+  // Switching Input Mic while Studio is live must hot-switch the capture stream
+  assert.match(ctxSrc, /if \(isActive && startSessionRef\.current && teardownAudioGraphRef\.current\)/);
+  assert.match(ctxSrc, /autoLevelOn: Boolean\(prefs\.autoLevelOn && Math\.abs\(prefs\.inputGainDb\) < 0\.5\)/);
+
+  // UI must report honest No Signal status instead of silent flatline
+  assert.match(panelSrc, /No Signal \(−90 dB\)/);
+});
+
 
 
 

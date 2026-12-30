@@ -529,10 +529,20 @@ export default function VoiceInputStudioPanel() {
           {/* Minimal Waveform / Spectrum Canvas */}
           <div className={`rounded-lg border px-2 py-1 overflow-hidden ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.06]'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums ${isActive && !muted && gateOpen ? 'text-emerald-400' : ''}`} style={!(isActive && !muted && gateOpen) ? { color: 'var(--text-muted)' } : undefined}>
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums ${isActive && !muted && inputDb <= -88 ? 'text-amber-400' : (isActive && !muted && gateOpen ? 'text-emerald-400' : '')}`} style={!(isActive && !muted && (inputDb <= -88 || gateOpen)) ? { color: 'var(--text-muted)' } : undefined}>
                 <Activity className="w-3 h-3" aria-hidden="true" />
-                {isActive ? (muted ? 'Muted' : bypassAll ? 'Raw Monitor' : gateOpen ? 'Voice Active' : 'Noise Floor') : 'Ready'}
-                {isActive && workletStats && !bypassAll && (
+                {isActive
+                  ? (muted
+                    ? 'Muted'
+                    : inputDb <= -88
+                      ? 'No Signal (−90 dB)'
+                      : bypassAll
+                        ? 'Raw Monitor'
+                        : gateOpen
+                          ? 'Voice Active'
+                          : 'Noise Floor')
+                  : 'Ready'}
+                {isActive && workletStats && !bypassAll && inputDb > -88 && (
                   <span style={{ color: 'var(--text-muted)' }}>
                     {' · '}Tone {workletStats.toneMatchPct}%{' · '}{glitchCount === 0 ? '0 glitches' : `${glitchCount} glitches`}
                   </span>

@@ -28,8 +28,8 @@ const SOFT_KNEE_START = 0.70794578; // -3.0 dBFS
 const TRUE_PEAK_CEILING = 0.94406088; // -0.5 dBFS
 const LOW_LPF_ALPHA = 0.031; // ~240 Hz 1-pole low-band tracker @ 48 kHz (chest fundamental warmth)
 const LEVELER_TARGET_RMS = 0.1585; // -16 dBFS target vocal level
-const LEVELER_MIN_GAIN = 0.5; // -6 dB max cut
-const LEVELER_MAX_GAIN = 2.0; // +6 dB max boost
+const LEVELER_MIN_GAIN = 0.75; // -2.5 dB max cut (prevents bass pumping)
+const LEVELER_MAX_GAIN = 1.45; // +3.2 dB max boost (keeps natural dynamics)
 
 const LATENCY_PROFILES = {
   ultra_low: { prefillSamples: FRAME_SIZE, maxQueuedSamples: FRAME_SIZE * 2, label: 'Ultra-Low (10 ms)' },
@@ -308,9 +308,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     // Update speech-only smart auto-leveler & honest tone score during active speech frames
     const dryRms = Math.sqrt(drySq / FRAME_SIZE);
     const wetRms = Math.sqrt(wetSq / FRAME_SIZE);
-    if (this.autoLevelOn && dryRms >= 0.008 && vad >= 0.4) {
+    // Very smooth speech-only leveling so low-end bass never pumps during gain changes
+    if (this.autoLevelOn && dryRms >= 0.01 && vad >= 0.5) {
       const desired = Math.max(LEVELER_MIN_GAIN, Math.min(LEVELER_MAX_GAIN, LEVELER_TARGET_RMS / (wetRms + 1e-6)));
-      const coeff = desired < this.levelerGain ? 0.12 : 0.05;
+      const coeff = desired < this.levelerGain ? 0.025 : 0.012;
       this.levelerGain = Math.max(LEVELER_MIN_GAIN, Math.min(LEVELER_MAX_GAIN, this.levelerGain + (desired - this.levelerGain) * coeff));
     }
     if (dryRms >= 0.004 && vad >= 0.35) {

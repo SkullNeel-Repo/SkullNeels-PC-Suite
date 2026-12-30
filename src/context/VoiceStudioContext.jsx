@@ -181,6 +181,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const reconnectTargetRef = useRef({ active: false, deviceId: '', deviceLabel: '' });
   const reconnectingRef = useRef(false);
   const startSessionRef = useRef(null);
+  const teardownAudioGraphRef = useRef(null);
   const autoStartedRef = useRef(false);
   const lastCalibMicRef = useRef('');
 
@@ -562,8 +563,15 @@ export function VoiceStudioProvider({ children, onLog }) {
       selectedDeviceLabel: found?.label || '',
       manualMicOverride: deviceId ? Boolean(manual) : false
     });
-    if (isActive) {
-      setStatusNote('Microphone changed — stop & start the studio to switch live input.');
+    if (isActive && startSessionRef.current && teardownAudioGraphRef.current) {
+      const nextLabel = stripChromiumDevicePrefix(found?.label || '') || 'System Default Mic';
+      setStatusNote(`Switching live input to "${nextLabel}"...`);
+      teardownAudioGraphRef.current(true);
+      startSessionRef.current({
+        isReconnect: true,
+        overrideDeviceId: deviceId,
+        overrideDeviceLabel: found?.label || ''
+      });
     }
   }, [inputDevices, updatePrefs, isActive]);
 
@@ -791,11 +799,12 @@ export function VoiceStudioProvider({ children, onLog }) {
       deEsserRef.current.gain.setTargetAtTime(!activeBypass && prefs.deEsserOn ? prefs.deEsserDb : 0, t, 0.025);
     }
     if (limiterRef.current) {
-      // When Bypass All is on or limiter disabled, keep compressor strictly flat
+      // Transparent true-peak safety ceiling only (-0.8 dBFS) so dragging Gain never pumps bass
       const useLim = !activeBypass && prefs.limiterOn;
-      const thresh = !useLim ? 0 : (prefs.toneGuardOn ? -1.0 : -6.0);
-      const ratio = !useLim ? 1 : (prefs.toneGuardOn ? 20 : 12);
+      const thresh = !useLim ? 0 : -0.8;
+      const ratio = !useLim ? 1 : 20;
       limiterRef.current.threshold.setTargetAtTime(thresh, t, 0.02);
+      limiterRef.current.knee.setTargetAtTime(useLim ? 2 : 0, t, 0.02);
       limiterRef.current.ratio.setTargetAtTime(ratio, t, 0.02);
     }
     if (muteGainRef.current) {
@@ -807,12 +816,14 @@ export function VoiceStudioProvider({ children, onLog }) {
     }
     if (rnnoiseNodeRef.current) {
       try {
+        // Avoid double-suppression when official NVIDIA Broadcast / AMD GPU mic driver is already denoising.
+        const useWorkletDenoise = !activeBypass && !engine.gpuOffloadActive && Boolean(prefs.rnnoiseOn);
         rnnoiseNodeRef.current.port.postMessage({
           type: 'config',
-          enabled: false,
+          enabled: useWorkletDenoise,
           bypassAll: activeBypass,
-          autoLevelOn: prefs.autoLevelOn,
-          strength: 0,
+          autoLevelOn: Boolean(prefs.autoLevelOn && Math.abs(prefs.inputGainDb) < 0.5),
+          strength: useWorkletDenoise ? prefs.rnnoiseStrength : 0,
           toneGuardOn: prefs.toneGuardOn,
           tonePreserve: prefs.tonePreserve,
           outputGain: dbToGain(prefs.inputGainDb),
@@ -820,7 +831,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         });
       } catch {}
     }
-  }, [prefs, muted, bypassAll, listenMode]);
+  }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive]);
 
   // Keep Electron tray alive & unthrottled only while studio is live
   useEffect(() => {
@@ -930,6 +941,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       window.electronAPI?.setVoiceStudioActive?.(false)?.catch?.(() => {});
     }
   }, [cancelCalibration]);
+
+  useEffect(() => {
+    teardownAudioGraphRef.current = teardownAudioGraph;
+  }, [teardownAudioGraph]);
 
   const stopSession = useCallback(() => {
     manualStopRef.current = true;
@@ -1081,15 +1096,16 @@ export function VoiceStudioProvider({ children, onLog }) {
             if (resp.ok) wasmBytesRef.current = await resp.arrayBuffer();
           }
           if (wasmBytesRef.current) {
+            const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && Boolean(curPrefs.rnnoiseOn);
             rnnoiseNode = new AudioWorkletNode(ctx, 'rnnoise-worklet', {
               numberOfInputs: 1,
               numberOfOutputs: 1,
               outputChannelCount: [1],
                 processorOptions: {
-                  enabled: false,
+                  enabled: useWorkletDenoise,
                   bypassAll: Boolean(liveSettingsRef.current.bypassAll),
-                  autoLevelOn: curPrefs.autoLevelOn,
-                  strength: 0,
+                  autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
+                  strength: useWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                   toneGuardOn: curPrefs.toneGuardOn,
                   tonePreserve: curPrefs.tonePreserve,
                   outputGain: dbToGain(curPrefs.inputGainDb),
@@ -1131,10 +1147,10 @@ export function VoiceStudioProvider({ children, onLog }) {
               rnnoiseNode.port.postMessage({ type: 'init', wasmBytes: copy }, [copy]);
               rnnoiseNode.port.postMessage({
                 type: 'config',
-                enabled: false,
+                enabled: useWorkletDenoise,
                 bypassAll: Boolean(liveSettingsRef.current.bypassAll),
-                autoLevelOn: curPrefs.autoLevelOn,
-                strength: 0,
+                autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
+                strength: useWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                 toneGuardOn: curPrefs.toneGuardOn,
                 tonePreserve: curPrefs.tonePreserve,
                 outputGain: dbToGain(curPrefs.inputGainDb),
@@ -1180,11 +1196,11 @@ export function VoiceStudioProvider({ children, onLog }) {
       gateGainRef.current = gate;
 
       const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = curPrefs.limiterOn ? -6 : 0;
-      limiter.knee.value = 6;
-      limiter.ratio.value = curPrefs.limiterOn ? 12 : 1;
-      limiter.attack.value = 0.002;
-      limiter.release.value = 0.06;
+      limiter.threshold.value = curPrefs.limiterOn ? -0.8 : 0;
+      limiter.knee.value = curPrefs.limiterOn ? 2 : 0;
+      limiter.ratio.value = curPrefs.limiterOn ? 20 : 1;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.08;
       limiterRef.current = limiter;
 
       const muteGain = ctx.createGain();
