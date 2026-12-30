@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
+import { getCleanVirtualBridgeOutputs } from '../../utils/webGpuVoiceEngine.mjs';
 
 export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
   const { theme } = useTheme();
@@ -173,7 +173,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                 )}
                 <button
                   type="button"
-                  onClick={refreshDevices}
+                  onClick={() => refreshDevices({ unlockLabels: true })}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12px] font-medium cursor-pointer ${btnCls}`}
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -202,11 +202,10 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                 onChange={(e) => updatePrefs({ selectedOutputId: e.target.value })}
                 className={`w-full px-3 py-2 rounded-lg border text-[12.5px] cursor-pointer focus:outline-none focus:border-[var(--th-accent)] ${cardCls}`}
               >
-                <option value="">Choose virtual cable (e.g. CABLE Input)...</option>
-                {outputDevices.map((d, idx) => (
+                <option value="">Choose virtual cable (e.g. Voicemeeter / CABLE Input)...</option>
+                {getCleanVirtualBridgeOutputs(outputDevices).map((d, idx) => (
                   <option key={d.deviceId || idx} value={d.deviceId}>
-                    {d.label || `Audio Output ${idx + 1}`}
-                    {isVirtualCableLabel(d.label) ? ' (Virtual Cable)' : ''}
+                    {d.displayLabel}{d.discordPair ? ` → Discord: ${d.discordPair}` : (d.isBridge ? ' (Virtual Bridge)' : '')}
                   </option>
                 ))}
               </select>

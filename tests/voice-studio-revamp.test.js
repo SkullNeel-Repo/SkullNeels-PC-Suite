@@ -789,6 +789,12 @@ test('VoiceStudio eliminates bass pumping, enables RNNoise only when GPU driver 
 
   // UI must report honest No Signal status instead of silent flatline
   assert.match(panelSrc, /No Signal \(−90 dB\)/);
+
+  // DiscordBridgeWizardModal must also use getCleanVirtualBridgeOutputs and unlockLabels on Re-scan
+  const wizardSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'DiscordBridgeWizardModal.jsx'), 'utf8');
+  assert.match(wizardSrc, /getCleanVirtualBridgeOutputs\(outputDevices\)/);
+  assert.match(wizardSrc, /refreshDevices\(\{ unlockLabels: true \}\)/);
+  assert.equal(/onClick=\{refreshDevices\}/.test(wizardSrc), false);
 });
 
 
