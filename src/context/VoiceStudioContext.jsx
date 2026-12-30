@@ -26,6 +26,7 @@ import {
 import {
   resolveAutoVoiceRoute,
   pickPreferredBridgeOutput,
+  isValidVirtualBridgeOutputLabel,
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix,
   sortInputDevicesByPriority,
@@ -439,10 +440,12 @@ export function VoiceStudioProvider({ children, onLog }) {
             };
           }
         }
-        // Auto-pick the right virtual audio bridge output (CABLE Input / Voicemeeter Input, never AUX/A1-A5)
-        if (!next.selectedOutputId || !outs.some((o) => o.deviceId === next.selectedOutputId)) {
+        // Auto-pick the right virtual audio bridge output (CABLE Input / Voicemeeter Input, never Headphones/monitors/In 1..5)
+        const selectedOut = outs.find((o) => o.deviceId === next.selectedOutputId);
+        const needsBridgePick = !selectedOut || !isValidVirtualBridgeOutputLabel(selectedOut.label);
+        if (needsBridgePick) {
           const cable = pickPreferredBridgeOutput(outs);
-          if (cable) {
+          if (cable && cable.deviceId && next.selectedOutputId !== cable.deviceId) {
             next = { ...next, selectedOutputId: cable.deviceId };
           }
         }
@@ -956,7 +959,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     const targetDeviceId = typeof opts?.overrideDeviceId === 'string' ? opts.overrideDeviceId : curPrefs.selectedDeviceId;
 
     try {
-      const audioConstraints = {
+      const baseConstraints = {
         noiseSuppression: curPrefs.webrtcNs,
         echoCancellation: curPrefs.echoCancel,
         autoGainControl: curPrefs.autoGain,
@@ -965,10 +968,24 @@ export function VoiceStudioProvider({ children, onLog }) {
         latency: 0.01
       };
       if (targetDeviceId) {
-        audioConstraints.deviceId = { ideal: targetDeviceId };
+        baseConstraints.deviceId = { exact: targetDeviceId };
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+      } catch (constraintErr) {
+        // Some Windows drivers reject sampleRate: 48000 / latency: 0.01 — retry with minimal constraints on the exact device.
+        const name = String(constraintErr?.name || '');
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') throw constraintErr;
+        const fallbackConstraints = {
+          noiseSuppression: curPrefs.webrtcNs,
+          echoCancellation: curPrefs.echoCancel,
+          autoGainControl: curPrefs.autoGain
+        };
+        if (targetDeviceId) fallbackConstraints.deviceId = { exact: targetDeviceId };
+        stream = await navigator.mediaDevices.getUserMedia({ audio: fallbackConstraints });
+      }
       streamRef.current = stream;
 
       const primaryTrack = stream.getAudioTracks()[0];
@@ -1215,6 +1232,8 @@ export function VoiceStudioProvider({ children, onLog }) {
       // Low-load ~12 Hz (80 ms) meter + adaptive gate + calibration sampling loop
       const rawBuf = new Float32Array(rawAnalyser.fftSize);
       const cleanBuf = new Float32Array(cleanAnalyser.fftSize);
+      let silentTicks = 0;
+      let warnedSilence = false;
       timerRef.current = window.setInterval(() => {
         if (!rawAnalyserRef.current || !cleanAnalyserRef.current || !ctxRef.current) return;
         rawAnalyserRef.current.getFloatTimeDomainData(rawBuf);
@@ -1229,6 +1248,19 @@ export function VoiceStudioProvider({ children, onLog }) {
         const cleanDbVal = rmsToDb(Math.sqrt(sumClean / cleanBuf.length));
 
         const s = liveSettingsRef.current;
+        if (!s.muted && rawDbVal <= -88) {
+          silentTicks += 1;
+          if (silentTicks >= 32 && !warnedSilence) {
+            warnedSilence = true;
+            const liveTrack = streamRef.current?.getAudioTracks?.()[0];
+            const micName = stripChromiumDevicePrefix(liveTrack?.label || detectedLabel || 'selected mic');
+            const mutedTag = liveTrack?.muted ? ' (track reported muted by Windows)' : '';
+            setStatusNote(`No audio signal from "${micName}"${mutedTag}. Check your mic mute switch, Windows Input volume, or select your active mic above.`);
+          }
+        } else if (rawDbVal > -85) {
+          silentTicks = 0;
+          warnedSilence = false;
+        }
         const shouldOpen = s.bypassAll || !s.prefs.noiseGateOn || rawDbVal >= s.prefs.gateThresholdDb;
         if (shouldOpen !== gateStateRef.current) {
           gateStateRef.current = shouldOpen;

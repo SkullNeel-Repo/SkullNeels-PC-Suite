@@ -721,6 +721,50 @@ test('sortInputDevicesByPriority preserves prototype-getter properties on real C
   assert.equal(route.discordInputDevice, 'Microphone (NVIDIA Broadcast)');
 });
 
+test('getCleanVirtualBridgeOutputs filters monitors/headphones/In 1..5 clutter and pairs 1:1 with Discord input', async () => {
+  const {
+    getCleanVirtualBridgeOutputs,
+    isValidVirtualBridgeOutputLabel,
+    getDiscordPairForBridgeOutput
+  } = await import('../src/utils/webGpuVoiceEngine.mjs');
+
+  assert.equal(isValidVirtualBridgeOutputLabel('Voicemeeter In 1 (VB-Audio Voicemeeter VAIO)'), false);
+  assert.equal(isValidVirtualBridgeOutputLabel('VG271U M3 (NVIDIA High Definition Audio)'), false);
+  assert.equal(isValidVirtualBridgeOutputLabel('Headphones (High Definition Audio Device)'), false);
+  assert.equal(isValidVirtualBridgeOutputLabel('Voicemeeter Input (VB-Audio Voicemeeter VAIO)'), true);
+  assert.equal(isValidVirtualBridgeOutputLabel('CABLE Input (VB-Audio Virtual Cable)'), true);
+
+  assert.equal(
+    getDiscordPairForBridgeOutput('Voicemeeter Input (VB-Audio Voicemeeter VAIO)'),
+    'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)'
+  );
+  assert.equal(
+    getDiscordPairForBridgeOutput('CABLE Input (VB-Audio Virtual Cable)'),
+    'CABLE Output (VB-Audio Virtual Cable)'
+  );
+
+  const messyRigOutputs = [
+    { deviceId: 'default', label: 'Default - Headphones (High Definition Audio Device)' },
+    { deviceId: 'communications', label: 'Communications - Headphones (High Definition Audio Device)' },
+    { deviceId: 'vm-in5', label: 'Voicemeeter In 5 (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'vm-in1', label: 'Voicemeeter In 1 (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'mon', label: 'VG271U M3 (NVIDIA High Definition Audio)' },
+    { deviceId: 'vm-vaio3', label: 'Voicemeeter VAIO3 Input (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'vm-main', label: 'Voicemeeter Input (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'vm-aux', label: 'Voicemeeter AUX Input (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'hp', label: 'Headphones (High Definition Audio Device)' }
+  ];
+
+  const clean = getCleanVirtualBridgeOutputs(messyRigOutputs);
+  assert.deepEqual(
+    clean.map((d) => d.deviceId),
+    ['vm-main', 'vm-aux', 'vm-vaio3']
+  );
+  assert.equal(clean[0].discordPair, 'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)');
+  assert.equal(clean[1].discordPair, 'Voicemeeter Out B2 (VB-Audio Voicemeeter AUX VAIO)');
+  assert.equal(clean[2].discordPair, 'Voicemeeter Out B3 (VB-Audio Voicemeeter VAIO3)');
+});
+
 
 
 

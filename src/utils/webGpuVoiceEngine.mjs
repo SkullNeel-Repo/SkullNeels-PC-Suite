@@ -174,20 +174,81 @@ export function isVirtualLoopbackMicLabel(label) {
   return /\b(voicemeeter\s+out|cable\s+output|virtual\s+audio\s+cable|hi-fi\s+cable\s+output)\b/i.test(s);
 }
 
-export function pickPreferredBridgeOutput(outputDevices = []) {
-  const outs = Array.isArray(outputDevices) ? outputDevices.filter((o) => o && isVirtualCableLabel(o.label)) : [];
-  if (outs.length === 0) return null;
-  const rank = (label) => {
-    const s = stripChromiumDevicePrefix(label).toLowerCase();
+export function isValidVirtualBridgeOutputLabel(label) {
+  const s = stripChromiumDevicePrefix(label).toLowerCase();
+  if (!s) return false;
+  // Exclude Voicemeeter hardware strip channels (In 1..5) — those are NOT the main VAIO bridge bus.
+  if (/\bvoicemeeter\s+in\s+\d+\b/.test(s)) return false;
+  return /\b(cable\s+input|voicemeeter\s+(?:aux\s+|vaio3\s+)?input|hi-fi\s+cable\s+input)\b/.test(s);
+}
+
+export function getDiscordPairForBridgeOutput(label) {
+  const clean = stripChromiumDevicePrefix(label);
+  const s = clean.toLowerCase();
+  if (/\bcable\s+input\b/.test(s)) return clean.replace(/\binput\b/i, 'Output');
+  if (/\bhi-fi\s+cable\s+input\b/.test(s)) return clean.replace(/\binput\b/i, 'Output');
+  if (/\bvoicemeeter\s+aux\s+input\b/.test(s)) return 'Voicemeeter Out B2 (VB-Audio Voicemeeter AUX VAIO)';
+  if (/\bvoicemeeter\s+vaio3\s+input\b/.test(s)) return 'Voicemeeter Out B3 (VB-Audio Voicemeeter VAIO3)';
+  if (/\bvoicemeeter\s+input\b/.test(s)) return 'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)';
+  return '';
+}
+
+/**
+ * Returns a clean, deduplicated list of output devices for the Virtual Bridge Output dropdown.
+ * When any real virtual bridge input (CABLE Input / Voicemeeter Input) exists, excludes random
+ * headphones, monitors (HDMI/DP), 'Default -'/'Communications -' aliases, and Voicemeeter In 1..5.
+ */
+export function getCleanVirtualBridgeOutputs(outputDevices = []) {
+  const raw = Array.isArray(outputDevices) ? outputDevices.filter((o) => o && typeof o === 'object') : [];
+  const bridgeOnly = raw.filter((o) => isValidVirtualBridgeOutputLabel(o.label));
+  const pool = bridgeOnly.length > 0 ? bridgeOnly : raw;
+  const isAlias = (id) => id === 'default' || id === 'communications';
+
+  const deduped = [];
+  const seen = new Map();
+  for (const d of pool) {
+    const clean = stripChromiumDevicePrefix(d.label);
+    const key = clean.toLowerCase();
+    const item = {
+      deviceId: d.deviceId ?? '',
+      kind: d.kind ?? 'audiooutput',
+      label: d.label ?? '',
+      groupId: d.groupId ?? '',
+      displayLabel: clean || d.label || 'Audio Output',
+      isBridge: isValidVirtualBridgeOutputLabel(d.label),
+      discordPair: getDiscordPairForBridgeOutput(d.label)
+    };
+    if (!key) {
+      deduped.push(item);
+      continue;
+    }
+    if (!seen.has(key)) {
+      seen.set(key, deduped.length);
+      deduped.push(item);
+    } else if (!isAlias(item.deviceId)) {
+      const idx = seen.get(key);
+      if (isAlias(deduped[idx]?.deviceId)) deduped[idx] = item;
+    }
+  }
+
+  const rank = (item) => {
+    const s = item.displayLabel.toLowerCase();
     if (/cable\s+input/.test(s) && !/aux/.test(s)) return 1;
     if (/voicemeeter\s+input/.test(s) && !/aux|vaio3/.test(s)) return 2;
     if (/voicemeeter\s+aux\s+input/.test(s)) return 3;
     if (/voicemeeter\s+vaio3\s+input/.test(s)) return 4;
-    if (/cable\s+input/.test(s)) return 5;
-    if (/voicemeeter/.test(s)) return 6;
-    return 9;
+    if (/hi-fi\s+cable\s+input/.test(s)) return 5;
+    return 10;
   };
-  return [...outs].sort((a, b) => rank(a.label) - rank(b.label))[0] || null;
+  return deduped.sort((a, b) => (rank(a) - rank(b)) || a.displayLabel.localeCompare(b.displayLabel));
+}
+
+export function pickPreferredBridgeOutput(outputDevices = []) {
+  const clean = getCleanVirtualBridgeOutputs(outputDevices);
+  const firstBridge = clean.find((o) => o.isBridge);
+  if (firstBridge) return firstBridge;
+  const outs = Array.isArray(outputDevices) ? outputDevices.filter((o) => o && isVirtualCableLabel(o.label)) : [];
+  return outs[0] || null;
 }
 
 export function pickPreferredDiscordBridgeMic(inputDevices = [], outputDevices = [], windowsEndpointInputs = []) {

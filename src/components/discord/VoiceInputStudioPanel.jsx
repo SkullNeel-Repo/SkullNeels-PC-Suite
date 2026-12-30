@@ -25,6 +25,7 @@ import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
 import {
   MIN_GAIN_DB,
   MAX_GAIN_DB,
+  getCleanVirtualBridgeOutputs,
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix
 } from '../../utils/webGpuVoiceEngine.mjs';
@@ -857,25 +858,38 @@ export default function VoiceInputStudioPanel() {
                     {prefs.bridgeAutoOn ? (bridgeStatus === 'active' ? '● Live' : 'Armed') : 'Enable'}
                   </button>
                 </div>
-                <select
-                  id="diag-bridge-output"
-                  value={prefs.selectedOutputId}
-                  onChange={(e) => updatePrefs({ selectedOutputId: e.target.value })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border text-[12px] cursor-pointer focus:outline-none focus:border-[var(--th-accent)] ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.1]'}`}
-                  style={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
-                >
-                  <option value="">Select Voicemeeter / CABLE Input...</option>
-                  {outputDevices.map((d, idx) => (
-                    <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Audio Output ${idx + 1}`}{isVirtualCableLabel(d.label) ? ' (Virtual Bridge)' : ''}
-                    </option>
-                  ))}
-                </select>
-                {prefs.selectedOutputId && !outputIsVirtualCable && (
-                  <p className="text-[11px] text-amber-400">
-                    Tip: pick a virtual cable input (not speakers) to avoid feedback.
-                  </p>
-                )}
+                {(() => {
+                  const cleanBridgeOutputs = getCleanVirtualBridgeOutputs(outputDevices);
+                  const selectedBridgeObj = cleanBridgeOutputs.find((d) => d.deviceId === prefs.selectedOutputId);
+                  return (
+                    <>
+                      <select
+                        id="diag-bridge-output"
+                        value={prefs.selectedOutputId}
+                        onChange={(e) => updatePrefs({ selectedOutputId: e.target.value })}
+                        className={`w-full px-2.5 py-1.5 rounded-lg border text-[12px] cursor-pointer focus:outline-none focus:border-[var(--th-accent)] ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.1]'}`}
+                        style={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                      >
+                        <option value="">Select Voicemeeter / CABLE Input...</option>
+                        {cleanBridgeOutputs.map((d, idx) => (
+                          <option key={d.deviceId || idx} value={d.deviceId}>
+                            {d.displayLabel}{d.discordPair ? ` → Discord: ${d.discordPair}` : (d.isBridge ? ' (Virtual Bridge)' : '')}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedBridgeObj?.discordPair && (
+                        <p className="text-[11px] text-emerald-400">
+                          Discord Input pair: <strong className="font-mono">{selectedBridgeObj.discordPair}</strong>
+                        </p>
+                      )}
+                      {prefs.selectedOutputId && !outputIsVirtualCable && (
+                        <p className="text-[11px] text-amber-400">
+                          Tip: pick a virtual cable input (not speakers) to avoid feedback.
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
