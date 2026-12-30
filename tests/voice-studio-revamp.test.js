@@ -248,7 +248,11 @@ test('exportPresetsJson and parseImportedPresetsJson handle round-trip, duplicat
 
   // Verify new preference defaults & sanitization
   const defaults = sanitizeVoicePrefs({});
-  assert.equal(defaults.autoLevelOn, true);
+  assert.equal(defaults.rnnoiseOn, true);
+  assert.equal(defaults.autoLevelOn, false);
+  assert.equal(defaults.inputGainDb, 0);
+  assert.equal(defaults.eqLowDb, 0);
+  assert.equal(defaults.bridgeAutoOn, true);
   assert.equal(defaults.hotkeysEnabled, true);
   assert.equal(defaults.autoStartBridge, false);
 
@@ -795,6 +799,73 @@ test('VoiceStudio eliminates bass pumping, enables RNNoise only when GPU driver 
   assert.match(wizardSrc, /getCleanVirtualBridgeOutputs\(outputDevices\)/);
   assert.match(wizardSrc, /refreshDevices\(\{ unlockLabels: true \}\)/);
   assert.equal(/onClick=\{refreshDevices\}/.test(wizardSrc), false);
+});
+
+test('Verify Voice Pipeline: Voice Focus modes, linear Gain flatness, Auto-Find Live Mic, and Rig A/B matrix', async () => {
+  const { VOICE_FOCUS_MODES, sanitizeVoicePrefs } = await loadDspMath();
+  const {
+    applyManualGainSoftKnee,
+    sortInputDevicesByPriority,
+    getCleanVirtualBridgeOutputs,
+    resolveAutoVoiceRoute
+  } = await import('../src/utils/webGpuVoiceEngine.mjs');
+
+  // 1. Voice Focus modes map cleanly
+  assert.deepEqual(VOICE_FOCUS_MODES.map((m) => m.id), ['gentle', 'balanced', 'strong']);
+  assert.equal(VOICE_FOCUS_MODES[0].strength, 0.65);
+  assert.equal(VOICE_FOCUS_MODES[1].strength, 0.85);
+  assert.equal(VOICE_FOCUS_MODES[2].strength, 0.96);
+  assert.equal(sanitizeVoicePrefs({ voiceFocusMode: 'strong' }).voiceFocusMode, 'strong');
+  assert.equal(sanitizeVoicePrefs({ voiceFocusMode: 'invalid' }).voiceFocusMode, 'balanced');
+  assert.equal(sanitizeVoicePrefs({ rnnoiseOn: false }).rnnoiseOn, false);
+  assert.equal(sanitizeVoicePrefs({}).rnnoiseOn, true);
+
+  // 2. Linear gain sweep stays strictly proportional below soft-knee (zero bass pumping/tilt)
+  const quietSample = 0.05;
+  const g0 = applyManualGainSoftKnee(quietSample, 0);
+  const gPlus6 = applyManualGainSoftKnee(quietSample, 6);
+  const gMinus6 = applyManualGainSoftKnee(quietSample, -6);
+  assert.ok(Math.abs(gPlus6 / g0 - Math.pow(10, 6 / 20)) < 0.005);
+  assert.ok(Math.abs(gMinus6 / g0 - Math.pow(10, -6 / 20)) < 0.005);
+
+  // 3. Rig A (RTX + NVIDIA Broadcast + USB mic) & Rig B (Turing + Voicemeeter + HDA mic + monitors)
+  const rigA = resolveAutoVoiceRoute({
+    inputDevices: [
+      { deviceId: 'default', kind: 'audioinput', label: 'Default - Microphone (NVIDIA Broadcast)' },
+      { deviceId: 'nv-1', kind: 'audioinput', label: 'Microphone (NVIDIA Broadcast)' },
+      { deviceId: 'usb-1', kind: 'audioinput', label: 'Microphone (USB Audio)' }
+    ],
+    outputDevices: [{ deviceId: 'spk', kind: 'audiooutput', label: 'Speakers (USB Audio)' }]
+  });
+  assert.equal(rigA.routeId, 'nvidia_broadcast');
+  assert.equal(rigA.autoPickedDeviceId, 'nv-1');
+  assert.equal(rigA.discordInputDevice, 'Microphone (NVIDIA Broadcast)');
+
+  const rigBOuts = getCleanVirtualBridgeOutputs([
+    { deviceId: 'default', kind: 'audiooutput', label: 'Default - Headphones (High Definition Audio Device)' },
+    { deviceId: 'mon', kind: 'audiooutput', label: 'VG271U M3 (NVIDIA High Definition Audio)' },
+    { deviceId: 'vm-in1', kind: 'audiooutput', label: 'Voicemeeter In 1 (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'vm-main', kind: 'audiooutput', label: 'Voicemeeter Input (VB-Audio Voicemeeter VAIO)' },
+    { deviceId: 'vm-aux', kind: 'audiooutput', label: 'Voicemeeter AUX Input (VB-Audio Voicemeeter VAIO)' }
+  ]);
+  assert.deepEqual(rigBOuts.map((o) => o.deviceId), ['vm-main', 'vm-aux']);
+  assert.equal(rigBOuts[0].discordPair, 'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)');
+
+  const rigBMics = sortInputDevicesByPriority([
+    { deviceId: 'hda', kind: 'audioinput', label: 'Microphone (High Definition Audio Device)' },
+    { deviceId: 'b1', kind: 'audioinput', label: 'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)' }
+  ]);
+  assert.equal(rigBMics[0].deviceId, 'hda');
+
+  // 4. Context & UI wire Auto-Find Live Mic, Voice Focus, Test My Mic (3s), and bridge speaker safety
+  const ctxSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
+  assert.match(ctxSrc, /const autoFindLiveMic = useCallback/);
+  assert.match(ctxSrc, /const setVoiceFocusMode = useCallback/);
+  assert.match(ctxSrc, /audioEl\.muted = false;/);
+  assert.match(panelSrc, /Auto-Find Live Mic/);
+  assert.match(panelSrc, /Test My Mic \(3s\)/);
+  assert.match(panelSrc, /VOICE_FOCUS_MODES\.map/);
 });
 
 

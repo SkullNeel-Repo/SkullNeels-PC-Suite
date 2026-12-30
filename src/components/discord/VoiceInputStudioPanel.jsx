@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
+import { isVirtualCableLabel, VOICE_FOCUS_MODES } from '../../utils/voiceDspMath.mjs';
 import {
   MIN_GAIN_DB,
   MAX_GAIN_DB,
@@ -82,12 +82,19 @@ export default function VoiceInputStudioPanel() {
   const {
     prefs,
     updatePrefs,
+    setVoiceFocusMode,
     prioritizedInputDevices,
     outputDevices,
     windowsEndpoints,
     isScanningDevices,
+    micProbeState,
+    micProbeResult,
+    autoFindLiveMic,
     refreshDevices,
     selectMicrophone,
+    engine,
+    recordSideBySideSample,
+    recording,
     autoVoiceRoute,
     autoStages,
     gpuComputeTelemetry,
@@ -526,6 +533,52 @@ export default function VoiceInputStudioPanel() {
             <span>+18 dB</span>
           </div>
 
+          {/* Voice Focus (RNNoise strength + tone preservation) & one-click Test My Mic (3s) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Voice Focus noise suppression strength">
+              <span className="text-[11px] font-semibold mr-1" style={{ color: 'var(--text-muted)' }}>
+                Voice Focus
+              </span>
+              {engine?.gpuOffloadActive ? (
+                <span className="px-2 py-0.5 rounded-md border border-emerald-400/30 bg-emerald-500/10 text-[10.5px] font-semibold text-emerald-300">
+                  GPU Driver Handling Denoising
+                </span>
+              ) : (
+                VOICE_FOCUS_MODES.map((m) => {
+                  const selected = (prefs.voiceFocusMode || 'balanced') === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      title={m.desc}
+                      aria-pressed={selected}
+                      onClick={() => setVoiceFocusMode?.(m.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        selected
+                          ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
+                          : btnCls
+                      }`}
+                      style={selected ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!isActive || recording}
+              onClick={() => recordSideBySideSample?.()}
+              title={isActive ? 'Record a quick sample to compare raw vs cleaned voice' : 'Start Auto Studio first to test your mic'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${btnCls}`}
+            >
+              <Mic className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+              {recording ? 'Testing...' : 'Test My Mic (3s)'}
+            </button>
+          </div>
+
           {/* Minimal Waveform / Spectrum Canvas */}
           <div className={`rounded-lg border px-2 py-1 overflow-hidden ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.06]'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
@@ -548,6 +601,28 @@ export default function VoiceInputStudioPanel() {
                   </span>
                 )}
               </span>
+
+              {isActive && !muted && inputDb <= -88 && (
+                <button
+                  type="button"
+                  disabled={micProbeState === 'probing'}
+                  onClick={() => autoFindLiveMic?.()}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-400/45 bg-amber-500/15 text-[10.5px] font-semibold text-amber-300 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3 h-3 ${micProbeState === 'probing' ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {micProbeState === 'probing' ? 'Checking Mics...' : 'Auto-Find Live Mic'}
+                </button>
+              )}
+
+              {micProbeResult?.bestDevice && micProbeResult.bestDevice.deviceId !== prefs.selectedDeviceId && (
+                <button
+                  type="button"
+                  onClick={() => selectMicrophone(micProbeResult.bestDevice.deviceId, true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-400/45 bg-emerald-500/15 text-[10.5px] font-semibold text-emerald-300 cursor-pointer"
+                >
+                  Use {micProbeResult.bestDevice.label} ({micProbeResult.bestDevice.peakDb} dB)
+                </button>
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 {/* Real-time GPU Compute Load Meter (WebGPU shader dispatch % or system GPU %) */}

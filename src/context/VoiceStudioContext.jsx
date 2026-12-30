@@ -3,6 +3,7 @@ import {
   VOICE_PREFS_STORAGE_KEY,
   CUSTOM_PRESETS_STORAGE_KEY,
   VOICE_PRESETS,
+  VOICE_FOCUS_MODES,
   RING_BUFFER_PROFILES,
   DEFAULT_VOICE_PREFS,
   sanitizeVoicePrefs,
@@ -26,6 +27,7 @@ import {
 import {
   resolveAutoVoiceRoute,
   pickPreferredBridgeOutput,
+  getDiscordPairForBridgeOutput,
   isValidVirtualBridgeOutputLabel,
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix,
@@ -363,7 +365,85 @@ export function VoiceStudioProvider({ children, onLog }) {
   }, []);
 
   const [isScanningDevices, setIsScanningDevices] = useState(false);
+  const [micProbeState, setMicProbeState] = useState('idle'); // 'idle' | 'probing' | 'done'
+  const [micProbeResult, setMicProbeResult] = useState(null);
   const labelUnlockAttemptedRef = useRef(false);
+
+  const setVoiceFocusMode = useCallback((modeId) => {
+    const mode = VOICE_FOCUS_MODES.find((m) => m.id === modeId) || VOICE_FOCUS_MODES[1];
+    updatePrefs({
+      voiceFocusMode: mode.id,
+      rnnoiseOn: true,
+      rnnoiseStrength: mode.strength,
+      tonePreserve: mode.tonePreserve,
+      highPassOn: true,
+      highPassHz: mode.hpHz
+    });
+    setStatusNote(`Voice Focus set to ${mode.label} — ${mode.desc}.`);
+  }, [updatePrefs]);
+
+  // Brief non-destructive probe across real physical/GPU mics to find which one carries live audio
+  const autoFindLiveMic = useCallback(async () => {
+    if (micProbeState === 'probing' || !navigator?.mediaDevices?.getUserMedia) return null;
+    setMicProbeState('probing');
+    setMicProbeResult(null);
+    const candidates = sortInputDevicesByPriority(inputDevices)
+      .filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .filter((d) => d.label && !isVirtualLoopbackMicLabel(d.label));
+    if (candidates.length === 0) {
+      const empty = { bestDevice: null, results: [], message: 'No named physical microphones found to probe. Click Re-Scan first.' };
+      setMicProbeResult(empty);
+      setMicProbeState('done');
+      setStatusNote(empty.message);
+      return empty;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const results = [];
+    for (const dev of candidates) {
+      let s = null;
+      let pCtx = null;
+      try {
+        s = await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: dev.deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        });
+        pCtx = new AudioCtx();
+        const src = pCtx.createMediaStreamSource(s);
+        const an = pCtx.createAnalyser();
+        an.fftSize = 512;
+        src.connect(an);
+        const buf = new Float32Array(an.fftSize);
+        let maxDb = -90;
+        const start = performance.now();
+        while (performance.now() - start < 320) {
+          await new Promise((r) => setTimeout(r, 40));
+          an.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
+          const db = rmsToDb(Math.sqrt(sum / buf.length));
+          if (db > maxDb) maxDb = db;
+        }
+        results.push({ deviceId: dev.deviceId, label: stripChromiumDevicePrefix(dev.label), peakDb: Math.round(maxDb) });
+      } catch {
+        results.push({ deviceId: dev.deviceId, label: stripChromiumDevicePrefix(dev.label), peakDb: -90, error: true });
+      } finally {
+        if (s) s.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+        if (pCtx) { try { await pCtx.close(); } catch {} }
+      }
+    }
+    const sorted = [...results].sort((a, b) => b.peakDb - a.peakDb);
+    const live = sorted.find((r) => r.peakDb > -82) || null;
+    const out = {
+      bestDevice: live,
+      results: sorted,
+      message: live
+        ? `Live audio detected on "${live.label}" (${live.peakDb} dB).`
+        : 'All physical mics measured silent — speak briefly or check your Windows Input volume / mute switch.'
+    };
+    setMicProbeResult(out);
+    setMicProbeState('done');
+    setStatusNote(out.message);
+    return out;
+  }, [inputDevices, micProbeState]);
 
   // Enumerate input/output audio devices, auto-select NVIDIA Broadcast -> AMD Noise Suppression,
   // auto-pick virtual audio bridge output, and auto-reconnect unplugged USB mic
@@ -722,7 +802,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     liveSettingsRef.current = { prefs, listenMode, muted, bypassAll, engine };
   }, [prefs, listenMode, muted, bypassAll, engine]);
 
-  // Apply VB-CABLE output routing
+  // Apply Virtual Bridge output routing (CABLE Input / Voicemeeter Input -> Discord)
   const applyBridgeSink = useCallback(async (enabled, targetSinkId) => {
     const audioEl = bridgeAudioRef.current;
     const dest = bridgeDestRef.current;
@@ -737,13 +817,26 @@ export function VoiceStudioProvider({ children, onLog }) {
       setBridgeNote('');
       return;
     }
-    if (!targetSinkId) {
+    const targetOutObj = outputDevices.find((o) => o.deviceId === targetSinkId);
+    const hasRealBridge = outputDevices.some((o) => isValidVirtualBridgeOutputLabel(o.label));
+    const effectiveTarget = (targetOutObj && isValidVirtualBridgeOutputLabel(targetOutObj.label))
+      ? targetOutObj
+      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : targetOutObj);
+    const effectiveSinkId = effectiveTarget?.deviceId || targetSinkId;
+
+    if (!effectiveSinkId) {
       setBridgeStatus('idle');
-      setBridgeNote('Choose a virtual cable output (like CABLE Input) to send your cleaned mic to Discord.');
+      setBridgeNote('Install or select Voicemeeter Input / CABLE Input to send your cleaned mic to Discord.');
       try {
         audioEl.pause();
         audioEl.srcObject = null;
       } catch {}
+      return;
+    }
+    // Never silently stream cleaned mic into physical speakers/headphones when a virtual bridge exists
+    if (hasRealBridge && (!effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label))) {
+      setBridgeStatus('idle');
+      setBridgeNote('Select Voicemeeter Input or CABLE Input (not headphones/speakers) to avoid feedback.');
       return;
     }
     if (typeof audioEl.setSinkId !== 'function') {
@@ -752,17 +845,24 @@ export function VoiceStudioProvider({ children, onLog }) {
       return;
     }
     try {
-      await audioEl.setSinkId(targetSinkId);
+      await audioEl.setSinkId(effectiveSinkId);
       audioEl.srcObject = dest.stream;
+      audioEl.muted = false;
       audioEl.volume = 1.0;
       await audioEl.play();
+      const targetName = stripChromiumDevicePrefix(effectiveTarget?.label || 'Virtual Bridge');
+      const discordPair = getDiscordPairForBridgeOutput(effectiveTarget?.label || '');
       setBridgeStatus('active');
-      setBridgeNote('Live 48 kHz processed mic is streaming to your Discord virtual cable.');
+      setBridgeNote(
+        discordPair
+          ? `Streaming cleaned 48 kHz voice → "${targetName}". In Discord → Voice & Video, pick Input: "${discordPair}".`
+          : `Streaming cleaned 48 kHz voice → "${targetName}".`
+      );
     } catch (err) {
       setBridgeStatus('error');
       setBridgeNote(err?.message || 'Could not route audio to the selected output device.');
     }
-  }, []);
+  }, [outputDevices]);
 
   useEffect(() => {
     if (isActive) {
@@ -1514,6 +1614,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const value = useMemo(() => ({
     prefs,
     updatePrefs,
+    setVoiceFocusMode,
     applyPreset,
     customPresets,
     saveCustomPreset,
@@ -1529,6 +1630,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     windowsEndpoints,
     virtualCableOutputs,
     isScanningDevices,
+    micProbeState,
+    micProbeResult,
+    autoFindLiveMic,
     refreshDevices,
     selectMicrophone,
     engine,
@@ -1610,6 +1714,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   }), [
     prefs,
     updatePrefs,
+    setVoiceFocusMode,
     applyPreset,
     customPresets,
     saveCustomPreset,
@@ -1625,6 +1730,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     windowsEndpoints,
     virtualCableOutputs,
     isScanningDevices,
+    micProbeState,
+    micProbeResult,
+    autoFindLiveMic,
     refreshDevices,
     selectMicrophone,
     engine,

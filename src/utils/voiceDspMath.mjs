@@ -72,40 +72,48 @@ export const RING_BUFFER_PROFILES = Object.freeze([
   { id: 'safe_burst', label: 'Heavy AAA', delayMs: 30, latencyHint: 0.025, desc: '30 ms queue · max burst headroom' }
 ]);
 
+export const VOICE_FOCUS_MODES = Object.freeze([
+  { id: 'gentle', label: 'Gentle', strength: 0.65, tonePreserve: 0.85, hpHz: 75, desc: 'Maximum natural timbre for quiet rooms' },
+  { id: 'balanced', label: 'Balanced', strength: 0.85, tonePreserve: 0.72, hpHz: 85, desc: 'Everyday fan, hum & click removal' },
+  { id: 'strong', label: 'Strong', strength: 0.96, tonePreserve: 0.55, hpHz: 95, desc: 'Aggressive noise & distant chatter cut' }
+]);
+
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
+const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
 const VALID_LATENCY_PROFILES = new Set(RING_BUFFER_PROFILES.map((p) => p.id));
 
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'balanced',
+  voiceFocusMode: 'balanced', // 'gentle' | 'balanced' | 'strong'
   enginePref: 'auto', // 'auto' (GPU Vendor Drivers) | 'gpu_only'
   latencyProfile: 'balanced', // 'ultra_low' (10ms) | 'balanced' (20ms) | 'safe_burst' (30ms)
   proMode: false,
-  rnnoiseOn: false,
+  rnnoiseOn: true, // Active on standard mics; auto-bypassed when NVIDIA Broadcast / AMD GPU mic driver is running
   rnnoiseStrength: 0.85,
   toneGuardOn: true,
-  tonePreserve: 0.7,
-  autoLevelOn: true,
-  inputGainDb: 1.5,
+  tonePreserve: 0.72,
+  autoLevelOn: false, // Off by default so manual Gain is strictly linear with zero bass pumping
+  inputGainDb: 0,
   limiterOn: true,
   highPassOn: true,
   highPassHz: 85,
   eqOn: true,
-  eqLowDb: -1.0,
-  eqMidDb: 1.8,
-  eqHighDb: 1.5,
+  eqLowDb: 0,
+  eqMidDb: 1.0,
+  eqHighDb: 1.0,
   deEsserOn: true,
   deEsserDb: -4,
   noiseGateOn: true,
   gateThresholdDb: -48,
-  webrtcNs: false, // Off by default so GPU driver / WebGPU never double-suppresses
+  webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: true, // Auto output voice-leak protection when OS loopback ref is unavailable
   autoGain: false,
   selectedDeviceId: '',
   selectedDeviceLabel: '',
   manualMicOverride: false,
   selectedOutputId: '',
-  bridgeAutoOn: false,
+  bridgeAutoOn: true, // Auto-stream cleaned mic to valid virtual bridge output (Voicemeeter Input / CABLE Input) for Discord
   autoStartBridge: false,
   hotkeysEnabled: true,
   vizMode: 'waveform'
@@ -131,14 +139,15 @@ export function sanitizeVoicePrefs(raw) {
     : DEFAULT_VOICE_PREFS.presetId;
   return {
     presetId,
+    voiceFocusMode: VALID_VOICE_FOCUS.has(raw.voiceFocusMode) ? raw.voiceFocusMode : DEFAULT_VOICE_PREFS.voiceFocusMode,
     enginePref: VALID_ENGINE_PREFS.has(raw.enginePref) ? raw.enginePref : 'auto',
     latencyProfile: VALID_LATENCY_PROFILES.has(raw.latencyProfile) ? raw.latencyProfile : 'balanced',
     proMode: typeof raw.proMode === 'boolean' ? raw.proMode : false,
-    rnnoiseOn: false,
+    rnnoiseOn: typeof raw.rnnoiseOn === 'boolean' ? raw.rnnoiseOn : DEFAULT_VOICE_PREFS.rnnoiseOn,
     rnnoiseStrength: clampFloat(raw.rnnoiseStrength, 0, 1, DEFAULT_VOICE_PREFS.rnnoiseStrength),
     toneGuardOn: typeof raw.toneGuardOn === 'boolean' ? raw.toneGuardOn : true,
     tonePreserve: clampFloat(raw.tonePreserve, 0, 1, DEFAULT_VOICE_PREFS.tonePreserve),
-    autoLevelOn: typeof raw.autoLevelOn === 'boolean' ? raw.autoLevelOn : true,
+    autoLevelOn: typeof raw.autoLevelOn === 'boolean' ? raw.autoLevelOn : DEFAULT_VOICE_PREFS.autoLevelOn,
     inputGainDb: clampFloat(raw.inputGainDb, -12, 18, DEFAULT_VOICE_PREFS.inputGainDb),
     limiterOn: typeof raw.limiterOn === 'boolean' ? raw.limiterOn : true,
     highPassOn: typeof raw.highPassOn === 'boolean' ? raw.highPassOn : true,
@@ -158,7 +167,7 @@ export function sanitizeVoicePrefs(raw) {
     selectedDeviceLabel: typeof raw.selectedDeviceLabel === 'string' ? raw.selectedDeviceLabel.slice(0, 120) : '',
     manualMicOverride: typeof raw.manualMicOverride === 'boolean' ? raw.manualMicOverride : false,
     selectedOutputId: typeof raw.selectedOutputId === 'string' ? raw.selectedOutputId : '',
-    bridgeAutoOn: typeof raw.bridgeAutoOn === 'boolean' ? raw.bridgeAutoOn : false,
+    bridgeAutoOn: typeof raw.bridgeAutoOn === 'boolean' ? raw.bridgeAutoOn : DEFAULT_VOICE_PREFS.bridgeAutoOn,
     autoStartBridge: typeof raw.autoStartBridge === 'boolean' ? raw.autoStartBridge : false,
     hotkeysEnabled: typeof raw.hotkeysEnabled === 'boolean' ? raw.hotkeysEnabled : true,
     vizMode: raw.vizMode === 'spectrum' ? 'spectrum' : 'waveform'
