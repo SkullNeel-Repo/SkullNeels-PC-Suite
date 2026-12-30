@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.9",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.9 — VB-CABLE Direct Wire, Podcast Mastering & Zero-Dropout Voice",
+      "changes": [
+        "Switched primary virtual bridge recommendation to VB-CABLE (direct passive wire: CABLE Input -> CABLE Output, zero mixer app needed) while keeping Voicemeeter supported with read-only running detection, safe Program Files-only 1-click Open Voicemeeter IPC, and 'Turn ON B1' guidance.",
+        "Added live Verify Bridge Loopback check in VoiceInputStudioPanel and DiscordReadinessValidatorCard sending a brief 440 Hz test tone to the selected bridge output and measuring the exact paired Discord input mic (real PASS / FAIL / MISSING status).",
+        "Added Transparent Podcast Mastering (80 Hz HPF, surgical 50/60/120 Hz ground-hum notch filters, 280 Hz mud cut -1.5 dB, 3.2 kHz natural presence lift +1.2 dB, -3.5 dB de-esser) plus analytical RBJ biquad DSP quality benchmark tests.",
+        "Added 180 ms VAD hangtime hysteresis and active-vowel suppression cap (0.72) in rnnoise-worklet to eliminate robotic thinning and breathing tails, plus a headset-safe Echo Cancel (Speakers) toggle defaulted OFF."
+      ],
+      "fixes": [
+        "Fixed silent word/syllable dropouts in rnnoise-worklet by replacing s *= 0.92 silence decay on underruns with a smooth 128-sample dry-input crossfade, auto-repriming, 30 ms balanced jitter headroom, and overrun trim crossfades.",
+        "Fixed the -24 dB Noise Gate crushing quiet -57 dB speech down to -81 dB by defaulting noiseGateOn to false when RNNoise is active and using a gentle -6 dB soft expander floor (0.5)."
+      ]
+    },
+    {
       "version": "2.8.8",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.8 — Auto-Armed Discord Bridge, Voice Focus & Live Mic Recovery",
