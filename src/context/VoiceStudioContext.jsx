@@ -744,7 +744,8 @@ export function VoiceStudioProvider({ children, onLog }) {
           setErrorNote(`Captured ${durationSec.toFixed(1)}s take, but microphone signal was silent (${rawPeakDb} dBFS). Check your mic mute switch, Windows Input volume, or restart your PC if you just installed VB-CABLE.`);
         } else {
           setErrorNote('');
-          setStatusNote(`Lossless ${durationSec.toFixed(1)}s 48 kHz WAV ready (peak ${rawPeakDb} dBFS) — press Play or Export WAV.`);
+          const khzLabel = (sr / 1000).toFixed(sr % 1000 === 0 ? 0 : 1);
+          setStatusNote(`Lossless ${durationSec.toFixed(1)}s ${khzLabel} kHz WAV ready (peak ${rawPeakDb} dBFS) — press Play or Export WAV.`);
         }
       }
     });
@@ -2169,7 +2170,8 @@ export function VoiceStudioProvider({ children, onLog }) {
                   setSampleFormat('wav');
                   setRecordSecondsLeft(0);
                   setRecording(false);
-                  setStatusNote('Lossless 48 kHz WAV samples ready — loudness matching enabled for fair A/B.');
+                  const khzLabel = (sr / 1000).toFixed(sr % 1000 === 0 ? 0 : 1);
+                  setStatusNote(`Lossless ${khzLabel} kHz WAV samples ready — loudness matching enabled for fair A/B.`);
                 }
               }
             };

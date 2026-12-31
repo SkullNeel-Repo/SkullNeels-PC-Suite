@@ -141,12 +141,13 @@ function createVoiceAudioWindowController({
       new Promise((resolve) => {
         readyTimer = setTimeout(() => {
           readyTimer = null;
-          resolve(true);
+          resolve(false);
         }, 2500);
       })
     ]);
     if (!ok) {
-      lastError = 'Hidden audio host did not report ready.';
+      lastError = 'Hidden audio host timed out before reporting ready.';
+      return null;
     }
     return hostWin;
   }
@@ -154,7 +155,10 @@ function createVoiceAudioWindowController({
   async function sendCommand(command) {
     if (!command || typeof command !== 'object') return { ok: false, error: 'Invalid command.' };
     if (command.type === 'start' || command.type === 'loopback') {
-      await ensureHostWindow();
+      const win = await ensureHostWindow();
+      if (!win) {
+        return { ok: false, error: lastError || 'Hidden audio host did not report ready.' };
+      }
     }
     if (!hostWin || hostWin.isDestroyed()) {
       return { ok: false, error: lastError || 'Hidden audio host is not running.' };

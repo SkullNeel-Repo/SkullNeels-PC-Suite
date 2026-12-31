@@ -285,3 +285,53 @@ test('monitor Feedback-Loop Guard rejects default/communications aliases and bro
   assert.match(hostSrc, /const binCount = rawAnalyser\.frequencyBinCount;/);
   assert.equal(/const outBins = 256;/.test(hostSrc), false);
 });
+
+test('192 kHz capture cap, monitor sink reset/reuse, dynamic kHz copy, and host ready timeout', () => {
+  const capSrc = fs.readFileSync(path.join(ROOT, 'public', 'pcm-capture-worklet.js'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
+  const ctxSrc = fs.readFileSync(path.join(ROOT, 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  const winSrc = fs.readFileSync(path.join(ROOT, 'electron', 'voice-audio-window.js'), 'utf8');
+
+  // 1. Real pcm-capture-worklet execution at 192 kHz accepts full 5s (960,000 samples) without truncating at 720,000
+  let RegisteredCap = null;
+  const doneEvents = [];
+  const sb = {
+    Float32Array,
+    Math,
+    Number,
+    sampleRate: 192000,
+    AudioWorkletProcessor: class {
+      constructor() {
+        this.port = {
+          postMessage(m) { if (m && m.type === 'done') doneEvents.push(m); },
+          onmessage: null
+        };
+      }
+    },
+    registerProcessor: (_name, Cls) => { RegisteredCap = Cls; }
+  };
+  vm.runInNewContext(capSrc, sb);
+  const cap = new RegisteredCap();
+  cap.port.onmessage({ data: { type: 'start', maxSamples: 192000 * 5 } });
+  assert.equal(cap.maxSamples, 960000);
+  // Default omitted maxSamples also scales to current sampleRate * 5
+  cap.port.onmessage({ data: { type: 'start' } });
+  assert.equal(cap.maxSamples, 960000);
+  // Confirm cap allows up to 192000 * 15 (2,880,000)
+  cap.port.onmessage({ data: { type: 'start', maxSamples: 192000 * 20 } });
+  assert.equal(cap.maxSamples, 192000 * 15);
+  assert.equal(doneEvents.length, 0);
+
+  // 2. Host stopSession clears activeMonitorSinkId & activeMonitorLabel, and applyMonitorOutput skips redundant setSinkId/play
+  assert.match(hostSrc, /async function stopSession\(\) \{[\s\S]*activeMonitorSinkId = '';[\s\S]*activeMonitorLabel = '';/);
+  assert.match(hostSrc, /const sameActiveSink = monitorStatus === 'active'[\s\S]*if \(!sameActiveSink\) \{[\s\S]*await monitorAudio\.setSinkId\(nextSink\);/);
+
+  // 3. Context capture-done status messages report live sample rate instead of hardcoded 48 kHz
+  assert.equal(/Lossless \$\{durationSec\.toFixed\(1\)\}s 48 kHz WAV ready/.test(ctxSrc), false);
+  assert.equal(/Lossless 48 kHz WAV samples ready/.test(ctxSrc), false);
+  assert.match(ctxSrc, /const khzLabel = \(sr \/ 1000\)\.toFixed\(sr % 1000 === 0 \? 0 : 1\);/);
+
+  // 4. voice-audio-window ready timeout resolves false (never silently true) and sendCommand aborts cleanly
+  assert.match(winSrc, /readyTimer = setTimeout\(\(\) => \{\s*readyTimer = null;\s*resolve\(false\);\s*\}, 2500\);/);
+  assert.match(winSrc, /const win = await ensureHostWindow\(\);\s*if \(!win\) \{/);
+});

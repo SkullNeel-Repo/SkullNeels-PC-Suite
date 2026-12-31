@@ -639,13 +639,19 @@
       return;
     }
     try {
-      await monitorAudio.setSinkId(nextSink);
-      monitorAudio.srcObject = monitorDest.stream;
-      monitorAudio.muted = false;
-      monitorAudio.volume = 1.0;
-      await monitorAudio.play();
-      activeMonitorSinkId = nextSink;
-      activeMonitorLabel = nextLabel;
+      const sameActiveSink = monitorStatus === 'active'
+        && activeMonitorSinkId === nextSink
+        && monitorAudio.srcObject === monitorDest.stream
+        && !monitorAudio.paused;
+      if (!sameActiveSink) {
+        await monitorAudio.setSinkId(nextSink);
+        monitorAudio.srcObject = monitorDest.stream;
+        monitorAudio.muted = false;
+        monitorAudio.volume = 1.0;
+        await monitorAudio.play();
+        activeMonitorSinkId = nextSink;
+        activeMonitorLabel = nextLabel;
+      }
       monitorStatus = 'active';
       monitorNote = `Monitoring ${cleanMode === 'raw' ? 'Raw' : 'Cleaned'} → "${nextLabel || 'Headphones'}".`;
       if (rawMonitorGain && cleanMonitorGain && ctx) {
@@ -891,6 +897,8 @@
     bridgeStatus = 'idle';
     bridgeNote = '';
     activeBridgeSinkId = '';
+    activeMonitorSinkId = '';
+    activeMonitorLabel = '';
     monitorStatus = 'idle';
     monitorNote = '';
     workletStats = null;

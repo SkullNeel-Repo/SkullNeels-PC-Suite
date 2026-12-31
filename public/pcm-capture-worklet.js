@@ -18,7 +18,10 @@ class PcmCaptureWorkletProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'start') {
         const rawMax = Number(msg.maxSamples);
-        this.maxSamples = Math.max(4800, Math.min(48000 * 15, Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 48000 * 5));
+        const curSr = typeof sampleRate === 'number' && Number.isFinite(sampleRate) && sampleRate >= 8000
+          ? Math.min(192000, Math.round(sampleRate))
+          : 48000;
+        this.maxSamples = Math.max(4800, Math.min(192000 * 15, Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : curSr * 5));
         this.written = 0;
         this.chunkPos = 0;
         this.capturing = true;
