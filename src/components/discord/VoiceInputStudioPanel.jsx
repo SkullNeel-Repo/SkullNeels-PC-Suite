@@ -18,7 +18,10 @@ import {
   Keyboard,
   Sparkles,
   SlidersHorizontal,
-  Play
+  Play,
+  Copy,
+  CheckCircle2,
+  ShieldCheck
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -26,6 +29,7 @@ import { isVirtualCableLabel, VOICE_FOCUS_MODES } from '../../utils/voiceDspMath
 import {
   MIN_GAIN_DB,
   MAX_GAIN_DB,
+  ENGINE_MODE_OPTIONS,
   getCleanVirtualBridgeOutputs,
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix
@@ -37,6 +41,8 @@ import RawVsCleanedPlayer from './RawVsCleanedPlayer';
 import DiscordReadinessValidatorCard from './DiscordReadinessValidatorCard';
 import SpectrogramTestBench from './SpectrogramTestBench';
 import VoiceStudioWalkthrough from './VoiceStudioWalkthrough';
+import VoiceprintCard from './VoiceprintCard';
+import ProModeToneDrawer from './ProModeToneDrawer';
 
 function getRouteBadgeClass(tone, isLight) {
   if (tone === 'emerald') return 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300';
@@ -84,6 +90,8 @@ export default function VoiceInputStudioPanel() {
     prefs,
     updatePrefs,
     setVoiceFocusMode,
+    setEngineMode,
+    applyPreset,
     prioritizedInputDevices,
     outputDevices,
     windowsEndpoints,
@@ -98,13 +106,17 @@ export default function VoiceInputStudioPanel() {
     recording,
     autoVoiceRoute,
     autoStages,
+    bridgeDiagnostics,
+    humDetectedHz,
     gpuComputeTelemetry,
-    webGpuActive,
-    webGpuLabel,
-    webGpuReason,
     leakCancelMode,
     workletStats,
     ringHealth,
+    resourceUsage,
+    useDedicatedHost,
+    discordReadiness,
+    validatingDiscord,
+    validateDiscordVoice,
     isActive,
     muted,
     bypassAll,
@@ -144,10 +156,12 @@ export default function VoiceInputStudioPanel() {
   } = useVoiceStudio();
 
   const [diagOpen, setDiagOpen] = useState(false);
+  const [step2Open, setStep2Open] = useState(false);
+  const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
   const canvasRef = useRef(null);
 
-  // Throttled ~30 FPS minimal visualizer paused automatically when hidden/in tray
+  // Throttled ~25 FPS minimal visualizer — strictly cancels rAF when hidden/sleeping (zero tray GPU/CPU)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -172,7 +186,7 @@ export default function VoiceInputStudioPanel() {
       g.stroke();
     };
 
-    if (!isActive) {
+    if (!isActive || useDedicatedHost) {
       drawIdle();
       return undefined;
     }
@@ -184,14 +198,22 @@ export default function VoiceInputStudioPanel() {
     let freqBuf = null;
 
     const renderFrame = (now) => {
-      rafId = requestAnimationFrame(renderFrame);
-      if (document.visibilityState !== 'visible') return;
-      if (now - lastDrawMs < 33) return;
+      if (document.visibilityState !== 'visible' || document.documentElement.getAttribute('data-visual-sleep') === 'true') {
+        rafId = 0;
+        return;
+      }
+      if (now - lastDrawMs < 40) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
       lastDrawMs = now;
 
       const rawAn = rawAnalyserRef.current;
       const cleanAn = cleanAnalyserRef.current;
-      if (!rawAn || !cleanAn) return;
+      if (!rawAn || !cleanAn) {
+        rafId = 0;
+        return;
+      }
 
       if (!rawBuf || rawBuf.length !== rawAn.fftSize) rawBuf = new Float32Array(rawAn.fftSize);
       if (!cleanBuf || cleanBuf.length !== cleanAn.fftSize) cleanBuf = new Float32Array(cleanAn.fftSize);
@@ -249,11 +271,28 @@ export default function VoiceInputStudioPanel() {
         }
         g.stroke();
       }
+      rafId = requestAnimationFrame(renderFrame);
     };
 
-    rafId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(rafId);
-  }, [isActive, isLight, prefs.vizMode, bypassAll, rawAnalyserRef, cleanAnalyserRef]);
+    const syncLoop = () => {
+      if (document.visibilityState === 'visible' && document.documentElement.getAttribute('data-visual-sleep') !== 'true') {
+        if (!rafId) rafId = requestAnimationFrame(renderFrame);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    syncLoop();
+    document.addEventListener('visibilitychange', syncLoop);
+    const mo = new MutationObserver(syncLoop);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-visual-sleep'] });
+    return () => {
+      document.removeEventListener('visibilitychange', syncLoop);
+      mo.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [isActive, useDedicatedHost, isLight, prefs.vizMode, bypassAll, rawAnalyserRef, cleanAnalyserRef]);
 
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
   const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
@@ -285,18 +324,24 @@ export default function VoiceInputStudioPanel() {
             setWizardOpen(true);
           }
         }}
-        onJumpToReadiness={() => scrollToSection(readinessSectionRef)}
+        onJumpToReadiness={() => {
+          setStep2Open(true);
+          window.setTimeout(() => scrollToSection(readinessSectionRef), 60);
+        }}
       />
 
-      {/* Primary Header Bar: Title + Honest GPU Status + Mic Selector + Raw/Auto + Mute + Start/Stop */}
-      <section className={`rounded-2xl border p-4 space-y-3.5 ${cardCls}`}>
+      {/* Primary Step 1 Bar: Quick Setup + Basic Choices */}
+      <section className={`rounded-2xl border p-4 space-y-3.5 ${cardCls}`} aria-label="Step 1 Quick Setup and Basic Choices">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
           <div className="min-w-0 flex flex-wrap items-center gap-2">
-            <h2 className="text-[15.5px] font-bold tracking-tight">Voice Input Studio</h2>
+            <span className="px-2 py-0.5 rounded-full bg-[var(--th-accent)] text-slate-950 text-[10.5px] font-bold uppercase tracking-wide whitespace-nowrap">
+              Step 1
+            </span>
+            <h2 className="text-[15.5px] font-bold tracking-tight">Quick Setup &amp; Voice Studio</h2>
             <SafetyTierBadge
               entryId="voice_audio_hygiene"
               tier="safe_recommended"
-              plainSummary="Auto-selects NVIDIA Broadcast or AMD Noise Suppression first, or runs WebGPU compute auto-shaping with a WHQL-signed virtual bridge. 100% anti-cheat safe."
+              plainSummary="Auto-selects NVIDIA Broadcast or AMD Noise Suppression first, or runs phase-aligned 48 kHz RNNoise WASM inside an isolated hidden audio window. 100% anti-cheat safe."
               compact
             />
             <span
@@ -306,6 +351,18 @@ export default function VoiceInputStudioPanel() {
               <Zap className="w-3 h-3" aria-hidden="true" />
               {autoVoiceRoute.shortLabel}
             </span>
+            {resourceUsage && (
+              <span
+                title={`Total CPU ${resourceUsage.totalCpuPct}% · Audio Host ${resourceUsage.audioHostCpuPct}% / ${resourceUsage.audioHostRamMb} MB · UI ${resourceUsage.uiCpuPct}% / ${resourceUsage.uiRamMb} MB · Tray target <= 3% CPU / <= 1% GPU`}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-mono tabular-nums whitespace-nowrap ${
+                  resourceUsage.totalCpuPct <= (resourceUsage.inTray ? 3 : 8)
+                    ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300'
+                    : 'bg-amber-500/12 border-amber-400/35 text-amber-300'
+                }`}
+              >
+                CPU {resourceUsage.totalCpuPct}% · Audio {resourceUsage.audioHostRamMb} MB
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -471,16 +528,50 @@ export default function VoiceInputStudioPanel() {
               {/* Separate Output Mic / Virtual Bridge (what Discord should select as its Input Device) */}
               {autoVoiceRoute?.discordInputDevice && (
                 <div className={`rounded-xl border px-3 py-2 text-[11.5px] space-y-1.5 ${wellCls}`}>
+                  {/* Step 1 Inline Bridge Mode · Output Device Name · Discord Check Strip */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0" style={{ borderColor: 'var(--th-accent)', color: 'var(--th-accent)' }}>
+                        Bridge: {autoVoiceRoute.needsVirtualBridge ? 'Needed' : outputIsVoicemeeter ? 'Voicemeeter' : outputIsVirtualCable ? 'VB-CABLE' : 'GPU Direct'}
+                      </span>
                       <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
                         Output Mic (Discord Input):
                       </span>
                       <span className="px-2 py-0.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 font-mono text-[10.5px] text-emerald-300 truncate">
                         {autoVoiceRoute.discordInputDevice}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            navigator.clipboard?.writeText?.(autoVoiceRoute.discordInputDevice)?.catch?.(() => {});
+                            setCopiedDiscordName(true);
+                            setTimeout(() => setCopiedDiscordName(false), 1800);
+                          } catch {}
+                        }}
+                        title="Copy exact Discord Input Device name"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${btnCls}`}
+                      >
+                        {copiedDiscordName ? <CheckCircle2 className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
+                        {copiedDiscordName ? 'Copied' : 'Copy'}
+                      </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={validatingDiscord}
+                        onClick={() => validateDiscordVoice?.()}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                          discordReadiness?.overall === 'ready'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                            : discordReadiness?.overall === 'needs_fix'
+                              ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                              : btnCls
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                        {validatingDiscord ? 'Checking...' : `Discord Check (${discordReadiness?.passedCount ?? 0}/${discordReadiness?.totalCount ?? 5})`}
+                      </button>
                       <button
                         type="button"
                         disabled={bridgeLoopbackState === 'testing'}
@@ -555,7 +646,7 @@ export default function VoiceInputStudioPanel() {
                 Gain
               </label>
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Soft-knee −0.5 dBFS ceiling · everything else auto-managed
+                Soft-knee −1.0 dBTP ceiling · everything else auto-managed
               </span>
             </div>
             <div className="flex items-center gap-2.5 font-mono tabular-nums">
@@ -589,6 +680,63 @@ export default function VoiceInputStudioPanel() {
             <span>−12 dB</span>
             <span>0 dB</span>
             <span>+18 dB</span>
+          </div>
+
+          {/* Engine Mode Selector + Transparent / Broadcast Polish preset + Voice Focus */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Live voice engine mode">
+              <span className="text-[11px] font-semibold mr-1" style={{ color: 'var(--text-muted)' }}>
+                Engine
+              </span>
+              {ENGINE_MODE_OPTIONS.map((opt) => {
+                const selected = (prefs.engineMode || 'auto') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.desc}
+                    aria-pressed={selected}
+                    onClick={() => setEngineMode?.(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
+                        : btnCls
+                    }`}
+                    style={selected ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tone profile">
+              <span className="text-[11px] font-semibold mr-1" style={{ color: 'var(--text-muted)' }}>
+                Tone
+              </span>
+              {[
+                { id: 'original', label: 'Original' },
+                { id: 'broadcast', label: 'Broadcast Polish' }
+              ].map((t) => {
+                const active = (prefs.presetId || 'original') === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => applyPreset?.(t.id)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                      active
+                        ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
+                        : btnCls
+                    }`}
+                    style={active ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Voice Focus (RNNoise strength + tone preservation) & one-click Test My Mic (3s) */}
@@ -647,7 +795,7 @@ export default function VoiceInputStudioPanel() {
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${btnCls}`}
               >
                 <Mic className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
-                {recording ? 'Testing...' : 'Test My Mic (3s)'}
+                {recording ? 'Testing...' : 'Test My Mic (5s)'}
               </button>
             </div>
           </div>
@@ -839,23 +987,63 @@ export default function VoiceInputStudioPanel() {
         </div>
       </section>
 
-      {/* Live Audio Spectrogram Test Bench (GPU noise suppression & band isolation) */}
-      <SpectrogramTestBench />
-
-      {/* Live Side-by-Side Raw vs Cleaned Audio Comparison Player */}
+      {/* Live Side-by-Side Raw vs Cleaned Audio Comparison Player + Export WAV / Report */}
       <RawVsCleanedPlayer />
 
-      {/* 1-Click VB-CABLE / Voicemeeter Virtual Bridge Installer Helper Card (fallback section) */}
+      {/* 1-Click VB-CABLE / Voicemeeter Virtual Bridge Installer Helper Card (fallback section when bridge missing) */}
       {autoVoiceRoute.needsVirtualBridge && (
         <div ref={bridgeSectionRef}>
           <VirtualBridgeInstallerCard />
         </div>
       )}
 
-      {/* One-Click Discord Voice Readiness Validator Card */}
-      <div ref={readinessSectionRef}>
-        <DiscordReadinessValidatorCard />
-      </div>
+      {/* Step 2 — Advanced Tweaks (collapsed by default so Step 1 stays uncluttered & Spectrogram stays unmounted) */}
+      <section
+        role="region"
+        aria-label="Step 2 Advanced Tweaks"
+        className={`rounded-2xl border overflow-hidden ${cardCls}`}
+      >
+        <button
+          type="button"
+          aria-expanded={step2Open}
+          onClick={() => setStep2Open((v) => !v)}
+          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-white/[0.03] transition-colors"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {step2Open ? <ChevronDown className="w-4 h-4 shrink-0 text-[var(--th-accent)]" /> : <ChevronRight className="w-4 h-4 shrink-0 opacity-70" />}
+            <span className="px-2 py-0.5 rounded-full border border-[var(--th-accent)]/45 text-[var(--th-accent)] text-[10.5px] font-bold uppercase tracking-wide whitespace-nowrap">
+              Step 2
+            </span>
+            <span className="text-[13.5px] font-bold">Advanced Tweaks</span>
+            {!step2Open && (
+              <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                Only My Voice · Neural Packs · De-Esser · Plosive · De-Reverb · Clarity · EQ · Spectrogram · Discord Check
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+            {step2Open ? 'Hide' : 'Optional'}
+          </span>
+        </button>
+
+        {step2Open && (
+          <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${borderCls}`}>
+            {/* Only My Voice (Local Acoustic Voiceprint + Verified Optional Neural Packs) */}
+            <VoiceprintCard />
+
+            {/* Optional Pro Mode Tone Drawer (collapsed by default) */}
+            <ProModeToneDrawer />
+
+            {/* One-Click Discord Voice Readiness Validator Card */}
+            <div ref={readinessSectionRef}>
+              <DiscordReadinessValidatorCard />
+            </div>
+
+            {/* Live Audio Spectrogram Test Bench (unmounted when Step 2 is collapsed for ~0% idle GPU) */}
+            <SpectrogramTestBench />
+          </div>
+        )}
+      </section>
 
       {/* Dismissible Alerts */}
       {reconnectState !== 'idle' && (
@@ -957,7 +1145,7 @@ export default function VoiceInputStudioPanel() {
             <span className="text-[13px] font-bold">Diagnostics &amp; Discord Checklist</span>
             {!diagOpen && (
               <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-                {liveRateHz ? `${Math.round(liveRateHz / 1000)} kHz` : '48 kHz'} · {webGpuActive ? 'WebGPU Ready' : 'WebGPU Unavailable'} · Leak Fix: {leakCancelMode === 'aec' ? 'Built-in AEC' : 'Off'}
+                {liveRateHz ? `${Math.round(liveRateHz / 1000)} kHz` : '48 kHz'} · {autoVoiceRoute.shortLabel} · {bridgeDiagnostics?.driftPpm ? `${bridgeDiagnostics.driftPpm > 0 ? '+' : ''}${bridgeDiagnostics.driftPpm} ppm drift · ` : ''}Leak Fix: {leakCancelMode === 'aec' ? 'Built-in AEC' : 'Off'}
               </span>
             )}
           </div>
@@ -996,12 +1184,19 @@ export default function VoiceInputStudioPanel() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
               <div className={`rounded-xl border p-3 space-y-2 ${wellCls}`}>
-                <div className="font-semibold">Engine &amp; Leak Cancellation</div>
+                <div className="font-semibold">Engine, Hum Guard &amp; Drift Health</div>
                 <div className="text-[11.5px] space-y-1" style={{ color: 'var(--text-muted)' }}>
-                  <div>Route: <strong>{autoVoiceRoute.label}</strong></div>
-                  <div>WebGPU: <strong>{webGpuActive ? `Active (${webGpuLabel || 'Hardware GPU'})` : `Unavailable`}</strong>{!webGpuActive && webGpuReason ? ` — ${webGpuReason}` : ''}</div>
-                  <div>Output Leak Fix: <strong>{leakCancelMode === 'aec' ? 'Built-in Adaptive Echo Cancellation' : 'Off'}</strong> (read-only WASAPI loopback reserved for native Windows bridge)</div>
-                  {ringHealth && <div>Buffer: <strong>{ringHealth.summary}</strong></div>}
+                  <div>Live Engine: <strong>{autoVoiceRoute.label}</strong></div>
+                  <div>Auto Hum Guard: <strong>{prefs.humFilterOn ? 'Manual 50/60/120 Hz ON' : humDetectedHz.length > 0 ? `Engaged (${humDetectedHz.join('/')} Hz)` : 'Flat (no hum detected)'}</strong></div>
+                  <div>Clock Drift / Buffer: <strong>{workletStats ? `${(workletStats.driftPpm || 0) > 0 ? '+' : ''}${workletStats.driftPpm || 0} ppm · ${(workletStats.bufferFillMs ?? workletStats.queueDelayMs ?? 0).toFixed(1)} ms fill · ${glitchCount} glitches` : 'Standing by'}</strong></div>
+                  {workletStats && (
+                    <div>Quality Telemetry: <strong>Floor {workletStats.noiseFloorDb ?? -90} dB · SNR {workletStats.snrDb ?? 0} dB · Clips {workletStats.clipCount ?? 0}</strong></div>
+                  )}
+                  {workletStats && (
+                    <div>Dynamic Cuts: <strong>De-Ess {workletStats.deEssCutDb ?? 0} dB · Plosive {workletStats.plosiveCutDb ?? 0} dB · De-Reverb {workletStats.deReverbCutDb ?? 0} dB · Speaker {workletStats.speakerGateDb ?? 0} dB</strong></div>
+                  )}
+                  <div>Echo Cancel: <strong>{leakCancelMode === 'aec' ? 'Built-in Adaptive Echo Cancellation' : 'Off (headset-safe)'}</strong></div>
+                  {ringHealth && <div>Buffer Health: <strong>{ringHealth.summary}</strong></div>}
                 </div>
               </div>
 
@@ -1162,6 +1357,56 @@ export default function VoiceInputStudioPanel() {
 
             {!autoVoiceRoute.needsVirtualBridge && showBridgeHelperInDiag && (
               <VirtualBridgeInstallerCard compact />
+            )}
+
+            {bridgeDiagnostics && (
+              <div className={`rounded-xl border p-3 text-[11.5px] space-y-2 ${wellCls}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold" style={{ color: isLight ? '#0f172a' : '#f1f5f9' }}>
+                    Bridge &amp; Voicemeeter Diagnostics ({bridgeDiagnostics.bridgeLabel})
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full border text-[10.5px] font-semibold ${
+                    bridgeDiagnostics.status === 'healthy'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                      : bridgeDiagnostics.status === 'error'
+                        ? 'bg-red-500/15 border-red-400/35 text-red-300'
+                        : bridgeDiagnostics.status === 'warn'
+                          ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                          : borderCls
+                  }`}>
+                    {bridgeDiagnostics.status === 'healthy' ? 'Healthy' : bridgeDiagnostics.status === 'error' ? 'Action Needed' : bridgeDiagnostics.status === 'warn' ? 'Check Setup' : 'Ready'}
+                  </span>
+                </div>
+                {bridgeDiagnostics.findings.length > 0 && (
+                  <div className="space-y-1.5">
+                    {bridgeDiagnostics.findings.map((f) => (
+                      <div key={f.id} className={`rounded-lg border px-2.5 py-1.5 ${
+                        f.severity === 'error'
+                          ? 'border-red-400/35 bg-red-500/10 text-red-200'
+                          : f.severity === 'warn'
+                            ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                            : 'border-[var(--th-accent)]/30 text-[var(--text-muted)]'
+                      }`}>
+                        <strong className="block">{f.title}</strong>
+                        <span>{f.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {bridgeDiagnostics.recommendVbCable && (
+                  <p className="text-emerald-400 font-medium">
+                    Simpler option: Install free VB-CABLE (direct wire) to avoid Voicemeeter MME/WDM buffer mismatch and B1 routing complexity.
+                  </p>
+                )}
+                <ul className="list-disc pl-4 space-y-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {bridgeDiagnostics.checklist.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+                <p className="text-[10.5px] opacity-80" style={{ color: 'var(--text-muted)' }}>
+                  {bridgeDiagnostics.readOnlyNote}
+                </p>
+              </div>
             )}
 
             <div className={`rounded-xl border p-3 text-[11.5px] space-y-1 ${wellCls}`} style={{ color: 'var(--text-muted)' }}>

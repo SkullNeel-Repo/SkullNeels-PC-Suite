@@ -1,14 +1,15 @@
 /**
- * GPU-First Auto Voice Studio engine (100% user-mode & anti-cheat safe).
+ * Honest Voice Studio Routing & Engine Telemetry Helpers (100% user-mode & anti-cheat safe).
  *
- * Priority Order:
+ * Live engine priority (never reports an engine that isn't actually processing live audio):
  *  1. NVIDIA Broadcast / RTX Voice (auto-detected & auto-selected first)
  *  2. AMD Noise Suppression / AMD Streaming Audio (auto-detected & auto-selected second)
- *  3. Any chosen microphone -> WebGPU Compute Shader Auto Studio DSP
- *     (requires a WHQL-signed virtual audio bridge like VB-Audio Voicemeeter or VB-CABLE
- *      so Discord can select the suite's improved microphone)
- *  4. Honest "WebGPU Unavailable" status when the runtime lacks a hardware WebGPU adapter
- *     (keeps lightweight Web Audio Gain + Tone shaping live honestly).
+ *  3. Bundled RNNoise WASM AudioWorklet (phase-aligned 48 kHz real-time suppression)
+ *  4. Transparent DSP (Gain + single soft-knee true-peak limiter only)
+ *  (Stage B ONNX WebGPU / ONNX WASM + Voiceprint TSE slots activate only once packs are installed.)
+ *
+ * NOTE: The previously unused 3-sample RMS `VOICE_DSP_WGSL` shader has been retired so every
+ * status badge strictly reflects the real live processing path.
  */
 
 import { softKneeGainSample, SOFT_KNEE_START, TRUE_PEAK_CEILING } from './suppressorEngine.mjs';
@@ -25,85 +26,12 @@ export const VOICEMEETER_WINGET_ID = 'VB-Audio.Voicemeeter';
 export const VOICEMEETER_CATALOG_ID = 'voicemeeter';
 export const VB_CABLE_OFFICIAL_URL = 'https://vb-audio.com/Cable/';
 
-/**
- * WGSL compute shader executing adaptive ENC/ANC suppression, vocal tone-signature
- * preservation, output voice-leak attenuation, auto-leveling, and soft-knee -0.5 dBFS
- * true-peak limiting strictly on the GPU (D3D12 / Vulkan via WebGPU).
- */
-export const VOICE_DSP_WGSL = /* wgsl */ `
-struct VoiceParams {
-  sampleCount: u32,
-  gainLinear: f32,
-  noiseFloor: f32,
-  suppressionStrength: f32,
-  tonePreserve: f32,
-  leakCancelStrength: f32,
-  autoLevelGain: f32,
-  kneeStart: f32,
-  ceiling: f32,
-  bypass: u32,
-  _pad0: u32,
-  _pad1: u32,
-};
-
-@group(0) @binding(0) var<uniform> params: VoiceParams;
-@group(0) @binding(1) var<storage, read> dryIn: array<f32>;
-@group(0) @binding(2) var<storage, read> leakRef: array<f32>;
-@group(0) @binding(3) var<storage, read_write> wetOut: array<f32>;
-
-fn softKneeLimit(x: f32, kneeStart: f32, ceiling: f32) -> f32 {
-  let ax = abs(x);
-  if (ax <= kneeStart) {
-    return x;
-  }
-  let headroom = max(0.001, ceiling - kneeStart);
-  let compressed = kneeStart + headroom * tanh((ax - kneeStart) / headroom);
-  return select(-compressed, compressed, x >= 0.0);
-}
-
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let i = gid.x;
-  if (i >= params.sampleCount) {
-    return;
-  }
-
-  let dry = dryIn[i];
-  if (params.bypass != 0u) {
-    wetOut[i] = dry;
-    return;
-  }
-
-  // Adaptive output voice-leak attenuation against reference signal
-  let refSample = leakRef[i];
-  let leakEstimate = refSample * params.leakCancelStrength;
-  let echoCleaned = dry - leakEstimate;
-
-  // Local short-window energy envelope for ENC/ANC noise suppression
-  let iPrev = select(i - 1u, 0u, i == 0u);
-  let iNext = min(i + 1u, params.sampleCount - 1u);
-  let localRms = sqrt(
-    (dryIn[iPrev] * dryIn[iPrev] + echoCleaned * echoCleaned + dryIn[iNext] * dryIn[iNext]) * 0.3333333
-  );
-
-  // Soft VAD probability (0 = ambient noise floor, 1 = clear speech)
-  let floorRef = max(0.0015, params.noiseFloor);
-  let snr = localRms / floorRef;
-  let vad = clamp((snr - 1.35) / 2.2, 0.0, 1.0);
-
-  // Preserve speaker natural tone/harmonics during active speech
-  let effectiveSup = params.suppressionStrength * (1.0 - vad * params.tonePreserve * 0.42);
-  let noiseGateAtten = mix(1.0 - effectiveSup * 0.88, 1.0, vad);
-  let denoised = echoCleaned * noiseGateAtten;
-
-  // Blend in tiny fraction of dry vocal harmonic texture during speech for natural voice
-  let naturalMix = mix(denoised, echoCleaned, vad * params.tonePreserve * 0.25);
-
-  // Apply smart auto-leveler + single manual Gain control with soft-knee -0.5 dBFS limiter
-  let gained = naturalMix * params.autoLevelGain * params.gainLinear;
-  wetOut[i] = softKneeLimit(gained, params.kneeStart, params.ceiling);
-}
-`;
+export const ENGINE_MODE_OPTIONS = Object.freeze([
+  { id: 'auto', label: 'Auto', desc: 'GPU vendor driver first, otherwise phase-aligned RNNoise WASM' },
+  { id: 'rnnoise_wasm', label: 'RNNoise WASM', desc: 'Phase-aligned 48 kHz neural noise suppression (offline bundled)' },
+  { id: 'gpu_driver', label: 'GPU Driver', desc: 'NVIDIA Broadcast or AMD Noise Suppression virtual mic only' },
+  { id: 'transparent', label: 'Transparent', desc: 'Original untouched voice — Gain + single true-peak limiter only' }
+]);
 
 export function clampManualGainDb(value, fallback = 0) {
   const n = Number(value);
@@ -303,9 +231,8 @@ export function resolveAutoVoiceRoute({
   windowsEndpointInputs = [],
   selectedDeviceId = '',
   manualMicOverride = false,
-  webGpuAvailable = false,
-  webGpuIsFallback = false,
-  webGpuLabel = '',
+  engineMode = 'auto',
+  rnnoiseActive = false,
   installedOptions = []
 } = {}) {
   const mics = Array.isArray(inputDevices) ? inputDevices.filter((d) => d && d.deviceId) : [];
@@ -324,10 +251,11 @@ export function resolveAutoVoiceRoute({
 
   const selectedMic = mics.find((d) => d.deviceId === selectedDeviceId) || null;
   const selectedVendor = selectedMic ? classifyInputMicVendor(selectedMic.label) : 'hardware';
+  const allowVendorAuto = engineMode === 'auto' || engineMode === 'gpu_driver';
 
-  // Priority auto-pick when user has not explicitly chosen a different hardware mic
+  // Priority auto-pick when user has not explicitly forced a non-vendor engine or manual mic
   let autoPickedDevice = null;
-  if (!manualMicOverride) {
+  if (allowVendorAuto && !manualMicOverride) {
     if (nvidiaMic) autoPickedDevice = nvidiaMic;
     else if (amdMic) autoPickedDevice = amdMic;
   }
@@ -335,14 +263,15 @@ export function resolveAutoVoiceRoute({
   const effectiveMic = autoPickedDevice || selectedMic;
   const effectiveVendor = effectiveMic ? classifyInputMicVendor(effectiveMic.label) : 'hardware';
 
-  if (effectiveVendor === 'nvidia_broadcast' || (!manualMicOverride && nvidiaMic)) {
+  if (allowVendorAuto && (effectiveVendor === 'nvidia_broadcast' || (!manualMicOverride && nvidiaMic))) {
     const micName = stripChromiumDevicePrefix((nvidiaMic || effectiveMic)?.label) || 'Microphone (NVIDIA Broadcast)';
     return {
       routeId: 'nvidia_broadcast',
+      activeEngine: 'gpu_vendor',
       priority: 1,
       vendor: 'nvidia',
-      label: 'NVIDIA Broadcast Active',
-      shortLabel: 'NVIDIA Broadcast Active',
+      label: 'GPU Vendor Driver · NVIDIA Broadcast',
+      shortLabel: 'GPU Vendor Driver',
       badgeTone: 'emerald',
       gpuComputeActive: true,
       needsVirtualBridge: false,
@@ -352,18 +281,19 @@ export function resolveAutoVoiceRoute({
       bridgeOutputLabel: '',
       discordInputDevice: micName,
       discordGuide: `Select "${micName}" as Input Device in Discord → Voice & Video, and keep Discord Krisp Off to prevent double suppression.`,
-      summary: 'Auto-selected NVIDIA Broadcast (CUDA / Tensor Cores) — zero extra virtual cable required.'
+      summary: 'NVIDIA Broadcast (CUDA / Tensor Cores) is actively processing your mic — zero extra virtual cable required.'
     };
   }
 
-  if (effectiveVendor === 'amd_noise_suppression' || (!manualMicOverride && amdMic)) {
+  if (allowVendorAuto && (effectiveVendor === 'amd_noise_suppression' || (!manualMicOverride && amdMic))) {
     const micName = stripChromiumDevicePrefix((amdMic || effectiveMic)?.label) || 'AMD Streaming Audio Device';
     return {
       routeId: 'amd_noise_suppression',
+      activeEngine: 'gpu_vendor',
       priority: 2,
       vendor: 'amd',
-      label: 'AMD GPU Active',
-      shortLabel: 'AMD GPU Active',
+      label: 'GPU Vendor Driver · AMD Noise Suppression',
+      shortLabel: 'GPU Vendor Driver',
       badgeTone: 'emerald',
       gpuComputeActive: true,
       needsVirtualBridge: false,
@@ -373,26 +303,70 @@ export function resolveAutoVoiceRoute({
       bridgeOutputLabel: '',
       discordInputDevice: micName,
       discordGuide: `Select "${micName}" as Input Device in Discord → Voice & Video, and keep Discord Krisp Off to prevent double suppression.`,
-      summary: 'Auto-selected AMD Noise Suppression (GPU Compute) — zero extra virtual cable required.'
+      summary: 'AMD Noise Suppression (GPU Compute) is actively processing your mic — zero extra virtual cable required.'
     };
   }
 
-  const hasHardwareWebGpu = Boolean(webGpuAvailable && !webGpuIsFallback);
   const vendorHint = hasNvidiaInstalled
-    ? 'NVIDIA Broadcast detected — enable its virtual mic to skip virtual cables.'
+    ? 'NVIDIA Broadcast detected — switch Input Mic to its virtual mic to skip virtual cables.'
     : hasAmdInstalled
-      ? 'AMD Noise Suppression detected — enable its virtual mic to skip virtual cables.'
+      ? 'AMD Noise Suppression detected — switch Input Mic to its virtual mic to skip virtual cables.'
       : '';
 
-  if (hasHardwareWebGpu && virtualBridgeOut) {
+  if (engineMode === 'transparent') {
     return {
-      routeId: 'webgpu_bridge_ready',
+      routeId: 'transparent_dsp',
+      activeEngine: 'transparent',
+      priority: 4,
+      vendor: selectedVendor === 'intel_ai_audio' ? 'intel' : 'none',
+      label: virtualBridgeOut ? 'Transparent DSP · Gain & Limiter' : 'Transparent DSP · Bridge Needed',
+      shortLabel: 'Transparent DSP',
+      badgeTone: 'muted',
+      gpuComputeActive: false,
+      needsVirtualBridge: !virtualBridgeOut,
+      autoPickedDeviceId: '',
+      autoPickedDeviceLabel: '',
+      bridgeOutputId: virtualBridgeOut?.deviceId || '',
+      bridgeOutputLabel: virtualBridgeOut?.label || '',
+      discordInputDevice: virtualBridgeOut ? virtualBridgeMicName : (selectedMic?.label || 'System Default Microphone'),
+      discordGuide: virtualBridgeOut
+        ? `Select "${virtualBridgeMicName}" in Discord → Voice & Video. Transparent mode passes your original voice with smooth Gain & −1.0 dBTP limiting only.`
+        : 'Install VB-CABLE (direct wire) or Voicemeeter to route your mic to Discord.',
+      summary: 'Original untouched voice — zero denoiser or EQ coloring.'
+    };
+  }
+
+  if (engineMode === 'gpu_driver') {
+    return {
+      routeId: 'gpu_driver_missing',
+      activeEngine: 'transparent',
+      priority: 4,
+      vendor: selectedVendor === 'intel_ai_audio' ? 'intel' : 'none',
+      label: 'No GPU Mic Driver Active',
+      shortLabel: 'No GPU Driver',
+      badgeTone: 'amber',
+      gpuComputeActive: false,
+      needsVirtualBridge: !virtualBridgeOut,
+      autoPickedDeviceId: '',
+      autoPickedDeviceLabel: '',
+      bridgeOutputId: virtualBridgeOut?.deviceId || '',
+      bridgeOutputLabel: virtualBridgeOut?.label || '',
+      discordInputDevice: virtualBridgeOut ? virtualBridgeMicName : (selectedMic?.label || 'System Default Microphone'),
+      discordGuide: 'Start NVIDIA Broadcast or AMD Noise Suppression and select its virtual mic, or switch Engine Mode to Auto / RNNoise WASM.',
+      summary: vendorHint || 'No NVIDIA Broadcast or AMD Noise Suppression virtual mic is active right now.'
+    };
+  }
+
+  if (rnnoiseActive && virtualBridgeOut) {
+    return {
+      routeId: 'rnnoise_bridge_ready',
+      activeEngine: 'rnnoise_wasm',
       priority: 3,
-      vendor: 'webgpu',
-      label: `WebGPU Active${webGpuLabel ? ` · ${webGpuLabel}` : ''}`,
-      shortLabel: 'WebGPU Active',
+      vendor: 'wasm',
+      label: 'RNNoise WASM · Phase-Aligned 48 kHz',
+      shortLabel: 'RNNoise WASM',
       badgeTone: 'accent',
-      gpuComputeActive: true,
+      gpuComputeActive: false,
       needsVirtualBridge: false,
       autoPickedDeviceId: '',
       autoPickedDeviceLabel: '',
@@ -400,36 +374,38 @@ export function resolveAutoVoiceRoute({
       bridgeOutputLabel: virtualBridgeOut.label || 'Virtual Cable Input',
       discordInputDevice: virtualBridgeMicName,
       discordGuide: `Select "${virtualBridgeMicName}" as Input Device in Discord → Voice & Video, and keep Discord Krisp Off.`,
-      summary: vendorHint || 'WebGPU Auto Studio DSP routes your improved voice cleanly through your virtual audio bridge.'
+      summary: vendorHint || 'Phase-aligned RNNoise WASM AudioWorklet routes your cleaned voice through your virtual audio bridge.'
     };
   }
 
-  if (hasHardwareWebGpu && !virtualBridgeOut) {
+  if (rnnoiseActive && !virtualBridgeOut) {
     return {
-      routeId: 'webgpu_needs_bridge',
+      routeId: 'rnnoise_needs_bridge',
+      activeEngine: 'rnnoise_wasm',
       priority: 3,
-      vendor: 'webgpu',
-      label: `WebGPU Active · Bridge Needed`,
-      shortLabel: 'WebGPU Active',
+      vendor: 'wasm',
+      label: 'RNNoise WASM · Bridge Needed',
+      shortLabel: 'RNNoise WASM',
       badgeTone: 'amber',
-      gpuComputeActive: true,
+      gpuComputeActive: false,
       needsVirtualBridge: true,
       autoPickedDeviceId: '',
       autoPickedDeviceLabel: '',
       bridgeOutputId: '',
       bridgeOutputLabel: '',
-      discordInputDevice: 'Voicemeeter Out / CABLE Output',
-      discordGuide: 'Install VB-Audio Voicemeeter (1-click safe Winget) or VB-CABLE, then re-scan so Discord can pick your improved mic.',
-      summary: vendorHint || 'WebGPU compute shader is ready. Add a free WHQL-signed virtual audio bridge to send enhanced voice to Discord.'
+      discordInputDevice: 'CABLE Output / Voicemeeter Out B1',
+      discordGuide: 'Install VB-CABLE (recommended direct wire) or VB-Audio Voicemeeter, then re-scan so Discord can pick your cleaned mic.',
+      summary: vendorHint || 'Phase-aligned RNNoise WASM is ready. Add a free WHQL-signed virtual audio bridge to send cleaned voice to Discord.'
     };
   }
 
   return {
-    routeId: 'webgpu_unavailable',
+    routeId: 'transparent_dsp',
+    activeEngine: 'transparent',
     priority: 4,
     vendor: selectedVendor === 'intel_ai_audio' ? 'intel' : 'none',
-    label: 'WebGPU Unavailable',
-    shortLabel: 'WebGPU Unavailable',
+    label: virtualBridgeOut ? 'Transparent DSP · Ready' : 'Transparent DSP · Bridge Needed',
+    shortLabel: 'Transparent DSP',
     badgeTone: 'muted',
     gpuComputeActive: false,
     needsVirtualBridge: !virtualBridgeOut,
@@ -439,9 +415,9 @@ export function resolveAutoVoiceRoute({
     bridgeOutputLabel: virtualBridgeOut?.label || '',
     discordInputDevice: virtualBridgeOut ? virtualBridgeMicName : (selectedMic?.label || 'System Default Microphone'),
     discordGuide: virtualBridgeOut
-      ? `Select "${virtualBridgeMicName}" in Discord → Voice & Video. Hardware WebGPU compute is unavailable here — Gain & lightweight shaping remain live.`
-      : 'Hardware WebGPU compute is unavailable in this runtime. Enable NVIDIA Broadcast / AMD Noise Suppression or install a virtual bridge when on a supported GPU.',
-    summary: vendorHint || 'No hardware WebGPU adapter or vendor GPU mic driver detected. Lightweight Gain & tone protection stay live honestly.'
+      ? `Select "${virtualBridgeMicName}" in Discord → Voice & Video.`
+      : 'Start Auto Studio to initialize RNNoise WASM or add a virtual bridge (VB-CABLE recommended) for Discord.',
+    summary: vendorHint || 'Running transparent Gain & single true-peak limiter with zero fake GPU claims.'
   };
 }
 
@@ -452,54 +428,55 @@ export function computeAutoStudioStages({
   isActive = false,
   bypassAll = false,
   route = null,
-  webGpuActive = false,
+  rnnoiseActive = false,
+  humDetectedHz = [],
   leakCancelMode = 'off', // 'loopback' | 'aec' | 'off'
-  autoLevelOn = true,
+  autoLevelOn = false,
   toneGuardOn = true,
   bridgeActive = false
 } = {}) {
   const running = Boolean(isActive && !bypassAll);
   const vendorGpu = route?.routeId === 'nvidia_broadcast' || route?.routeId === 'amd_noise_suppression';
-  const dspGpu = Boolean(vendorGpu || webGpuActive || route?.gpuComputeActive);
+  const denoiserLive = Boolean(vendorGpu || rnnoiseActive);
 
   return [
     {
-      id: 'enc_anc',
-      label: 'Auto ENC/ANC',
-      state: running && dspGpu ? 'active' : bypassAll && isActive ? 'bypassed' : dspGpu ? 'ready' : 'unavailable',
+      id: 'noise_removal',
+      label: vendorGpu ? 'GPU Denoise' : rnnoiseActive ? 'RNNoise WASM' : 'Noise Removal',
+      state: running && denoiserLive ? 'active' : bypassAll && isActive ? 'bypassed' : denoiserLive ? 'ready' : 'unavailable',
       detail: vendorGpu
         ? `Handled by ${route.shortLabel}`
-        : webGpuActive
-          ? 'WebGPU adaptive compute shader'
-          : 'Requires vendor GPU mic or WebGPU'
-    },
-    {
-      id: 'noise_removal',
-      label: 'Noise Removal',
-      state: running && dspGpu ? 'active' : bypassAll && isActive ? 'bypassed' : dspGpu ? 'ready' : 'unavailable',
-      detail: vendorGpu ? 'GPU driver neural denoising' : webGpuActive ? 'WebGPU spectral floor suppression' : 'Waiting for GPU compute'
+        : rnnoiseActive
+          ? 'Phase-aligned 48 kHz RNNoise AudioWorklet (zero comb filter)'
+          : 'Enable Auto or RNNoise WASM, or select a GPU vendor mic'
     },
     {
       id: 'tone_guard',
-      label: 'Tone Guard',
-      state: running && toneGuardOn ? 'active' : bypassAll && isActive ? 'bypassed' : toneGuardOn ? 'ready' : 'off',
-      detail: 'Preserves natural vocal warmth & pitch'
+      label: 'Phase-Aligned Mix',
+      state: running && toneGuardOn && rnnoiseActive ? 'active' : bypassAll && isActive ? 'bypassed' : toneGuardOn ? 'ready' : 'off',
+      detail: 'Exact 480-sample dry/wet alignment keeps natural vocal harmonics'
+    },
+    {
+      id: 'hum_guard',
+      label: humDetectedHz.length > 0 ? `Hum Cut (${humDetectedHz.join('/')} Hz)` : 'Auto Hum Guard',
+      state: running && humDetectedHz.length > 0 ? 'active' : bypassAll && isActive ? 'bypassed' : 'ready',
+      detail: humDetectedHz.length > 0
+        ? `Detected real electrical hum at ${humDetectedHz.join(', ')} Hz — surgical notch engaged`
+        : 'Listening passively — notches stay flat (0 dB) until 50/60/120 Hz hum appears'
     },
     {
       id: 'leak_fix',
-      label: 'Output Leak Fix',
-      state: running && leakCancelMode !== 'off' ? 'active' : bypassAll && isActive ? 'bypassed' : leakCancelMode !== 'off' ? 'ready' : 'off',
-      detail: leakCancelMode === 'loopback'
-        ? 'OS read-only WASAPI loopback reference'
-        : leakCancelMode === 'aec'
-          ? 'Adaptive built-in echo cancellation'
-          : 'Output leak guard standing by'
+      label: 'Echo Cancel',
+      state: running && leakCancelMode !== 'off' ? 'active' : bypassAll && isActive ? 'bypassed' : 'off',
+      detail: leakCancelMode === 'aec'
+        ? 'Built-in Adaptive Echo Cancellation (speakers)'
+        : 'Off (recommended for headsets so words are never ducked)'
     },
     {
       id: 'auto_level',
       label: 'Auto Level',
       state: running && autoLevelOn ? 'active' : bypassAll && isActive ? 'bypassed' : autoLevelOn ? 'ready' : 'off',
-      detail: 'Smooth callout & whisper balancing (±6 dB)'
+      detail: autoLevelOn ? 'Speech-only smooth leveling (±3 dB)' : 'Off — strictly linear manual Gain'
     },
     {
       id: 'discord_bridge',
@@ -516,187 +493,10 @@ export function computeAutoStudioStages({
         : bridgeActive
           ? `Streaming to ${route?.bridgeOutputLabel || 'Virtual Cable'}`
           : route?.needsVirtualBridge
-            ? 'Add Voicemeeter or VB-CABLE'
+            ? 'Add VB-CABLE (recommended) or Voicemeeter'
             : `Ready (${route?.bridgeOutputLabel || 'Bridge detected'})`
     }
   ];
-}
-
-/**
- * Initializes a real WebGPU compute processor when the browser/Electron runtime
- * exposes a hardware (non-fallback) WebGPU adapter.
- */
-export async function createWebGpuVoiceProcessor(options = {}) {
-  const maxSamples = Math.max(128, Math.min(2048, Number(options.maxSamples) || 512));
-  if (typeof navigator === 'undefined' || !navigator.gpu?.requestAdapter) {
-    return {
-      available: false,
-      isFallback: true,
-      label: '',
-      reason: 'WebGPU API unavailable in this runtime.',
-      processFrame: null,
-      destroy: () => {}
-    };
-  }
-
-  let adapter = null;
-  try {
-    adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  } catch {
-    adapter = null;
-  }
-  if (!adapter) {
-    return {
-      available: false,
-      isFallback: true,
-      label: '',
-      reason: 'No WebGPU adapter found.',
-      processFrame: null,
-      destroy: () => {}
-    };
-  }
-
-  const info = adapter.info || {};
-  const desc = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ').trim();
-  const isFallback = Boolean(adapter.isFallbackAdapter || /swiftshader|warp|software/i.test(desc));
-  if (isFallback) {
-    return {
-      available: false,
-      isFallback: true,
-      label: desc || 'Software Adapter',
-      reason: 'Only a software WebGPU adapter is available — refusing CPU shader emulation.',
-      processFrame: null,
-      destroy: () => {}
-    };
-  }
-
-  let device = null;
-  try {
-    device = await adapter.requestDevice();
-    const shaderModule = device.createShaderModule({ code: VOICE_DSP_WGSL });
-    const pipeline = await device.createComputePipelineAsync({
-      layout: 'auto',
-      compute: { module: shaderModule, entryPoint: 'main' }
-    });
-
-    const byteSize = maxSamples * 4;
-    const paramsBuf = device.createBuffer({
-      size: 48,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
-    });
-    const dryBuf = device.createBuffer({
-      size: byteSize,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    });
-    const refBuf = device.createBuffer({
-      size: byteSize,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    });
-    const wetBuf = device.createBuffer({
-      size: byteSize,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
-    });
-    const readBuf = device.createBuffer({
-      size: byteSize,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST
-    });
-
-    const bindGroup = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: paramsBuf } },
-        { binding: 1, resource: { buffer: dryBuf } },
-        { binding: 2, resource: { buffer: refBuf } },
-        { binding: 3, resource: { buffer: wetBuf } }
-      ]
-    });
-
-    const paramsU32 = new Uint32Array(12);
-    const paramsF32 = new Float32Array(paramsU32.buffer);
-    let destroyed = false;
-    let busy = false;
-    let lastDispatchMs = null;
-
-    const processFrame = async (drySamples, refSamples, cfg = {}) => {
-      if (destroyed || busy || !drySamples?.length) return null;
-      const count = Math.min(maxSamples, drySamples.length);
-      busy = true;
-      const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-      try {
-        const gainDb = clampManualGainDb(cfg.gainDb ?? 0, 0);
-        paramsU32[0] = count;
-        paramsF32[1] = Math.pow(10, gainDb / 20);
-        paramsF32[2] = Math.max(0.001, Number(cfg.noiseFloor) || 0.008);
-        paramsF32[3] = Math.max(0, Math.min(1, Number.isFinite(Number(cfg.suppressionStrength)) ? Number(cfg.suppressionStrength) : 0.85));
-        paramsF32[4] = Math.max(0, Math.min(1, Number.isFinite(Number(cfg.tonePreserve)) ? Number(cfg.tonePreserve) : 0.72));
-        paramsF32[5] = Math.max(0, Math.min(0.85, Number.isFinite(Number(cfg.leakCancelStrength)) ? Number(cfg.leakCancelStrength) : 0.35));
-        paramsF32[6] = Math.max(0.5, Math.min(2.0, Number(cfg.autoLevelGain) || 1.0));
-        paramsF32[7] = SOFT_KNEE_START;
-        paramsF32[8] = TRUE_PEAK_CEILING;
-        paramsU32[9] = cfg.bypass ? 1 : 0;
-        paramsU32[10] = 0;
-        paramsU32[11] = 0;
-
-        device.queue.writeBuffer(paramsBuf, 0, paramsU32);
-        device.queue.writeBuffer(dryBuf, 0, drySamples.buffer, drySamples.byteOffset, count * 4);
-        if (refSamples && refSamples.length >= count) {
-          device.queue.writeBuffer(refBuf, 0, refSamples.buffer, refSamples.byteOffset, count * 4);
-        }
-
-        const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, bindGroup);
-        pass.dispatchWorkgroups(Math.ceil(count / 64));
-        pass.end();
-        encoder.copyBufferToBuffer(wetBuf, 0, readBuf, 0, count * 4);
-        device.queue.submit([encoder.finish()]);
-
-        await readBuf.mapAsync(GPUMapMode.READ, 0, count * 4);
-        const mapped = new Float32Array(readBuf.getMappedRange(0, count * 4).slice(0));
-        readBuf.unmap();
-        const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-        lastDispatchMs = Math.max(0, Math.round((t1 - t0) * 100) / 100);
-        return mapped;
-      } catch {
-        return null;
-      } finally {
-        busy = false;
-      }
-    };
-
-    const destroy = () => {
-      if (destroyed) return;
-      destroyed = true;
-      try { paramsBuf.destroy(); } catch {}
-      try { dryBuf.destroy(); } catch {}
-      try { refBuf.destroy(); } catch {}
-      try { wetBuf.destroy(); } catch {}
-      try { readBuf.destroy(); } catch {}
-      try { device.destroy(); } catch {}
-    };
-
-    return {
-      available: true,
-      isFallback: false,
-      label: desc || 'Hardware WebGPU',
-      reason: 'Hardware WebGPU compute pipeline ready.',
-      getLastDispatchMs: () => lastDispatchMs,
-      processFrame,
-      destroy
-    };
-  } catch (err) {
-    try { device?.destroy(); } catch {}
-    return {
-      available: false,
-      isFallback: true,
-      label: desc || '',
-      reason: err?.message || 'Could not compile WebGPU voice compute shader.',
-      getLastDispatchMs: () => null,
-      processFrame: null,
-      destroy: () => {}
-    };
-  }
 }
 
 /**
@@ -879,41 +679,39 @@ export function computeGpuComputeTelemetry({
   isActive = false,
   bypassAll = false,
   route = null,
-  webGpuActive = false,
-  shaderDispatchMs = null,
-  frameBudgetMs = 10.67, // 512 samples @ 48 kHz
+  rnnoiseActive = false,
+  workletBudgetPct = null,
+  workletAvgUs = null,
   systemGpuUsage = null
 } = {}) {
   const sysPct = Number.isFinite(Number(systemGpuUsage)) && systemGpuUsage !== null
     ? Math.max(0, Math.min(100, Math.round(Number(systemGpuUsage))))
     : null;
-  const dispatchMs = Number.isFinite(Number(shaderDispatchMs)) && shaderDispatchMs !== null && shaderDispatchMs >= 0
-    ? Math.round(Number(shaderDispatchMs) * 100) / 100
+  const budgetPct = Number.isFinite(Number(workletBudgetPct)) && workletBudgetPct !== null
+    ? Math.max(0, Math.min(100, Math.round(Number(workletBudgetPct) * 10) / 10))
     : null;
-  const budget = Math.max(1, Number(frameBudgetMs) || 10.67);
-  const shaderBudgetPct = dispatchMs !== null
-    ? Math.max(0, Math.min(100, Math.round((dispatchMs / budget) * 100)))
+  const avgMs = Number.isFinite(Number(workletAvgUs)) && workletAvgUs !== null
+    ? Math.round((Number(workletAvgUs) / 1000) * 100) / 100
     : null;
 
   const isNvidia = route?.routeId === 'nvidia_broadcast';
   const isAmd = route?.routeId === 'amd_noise_suppression';
+  const isRnnoise = !isNvidia && !isAmd && (rnnoiseActive || route?.activeEngine === 'rnnoise_wasm');
   const engineLabel = isNvidia
-    ? 'CUDA / Tensor'
+    ? 'GPU Vendor Driver'
     : isAmd
-      ? 'AMD GPU Compute'
-      : webGpuActive
-        ? 'WebGPU Shader'
-        : 'No GPU Shader';
+      ? 'GPU Vendor Driver'
+      : isRnnoise
+        ? 'RNNoise WASM'
+        : 'Transparent DSP';
 
   if (!isActive) {
     return {
       engineLabel,
       meterPct: 0,
-      readout: sysPct !== null ? `${sysPct}% sys` : 'Idle',
+      readout: 'Idle',
       tone: 'muted',
-      detail: sysPct !== null
-        ? `${engineLabel} standing by · System GPU utilization: ${sysPct}%`
-        : `${engineLabel} standing by — start Auto Studio to monitor live load.`
+      detail: `${engineLabel} standing by — start Auto Studio to monitor real live audio load.`
     };
   }
 
@@ -923,18 +721,7 @@ export function computeGpuComputeTelemetry({
       meterPct: 0,
       readout: 'Bypassed',
       tone: 'amber',
-      detail: 'Raw Mic bypass active — noise suppression shaders paused.'
-    };
-  }
-
-  if (shaderBudgetPct !== null && webGpuActive && !isNvidia && !isAmd) {
-    const tone = shaderBudgetPct >= 75 ? 'red' : shaderBudgetPct >= 45 ? 'amber' : 'emerald';
-    return {
-      engineLabel,
-      meterPct: shaderBudgetPct,
-      readout: `${shaderBudgetPct}% (${dispatchMs.toFixed(2)} ms)`,
-      tone,
-      detail: `WebGPU WGSL shader dispatch: ${dispatchMs.toFixed(2)} ms / ${budget.toFixed(1)} ms budget${sysPct !== null ? ` · System GPU: ${sysPct}%` : ''}`
+      detail: 'Raw Mic bypass active — processing paused.'
     };
   }
 
@@ -947,28 +734,30 @@ export function computeGpuComputeTelemetry({
       readout: sysPct !== null ? `${sysPct}% GPU` : 'Driver Active',
       tone,
       detail: sysPct !== null
-        ? `${engineLabel} active inside vendor driver · Total system GPU utilization: ${sysPct}% (Windows does not split per-mic shader % in user-mode).`
-        : `${engineLabel} active inside vendor driver (system GPU utilization sensor unavailable here).`
+        ? `${route?.label || engineLabel} active inside vendor driver · Total system GPU utilization: ${sysPct}%.`
+        : `${route?.label || engineLabel} active inside vendor driver.`
     };
   }
 
-  if (webGpuActive) {
+  if (isRnnoise) {
+    const pct = budgetPct ?? 0;
+    const tone = budgetPct === null ? 'accent' : pct >= 65 ? 'red' : pct >= 35 ? 'amber' : 'emerald';
     return {
       engineLabel,
-      meterPct: sysPct ?? 0,
-      readout: sysPct !== null ? `${sysPct}% GPU` : 'Shader Ready',
-      tone: 'accent',
-      detail: sysPct !== null
-        ? `WebGPU shader ready · Total system GPU: ${sysPct}%`
-        : 'WebGPU compute shader initialized and awaiting frame dispatch.'
+      meterPct: Math.round(pct),
+      readout: budgetPct !== null ? `${pct}% thread${avgMs !== null ? ` (${avgMs.toFixed(2)} ms)` : ''}` : 'Active',
+      tone,
+      detail: budgetPct !== null
+        ? `Real RNNoise WASM audio-thread load: ${pct}% of 2.67 ms quantum budget (zero WebGPU shader claims).`
+        : 'Phase-aligned RNNoise WASM AudioWorklet running at 48 kHz.'
     };
   }
 
   return {
     engineLabel,
     meterPct: 0,
-    readout: 'Unavailable',
+    readout: 'Pass-Through',
     tone: 'muted',
-    detail: 'No hardware WebGPU adapter or vendor GPU mic driver detected — Gain & Web Audio shaping stay active cleanly.'
+    detail: 'Transparent Gain & single −1.0 dBTP true-peak limiter only — zero denoiser active.'
   };
 }

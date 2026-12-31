@@ -1740,6 +1740,51 @@ const CHANNEL_VALIDATORS = {
   'audio:launchVoicemeeter': () => ok([]),
   'audio:setStudioActive': (args) => ok([Boolean(args[0])]),
   'audio:setHotkeys': (args) => ok([Boolean(args[0])]),
+  'audio:getVoiceModelStatus': () => ok([]),
+  'audio:downloadVoiceModel': (args) => {
+    const idRes = validateString(args[0], { maxLength: 64, label: 'modelId' });
+    if (!idRes.valid) return idRes;
+    if (!/^[a-z0-9_]{3,64}$/.test(idRes.value)) return fail('Invalid voice model pack ID.');
+    return ok([idRes.value]);
+  },
+  'audio:deleteVoiceModel': (args) => {
+    const idRes = validateString(args[0], { maxLength: 64, label: 'modelId' });
+    if (!idRes.valid) return idRes;
+    if (!/^[a-z0-9_]{3,64}$/.test(idRes.value)) return fail('Invalid voice model pack ID.');
+    return ok([idRes.value]);
+  },
+  'audio:hostCommand': (args) => {
+    const cmd = args[0];
+    if (!cmd || typeof cmd !== 'object' || Array.isArray(cmd)) return fail('audio:hostCommand payload must be an object.');
+    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'want_meters', 'speaker_match', 'start_capture', 'stop_capture']);
+    if (!allowed.has(cmd.type)) return fail(`Invalid audio host command: ${String(cmd.type)}`);
+    return ok([cmd]);
+  },
+  'audio:getResourceUsage': () => ok([]),
+  'audio:saveWavFile': (args) => {
+    const p = args[0];
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return fail('audio:saveWavFile payload must be an object.');
+    const nameRes = validateString(p.filename || 'voice-studio.wav', { maxLength: 80, label: 'filename' });
+    if (!nameRes.valid) return nameRes;
+    const base64 = typeof p.base64 === 'string' ? p.base64.trim() : '';
+    if (!base64 || base64.length > 35_000_000 || !/^[A-Za-z0-9+/=]+$/.test(base64)) {
+      return fail('WAV payload empty, invalid base64, or exceeds 25 MB limit.');
+    }
+    const cleanName = nameRes.value.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.{2,}/g, '_').replace(/^\.+/, '');
+    return ok([{ filename: cleanName || 'voice-studio.wav', base64 }]);
+  },
+  'audio:saveVoiceReport': (args) => {
+    const p = args[0];
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return fail('audio:saveVoiceReport payload must be an object.');
+    let jsonText;
+    try {
+      jsonText = JSON.stringify(p);
+    } catch {
+      return fail('Voice report payload is not JSON-serializable.');
+    }
+    if (typeof jsonText !== 'string' || jsonText.length > 500_000) return fail('Voice report payload too large.');
+    return ok([JSON.parse(jsonText)]);
+  },
   'profiles:loadWorkProfiles': () => ok([]),
   'profiles:revertWorkProfile': () => ok([]),
   'system:getRigTrends': () => ok([]),

@@ -35,13 +35,27 @@ import {
   stripChromiumDevicePrefix,
   sortInputDevicesByPriority,
   computeAutoStudioStages,
-  createWebGpuVoiceProcessor,
   validateDiscordVoiceReadiness,
   computeGpuComputeTelemetry,
   VOICEMEETER_CATALOG_ID,
   VOICEMEETER_WINGET_ID,
   VB_CABLE_OFFICIAL_URL
 } from '../utils/webGpuVoiceEngine.mjs';
+import {
+  detectMainsHumFrequencies,
+  computeLoudnessMatchGains,
+  encodeMonoWavPcm16,
+  concatFloat32Chunks,
+  diagnoseVoicemeeterAndBridge
+} from '../utils/voiceAudioDiagnostics.mjs';
+import {
+  MIC_PROFILES_STORAGE_KEY,
+  extractVoiceprint,
+  scoreVoiceprintSimilarity,
+  buildPerMicKey,
+  loadPerMicProfilesMap,
+  savePerMicProfileEntry
+} from '../utils/voiceprintEngine.mjs';
 
 const DISCORD_CONFIRMED_MIC_KEY = 'sn_discord_confirmed_mic_v1';
 
@@ -104,10 +118,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [bridgeNote, setBridgeNote] = useState('');
   const [rnnoiseReady, setRnnoiseReady] = useState(false);
   const [rnnoiseLoadNote, setRnnoiseLoadNote] = useState('');
-  const [gpuProbe, setGpuProbe] = useState(null);
-  const [webGpuActive, setWebGpuActive] = useState(false);
-  const [webGpuLabel, setWebGpuLabel] = useState('');
-  const [webGpuReason, setWebGpuReason] = useState('');
+  const [gpuProbe] = useState(null);
   const [bridgeInstallState, setBridgeInstallState] = useState('idle'); // 'idle' | 'installing' | 'rescanning' | 'ready' | 'error'
   const [bridgeInstallPct, setBridgeInstallPct] = useState(0);
   const [bridgeInstallNote, setBridgeInstallNote] = useState('');
@@ -118,9 +129,23 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [discordValidatedAt, setDiscordValidatedAt] = useState(null);
   const [confirmedDiscordMic, setConfirmedDiscordMic] = useState(loadConfirmedDiscordMic);
   const [systemGpuUsage, setSystemGpuUsage] = useState(null);
-  const [webGpuDispatchMs, setWebGpuDispatchMs] = useState(null);
   const [workletStats, setWorkletStats] = useState(null);
-  const webGpuProcRef = useRef(null);
+  const [humDetectedHz, setHumDetectedHz] = useState([]);
+  const [loudnessMatch, setLoudnessMatch] = useState(null);
+  const [sampleFormat, setSampleFormat] = useState('none'); // 'none' | 'wav' | 'webm'
+  const [micProfiles, setMicProfiles] = useState(() => loadPerMicProfilesMap(typeof window !== 'undefined' ? window.localStorage : null));
+  const [enrollingVoiceprint, setEnrollingVoiceprint] = useState(false);
+  const [enrollSecondsLeft, setEnrollSecondsLeft] = useState(0);
+  const [speakerMatchPct, setSpeakerMatchPct] = useState(null);
+  const [speakerMatched, setSpeakerMatched] = useState(true);
+  const [voiceModelsState, setVoiceModelsState] = useState({ models: [], onnxRuntimeBundled: false, modelsDir: '' });
+  const [modelDownloadingId, setModelDownloadingId] = useState('');
+  const [modelDownloadPct, setModelDownloadPct] = useState(0);
+  const [modelError, setModelError] = useState('');
+  const [recalledMicLabel, setRecalledMicLabel] = useState('');
+  const [resourceUsage, setResourceUsage] = useState(null);
+  const [lastExportPath, setLastExportPath] = useState('');
+  const [exportingKind, setExportingKind] = useState('');
 
   // Throttled live meters (~12 Hz)
   const [inputDb, setInputDb] = useState(-90);
@@ -179,8 +204,24 @@ export function VoiceStudioProvider({ children, onLog }) {
   const vadRef = useRef(0);
   const rawRecRef = useRef(null);
   const cleanRecRef = useRef(null);
+  const rawCaptureNodeRef = useRef(null);
+  const cleanCaptureNodeRef = useRef(null);
+  const captureChunksRef = useRef({ purpose: 'ab', raw: [], clean: [], doneCount: 0, sampleRate: 48000, active: false });
+  const humDetectRef = useRef({ ticks: 0, hits: { 50: 0, 60: 0, 120: 0 }, misses: { 50: 0, 60: 0, 120: 0 }, active: { 50: false, 60: false, 120: false } });
+  const speakerTickRef = useRef(0);
+  const enrollTimerRef = useRef(0);
+  const enrollCountdownRef = useRef(0);
+  const lastRecalledMicRef = useRef('');
+  const recallingMicRef = useRef(false);
+  const activeVoiceprintRef = useRef(null);
   const rawSampleUrlRef = useRef('');
   const cleanSampleUrlRef = useRef('');
+  const rawWavBufRef = useRef(null);
+  const cleanWavBufRef = useRef(null);
+  const useDedicatedHost = typeof navigator !== 'undefined'
+    && /Electron/i.test(navigator.userAgent || '')
+    && typeof window !== 'undefined'
+    && Boolean(window.electronAPI?.sendAudioHostCommand && window.electronAPI?.onAudioHostEvent);
   const calibTimerRef = useRef(0);
   const calibDataRef = useRef({ phase: 'idle', quiet: [], speech: [] });
   const recTimerRef = useRef(0);
@@ -207,10 +248,156 @@ export function VoiceStudioProvider({ children, onLog }) {
     cleanSampleUrlRef.current = cleanSampleUrl;
   }, [cleanSampleUrl]);
 
-  // Persist prefs & custom presets
+  // Persist prefs, custom presets & per-mic profiles
   useEffect(() => {
     saveStoredPrefs(prefs);
   }, [prefs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage?.setItem(MIC_PROFILES_STORAGE_KEY, JSON.stringify(micProfiles));
+    } catch {}
+  }, [micProfiles]);
+
+  const activeMicKey = useMemo(
+    () => buildPerMicKey(prefs.selectedDeviceId, prefs.selectedDeviceLabel),
+    [prefs.selectedDeviceId, prefs.selectedDeviceLabel]
+  );
+
+  const voiceprintInfo = useMemo(() => {
+    const profile = micProfiles[activeMicKey];
+    return profile?.voiceprint || null;
+  }, [micProfiles, activeMicKey]);
+
+  useEffect(() => {
+    activeVoiceprintRef.current = voiceprintInfo;
+  }, [voiceprintInfo]);
+
+  // Per-Mic Auto-Recall: restore saved gain/engine/DSP settings when switching physical mics
+  useEffect(() => {
+    if (!prefs.perMicAutoRecall || !activeMicKey || activeMicKey === 'default') return;
+    if (lastRecalledMicRef.current === activeMicKey) return;
+    lastRecalledMicRef.current = activeMicKey;
+    const saved = micProfiles[activeMicKey];
+    if (!saved) {
+      setRecalledMicLabel('');
+      return;
+    }
+    recallingMicRef.current = true;
+    setRecalledMicLabel(saved.label || prefs.selectedDeviceLabel || '');
+    setPrefs((prev) => sanitizeVoicePrefs({
+      ...prev,
+      inputGainDb: saved.inputGainDb,
+      engineMode: saved.engineMode,
+      presetId: saved.presetId,
+      voiceFocusMode: saved.voiceFocusMode,
+      dynamicDeEsserOn: saved.dynamicDeEsserOn,
+      dynamicDeEsserDb: saved.dynamicDeEsserDb,
+      plosiveGuardOn: saved.plosiveGuardOn,
+      deReverbStrength: saved.deReverbStrength,
+      tseStrictness: saved.tseStrictness
+    }));
+    window.setTimeout(() => { recallingMicRef.current = false; }, 120);
+  }, [activeMicKey, prefs.perMicAutoRecall, prefs.selectedDeviceLabel, micProfiles]);
+
+  // Persist current mic settings automatically when user tweaks tone/gain/mode on a named mic
+  useEffect(() => {
+    if (!prefs.perMicAutoRecall || recallingMicRef.current || !activeMicKey || activeMicKey === 'default') return;
+    if (!prefs.selectedDeviceLabel && !prefs.selectedDeviceId) return;
+    setMicProfiles((prev) => savePerMicProfileEntry(prev, {
+      ...(prev[activeMicKey] || {}),
+      key: activeMicKey,
+      label: stripChromiumDevicePrefix(prefs.selectedDeviceLabel || activeMicKey),
+      inputGainDb: prefs.inputGainDb,
+      engineMode: prefs.engineMode,
+      presetId: prefs.presetId,
+      voiceFocusMode: prefs.voiceFocusMode,
+      dynamicDeEsserOn: prefs.dynamicDeEsserOn,
+      dynamicDeEsserDb: prefs.dynamicDeEsserDb,
+      plosiveGuardOn: prefs.plosiveGuardOn,
+      deReverbStrength: prefs.deReverbStrength,
+      tseStrictness: prefs.tseStrictness
+    }));
+  }, [
+    prefs.perMicAutoRecall,
+    activeMicKey,
+    prefs.selectedDeviceId,
+    prefs.selectedDeviceLabel,
+    prefs.inputGainDb,
+    prefs.engineMode,
+    prefs.presetId,
+    prefs.voiceFocusMode,
+    prefs.dynamicDeEsserOn,
+    prefs.dynamicDeEsserDb,
+    prefs.plosiveGuardOn,
+    prefs.deReverbStrength,
+    prefs.tseStrictness
+  ]);
+
+  // Load verified optional ONNX model pack status & subscribe to download progress
+  const refreshVoiceModels = useCallback(async () => {
+    if (!window.electronAPI?.getVoiceModelStatus) return null;
+    try {
+      const res = await window.electronAPI.getVoiceModelStatus();
+      if (res && res.ok) {
+        setVoiceModelsState({
+          models: Array.isArray(res.models) ? res.models : [],
+          onnxRuntimeBundled: Boolean(res.onnxRuntimeBundled),
+          modelsDir: res.modelsDir || ''
+        });
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshVoiceModels();
+    const unsub = window.electronAPI?.onVoiceModelProgress?.((prog) => {
+      if (!prog) return;
+      if (prog.modelId) setModelDownloadingId(prog.modelId);
+      if (Number.isFinite(prog.percent)) setModelDownloadPct(prog.percent);
+    });
+    return typeof unsub === 'function' ? unsub : undefined;
+  }, [refreshVoiceModels]);
+
+  const downloadVoiceModel = useCallback(async (modelId) => {
+    if (!window.electronAPI?.downloadVoiceModel || modelDownloadingId) return null;
+    setModelError('');
+    setModelDownloadingId(modelId);
+    setModelDownloadPct(1);
+    try {
+      const res = await window.electronAPI.downloadVoiceModel(modelId);
+      if (!res?.ok) {
+        setModelError(res?.error || 'Could not download model pack.');
+      } else {
+        setStatusNote(`Verified model pack "${res.fileName}" downloaded (SHA-256 matched).`);
+      }
+      await refreshVoiceModels();
+      return res;
+    } catch (err) {
+      setModelError(err?.message || 'Model download failed.');
+      return { ok: false, error: err?.message };
+    } finally {
+      setModelDownloadingId('');
+      setModelDownloadPct(0);
+    }
+  }, [modelDownloadingId, refreshVoiceModels]);
+
+  const deleteVoiceModel = useCallback(async (modelId) => {
+    if (!window.electronAPI?.deleteVoiceModel) return null;
+    setModelError('');
+    try {
+      const res = await window.electronAPI.deleteVoiceModel(modelId);
+      await refreshVoiceModels();
+      if (res?.ok) setStatusNote('Removed local voice model pack.');
+      return res;
+    } catch (err) {
+      setModelError(err?.message || 'Could not delete model pack.');
+      return null;
+    }
+  }, [refreshVoiceModels]);
 
   useEffect(() => {
     saveCustomPresets(customPresets);
@@ -242,6 +429,9 @@ export function VoiceStudioProvider({ children, onLog }) {
       eqHighDb: p.eqHighDb,
       deEsserOn: typeof p.deEsserOn === 'boolean' ? p.deEsserOn : true,
       deEsserDb: p.deEsserDb,
+      humFilterOn: typeof p.humFilterOn === 'boolean' ? p.humFilterOn : false,
+      humAutoDetect: typeof p.humAutoDetect === 'boolean' ? p.humAutoDetect : true,
+      clarityRestore: Number.isFinite(p.clarityRestore) ? p.clarityRestore : 0,
       noiseGateOn: typeof p.noiseGateOn === 'boolean' ? p.noiseGateOn : true,
       gateThresholdDb: p.gateDb ?? p.gateThresholdDb
     });
@@ -330,47 +520,144 @@ export function VoiceStudioProvider({ children, onLog }) {
     };
   }, []);
 
-  // Poll real WebGPU shader dispatch timing lazily while active & visible
+  // Poll real Electron app.getAppMetrics() resource usage lazily (~2s) ONLY while window is visible
   useEffect(() => {
-    if (!isActive || !webGpuActive) {
-      setWebGpuDispatchMs(null);
-      return undefined;
-    }
-    const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      const ms = webGpuProcRef.current?.getLastDispatchMs?.();
-      if (Number.isFinite(ms)) setWebGpuDispatchMs(ms);
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [isActive, webGpuActive]);
-
-  // Non-blocking WebGPU hardware compute adapter & WGSL shader init
-  useEffect(() => {
-    let cancelled = false;
-    async function initWebGpu() {
-      const proc = await createWebGpuVoiceProcessor({ maxSamples: 512 });
-      if (cancelled) {
-        proc.destroy?.();
-        return;
-      }
-      webGpuProcRef.current?.destroy?.();
-      webGpuProcRef.current = proc.available ? proc : null;
-      setWebGpuActive(Boolean(proc.available));
-      setWebGpuLabel(proc.label || '');
-      setWebGpuReason(proc.reason || '');
-      setGpuProbe({
-        available: Boolean(proc.available),
-        isFallback: Boolean(proc.isFallback),
-        label: proc.label || ''
-      });
-    }
-    initWebGpu();
-    return () => {
-      cancelled = true;
-      webGpuProcRef.current?.destroy?.();
-      webGpuProcRef.current = null;
+    if (!window.electronAPI?.getAudioResourceUsage) return undefined;
+    let alive = true;
+    const sample = async () => {
+      if (!alive || document.visibilityState !== 'visible') return;
+      try {
+        const res = await window.electronAPI.getAudioResourceUsage();
+        if (alive && res?.ok) setResourceUsage(res);
+      } catch {}
     };
-  }, []);
+    sample();
+    const id = window.setInterval(sample, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [isActive]);
+
+  // Listen to events from the dedicated hidden audio-only BrowserWindow (Electron desktop mode)
+  useEffect(() => {
+    if (!useDedicatedHost || !window.electronAPI?.onAudioHostEvent) return undefined;
+    const unsub = window.electronAPI.onAudioHostEvent((ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'started') {
+        setIsActive(true);
+        setMuted(false);
+        setLiveRateHz(ev.liveRateHz || 48000);
+        setTrackRateHz(ev.trackRateHz || null);
+        setLiveLatencyMs(ev.liveLatencyMs ?? null);
+        setRnnoiseReady(Boolean(ev.rnnoiseReady));
+        setStatusNote(`Hidden audio host active at ${Math.round((ev.liveRateHz || 48000) / 1000)} kHz — UI window can hibernate cleanly in tray.`);
+      } else if (ev.type === 'stopped') {
+        setIsActive(false);
+        setMuted(false);
+        setBridgeStatus('idle');
+        setInputDb(-90);
+        setOutputDb(-90);
+        setGateOpen(false);
+        setWorkletStats(null);
+      } else if (ev.type === 'rnnoise_ready') {
+        setRnnoiseReady(Boolean(ev.ok));
+      } else if (ev.type === 'bridge_status') {
+        setBridgeStatus(ev.bridgeStatus || 'idle');
+        setBridgeNote(ev.bridgeNote || '');
+      } else if (ev.type === 'hum_detected' && Array.isArray(ev.hz)) {
+        setHumDetectedHz(ev.hz);
+      } else if (ev.type === 'meters') {
+        const rawDbVal = Number(ev.inputDb) || -90;
+        if (calibDataRef.current.phase === 'quiet') {
+          calibDataRef.current.quiet.push(rawDbVal);
+        } else if (calibDataRef.current.phase === 'speech') {
+          calibDataRef.current.speech.push(rawDbVal);
+        }
+        if (document.visibilityState === 'visible') {
+          setInputDb(rawDbVal);
+          setOutputDb(Number(ev.outputDb) || -90);
+          setVadScore(Number(ev.vadScore) || 0);
+          setGateOpen(Boolean(ev.gateOpen));
+          if (ev.speakerMatchPct !== undefined) setSpeakerMatchPct(ev.speakerMatchPct);
+          if (ev.speakerMatched !== undefined) setSpeakerMatched(Boolean(ev.speakerMatched));
+          if (ev.workletStats) setWorkletStats(ev.workletStats);
+        }
+      } else if (ev.type === 'capture_failed') {
+        if (ev.purpose === 'enroll') {
+          if (enrollTimerRef.current) { clearTimeout(enrollTimerRef.current); enrollTimerRef.current = 0; }
+          if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
+          setEnrollingVoiceprint(false);
+          setEnrollSecondsLeft(0);
+        } else {
+          if (recTimerRef.current) { clearTimeout(recTimerRef.current); recTimerRef.current = 0; }
+          if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
+          setRecording(false);
+          setRecordSecondsLeft(0);
+        }
+        setErrorNote(ev.message || 'PCM capture unavailable in hidden audio host.');
+      } else if (ev.type === 'disconnected') {
+        setReconnectState('waiting');
+        setStatusNote(`${ev.label || 'Microphone'} disconnected — waiting to reconnect.`);
+      } else if (ev.type === 'error') {
+        const denied = /NotAllowed|PermissionDenied/i.test(String(ev.name || ''));
+        setMicPermissionDenied(denied);
+        setErrorNote(ev.message || 'Could not start hidden audio host.');
+      } else if (ev.type === 'capture_enroll_done' && ev.pcm) {
+        const rawPcm = new Float32Array(ev.pcm);
+        const sr = Number(ev.sampleRate) || 48000;
+        const fp = extractVoiceprint(rawPcm, sr);
+        rawPcm.fill(0);
+        if (enrollTimerRef.current) { clearTimeout(enrollTimerRef.current); enrollTimerRef.current = 0; }
+        if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
+        setEnrollingVoiceprint(false);
+        setEnrollSecondsLeft(0);
+        if (!fp.ok) {
+          setErrorNote(fp.error);
+        } else {
+          const curP = liveSettingsRef.current.prefs;
+          const key = buildPerMicKey(curP.selectedDeviceId, curP.selectedDeviceLabel);
+          setMicProfiles((prev) => savePerMicProfileEntry(prev, {
+            ...(prev[key] || {}),
+            key,
+            label: stripChromiumDevicePrefix(curP.selectedDeviceLabel || key),
+            inputGainDb: curP.inputGainDb,
+            engineMode: curP.engineMode,
+            presetId: curP.presetId,
+            voiceFocusMode: curP.voiceFocusMode,
+            dynamicDeEsserOn: curP.dynamicDeEsserOn,
+            dynamicDeEsserDb: curP.dynamicDeEsserDb,
+            plosiveGuardOn: curP.plosiveGuardOn,
+            deReverbStrength: curP.deReverbStrength,
+            tseStrictness: curP.tseStrictness,
+            voiceprint: fp
+          }));
+          setStatusNote(`Local voiceprint enrolled (${fp.quality} quality · ${fp.pitchMedianHz} Hz median pitch). Raw audio discarded.`);
+        }
+      } else if (ev.type === 'capture_ab_done' && ev.rawPcm && ev.cleanPcm) {
+        const rawPcm = new Float32Array(ev.rawPcm);
+        const cleanPcm = new Float32Array(ev.cleanPcm);
+        const sr = Number(ev.sampleRate) || 48000;
+        if (recTimerRef.current) { clearTimeout(recTimerRef.current); recTimerRef.current = 0; }
+        if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
+        const match = computeLoudnessMatchGains(rawPcm, cleanPcm, sr);
+        const rawWav = encodeMonoWavPcm16(rawPcm, sr, 1.0);
+        const cleanWav = encodeMonoWavPcm16(cleanPcm, sr, 1.0);
+        rawWavBufRef.current = rawWav;
+        cleanWavBufRef.current = cleanWav;
+        if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
+        if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
+        setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
+        setCleanSampleUrl(URL.createObjectURL(new Blob([cleanWav], { type: 'audio/wav' })));
+        setLoudnessMatch(match);
+        setSampleFormat('wav');
+        setRecordSecondsLeft(0);
+        setRecording(false);
+        setStatusNote('Lossless 48 kHz WAV samples ready — click Export Raw/Enhanced WAV to save via Windows Save dialog.');
+      }
+    });
+    return typeof unsub === 'function' ? unsub : undefined;
+  }, [useDedicatedHost]);
 
   const [isScanningDevices, setIsScanningDevices] = useState(false);
   const [micProbeState, setMicProbeState] = useState('idle'); // 'idle' | 'probing' | 'done'
@@ -610,7 +897,20 @@ export function VoiceStudioProvider({ children, onLog }) {
     });
   }, [audioStatus, gpuProbe, prefs.enginePref, prefs.selectedDeviceId, inputDevices]);
 
-  // Strict vendor-first Auto Voice Studio route resolver
+  const setEngineMode = useCallback((mode) => {
+    updatePrefs({ engineMode: mode });
+  }, [updatePrefs]);
+
+  // Strict vendor-first & honest live engine route resolver (zero fake WebGPU shader badges)
+  const rnnoiseEffectivelyActive = Boolean(
+    isActive
+    && !bypassAll
+    && rnnoiseReady
+    && prefs.engineMode !== 'transparent'
+    && prefs.engineMode !== 'gpu_driver'
+    && (prefs.engineMode === 'rnnoise_wasm' || (!engine.gpuOffloadActive && prefs.rnnoiseOn))
+  );
+
   const autoVoiceRoute = useMemo(() => {
     const guidance = audioStatus?.guidance || {};
     return resolveAutoVoiceRoute({
@@ -619,12 +919,15 @@ export function VoiceStudioProvider({ children, onLog }) {
       windowsEndpointInputs: windowsEndpoints?.inputs || [],
       selectedDeviceId: prefs.selectedDeviceId,
       manualMicOverride: Boolean(prefs.manualMicOverride),
-      webGpuAvailable: webGpuActive,
-      webGpuIsFallback: Boolean(gpuProbe?.isFallback),
-      webGpuLabel,
+      engineMode: prefs.engineMode || 'auto',
+      rnnoiseActive: rnnoiseEffectivelyActive || (
+        prefs.engineMode !== 'transparent'
+        && prefs.engineMode !== 'gpu_driver'
+        && Boolean(prefs.rnnoiseOn)
+      ),
       installedOptions: Array.isArray(guidance?.options) ? guidance.options : []
     });
-  }, [audioStatus, inputDevices, outputDevices, windowsEndpoints, prefs.selectedDeviceId, prefs.manualMicOverride, webGpuActive, gpuProbe, webGpuLabel]);
+  }, [audioStatus, inputDevices, outputDevices, windowsEndpoints, prefs.selectedDeviceId, prefs.manualMicOverride, prefs.engineMode, prefs.rnnoiseOn, rnnoiseEffectivelyActive]);
 
   // Honest output voice-leak protection mode ('aec' built-in in Chromium/preview; OS loopback ready on Windows)
   const leakCancelMode = useMemo(() => (prefs.echoCancel ? 'aec' : 'off'), [prefs.echoCancel]);
@@ -634,13 +937,14 @@ export function VoiceStudioProvider({ children, onLog }) {
       isActive,
       bypassAll,
       route: autoVoiceRoute,
-      webGpuActive,
+      rnnoiseActive: rnnoiseEffectivelyActive,
+      humDetectedHz: prefs.humFilterOn ? [50, 60, 120] : humDetectedHz,
       leakCancelMode,
       autoLevelOn: prefs.autoLevelOn,
       toneGuardOn: prefs.toneGuardOn,
       bridgeActive: bridgeStatus === 'active'
     }),
-    [isActive, bypassAll, autoVoiceRoute, webGpuActive, leakCancelMode, prefs.autoLevelOn, prefs.toneGuardOn, bridgeStatus]
+    [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, prefs.humFilterOn, humDetectedHz, leakCancelMode, prefs.autoLevelOn, prefs.toneGuardOn, bridgeStatus]
   );
 
   // Explicit microphone selection (respects manual override vs automatic vendor GPU priority)
@@ -774,11 +1078,24 @@ export function VoiceStudioProvider({ children, onLog }) {
     isActive,
     bypassAll,
     route: autoVoiceRoute,
-    webGpuActive,
-    shaderDispatchMs: webGpuDispatchMs,
-    frameBudgetMs: 10.67,
+    rnnoiseActive: rnnoiseEffectivelyActive,
+    workletBudgetPct: workletStats?.budgetPct ?? null,
+    workletAvgUs: workletStats?.processUsAvg ?? null,
     systemGpuUsage
-  }), [isActive, bypassAll, autoVoiceRoute, webGpuActive, webGpuDispatchMs, systemGpuUsage]);
+  }), [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, workletStats?.budgetPct, workletStats?.processUsAvg, systemGpuUsage]);
+
+  const voicemeeterRunning = audioStatus?.voicemeeterRunning;
+
+  const bridgeDiagnostics = useMemo(() => diagnoseVoicemeeterAndBridge({
+    outputDevices,
+    inputDevices,
+    selectedOutputId: prefs.selectedOutputId,
+    liveRateHz,
+    trackRateHz,
+    voicemeeterRunning,
+    workletStats,
+    bridgeStatus
+  }), [outputDevices, inputDevices, prefs.selectedOutputId, liveRateHz, trackRateHz, voicemeeterRunning, workletStats, bridgeStatus]);
 
   const activeLatencyProfile = useMemo(
     () => RING_BUFFER_PROFILES.find((p) => p.id === prefs.latencyProfile) || RING_BUFFER_PROFILES[1],
@@ -812,6 +1129,35 @@ export function VoiceStudioProvider({ children, onLog }) {
 
   // Apply Virtual Bridge output routing (CABLE Input / Voicemeeter Input -> Discord)
   const applyBridgeSink = useCallback(async (enabled, targetSinkId) => {
+    const targetOutObj = outputDevices.find((o) => o.deviceId === targetSinkId);
+    const hasRealBridge = outputDevices.some((o) => isValidVirtualBridgeOutputLabel(o.label));
+    const effectiveTarget = (targetOutObj && isValidVirtualBridgeOutputLabel(targetOutObj.label))
+      ? targetOutObj
+      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : targetOutObj);
+    const effectiveSinkId = effectiveTarget?.deviceId || targetSinkId;
+
+    if (useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
+      if (!enabled || !effectiveSinkId || (hasRealBridge && (!effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label)))) {
+        window.electronAPI.sendAudioHostCommand({ type: 'bridge', enabled: false, outputId: '', outputLabel: '' }).catch(() => {});
+        setBridgeStatus('idle');
+        setBridgeNote(
+          !enabled
+            ? ''
+            : (!effectiveSinkId
+                ? 'Install or select Voicemeeter Input / CABLE Input to send your cleaned mic to Discord.'
+                : 'Select Voicemeeter Input or CABLE Input (not headphones/speakers) to avoid feedback.')
+        );
+        return;
+      }
+      window.electronAPI.sendAudioHostCommand({
+        type: 'bridge',
+        enabled: true,
+        outputId: effectiveSinkId,
+        outputLabel: stripChromiumDevicePrefix(effectiveTarget?.label || 'Virtual Bridge')
+      }).catch(() => {});
+      return;
+    }
+
     const audioEl = bridgeAudioRef.current;
     const dest = bridgeDestRef.current;
     if (!enabled || !dest || !audioEl) {
@@ -825,12 +1171,6 @@ export function VoiceStudioProvider({ children, onLog }) {
       setBridgeNote('');
       return;
     }
-    const targetOutObj = outputDevices.find((o) => o.deviceId === targetSinkId);
-    const hasRealBridge = outputDevices.some((o) => isValidVirtualBridgeOutputLabel(o.label));
-    const effectiveTarget = (targetOutObj && isValidVirtualBridgeOutputLabel(targetOutObj.label))
-      ? targetOutObj
-      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : targetOutObj);
-    const effectiveSinkId = effectiveTarget?.deviceId || targetSinkId;
 
     if (!effectiveSinkId) {
       setBridgeStatus('idle');
@@ -870,7 +1210,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setBridgeStatus('error');
       setBridgeNote(err?.message || 'Could not route audio to the selected output device.');
     }
-  }, [outputDevices]);
+  }, [outputDevices, useDedicatedHost]);
 
   useEffect(() => {
     if (isActive) {
@@ -898,10 +1238,18 @@ export function VoiceStudioProvider({ children, onLog }) {
     if (hpNodeRef.current) {
       hpNodeRef.current.frequency.setTargetAtTime(!activeBypass && prefs.highPassOn ? prefs.highPassHz : 20, t, 0.025);
     }
-    const useHumNotch = !activeBypass && prefs.humFilterOn !== false;
-    if (hum50Ref.current) hum50Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
-    if (hum60Ref.current) hum60Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
-    if (hum120Ref.current) hum120Ref.current.Q.setTargetAtTime(useHumNotch ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    if (hum50Ref.current) {
+      const h50On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(50)));
+      hum50Ref.current.Q.setTargetAtTime(h50On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    }
+    if (hum60Ref.current) {
+      const h60On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(60)));
+      hum60Ref.current.Q.setTargetAtTime(h60On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    }
+    if (hum120Ref.current) {
+      const h120On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(120)));
+      hum120Ref.current.Q.setTargetAtTime(h120On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
+    }
     if (mudCutRef.current) {
       mudCutRef.current.gain.setTargetAtTime(!activeBypass && prefs.eqOn ? PODCAST_MASTERING_PROFILE.mudCutDb : 0, t, 0.025);
     }
@@ -914,8 +1262,8 @@ export function VoiceStudioProvider({ children, onLog }) {
       deEsserRef.current.gain.setTargetAtTime(!activeBypass && prefs.deEsserOn ? prefs.deEsserDb : 0, t, 0.025);
     }
     if (limiterRef.current) {
-      // Transparent true-peak safety ceiling only (-0.8 dBFS) so dragging Gain never pumps bass
-      const useLim = !activeBypass && prefs.limiterOn;
+      // Single true-peak safety ceiling invariant: worklet already soft-limits at -0.5 dBFS
+      const useLim = !activeBypass && !hasWorklet && prefs.limiterOn;
       const thresh = !useLim ? 0 : -0.8;
       const ratio = !useLim ? 1 : 20;
       limiterRef.current.threshold.setTargetAtTime(thresh, t, 0.02);
@@ -933,12 +1281,23 @@ export function VoiceStudioProvider({ children, onLog }) {
       try {
         // Avoid double-suppression when official NVIDIA Broadcast / AMD GPU mic driver is already denoising.
         const useWorkletDenoise = !activeBypass && !engine.gpuOffloadActive && Boolean(prefs.rnnoiseOn);
+        const effectiveWorkletDenoise = prefs.engineMode === 'rnnoise_wasm'
+          ? !activeBypass
+          : (prefs.engineMode === 'transparent' || prefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
         rnnoiseNodeRef.current.port.postMessage({
           type: 'config',
-          enabled: useWorkletDenoise,
+          enabled: effectiveWorkletDenoise,
           bypassAll: activeBypass,
           autoLevelOn: Boolean(prefs.autoLevelOn && Math.abs(prefs.inputGainDb) < 0.5),
-          strength: useWorkletDenoise ? prefs.rnnoiseStrength : 0,
+          noiseGateOn: Boolean(prefs.noiseGateOn),
+          gateThresholdDb: prefs.gateThresholdDb,
+          dynamicDeEsserOn: Boolean(prefs.dynamicDeEsserOn),
+          dynamicDeEsserDb: prefs.dynamicDeEsserDb,
+          plosiveGuardOn: Boolean(prefs.plosiveGuardOn),
+          deReverbStrength: prefs.deReverbStrength,
+          clarityRestore: prefs.clarityRestore || 0,
+          tseStrictness: voiceprintInfo ? (prefs.tseStrictness || 'strict') : 'off',
+          strength: effectiveWorkletDenoise ? prefs.rnnoiseStrength : 0,
           toneGuardOn: prefs.toneGuardOn,
           tonePreserve: prefs.tonePreserve,
           outputGain: dbToGain(prefs.inputGainDb),
@@ -946,7 +1305,25 @@ export function VoiceStudioProvider({ children, onLog }) {
         });
       } catch {}
     }
-  }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive]);
+    if (useDedicatedHost && isActive) {
+      const useWorkletDenoise = !activeBypass && !engine.gpuOffloadActive && Boolean(prefs.rnnoiseOn);
+      const effectiveWorkletDenoise = prefs.engineMode === 'rnnoise_wasm'
+        ? !activeBypass
+        : (prefs.engineMode === 'transparent' || prefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
+      window.electronAPI?.sendAudioHostCommand?.({
+        type: 'config',
+        config: {
+          ...prefs,
+          muted,
+          bypassAll: activeBypass,
+          listenMode,
+          rnnoiseEnabled: effectiveWorkletDenoise,
+          tseStrictness: voiceprintInfo ? (prefs.tseStrictness || 'strict') : 'off',
+          voiceprintVector: voiceprintInfo?.vector || null
+        }
+      })?.catch?.(() => {});
+    }
+  }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive, humDetectedHz, voiceprintInfo, useDedicatedHost, isActive]);
 
   // Keep Electron tray alive & unthrottled only while studio is live
   useEffect(() => {
@@ -1008,6 +1385,27 @@ export function VoiceStudioProvider({ children, onLog }) {
       try { rnnoiseNodeRef.current.disconnect(); } catch {}
       rnnoiseNodeRef.current = null;
     }
+    [rawCaptureNodeRef, cleanCaptureNodeRef].forEach((ref) => {
+      if (ref.current) {
+        try { ref.current.port.postMessage({ type: 'stop' }); } catch {}
+        try { ref.current.disconnect(); } catch {}
+        ref.current = null;
+      }
+    });
+    captureChunksRef.current = { purpose: 'ab', raw: [], clean: [], doneCount: 0, sampleRate: 48000, active: false };
+    if (enrollTimerRef.current) {
+      clearTimeout(enrollTimerRef.current);
+      enrollTimerRef.current = 0;
+    }
+    if (enrollCountdownRef.current) {
+      clearInterval(enrollCountdownRef.current);
+      enrollCountdownRef.current = 0;
+    }
+    setEnrollingVoiceprint(false);
+    setEnrollSecondsLeft(0);
+    setSpeakerMatchPct(null);
+    humDetectRef.current = { ticks: 0, hits: { 50: 0, 60: 0, 120: 0 }, misses: { 50: 0, 60: 0, 120: 0 }, active: { 50: false, 60: false, 120: false } };
+    setHumDetectedHz([]);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => {
         try { t.onended = null; } catch {}
@@ -1067,8 +1465,11 @@ export function VoiceStudioProvider({ children, onLog }) {
 
   const stopSession = useCallback(() => {
     manualStopRef.current = true;
+    if (useDedicatedHost) {
+      window.electronAPI?.sendAudioHostCommand?.({ type: 'stop' })?.catch?.(() => {});
+    }
     teardownAudioGraph(false);
-  }, [teardownAudioGraph]);
+  }, [teardownAudioGraph, useDedicatedHost]);
 
   useEffect(() => () => {
     manualStopRef.current = true;
@@ -1091,6 +1492,36 @@ export function VoiceStudioProvider({ children, onLog }) {
     }
     const { prefs: curPrefs, listenMode: curListen, engine: curEngine } = liveSettingsRef.current;
     const targetDeviceId = typeof opts?.overrideDeviceId === 'string' ? opts.overrideDeviceId : curPrefs.selectedDeviceId;
+
+    // Electron Desktop Mode: run real-time audio inside the isolated bare hidden audio-only window
+    // so mainWindow keeps backgroundThrottling: true and hibernates completely in tray (~0% GPU).
+    if (useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
+      const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && Boolean(curPrefs.rnnoiseOn);
+      const effectiveWorkletDenoise = curPrefs.engineMode === 'rnnoise_wasm'
+        ? !liveSettingsRef.current.bypassAll
+        : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
+      const outObj = outputDevices.find((o) => o.deviceId === curPrefs.selectedOutputId);
+      const validOut = outObj && isValidVirtualBridgeOutputLabel(outObj.label) ? outObj : pickPreferredBridgeOutput(outputDevices);
+      const res = await window.electronAPI.sendAudioHostCommand({
+        type: 'start',
+        config: {
+          ...curPrefs,
+          deviceId: targetDeviceId || '',
+          outputId: validOut?.deviceId || '',
+          outputLabel: stripChromiumDevicePrefix(validOut?.label || ''),
+          muted: false,
+          bypassAll: Boolean(liveSettingsRef.current.bypassAll),
+          listenMode: curListen,
+          rnnoiseEnabled: effectiveWorkletDenoise,
+          tseStrictness: activeVoiceprintRef.current ? (curPrefs.tseStrictness || 'strict') : 'off',
+          voiceprintVector: activeVoiceprintRef.current?.vector || null
+        }
+      });
+      if (!res?.ok) {
+        setErrorNote(res?.error || 'Could not launch isolated hidden audio host.');
+      }
+      return;
+    }
 
     try {
       const baseConstraints = {
@@ -1178,11 +1609,15 @@ export function VoiceStudioProvider({ children, onLog }) {
 
       const source = ctx.createMediaStreamSource(stream);
 
-      // Raw signal tap (for Raw meter, Headphone A/B monitor, and dual sample recorder)
+      // Raw signal tap (for Raw meter, Headphone A/B monitor, and waveform visualizer)
       const rawAnalyser = ctx.createAnalyser();
-      rawAnalyser.fftSize = 1024;
+      rawAnalyser.fftSize = 2048;
       rawAnalyser.smoothingTimeConstant = 0.65;
       rawAnalyserRef.current = rawAnalyser;
+      // Passive 8192-sample window (~170 ms @ 48 kHz) gives sharp 5.86 Hz resolution for 50 vs 60 Hz hum detection
+      const rawHumAnalyser = ctx.createAnalyser();
+      rawHumAnalyser.fftSize = 8192;
+      source.connect(rawHumAnalyser);
       const rawMonitor = ctx.createGain();
       rawMonitor.gain.value = curListen === 'raw' ? 0.85 : 0;
       rawMonitorGainRef.current = rawMonitor;
@@ -1240,15 +1675,26 @@ export function VoiceStudioProvider({ children, onLog }) {
           }
           if (wasmBytesRef.current) {
             const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && Boolean(curPrefs.rnnoiseOn);
+            const effectiveWorkletDenoise = curPrefs.engineMode === 'rnnoise_wasm'
+              ? !liveSettingsRef.current.bypassAll
+              : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
             rnnoiseNode = new AudioWorkletNode(ctx, 'rnnoise-worklet', {
               numberOfInputs: 1,
               numberOfOutputs: 1,
               outputChannelCount: [1],
                 processorOptions: {
-                  enabled: useWorkletDenoise,
+                  enabled: effectiveWorkletDenoise,
                   bypassAll: Boolean(liveSettingsRef.current.bypassAll),
                   autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
-                  strength: useWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
+                  noiseGateOn: Boolean(curPrefs.noiseGateOn),
+                  gateThresholdDb: curPrefs.gateThresholdDb,
+                  dynamicDeEsserOn: Boolean(curPrefs.dynamicDeEsserOn),
+                  dynamicDeEsserDb: curPrefs.dynamicDeEsserDb,
+                  plosiveGuardOn: Boolean(curPrefs.plosiveGuardOn),
+                  deReverbStrength: curPrefs.deReverbStrength,
+                  clarityRestore: curPrefs.clarityRestore || 0,
+                  tseStrictness: activeVoiceprintRef.current ? (curPrefs.tseStrictness || 'strict') : 'off',
+                  strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                   toneGuardOn: curPrefs.toneGuardOn,
                   tonePreserve: curPrefs.tonePreserve,
                   outputGain: dbToGain(curPrefs.inputGainDb),
@@ -1269,9 +1715,18 @@ export function VoiceStudioProvider({ children, onLog }) {
                       processUsPeak: msg.processUsPeak,
                       budgetPct: msg.budgetPct,
                       queueDelayMs: msg.queueDelayMs,
+                      bufferFillMs: msg.bufferFillMs ?? msg.queueDelayMs,
+                      driftPpm: msg.driftPpm ?? 0,
                       ringFillPct: msg.ringFillPct ?? 0,
                       underruns: msg.underruns,
                       overruns: msg.overruns,
+                      clipCount: msg.clipCount ?? 0,
+                      noiseFloorDb: msg.noiseFloorDb ?? -90,
+                      snrDb: msg.snrDb ?? 0,
+                      deEssCutDb: msg.deEssCutDb ?? 0,
+                      plosiveCutDb: msg.plosiveCutDb ?? 0,
+                      deReverbCutDb: msg.deReverbCutDb ?? 0,
+                      speakerGateDb: msg.speakerGateDb ?? 0,
                       toneMatchPct: msg.toneMatchPct ?? 100,
                       activeMixPct: msg.activeMixPct ?? Math.round(curPrefs.rnnoiseStrength * 100),
                       peakDbfs: msg.peakDbfs ?? -90,
@@ -1290,10 +1745,18 @@ export function VoiceStudioProvider({ children, onLog }) {
               rnnoiseNode.port.postMessage({ type: 'init', wasmBytes: copy }, [copy]);
               rnnoiseNode.port.postMessage({
                 type: 'config',
-                enabled: useWorkletDenoise,
+                enabled: effectiveWorkletDenoise,
                 bypassAll: Boolean(liveSettingsRef.current.bypassAll),
                 autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
-                strength: useWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
+                noiseGateOn: Boolean(curPrefs.noiseGateOn),
+                gateThresholdDb: curPrefs.gateThresholdDb,
+                dynamicDeEsserOn: Boolean(curPrefs.dynamicDeEsserOn),
+                dynamicDeEsserDb: curPrefs.dynamicDeEsserDb,
+                plosiveGuardOn: Boolean(curPrefs.plosiveGuardOn),
+                deReverbStrength: curPrefs.deReverbStrength,
+                clarityRestore: curPrefs.clarityRestore || 0,
+                tseStrictness: activeVoiceprintRef.current ? (curPrefs.tseStrictness || 'strict') : 'off',
+                strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                 toneGuardOn: curPrefs.toneGuardOn,
                 tonePreserve: curPrefs.tonePreserve,
                 outputGain: dbToGain(curPrefs.inputGainDb),
@@ -1344,6 +1807,12 @@ export function VoiceStudioProvider({ children, onLog }) {
       limiter.ratio.value = curPrefs.limiterOn ? 20 : 1;
       limiter.attack.value = 0.001;
       limiter.release.value = 0.08;
+      // Single limiter invariant: let worklet own soft-knee -0.5 dBFS limiting when loaded
+      if (rnnoiseNode) {
+        limiter.threshold.value = 0;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 1;
+      }
       limiterRef.current = limiter;
 
       const muteGain = ctx.createGain();
@@ -1386,6 +1855,118 @@ export function VoiceStudioProvider({ children, onLog }) {
       cleanMonitor.connect(ctx.destination);
       cleanAnalyser.connect(bridgeDest);
 
+      // Optional lossless PCM capture taps for loudness-matched A/B & WAV export (zero audio change)
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        try {
+          await ctx.audioWorklet.addModule('./pcm-capture-worklet.js');
+          const silentSink = ctx.createGain();
+          silentSink.gain.value = 0;
+          silentSink.connect(ctx.destination);
+
+          const makeCap = (slot) => {
+            const node = new AudioWorkletNode(ctx, 'pcm-capture-worklet', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [1]
+            });
+            node.port.onmessage = (ev) => {
+              const msg = ev?.data;
+              if (!msg) return;
+              const cap = captureChunksRef.current;
+              if (!cap.active) return;
+              if (msg.type === 'chunk' && msg.data) {
+                cap[slot].push(msg.data);
+              } else if (msg.type === 'done') {
+                if (cap.purpose === 'enroll') {
+                  if (slot !== 'raw') return;
+                  cap.active = false;
+                  if (enrollTimerRef.current) {
+                    clearTimeout(enrollTimerRef.current);
+                    enrollTimerRef.current = 0;
+                  }
+                  if (enrollCountdownRef.current) {
+                    clearInterval(enrollCountdownRef.current);
+                    enrollCountdownRef.current = 0;
+                  }
+                  const rawPcm = concatFloat32Chunks(cap.raw);
+                  cap.raw = [];
+                  cap.clean = [];
+                  const sr = cap.sampleRate || 48000;
+                  const fp = extractVoiceprint(rawPcm, sr);
+                  // Immediately wipe raw enrollment audio from memory (only tiny 20-dim vector persists)
+                  rawPcm.fill(0);
+                  setEnrollingVoiceprint(false);
+                  setEnrollSecondsLeft(0);
+                  if (!fp.ok) {
+                    setErrorNote(fp.error);
+                  } else {
+                    const key = buildPerMicKey(liveSettingsRef.current.prefs.selectedDeviceId, liveSettingsRef.current.prefs.selectedDeviceLabel);
+                    setMicProfiles((prev) => savePerMicProfileEntry(prev, {
+                      ...(prev[key] || {}),
+                      key,
+                      label: stripChromiumDevicePrefix(liveSettingsRef.current.prefs.selectedDeviceLabel || key),
+                      inputGainDb: liveSettingsRef.current.prefs.inputGainDb,
+                      engineMode: liveSettingsRef.current.prefs.engineMode,
+                      presetId: liveSettingsRef.current.prefs.presetId,
+                      voiceFocusMode: liveSettingsRef.current.prefs.voiceFocusMode,
+                      dynamicDeEsserOn: liveSettingsRef.current.prefs.dynamicDeEsserOn,
+                      dynamicDeEsserDb: liveSettingsRef.current.prefs.dynamicDeEsserDb,
+                      plosiveGuardOn: liveSettingsRef.current.prefs.plosiveGuardOn,
+                      deReverbStrength: liveSettingsRef.current.prefs.deReverbStrength,
+                      tseStrictness: liveSettingsRef.current.prefs.tseStrictness,
+                      voiceprint: fp
+                    }));
+                    setStatusNote(`Local voiceprint enrolled (${fp.quality} quality · ${fp.pitchMedianHz} Hz median pitch). Raw audio discarded.`);
+                  }
+                  return;
+                }
+                cap.doneCount += 1;
+                if (cap.doneCount >= 2) {
+                  cap.active = false;
+                  if (recTimerRef.current) {
+                    clearTimeout(recTimerRef.current);
+                    recTimerRef.current = 0;
+                  }
+                  if (recCountdownRef.current) {
+                    clearInterval(recCountdownRef.current);
+                    recCountdownRef.current = 0;
+                  }
+                  const rawPcm = concatFloat32Chunks(cap.raw);
+                  const cleanPcm = concatFloat32Chunks(cap.clean);
+                  const sr = cap.sampleRate || 48000;
+                  const match = computeLoudnessMatchGains(rawPcm, cleanPcm, sr);
+                  const rawWav = encodeMonoWavPcm16(rawPcm, sr, 1.0);
+                  const cleanWav = encodeMonoWavPcm16(cleanPcm, sr, 1.0);
+                  rawWavBufRef.current = rawWav;
+                  cleanWavBufRef.current = cleanWav;
+                  if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
+                  if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
+                  setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
+                  setCleanSampleUrl(URL.createObjectURL(new Blob([cleanWav], { type: 'audio/wav' })));
+                  setLoudnessMatch(match);
+                  setSampleFormat('wav');
+                  setRecordSecondsLeft(0);
+                  setRecording(false);
+                  setStatusNote('Lossless 48 kHz WAV samples ready — loudness matching enabled for fair A/B.');
+                }
+              }
+            };
+            node.connect(silentSink);
+            return node;
+          };
+
+          const rawCap = makeCap('raw');
+          const cleanCap = makeCap('clean');
+          source.connect(rawCap);
+          cleanAnalyser.connect(cleanCap);
+          rawCaptureNodeRef.current = rawCap;
+          cleanCaptureNodeRef.current = cleanCap;
+        } catch {
+          rawCaptureNodeRef.current = null;
+          cleanCaptureNodeRef.current = null;
+        }
+      }
+
       const baseLat = Number(ctx.baseLatency) || 0;
       const outLat = Number(ctx.outputLatency) || 0;
       const totalLatMs = baseLat + outLat > 0 ? Math.round((baseLat + outLat) * 1000 * 10) / 10 : null;
@@ -1394,6 +1975,7 @@ export function VoiceStudioProvider({ children, onLog }) {
 
       // Low-load ~12 Hz (80 ms) meter + adaptive gate + calibration sampling loop
       const rawBuf = new Float32Array(rawAnalyser.fftSize);
+      const rawHumBuf = new Float32Array(rawHumAnalyser.fftSize);
       const cleanBuf = new Float32Array(cleanAnalyser.fftSize);
       let silentTicks = 0;
       let warnedSilence = false;
@@ -1425,18 +2007,86 @@ export function VoiceStudioProvider({ children, onLog }) {
           warnedSilence = false;
         }
         const rnnoiseActive = Boolean(rnnoiseNodeRef.current && !s.engine.gpuOffloadActive && s.prefs.rnnoiseOn);
-        const targetGain = computeGateTargetGain(rawDbVal, {
-          noiseGateOn: s.prefs.noiseGateOn,
-          gateThresholdDb: s.prefs.gateThresholdDb,
-          bypassAll: s.bypassAll,
-          rnnoiseActive
-        });
-        const shouldOpen = targetGain >= 0.99;
+        const workletOwnsGate = Boolean(rnnoiseNodeRef.current);
+        const targetGain = workletOwnsGate
+          ? 1.0 // Zero 80 ms main-thread gain wobble: worklet owns audio-thread gating
+          : computeGateTargetGain(rawDbVal, {
+              noiseGateOn: s.prefs.noiseGateOn,
+              gateThresholdDb: s.prefs.gateThresholdDb,
+              bypassAll: s.bypassAll,
+              rnnoiseActive
+            });
+        const shouldOpen = workletOwnsGate
+          ? (vadRef.current >= 0.45 || rawDbVal >= s.prefs.gateThresholdDb)
+          : targetGain >= 0.99;
         if (shouldOpen !== gateStateRef.current) {
           gateStateRef.current = shouldOpen;
           setGateOpen(shouldOpen);
         }
         gateGainRef.current?.gain.setTargetAtTime(targetGain, ctxRef.current.currentTime, shouldOpen ? 0.005 : 0.055);
+
+        // Passive auto-hum detector (~2 Hz): engages 50/60/120 Hz notch strictly when real hum persists
+        const hd = humDetectRef.current;
+        hd.ticks += 1;
+        if (hd.ticks >= 6) {
+          hd.ticks = 0;
+          if (!s.bypassAll && s.prefs.humAutoDetect && !s.prefs.humFilterOn) {
+            rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
+            const det = detectMainsHumFrequencies(rawHumBuf, ctxRef.current.sampleRate);
+            let changed = false;
+            [50, 60, 120].forEach((hz) => {
+              const hit = det.detectedHz.includes(hz);
+              if (hit) {
+                hd.hits[hz] = Math.min(5, hd.hits[hz] + 1);
+                hd.misses[hz] = 0;
+                if (hd.hits[hz] >= 3 && !hd.active[hz]) {
+                  hd.active[hz] = true;
+                  changed = true;
+                }
+              } else {
+                hd.hits[hz] = 0;
+                hd.misses[hz] = Math.min(5, hd.misses[hz] + 1);
+                if (hd.misses[hz] >= 4 && hd.active[hz]) {
+                  hd.active[hz] = false;
+                  changed = true;
+                }
+              }
+            });
+            if (changed) {
+              const nextHz = [50, 60, 120].filter((hz) => hd.active[hz]);
+              setHumDetectedHz(nextHz);
+            }
+          }
+        }
+
+        // Local Acoustic Speaker-Match loop (~240 ms cadence) when voiceprint enrolled & active
+        speakerTickRef.current += 1;
+        if (speakerTickRef.current >= 3) {
+          speakerTickRef.current = 0;
+          const vp = activeVoiceprintRef.current;
+          const mode = s.prefs.tseStrictness || 'strict';
+          if (vp?.vector && mode !== 'off' && !s.bypassAll && rnnoiseNodeRef.current) {
+            rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
+            const res = scoreVoiceprintSimilarity(vp.vector, rawHumBuf, ctxRef.current.sampleRate, mode);
+            try {
+              rnnoiseNodeRef.current.port.postMessage({
+                type: 'speaker_match',
+                enrolled: true,
+                hasSpeech: res.hasSpeech,
+                matched: res.matched,
+                score: res.score
+              });
+            } catch {}
+            if (document.visibilityState === 'visible') {
+              setSpeakerMatchPct(res.hasSpeech ? Math.round(res.score * 100) : null);
+              setSpeakerMatched(res.hasSpeech ? res.matched : true);
+            }
+          } else if (rnnoiseNodeRef.current) {
+            try {
+              rnnoiseNodeRef.current.port.postMessage({ type: 'speaker_match', enrolled: false, hasSpeech: false, matched: true, score: 1 });
+            } catch {}
+          }
+        }
 
         if (calibDataRef.current.phase === 'quiet') {
           calibDataRef.current.quiet.push(rawDbVal);
@@ -1477,7 +2127,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       );
       stopSession();
     }
-  }, [isActive, refreshDevices, applyBridgeSink, stopSession, teardownAudioGraph, updatePrefs]);
+  }, [isActive, refreshDevices, applyBridgeSink, stopSession, teardownAudioGraph, updatePrefs, outputDevices, useDedicatedHost]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => !prev);
@@ -1563,6 +2213,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       recCountdownRef.current = 0;
     }
     setRecordSecondsLeft(0);
+    if (captureChunksRef.current.active) {
+      try { rawCaptureNodeRef.current?.port?.postMessage({ type: 'stop' }); } catch {}
+      try { cleanCaptureNodeRef.current?.port?.postMessage({ type: 'stop' }); } catch {}
+    }
     if (rawRecRef.current && rawRecRef.current.state !== 'inactive') {
       try { rawRecRef.current.stop(); } catch {}
     }
@@ -1574,16 +2228,300 @@ export function VoiceStudioProvider({ children, onLog }) {
   const clearComparisonSamples = useCallback(() => {
     if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
     if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
+    rawWavBufRef.current = null;
+    cleanWavBufRef.current = null;
+    setLastExportPath('');
     setRawSampleUrl('');
     setCleanSampleUrl('');
+    setLoudnessMatch(null);
+    setSampleFormat('none');
     setStatusNote('Cleared comparison samples.');
   }, []);
 
-  // Dual synchronized 5-second Raw vs Cleaned recording
+  const arrayBufferToBase64 = useCallback((buf) => {
+    const bytes = new Uint8Array(buf);
+    const chunk = 0x8000;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }, []);
+
+  const saveWavViaNativeDialog = useCallback(async (wavBuf, fallbackUrl, filename, kind) => {
+    setErrorNote('');
+    setExportingKind(kind);
+    try {
+      let buf = wavBuf;
+      if (!buf && fallbackUrl) {
+        const resp = await fetch(fallbackUrl);
+        if (resp.ok) buf = await resp.arrayBuffer();
+      }
+      if (buf && window.electronAPI?.saveWavFile && !filename.toLowerCase().endsWith('.webm')) {
+        const base64 = arrayBufferToBase64(buf);
+        const res = await window.electronAPI.saveWavFile({ filename, base64 });
+        if (res?.ok && !res.canceled && res.filePath) {
+          setLastExportPath(res.filePath);
+          setStatusNote(`Saved ${filename} to ${res.filePath}`);
+          return res;
+        }
+        if (res?.canceled) return res;
+        if (!res?.fallbackBrowser) {
+          setErrorNote(res?.error || `Could not export ${filename}.`);
+          return res;
+        }
+      }
+      // Browser preview fallback only
+      if (fallbackUrl && typeof document !== 'undefined') {
+        const a = document.createElement('a');
+        a.href = fallbackUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setStatusNote(`Downloaded ${filename}.`);
+      } else {
+        setErrorNote('Record a 5-second sample first before exporting WAV.');
+      }
+      return { ok: false };
+    } catch (err) {
+      setErrorNote(err?.message || `Failed to export ${filename}.`);
+      return { ok: false, error: err?.message };
+    } finally {
+      setExportingKind('');
+    }
+  }, [arrayBufferToBase64]);
+
+  const downloadRawWav = useCallback(() => (
+    saveWavViaNativeDialog(rawWavBufRef.current, rawSampleUrlRef.current, `voice-studio-raw.${sampleFormat === 'webm' ? 'webm' : 'wav'}`, 'raw')
+  ), [saveWavViaNativeDialog, sampleFormat]);
+
+  const downloadCleanWav = useCallback(() => (
+    saveWavViaNativeDialog(cleanWavBufRef.current, cleanSampleUrlRef.current, `voice-studio-enhanced.${sampleFormat === 'webm' ? 'webm' : 'wav'}`, 'clean')
+  ), [saveWavViaNativeDialog, sampleFormat]);
+
+  const exportVoiceReport = useCallback(async () => {
+    setErrorNote('');
+    setExportingKind('report');
+    try {
+      const report = {
+        activeEngine: autoVoiceRoute.label,
+        routeId: autoVoiceRoute.routeId,
+        isActive,
+        muted,
+        bypassAll,
+        dedicatedAudioHost: useDedicatedHost,
+        liveRateHz,
+        trackRateHz,
+        liveLatencyMs,
+        humDetectedHz,
+        speakerEnrolled: Boolean(voiceprintInfo),
+        speakerMatchPct,
+        loudnessMatch,
+        workletStats,
+        ringHealth,
+        bridgeDiagnostics,
+        discordReadiness: {
+          overall: discordReadiness?.overall,
+          passedCount: discordReadiness?.passedCount,
+          totalCount: discordReadiness?.totalCount,
+          summary: discordReadiness?.summary
+        },
+        prefs: {
+          engineMode: prefs.engineMode,
+          presetId: prefs.presetId,
+          voiceFocusMode: prefs.voiceFocusMode,
+          inputGainDb: prefs.inputGainDb,
+          rnnoiseStrength: prefs.rnnoiseStrength,
+          tonePreserve: prefs.tonePreserve,
+          eqOn: prefs.eqOn,
+          highPassOn: prefs.highPassOn,
+          humFilterOn: prefs.humFilterOn,
+          humAutoDetect: prefs.humAutoDetect,
+          dynamicDeEsserOn: prefs.dynamicDeEsserOn,
+          plosiveGuardOn: prefs.plosiveGuardOn,
+          deReverbStrength: prefs.deReverbStrength,
+          clarityRestore: prefs.clarityRestore,
+          tseStrictness: prefs.tseStrictness,
+          echoCancel: prefs.echoCancel,
+          webrtcNs: prefs.webrtcNs,
+          noiseGateOn: prefs.noiseGateOn,
+          latencyProfile: prefs.latencyProfile
+        }
+      };
+      if (window.electronAPI?.saveVoiceReport) {
+        const res = await window.electronAPI.saveVoiceReport(report);
+        if (res?.ok && !res.canceled && res.filePath) {
+          setLastExportPath(res.filePath);
+          setStatusNote(`Saved voice report to ${res.filePath}`);
+          return res;
+        }
+        if (res?.canceled) return res;
+        if (!res?.fallbackBrowser) {
+          setErrorNote(res?.error || 'Could not save voice diagnostic report.');
+          return res;
+        }
+      }
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `voice-studio-report-${Date.now()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatusNote('Downloaded voice diagnostic report.');
+      return { ok: true };
+    } catch (err) {
+      setErrorNote(err?.message || 'Failed to export voice report.');
+      return { ok: false };
+    } finally {
+      setExportingKind('');
+    }
+  }, [
+    autoVoiceRoute,
+    isActive,
+    muted,
+    bypassAll,
+    useDedicatedHost,
+    liveRateHz,
+    trackRateHz,
+    liveLatencyMs,
+    humDetectedHz,
+    voiceprintInfo,
+    speakerMatchPct,
+    loudnessMatch,
+    workletStats,
+    ringHealth,
+    bridgeDiagnostics,
+    discordReadiness,
+    prefs
+  ]);
+
+  const openLastExportFolder = useCallback(() => {
+    if (!lastExportPath) return;
+    window.electronAPI?.showItemInFolder?.(lastExportPath)?.catch?.(() => {});
+  }, [lastExportPath]);
+
+  const enrollVoiceprint = useCallback(() => {
+    if (useDedicatedHost && isActive && !enrollingVoiceprint && !recording) {
+      setEnrollingVoiceprint(true);
+      setEnrollSecondsLeft(5);
+      setStatusNote('Speak naturally into your mic for 5 seconds (raw audio is discarded right after enrollment)...');
+      window.electronAPI?.sendAudioHostCommand?.({ type: 'start_capture', purpose: 'enroll', seconds: 5 })?.catch?.(() => {});
+      let left = 5;
+      enrollCountdownRef.current = window.setInterval(() => {
+        left -= 1;
+        setEnrollSecondsLeft(Math.max(0, left));
+      }, 1000);
+      enrollTimerRef.current = window.setTimeout(() => {
+        window.electronAPI?.sendAudioHostCommand?.({ type: 'stop_capture' })?.catch?.(() => {});
+        // Fail-safe reset if host never replies (prevents permanently stuck button)
+        window.setTimeout(() => {
+          if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
+          setEnrollingVoiceprint(false);
+          setEnrollSecondsLeft(0);
+        }, 2500);
+      }, 5250);
+      return;
+    }
+    const rawCap = rawCaptureNodeRef.current;
+    const ctx = ctxRef.current;
+    if (!isActive || !rawCap || !ctx || enrollingVoiceprint || recording) {
+      if (!isActive) setStatusNote('Start Auto Studio first, then enroll your 5-second voiceprint.');
+      return;
+    }
+    const sr = ctx.sampleRate || 48000;
+    captureChunksRef.current = { purpose: 'enroll', raw: [], clean: [], doneCount: 0, sampleRate: sr, active: true };
+    setEnrollingVoiceprint(true);
+    setEnrollSecondsLeft(5);
+    setStatusNote('Speak naturally into your mic for 5 seconds (raw audio is discarded right after enrollment)...');
+    rawCap.port.postMessage({ type: 'start', maxSamples: sr * 5 });
+    let left = 5;
+    enrollCountdownRef.current = window.setInterval(() => {
+      left -= 1;
+      setEnrollSecondsLeft(Math.max(0, left));
+    }, 1000);
+    enrollTimerRef.current = window.setTimeout(() => {
+      try { rawCap.port.postMessage({ type: 'stop' }); } catch {}
+    }, 5250);
+  }, [isActive, enrollingVoiceprint, recording, useDedicatedHost]);
+
+  const deleteVoiceprint = useCallback(() => {
+    setMicProfiles((prev) => {
+      const existing = prev[activeMicKey];
+      if (!existing) return prev;
+      return { ...prev, [activeMicKey]: { ...existing, voiceprint: null, updatedAt: Date.now() } };
+    });
+    activeVoiceprintRef.current = null;
+    setSpeakerMatchPct(null);
+    setSpeakerMatched(true);
+    if (rnnoiseNodeRef.current) {
+      try {
+        rnnoiseNodeRef.current.port.postMessage({ type: 'speaker_match', enrolled: false, hasSpeech: false, matched: true, score: 1 });
+      } catch {}
+    }
+    if (useDedicatedHost && isActive) {
+      window.electronAPI?.sendAudioHostCommand?.({
+        type: 'config',
+        config: { tseStrictness: 'off', voiceprintVector: null }
+      })?.catch?.(() => {});
+    }
+    setStatusNote('Deleted local voiceprint embedding.');
+  }, [activeMicKey, useDedicatedHost, isActive]);
+
+  // Dual synchronized 5-second Raw vs Enhanced capture (lossless 48 kHz PCM16 WAV preferred)
   const recordSideBySideSample = useCallback(() => {
+    if (recording || enrollingVoiceprint) return;
+    if (useDedicatedHost && isActive) {
+      setRecording(true);
+      setRecordSecondsLeft(5);
+      setStatusNote('Recording lossless 5s Raw & Enhanced WAV samples — speak normally...');
+      window.electronAPI?.sendAudioHostCommand?.({ type: 'start_capture', purpose: 'ab', seconds: 5 })?.catch?.(() => {});
+      let left = 5;
+      recCountdownRef.current = window.setInterval(() => {
+        left -= 1;
+        setRecordSecondsLeft(Math.max(0, left));
+      }, 1000);
+      recTimerRef.current = window.setTimeout(() => {
+        window.electronAPI?.sendAudioHostCommand?.({ type: 'stop_capture' })?.catch?.(() => {});
+        // Fail-safe reset if host never replies (prevents permanently stuck button)
+        window.setTimeout(() => {
+          if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
+          setRecording(false);
+          setRecordSecondsLeft(0);
+        }, 2500);
+      }, 5250);
+      return;
+    }
+    const rawCap = rawCaptureNodeRef.current;
+    const cleanCap = cleanCaptureNodeRef.current;
+    const ctx = ctxRef.current;
+    if (rawCap && cleanCap && ctx) {
+      const sr = ctx.sampleRate || 48000;
+      const maxSamples = sr * 5;
+      captureChunksRef.current = { purpose: 'ab', raw: [], clean: [], doneCount: 0, sampleRate: sr, active: true };
+      setRecording(true);
+      setRecordSecondsLeft(5);
+      setStatusNote('Recording lossless 5s Raw & Enhanced WAV samples — speak normally...');
+      rawCap.port.postMessage({ type: 'start', maxSamples });
+      cleanCap.port.postMessage({ type: 'start', maxSamples });
+      let left = 5;
+      recCountdownRef.current = window.setInterval(() => {
+        left -= 1;
+        setRecordSecondsLeft(Math.max(0, left));
+      }, 1000);
+      recTimerRef.current = window.setTimeout(() => {
+        try { rawCap.port.postMessage({ type: 'stop' }); } catch {}
+        try { cleanCap.port.postMessage({ type: 'stop' }); } catch {}
+      }, 5250);
+      return;
+    }
+
     const rawStream = rawRecDestRef.current?.stream;
     const cleanStream = bridgeDestRef.current?.stream;
-    if (!rawStream || !cleanStream || recording || typeof MediaRecorder === 'undefined') return;
+    if (!rawStream || !cleanStream || typeof MediaRecorder === 'undefined') return;
     try {
       const rawChunks = [];
       const cleanChunks = [];
@@ -1605,6 +2543,8 @@ export function VoiceStudioProvider({ children, onLog }) {
         if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
         setRawSampleUrl(URL.createObjectURL(new Blob(rawChunks, { type: mrRaw.mimeType || 'audio/webm' })));
         setCleanSampleUrl(URL.createObjectURL(new Blob(cleanChunks, { type: mrClean.mimeType || 'audio/webm' })));
+        setLoudnessMatch(null);
+        setSampleFormat('webm');
         setRecording(false);
         setStatusNote('Raw vs Cleaned 5-second side-by-side samples are ready to play.');
       };
@@ -1637,7 +2577,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setRecording(false);
       setErrorNote('Side-by-side recording is unavailable in this browser.');
     }
-  }, [recording]);
+  }, [recording, enrollingVoiceprint, isActive, useDedicatedHost]);
 
   useEffect(() => {
     startSessionRef.current = startSession;
@@ -1655,8 +2595,6 @@ export function VoiceStudioProvider({ children, onLog }) {
   const retryReconnect = useCallback(() => {
     startSession({ isReconnect: true });
   }, [startSession]);
-
-  const voicemeeterRunning = audioStatus?.voicemeeterRunning;
 
   const launchVoicemeeter = useCallback(async () => {
     if (!window.electronAPI?.launchVoicemeeter) {
@@ -1883,6 +2821,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     prefs,
     updatePrefs,
     setVoiceFocusMode,
+    setEngineMode,
     applyPreset,
     customPresets,
     saveCustomPreset,
@@ -1906,9 +2845,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     engine,
     autoVoiceRoute,
     autoStages,
-    webGpuActive,
-    webGpuLabel,
-    webGpuReason,
+    bridgeDiagnostics,
+    humDetectedHz,
     leakCancelMode,
     bridgeInstallState,
     bridgeInstallPct,
@@ -1975,6 +2913,31 @@ export function VoiceStudioProvider({ children, onLog }) {
     recordSecondsLeft,
     rawSampleUrl,
     cleanSampleUrl,
+    loudnessMatch,
+    sampleFormat,
+    downloadRawWav,
+    downloadCleanWav,
+    exportVoiceReport,
+    lastExportPath,
+    openLastExportFolder,
+    exportingKind,
+    resourceUsage,
+    useDedicatedHost,
+    voiceprintInfo,
+    enrollingVoiceprint,
+    enrollSecondsLeft,
+    enrollVoiceprint,
+    deleteVoiceprint,
+    speakerMatchPct,
+    speakerMatched,
+    voiceModelsState,
+    refreshVoiceModels,
+    downloadVoiceModel,
+    deleteVoiceModel,
+    modelDownloadingId,
+    modelDownloadPct,
+    modelError,
+    recalledMicLabel,
     recordSideBySideSample,
     stopSampleRecording,
     clearComparisonSamples,
@@ -1988,6 +2951,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     prefs,
     updatePrefs,
     setVoiceFocusMode,
+    setEngineMode,
     applyPreset,
     customPresets,
     saveCustomPreset,
@@ -2011,9 +2975,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     engine,
     autoVoiceRoute,
     autoStages,
-    webGpuActive,
-    webGpuLabel,
-    webGpuReason,
+    bridgeDiagnostics,
+    humDetectedHz,
     leakCancelMode,
     bridgeInstallState,
     bridgeInstallPct,
@@ -2075,6 +3038,31 @@ export function VoiceStudioProvider({ children, onLog }) {
     recordSecondsLeft,
     rawSampleUrl,
     cleanSampleUrl,
+    loudnessMatch,
+    sampleFormat,
+    downloadRawWav,
+    downloadCleanWav,
+    exportVoiceReport,
+    lastExportPath,
+    openLastExportFolder,
+    exportingKind,
+    resourceUsage,
+    useDedicatedHost,
+    voiceprintInfo,
+    enrollingVoiceprint,
+    enrollSecondsLeft,
+    enrollVoiceprint,
+    deleteVoiceprint,
+    speakerMatchPct,
+    speakerMatched,
+    voiceModelsState,
+    refreshVoiceModels,
+    downloadVoiceModel,
+    deleteVoiceModel,
+    modelDownloadingId,
+    modelDownloadPct,
+    modelError,
+    recalledMicLabel,
     recordSideBySideSample,
     stopSampleRecording,
     clearComparisonSamples,

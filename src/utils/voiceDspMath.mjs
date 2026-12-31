@@ -13,6 +13,30 @@ export const GPU_MIC_RE = /\b(nvidia broadcast|rtx voice|amd noise suppression|a
 
 export const VOICE_PRESETS = Object.freeze([
   {
+    id: 'original',
+    label: 'Original (Transparent)',
+    desc: 'Faithful real voice — zero EQ coloring, auto-hum guard only when detected',
+    rnnoiseOn: true,
+    rnnoiseStrength: 0.85,
+    toneGuardOn: true,
+    tonePreserve: 0.72,
+    autoLevelOn: false,
+    inputGainDb: 0,
+    highPassOn: false,
+    hpHz: 80,
+    humFilterOn: false,
+    humAutoDetect: true,
+    eqOn: false,
+    eqLowDb: 0,
+    eqMidDb: 0,
+    eqHighDb: 0,
+    deEsserOn: false,
+    deEsserDb: 0,
+    clarityRestore: 0,
+    noiseGateOn: false,
+    gateDb: -60
+  },
+  {
     id: 'natural',
     label: 'Natural',
     desc: 'Warm & gentle cleanup for quiet rooms',
@@ -40,7 +64,7 @@ export const VOICE_PRESETS = Object.freeze([
   },
   {
     id: 'broadcast',
-    label: 'Broadcast',
+    label: 'Broadcast Polish',
     desc: 'Full radio punch, crisp highs & tight gate',
     rnnoiseStrength: 0.92,
     inputGainDb: 3.0,
@@ -49,6 +73,7 @@ export const VOICE_PRESETS = Object.freeze([
     eqMidDb: 2.5,
     eqHighDb: 2.2,
     deEsserDb: -6,
+    clarityRestore: 0.35,
     gateDb: -42
   },
   {
@@ -81,6 +106,8 @@ export const VOICE_FOCUS_MODES = Object.freeze([
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
 const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
+const VALID_ENGINE_MODES = new Set(['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+const VALID_TSE_STRICTNESS = new Set(['off', 'balanced', 'strict']);
 const VALID_LATENCY_PROFILES = new Set(RING_BUFFER_PROFILES.map((p) => p.id));
 
 export const PODCAST_MASTERING_PROFILE = Object.freeze({
@@ -142,10 +169,11 @@ export function computeBiquadMagnitudeDb(type, freqHz, q, gainDb, sampleRate, te
 }
 
 export const DEFAULT_VOICE_PREFS = Object.freeze({
-  presetId: 'balanced',
+  presetId: 'original',
   voiceFocusMode: 'balanced', // 'gentle' | 'balanced' | 'strong'
-  enginePref: 'auto', // 'auto' (GPU Vendor Drivers) | 'gpu_only'
-  latencyProfile: 'balanced', // 'ultra_low' (10ms) | 'balanced' (20ms) | 'safe_burst' (30ms)
+  enginePref: 'auto', // 'auto' | 'gpu_only'
+  engineMode: 'auto', // 'auto' | 'rnnoise_wasm' | 'gpu_driver' | 'transparent'
+  latencyProfile: 'balanced', // 'ultra_low' (20ms) | 'balanced' (30ms) | 'safe_burst' (40ms)
   proMode: false,
   rnnoiseOn: true, // Active on standard mics; auto-bypassed when NVIDIA Broadcast / AMD GPU mic driver is running
   rnnoiseStrength: 0.85,
@@ -154,16 +182,24 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   autoLevelOn: false, // Off by default so manual Gain is strictly linear with zero bass pumping
   inputGainDb: 0,
   limiterOn: true,
-  highPassOn: true,
+  highPassOn: false, // Transparent Original-First default; opt-in via Broadcast Polish or Pro Mode
   highPassHz: PODCAST_MASTERING_PROFILE.hpHz,
-  humFilterOn: true, // Surgical 50/60/120 Hz notch filters eliminate electrical buzzing with zero vocal coloration
-  eqOn: true,
+  humFilterOn: false, // Manual override OFF by default; humAutoDetect engages only when hum is detected
+  humAutoDetect: true, // Engages surgical 50/60/120 Hz notch strictly when real tonal hum is detected
+  eqOn: false, // Transparent Original-First default — zero tonal coloration unless enabled
   eqLowDb: 0,
-  eqMidDb: PODCAST_MASTERING_PROFILE.presenceDb,
-  eqHighDb: 0.5,
-  deEsserOn: true,
-  deEsserDb: PODCAST_MASTERING_PROFILE.deEsserDb,
-  noiseGateOn: false, // Off by default when RNNoise is active; gentle soft expander (-6 dB floor) prevents chopping quiet speech
+  eqMidDb: 0,
+  eqHighDb: 0,
+  deEsserOn: false, // Opt-in via Broadcast Polish or Pro Mode
+  deEsserDb: 0,
+  dynamicDeEsserOn: false, // Split-band dynamic sibilance ducker (Stage B)
+  dynamicDeEsserDb: -4.5,
+  plosiveGuardOn: true, // Adaptive sub-135 Hz P/B air-pop & desk-bump suppressor (only triggers on bursts)
+  deReverbStrength: 0, // Room de-reverb / hollow-echo tightener (0..1)
+  clarityRestore: 0, // Speech-VAD-gated anti-hiss >3.5 kHz air recovery (0..1; 0 dB in silence)
+  tseStrictness: 'strict', // 'off' | 'balanced' (-15 dB) | 'strict' (-32 dB) when voiceprint enrolled
+  perMicAutoRecall: true, // Automatically saves/restores settings & voiceprint per physical mic
+  noiseGateOn: false, // Off by default; audio-thread gate runs ONLY when explicitly enabled
   gateThresholdDb: -60,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: false, // Off by default for headsets so Chromium AEC never ducks/eats words during game/call audio
@@ -200,6 +236,7 @@ export function sanitizeVoicePrefs(raw) {
     presetId,
     voiceFocusMode: VALID_VOICE_FOCUS.has(raw.voiceFocusMode) ? raw.voiceFocusMode : DEFAULT_VOICE_PREFS.voiceFocusMode,
     enginePref: VALID_ENGINE_PREFS.has(raw.enginePref) ? raw.enginePref : 'auto',
+    engineMode: VALID_ENGINE_MODES.has(raw.engineMode) ? raw.engineMode : DEFAULT_VOICE_PREFS.engineMode,
     latencyProfile: VALID_LATENCY_PROFILES.has(raw.latencyProfile) ? raw.latencyProfile : 'balanced',
     proMode: typeof raw.proMode === 'boolean' ? raw.proMode : false,
     rnnoiseOn: typeof raw.rnnoiseOn === 'boolean' ? raw.rnnoiseOn : DEFAULT_VOICE_PREFS.rnnoiseOn,
@@ -209,15 +246,23 @@ export function sanitizeVoicePrefs(raw) {
     autoLevelOn: typeof raw.autoLevelOn === 'boolean' ? raw.autoLevelOn : DEFAULT_VOICE_PREFS.autoLevelOn,
     inputGainDb: clampFloat(raw.inputGainDb, -12, 18, DEFAULT_VOICE_PREFS.inputGainDb),
     limiterOn: typeof raw.limiterOn === 'boolean' ? raw.limiterOn : true,
-    highPassOn: typeof raw.highPassOn === 'boolean' ? raw.highPassOn : true,
+    highPassOn: typeof raw.highPassOn === 'boolean' ? raw.highPassOn : DEFAULT_VOICE_PREFS.highPassOn,
     highPassHz: clampInt(raw.highPassHz, 40, 180, DEFAULT_VOICE_PREFS.highPassHz),
     humFilterOn: typeof raw.humFilterOn === 'boolean' ? raw.humFilterOn : DEFAULT_VOICE_PREFS.humFilterOn,
-    eqOn: typeof raw.eqOn === 'boolean' ? raw.eqOn : true,
+    humAutoDetect: typeof raw.humAutoDetect === 'boolean' ? raw.humAutoDetect : DEFAULT_VOICE_PREFS.humAutoDetect,
+    eqOn: typeof raw.eqOn === 'boolean' ? raw.eqOn : DEFAULT_VOICE_PREFS.eqOn,
     eqLowDb: clampFloat(raw.eqLowDb, -12, 12, DEFAULT_VOICE_PREFS.eqLowDb),
     eqMidDb: clampFloat(raw.eqMidDb, -12, 12, DEFAULT_VOICE_PREFS.eqMidDb),
     eqHighDb: clampFloat(raw.eqHighDb, -12, 12, DEFAULT_VOICE_PREFS.eqHighDb),
-    deEsserOn: typeof raw.deEsserOn === 'boolean' ? raw.deEsserOn : true,
+    deEsserOn: typeof raw.deEsserOn === 'boolean' ? raw.deEsserOn : DEFAULT_VOICE_PREFS.deEsserOn,
     deEsserDb: clampFloat(raw.deEsserDb, -12, 0, DEFAULT_VOICE_PREFS.deEsserDb),
+    dynamicDeEsserOn: typeof raw.dynamicDeEsserOn === 'boolean' ? raw.dynamicDeEsserOn : DEFAULT_VOICE_PREFS.dynamicDeEsserOn,
+    dynamicDeEsserDb: clampFloat(raw.dynamicDeEsserDb, -12, 0, DEFAULT_VOICE_PREFS.dynamicDeEsserDb),
+    plosiveGuardOn: typeof raw.plosiveGuardOn === 'boolean' ? raw.plosiveGuardOn : DEFAULT_VOICE_PREFS.plosiveGuardOn,
+    deReverbStrength: clampFloat(raw.deReverbStrength, 0, 1, DEFAULT_VOICE_PREFS.deReverbStrength),
+    clarityRestore: clampFloat(raw.clarityRestore, 0, 1, DEFAULT_VOICE_PREFS.clarityRestore),
+    tseStrictness: VALID_TSE_STRICTNESS.has(raw.tseStrictness) ? raw.tseStrictness : DEFAULT_VOICE_PREFS.tseStrictness,
+    perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,
     noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
     gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
     webrtcNs: typeof raw.webrtcNs === 'boolean' ? raw.webrtcNs : false,

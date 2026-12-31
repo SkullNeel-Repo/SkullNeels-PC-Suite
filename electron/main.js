@@ -25,6 +25,8 @@ if (!gotInstanceLock) {
 const appPaths = require('./engines/app-paths');
 const telemetryService = require('./engines/telemetry-service');
 const ipcValidator = require('./ipc-validator');
+const { createVoiceAudioWindowController } = require('./voice-audio-window');
+const { sanitizeDiagnosticText } = require('./engines/diagnostics-export');
 
 // Ensure UserData is always in a single canonical user-writable directory even when launched elevated
 const userDataDir = appPaths.getCanonicalUserDataDir();
@@ -164,6 +166,7 @@ let updateStartupTimer = null;
 let updatePeriodicTimer = null;
 let trayHibernateTimer = null;
 let lastVisualSleep = null;
+let voiceAudioHost = null;
 let settingsExistedBeforeLaunch = true;
 let activeGameProfileWatcher = null;
 let activeLinkedIpRefresher = null;
@@ -321,7 +324,8 @@ function syncTrayHibernation() {
     return;
   }
   const safeguard = getTrayVisibilitySafeguard('hibernate');
-  if (!safeguard.allowHibernate || voiceStudioActive) {
+  const audioIsolated = Boolean(voiceAudioHost?.isHostAlive?.());
+  if (!safeguard.allowHibernate || (voiceStudioActive && !audioIsolated)) {
     cancelTrayHibernation();
     return;
   }
@@ -335,7 +339,8 @@ function syncTrayHibernation() {
   trayHibernateTimer = setTimeout(() => {
     trayHibernateTimer = null;
     if (isQuitting) return;
-    if (!getTrayVisibilitySafeguard('hibernate').allowHibernate || voiceStudioActive) return;
+    const stillIsolated = Boolean(voiceAudioHost?.isHostAlive?.());
+    if (!getTrayVisibilitySafeguard('hibernate').allowHibernate || (voiceStudioActive && !stillIsolated)) return;
     const latest = trayModule.loadSettings();
     if (latest.hibernateWindowInTray && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
       try {
@@ -369,6 +374,11 @@ function syncVisualSleep() {
     return;
   }
   lastVisualSleep = state;
+  try {
+    if (voiceAudioHost?.isHostAlive?.()) {
+      voiceAudioHost.sendCommand({ type: 'want_meters', enabled: Boolean(state.winVisible && !state.sleeping) });
+    }
+  } catch {}
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('app:visualSleep', state);
@@ -622,6 +632,7 @@ function shutdownApp({ releaseLock = false } = {}) {
   } catch {}
   registeredHudHotkey = '';
   registeredVoiceHotkeys = [];
+  try { voiceAudioHost?.destroyHostWindow?.(); } catch {}
   bandwidth.stop();
   hardware.stop();
   try {
@@ -1851,20 +1862,170 @@ function setupIpc() {
   ipcMain.handle('appstore:installRuntimesPack', ipcValidator.guard('appstore:installRuntimesPack', async (_e, packId) => {
     return await appstore.installRuntimesPack(packId || 'all', sendWingetProgress);
   }));
+  voiceAudioHost = createVoiceAudioWindowController({
+    getUserDataPath: () => userDataDir,
+    getDistDir: () => path.join(__dirname, '..', 'dist'),
+    onHostEvent: (payload) => {
+      if (payload?.type === 'started') {
+        voiceStudioActive = true;
+        syncVoiceHotkeys();
+        syncTrayHibernation();
+      } else if (payload?.type === 'stopped') {
+        voiceStudioActive = false;
+        syncVoiceHotkeys();
+        syncTrayHibernation();
+      }
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+        try { mainWindow.webContents.send('audio:hostEvent', payload); } catch {}
+      }
+    }
+  });
+
   ipcMain.handle('audio:setStudioActive', ipcValidator.guard('audio:setStudioActive', async (_e, active) => {
     voiceStudioActive = Boolean(active);
-    if (voiceStudioActive) {
-      cancelTrayHibernation();
-    } else {
+    syncTrayHibernation();
+    const registered = syncVoiceHotkeys();
+    // Always keep mainWindow backgroundThrottling: true so hidden tray UI uses ~0% GPU/CPU.
+    // Real-time audio lives inside the isolated bare audio-only BrowserWindow when active.
+    return { ok: true, active: voiceStudioActive, hotkeys: registered, audioHostAlive: Boolean(voiceAudioHost?.isHostAlive?.()) };
+  }));
+  ipcMain.handle('audio:hostCommand', ipcValidator.guard('audio:hostCommand', async (_e, command) => {
+    if (!voiceAudioHost) return { ok: false, error: 'Audio host controller unavailable.' };
+    if (command.type === 'start') {
+      const res = await voiceAudioHost.sendCommand(command);
+      if (res.ok) {
+        await voiceAudioHost.sendCommand({ type: 'want_meters', enabled: isMainWindowVisible() });
+      }
+      return res;
+    }
+    const res = await voiceAudioHost.sendCommand(command);
+    if (command.type === 'stop') {
+      voiceStudioActive = false;
+      syncVoiceHotkeys();
       syncTrayHibernation();
     }
-    const registered = syncVoiceHotkeys();
+    return res;
+  }));
+  ipcMain.handle('audio:getResourceUsage', ipcValidator.guard('audio:getResourceUsage', async () => {
     try {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
-        mainWindow.webContents.setBackgroundThrottling(!voiceStudioActive);
+      const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
+      const hostPid = voiceAudioHost?.getHostPid?.() || null;
+      const uiPid = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents?.getOSProcessId?.() : null;
+      let totalCpu = 0;
+      let totalRamKb = 0;
+      let audioHostCpu = 0;
+      let audioHostRamKb = 0;
+      let uiCpu = 0;
+      let uiRamKb = 0;
+      let gpuCpu = 0;
+      let gpuRamKb = 0;
+      for (const m of metrics) {
+        const cpu = Number(m?.cpu?.percentCPUUsage) || 0;
+        const ramKb = Number(m?.memory?.workingSetSize) || 0;
+        totalCpu += cpu;
+        totalRamKb += ramKb;
+        if (hostPid && m.pid === hostPid) {
+          audioHostCpu += cpu;
+          audioHostRamKb += ramKb;
+        } else if (uiPid && m.pid === uiPid) {
+          uiCpu += cpu;
+          uiRamKb += ramKb;
+        } else if (m.type === 'GPU') {
+          gpuCpu += cpu;
+          gpuRamKb += ramKb;
+        }
       }
-    } catch {}
-    return { ok: true, active: voiceStudioActive, hotkeys: registered };
+      const round1 = (v) => Math.round(v * 10) / 10;
+      const hwGpu = hardware.getLatest?.()?.gpuUsage;
+      return {
+        ok: true,
+        inTray: !isMainWindowVisible(),
+        voiceStudioActive,
+        audioHostAlive: Boolean(voiceAudioHost?.isHostAlive?.()),
+        totalCpuPct: round1(totalCpu),
+        totalRamMb: Math.round(totalRamKb / 1024),
+        audioHostCpuPct: round1(audioHostCpu),
+        audioHostRamMb: Math.round(audioHostRamKb / 1024),
+        uiCpuPct: round1(uiCpu),
+        uiRamMb: Math.round(uiRamKb / 1024),
+        gpuProcessCpuPct: round1(gpuCpu),
+        gpuProcessRamMb: Math.round(gpuRamKb / 1024),
+        systemGpuPct: Number.isFinite(Number(hwGpu)) ? Math.round(Number(hwGpu)) : null,
+        processCount: metrics.length,
+        budget: {
+          trayCpuMax: 3,
+          trayGpuMax: 1,
+          trayExtraRamMax: 150,
+          openCpuMax: 8,
+          openGpuMax: 10
+        }
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Could not read app resource metrics.' };
+    }
+  }));
+  ipcMain.handle('audio:saveWavFile', ipcValidator.guard('audio:saveWavFile', async (_e, payload) => {
+    try {
+      const buf = Buffer.from(payload.base64, 'base64');
+      if (buf.length < 44 || buf.length > 26_214_400) {
+        return { ok: false, error: 'Invalid WAV file size.' };
+      }
+      if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
+        return { ok: false, error: 'Buffer is not a valid RIFF/WAVE file.' };
+      }
+      const safeName = payload.filename.endsWith('.wav') ? payload.filename : `${payload.filename}.wav`;
+      const dialogOpts = {
+        title: 'Export Voice Studio WAV',
+        defaultPath: path.join(app.getPath('downloads'), safeName),
+        filters: [{ name: 'WAV Audio (PCM16)', extensions: ['wav'] }]
+      };
+      const saveRes = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+        : await dialog.showSaveDialog(dialogOpts);
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { ok: true, canceled: true, filePath: '' };
+      }
+      fs.writeFileSync(saveRes.filePath, buf);
+      return { ok: true, canceled: false, filePath: saveRes.filePath, bytes: buf.length };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Could not save WAV file.' };
+    }
+  }));
+  ipcMain.handle('audio:saveVoiceReport', ipcValidator.guard('audio:saveVoiceReport', async (_e, payload) => {
+    try {
+      const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
+      const hostPid = voiceAudioHost?.getHostPid?.() || null;
+      const reportObj = {
+        ...payload,
+        schema: 'skullneel-voice-report-v1',
+        exportedAt: new Date().toISOString(),
+        appVersion: app.getVersion(),
+        platform: process.platform,
+        arch: process.arch,
+        appMetrics: metrics.map((m) => ({
+          type: m.type,
+          role: hostPid && m.pid === hostPid ? 'voice_audio_host' : m.type.toLowerCase(),
+          cpuPct: Math.round((Number(m?.cpu?.percentCPUUsage) || 0) * 10) / 10,
+          ramMb: Math.round((Number(m?.memory?.workingSetSize) || 0) / 1024)
+        }))
+      };
+      const safeJson = sanitizeDiagnosticText(JSON.stringify(reportObj, null, 2));
+      const dialogOpts = {
+        title: 'Export Voice Studio Diagnostic Report',
+        defaultPath: path.join(app.getPath('downloads'), `voice-studio-report-${Date.now()}.json`),
+        filters: [{ name: 'JSON Report', extensions: ['json'] }]
+      };
+      const saveRes = mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+        : await dialog.showSaveDialog(dialogOpts);
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { ok: true, canceled: true, filePath: '' };
+      }
+      fs.writeFileSync(saveRes.filePath, safeJson, 'utf8');
+      return { ok: true, canceled: false, filePath: saveRes.filePath };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Could not save voice diagnostic report.' };
+    }
   }));
   ipcMain.handle('audio:setHotkeys', ipcValidator.guard('audio:setHotkeys', async (_e, enabled) => {
     voiceHotkeysEnabled = Boolean(enabled);

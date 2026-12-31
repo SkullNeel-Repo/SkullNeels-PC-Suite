@@ -97,8 +97,9 @@ test('sanitizeVoicePrefs clamps out-of-range values and preserves defaults', asy
     vizMode: 'invalid'
   });
 
-  assert.equal(sanitized.presetId, 'balanced');
+  assert.equal(sanitized.presetId, 'original');
   assert.equal(sanitized.enginePref, 'auto');
+  assert.equal(sanitized.engineMode, 'auto');
   assert.equal(sanitized.inputGainDb, 18);
   assert.equal(sanitized.eqLowDb, -12);
   assert.equal(sanitized.deEsserDb, 0);
@@ -130,15 +131,18 @@ test('RNNoise WASM bundle, AudioWorklet processor, and strict CSP are properly c
   assert.equal(/'unsafe-eval'/.test(indexHtml), false, 'JS unsafe-eval must never be present in CSP');
 });
 
-test('audio:setStudioActive IPC validator and Electron tray hibernation guard preserve backgroundThrottling invariant', () => {
+test('audio:setStudioActive IPC validator and Electron tray hibernation guard keep mainWindow throttled via hidden audio host', () => {
   assert.equal(CHANNEL_VALIDATORS['audio:setStudioActive']([true]).valid, true);
   assert.equal(CHANNEL_VALIDATORS['audio:setStudioActive']([false]).valid, true);
 
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
-  assert.match(mainSrc, /backgroundThrottling:\s*true/, 'BrowserWindow static config must keep backgroundThrottling: true');
-  assert.match(mainSrc, /voiceStudioActive/, 'Tray hibernation guard must track voiceStudioActive');
-  assert.match(mainSrc, /ipcMain\.handle\('audio:setStudioActive'/);
-  assert.match(mainSrc, /setBackgroundThrottling\(!voiceStudioActive\)/);
+  const hostSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'voice-audio-window.js'), 'utf8');
+  assert.match(mainSrc, /backgroundThrottling:\s*true/, 'mainWindow must keep backgroundThrottling: true always');
+  assert.equal(/mainWindow\.webContents\.setBackgroundThrottling\(/.test(mainSrc), false, 'mainWindow must NEVER disable backgroundThrottling');
+  assert.match(mainSrc, /audioIsolated = Boolean\(voiceAudioHost\?\.isHostAlive\?\.\(\)\)/, 'Tray hibernation must allow mainWindow to sleep while hidden audio host stays alive');
+  assert.match(hostSrc, /contextIsolation:\s*true/);
+  assert.match(hostSrc, /nodeIntegration:\s*false/);
+  assert.match(hostSrc, /sandbox:\s*true/);
 });
 
 test('rnnoise-worklet uses power-of-2 bitmask ring buffers, dryFrame scratchpad, frame-aligned overrun drop, and latency profiles', () => {
@@ -291,7 +295,7 @@ test('audio:setHotkeys validator and main.js dynamic globalShortcut registration
   assert.match(mainSrc, /if \(!voiceStudioActive \|\| !voiceHotkeysEnabled \|\| isQuitting\) return \[\];/);
 });
 
-test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -> WebGPU + Bridge priority', async () => {
+test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -> RNNoise WASM -> Transparent priority', async () => {
   const modPath = path.join(__dirname, '..', 'src', 'utils', 'webGpuVoiceEngine.mjs');
   const {
     resolveAutoVoiceRoute,
@@ -299,7 +303,7 @@ test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -
     computeAutoStudioStages,
     clampManualGainDb,
     applyManualGainSoftKnee,
-    VOICE_DSP_WGSL,
+    ENGINE_MODE_OPTIONS,
     VOICEMEETER_WINGET_ID,
     VB_CABLE_OFFICIAL_URL
   } = await import(pathToFileURL(modPath).href);
@@ -313,60 +317,69 @@ test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -
   assert.deepEqual(sorted.map((d) => d.deviceId), ['nv1', 'amd1', 'hw1']);
 
   // Priority 1: NVIDIA Broadcast wins over AMD and hardware mic
-  const r1 = resolveAutoVoiceRoute({ inputDevices: devices, webGpuAvailable: true });
+  const r1 = resolveAutoVoiceRoute({ inputDevices: devices, rnnoiseActive: true });
   assert.equal(r1.routeId, 'nvidia_broadcast');
   assert.equal(r1.autoPickedDeviceId, 'nv1');
   assert.equal(r1.needsVirtualBridge, false);
   assert.equal(r1.gpuComputeActive, true);
+  assert.equal(r1.shortLabel, 'GPU Vendor Driver');
 
   // Priority 2: AMD Noise Suppression wins when NVIDIA Broadcast absent
   const r2 = resolveAutoVoiceRoute({
     inputDevices: [devices[0], devices[1]],
-    webGpuAvailable: true
+    rnnoiseActive: true
   });
   assert.equal(r2.routeId, 'amd_noise_suppression');
   assert.equal(r2.autoPickedDeviceId, 'amd1');
   assert.equal(r2.needsVirtualBridge, false);
 
-  // Priority 3a: Hardware mic + WebGPU + missing bridge -> prompts for Voicemeeter / VB-CABLE
+  // Priority 3a: Hardware mic + RNNoise WASM + missing bridge -> prompts for VB-CABLE / Voicemeeter
   const r3a = resolveAutoVoiceRoute({
     inputDevices: [devices[0]],
     outputDevices: [{ deviceId: 'spk1', label: 'Speakers (Realtek Audio)' }],
     selectedDeviceId: 'hw1',
-    webGpuAvailable: true,
-    webGpuLabel: 'vulkan'
+    rnnoiseActive: true
   });
-  assert.equal(r3a.routeId, 'webgpu_needs_bridge');
+  assert.equal(r3a.routeId, 'rnnoise_needs_bridge');
   assert.equal(r3a.needsVirtualBridge, true);
-  assert.equal(r3a.gpuComputeActive, true);
+  assert.equal(r3a.gpuComputeActive, false);
+  assert.equal(r3a.shortLabel, 'RNNoise WASM');
 
-  // Priority 3b: Hardware mic + WebGPU + virtual cable -> bridge ready
+  // Priority 3b: Hardware mic + RNNoise WASM + virtual cable -> bridge ready
   const r3b = resolveAutoVoiceRoute({
     inputDevices: [devices[0]],
     outputDevices: [{ deviceId: 'cab1', label: 'CABLE Input (VB-Audio Virtual Cable)' }],
     selectedDeviceId: 'hw1',
-    webGpuAvailable: true
+    rnnoiseActive: true
   });
-  assert.equal(r3b.routeId, 'webgpu_bridge_ready');
+  assert.equal(r3b.routeId, 'rnnoise_bridge_ready');
   assert.equal(r3b.needsVirtualBridge, false);
   assert.match(r3b.discordInputDevice, /CABLE Output/i);
 
-  // Priority 4: No vendor mic & no hardware WebGPU -> honest WebGPU Unavailable
+  // Priority 4: No vendor mic & denoiser off -> honest Transparent DSP
   const r4 = resolveAutoVoiceRoute({
     inputDevices: [devices[0]],
     selectedDeviceId: 'hw1',
-    webGpuAvailable: false
+    rnnoiseActive: false
   });
-  assert.equal(r4.routeId, 'webgpu_unavailable');
-  assert.equal(r4.shortLabel, 'WebGPU Unavailable');
+  assert.equal(r4.routeId, 'transparent_dsp');
+  assert.equal(r4.shortLabel, 'Transparent DSP');
   assert.equal(r4.gpuComputeActive, false);
 
-  // Auto-stages reflect active GPU & leak cancel state cleanly
+  // Explicit engineMode options override auto-pick cleanly
+  assert.deepEqual(ENGINE_MODE_OPTIONS.map((o) => o.id), ['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+  const forcedTrans = resolveAutoVoiceRoute({ inputDevices: devices, engineMode: 'transparent' });
+  assert.equal(forcedTrans.routeId, 'transparent_dsp');
+  const forcedGpuMissing = resolveAutoVoiceRoute({ inputDevices: [devices[0]], engineMode: 'gpu_driver' });
+  assert.equal(forcedGpuMissing.routeId, 'gpu_driver_missing');
+
+  // Auto-stages reflect real active RNNoise / Auto Hum Guard / Echo Cancel state cleanly
   const stages = computeAutoStudioStages({
     isActive: true,
     bypassAll: false,
     route: r3b,
-    webGpuActive: true,
+    rnnoiseActive: true,
+    humDetectedHz: [60],
     leakCancelMode: 'aec',
     autoLevelOn: true,
     toneGuardOn: true,
@@ -380,10 +393,6 @@ test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -
   assert.equal(clampManualGainDb(99), 18);
   assert.ok(Math.abs(applyManualGainSoftKnee(0.8, 18)) <= 0.945);
 
-  // Real WGSL compute shader + safe catalog entry
-  assert.match(VOICE_DSP_WGSL, /@compute/);
-  assert.match(VOICE_DSP_WGSL, /softKneeLimit/);
-  assert.match(VOICE_DSP_WGSL, /leakRef/);
   assert.equal(VOICEMEETER_WINGET_ID, 'VB-Audio.Voicemeeter');
   assert.equal(VB_CABLE_OFFICIAL_URL, 'https://vb-audio.com/Cable/');
 
@@ -458,41 +467,42 @@ test('validateDiscordVoiceReadiness and computeGpuComputeTelemetry produce hones
   assert.equal(needsFix.checks.find((c) => c.id === 'discord_gpu_settings').status, 'warn');
   assert.equal(needsFix.checks.find((c) => c.id === 'audio_hygiene').status, 'warn');
 
-  // GPU compute telemetry uses real WebGPU dispatch ms or real system GPU % (never fabricates)
-  const webGpuLive = computeGpuComputeTelemetry({
+  // Honest live telemetry reports ONLY the active live engine (zero fake WebGPU shader claims)
+  const rnnoiseLive = computeGpuComputeTelemetry({
     isActive: true,
     bypassAll: false,
-    route: { routeId: 'webgpu_bridge_ready' },
-    webGpuActive: true,
-    shaderDispatchMs: 1.07,
-    frameBudgetMs: 10.67,
+    route: { routeId: 'rnnoise_bridge_ready', activeEngine: 'rnnoise_wasm' },
+    rnnoiseActive: true,
+    workletBudgetPct: 12.5,
+    workletAvgUs: 330,
     systemGpuUsage: 22
   });
-  assert.equal(webGpuLive.engineLabel, 'WebGPU Shader');
-  assert.equal(webGpuLive.meterPct, 10);
-  assert.equal(webGpuLive.tone, 'emerald');
-  assert.match(webGpuLive.readout, /1\.07 ms/);
+  assert.equal(rnnoiseLive.engineLabel, 'RNNoise WASM');
+  assert.equal(rnnoiseLive.meterPct, 13);
+  assert.equal(rnnoiseLive.tone, 'emerald');
+  assert.match(rnnoiseLive.readout, /12\.5% thread/);
 
   const nvDriver = computeGpuComputeTelemetry({
     isActive: true,
     bypassAll: false,
-    route: { routeId: 'nvidia_broadcast' },
-    webGpuActive: false,
+    route: { routeId: 'nvidia_broadcast', label: 'GPU Vendor Driver · NVIDIA Broadcast' },
+    rnnoiseActive: false,
     systemGpuUsage: 31
   });
-  assert.equal(nvDriver.engineLabel, 'CUDA / Tensor');
+  assert.equal(nvDriver.engineLabel, 'GPU Vendor Driver');
   assert.equal(nvDriver.meterPct, 31);
   assert.equal(nvDriver.readout, '31% GPU');
 
   const unavail = computeGpuComputeTelemetry({
     isActive: true,
     bypassAll: false,
-    route: { routeId: 'webgpu_unavailable' },
-    webGpuActive: false,
+    route: { routeId: 'transparent_dsp' },
+    rnnoiseActive: false,
     systemGpuUsage: null
   });
+  assert.equal(unavail.engineLabel, 'Transparent DSP');
   assert.equal(unavail.meterPct, 0);
-  assert.equal(unavail.readout, 'Unavailable');
+  assert.equal(unavail.readout, 'Pass-Through');
 
   const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
   assert.match(panelSrc, /<DiscordReadinessValidatorCard\s*\/>/);
@@ -1006,10 +1016,17 @@ test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural v
   const root = path.join(__dirname, '..');
   const sr = 48000;
 
-  assert.equal(DEFAULT_VOICE_PREFS.humFilterOn, true);
+  // Original-First transparent default keeps EQ/hum off until hum is detected or preset enables them
+  assert.equal(DEFAULT_VOICE_PREFS.presetId, 'original');
+  assert.equal(DEFAULT_VOICE_PREFS.humFilterOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.humAutoDetect, true);
+  assert.equal(DEFAULT_VOICE_PREFS.eqOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.highPassOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.deEsserOn, false);
   assert.equal(DEFAULT_VOICE_PREFS.highPassHz, 80);
-  assert.equal(sanitizeVoicePrefs({}).humFilterOn, true);
-  assert.equal(sanitizeVoicePrefs({ humFilterOn: false }).humFilterOn, false);
+  assert.equal(sanitizeVoicePrefs({}).humFilterOn, false);
+  assert.equal(sanitizeVoicePrefs({}).humAutoDetect, true);
+  assert.equal(sanitizeVoicePrefs({ humFilterOn: true }).humFilterOn, true);
 
   // 1. Surgical 50/60/120 Hz hum notch rejection >= 18 dB at exact hum frequencies
   for (const hz of PODCAST_MASTERING_PROFILE.humNotchHz) {
@@ -1066,7 +1083,7 @@ test('Zero-dropout underrun crossfade & headset-safe echoCancel default prevent 
   assert.equal(/s \*= 0\.92;/.test(workletSrc), false, 'Underrun must NEVER decay live voice to silence');
   assert.match(workletSrc, /balanced:\s*\{\s*prefillSamples:\s*FRAME_SIZE \* 3,\s*maxQueuedSamples:\s*FRAME_SIZE \* 6/);
   assert.match(workletSrc, /this\.primed = false;/);
-  assert.match(workletSrc, /const dry = this\._applyTonePreservingGain\(input\[i\]\);/);
+  assert.match(workletSrc, /const dry = this\._applyTonePreservingGain\(rawS\);/);
   assert.match(workletSrc, /this\.fadeInRemaining = 128;/);
   const processMatch = workletSrc.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(processMatch && !/\bnew\s+/.test(processMatch[0]), 'process() must stay allocation-free');

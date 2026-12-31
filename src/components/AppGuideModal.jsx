@@ -229,13 +229,13 @@ export const GUIDE_STEPS = [
     title: 'Discord & Audio Studio',
     kicker: 'Optimizer · Voice Studio · Mic Hygiene',
     summary:
-      'Optimize Discord with GPU hardware acceleration (NVENC/AMF/QuickSync/AV1), run the single-Gain Auto Voice Studio (NVIDIA Broadcast / AMD priority first, then WebGPU), and bridge voice safely via Voicemeeter or VB-CABLE.',
+      'Optimize Discord with GPU hardware acceleration (NVENC/AMF/QuickSync/AV1), run the 2-Step Voice Studio (isolated hidden audio window for low tray CPU/GPU, NVIDIA Broadcast / AMD first, then dual-mono 48 kHz RNNoise WASM), export lossless WAVs & diagnostic reports via native Windows Save dialog, and bridge safely via VB-CABLE or Voicemeeter.',
     proDetails:
-      'Auto-detects Discord Stable, PTB, and Canary channels, backs up settings.json atomically (Hardware Acceleration, software OpenH264 off, tray/startup), auto-selects NVIDIA Broadcast or AMD Noise Suppression first, and otherwise runs WebGPU compute auto-shaping with a single Gain control, live spectrogram test bench, plus safe 1-click VB-Audio Voicemeeter (Winget) or official VB-CABLE fallback.',
+      'Auto-detects Discord Stable, PTB, and Canary channels, backs up settings.json atomically, keeps the 4-step walkthrough on top, and organizes Voice Studio into Step 1 (Input Mic, Bridge Mode, Output Device Name + Copy/Loopback, Discord Check, basic choices, native Save WAV & Voice Report) and Step 2 (collapsed Advanced Tweaks: dynamic de-esser, plosive guard, room de-reverb, VAD-gated anti-hiss clarity restore, 3-band EQ, local acoustic voiceprint speaker lock, SHA-256-verified optional ONNX packs with lean bundled WASM runtime, per-mic auto-recall, read-only Voicemeeter diagnostics, and Spectrogram test bench).',
     safetyLevel: 'reversible',
     safetyNote: '100% user-mode & anti-cheat safe. Zero custom kernel drivers bundled; safe cache purges keep Discord logins intact.',
-    tip: 'Keep Discord Krisp Off whenever your GPU vendor mic or Auto Studio bridge is active to prevent double suppression.',
-    keywords: 'discord ptb canary optimizer cache hardware acceleration openh264 nvenc amf quicksync av1 voice mic microphone auto studio gain webgpu noise suppression enc anc tone guard leak fix broadcast amd nvidia rtx voicemeeter vb-cable 48khz ducking audio hygiene spectrogram waterfall frequency band isolation',
+    tip: 'Keep Discord Krisp Off whenever your GPU vendor mic or Voice Studio bridge is active to prevent double suppression.',
+    keywords: 'discord ptb canary optimizer cache hardware acceleration openh264 nvenc amf quicksync av1 voice mic microphone auto studio gain rnnoise wasm noise suppression tone guard broadcast polish original transparent hum guard de-esser plosive de-reverb voiceprint speaker lock only my voice onnx sha256 per-mic pro mode loudness match wav export amd nvidia rtx voicemeeter vb-cable 48khz drift ducking audio hygiene spectrogram waterfall frequency band isolation',
     tools: [
       { label: 'Discord Optimizer', tab: 'discord_audio', subTab: 'discord' },
       { label: 'Voice Input Studio', tab: 'discord_audio', subTab: 'voice' },

@@ -7,7 +7,10 @@ import {
   VolumeX,
   ArrowLeftRight,
   Trash2,
-  AudioWaveform
+  AudioWaveform,
+  Download,
+  FileJson,
+  FolderOpen
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -39,6 +42,14 @@ export default function RawVsCleanedPlayer() {
     recordSecondsLeft,
     rawSampleUrl,
     cleanSampleUrl,
+    loudnessMatch,
+    sampleFormat,
+    downloadRawWav,
+    downloadCleanWav,
+    exportVoiceReport,
+    lastExportPath,
+    openLastExportFolder,
+    exportingKind,
     recordSideBySideSample,
     stopSampleRecording,
     clearComparisonSamples
@@ -48,6 +59,19 @@ export default function RawVsCleanedPlayer() {
   const cleanAudioRef = useRef(null);
   const pendingAutoRecordRef = useRef(false);
   const [activePlayback, setActivePlayback] = useState('none'); // 'none' | 'raw' | 'clean'
+  const [matchLoudness, setMatchLoudness] = useState(true);
+
+  // Keep playback volumes loudness-matched when enabled (attenuates louder track — zero clipping)
+  useEffect(() => {
+    const rawEl = rawAudioRef.current;
+    const cleanEl = cleanAudioRef.current;
+    if (rawEl) {
+      rawEl.volume = matchLoudness && loudnessMatch?.matched ? Math.max(0.05, Math.min(1, loudnessMatch.rawGainLin)) : 1.0;
+    }
+    if (cleanEl) {
+      cleanEl.volume = matchLoudness && loudnessMatch?.matched ? Math.max(0.05, Math.min(1, loudnessMatch.cleanGainLin)) : 1.0;
+    }
+  }, [matchLoudness, loudnessMatch, rawSampleUrl, cleanSampleUrl]);
 
   // Once user clicks "Start & Test (5s)" and stream becomes active, trigger capture cleanly
   useEffect(() => {
@@ -132,7 +156,7 @@ export default function RawVsCleanedPlayer() {
             Live Raw vs Cleaned Comparison Player
           </h3>
           <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-            Record a quick 5-second voice check to compare your untouched mic directly against the enhanced studio output.
+            Capture a lossless 48 kHz WAV 5-second take to compare your untouched mic against enhanced output at equal perceived loudness.
           </p>
         </div>
 
@@ -185,6 +209,20 @@ export default function RawVsCleanedPlayer() {
 
           {hasSamples && !recording && (
             <>
+              {loudnessMatch?.matched && (
+                <label
+                  title="Matches perceived active-speech RMS so louder output never skews A/B comparisons"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${btnCls}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={matchLoudness}
+                    onChange={(e) => setMatchLoudness(e.target.checked)}
+                    className="accent-[var(--th-accent)] cursor-pointer"
+                  />
+                  Loudness Match
+                </label>
+              )}
               <button
                 type="button"
                 onClick={handleInstantFlip}
@@ -204,6 +242,28 @@ export default function RawVsCleanedPlayer() {
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </>
+          )}
+          <button
+            type="button"
+            disabled={exportingKind === 'report'}
+            onClick={() => exportVoiceReport?.()}
+            title="Export redacted Voice Studio telemetry JSON (sample rate, drift, glitches, DSP cuts, real CPU/GPU/RAM)"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${btnCls}`}
+          >
+            <FileJson className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+            {exportingKind === 'report' ? 'Saving...' : 'Export Report'}
+          </button>
+
+          {lastExportPath && (
+            <button
+              type="button"
+              onClick={() => openLastExportFolder?.()}
+              title={`Open saved file location: ${lastExportPath}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-semibold whitespace-nowrap cursor-pointer ${btnCls}`}
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              Open Folder
+            </button>
           )}
         </div>
       </div>
@@ -240,14 +300,26 @@ export default function RawVsCleanedPlayer() {
               </span>
             </div>
             {hasSamples && (
-              <button
-                type="button"
-                onClick={() => playTrack('raw')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer ${btnCls}`}
-              >
-                <Play className="w-3 h-3" aria-hidden="true" />
-                Play Raw
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={exportingKind === 'raw'}
+                  onClick={() => downloadRawWav?.()}
+                  title={`Export raw ${sampleFormat === 'webm' ? 'WebM' : 'PCM16 WAV'} via Windows Save dialog`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${btnCls}`}
+                >
+                  <Download className="w-3 h-3" aria-hidden="true" />
+                  {exportingKind === 'raw' ? 'Saving...' : (sampleFormat === 'webm' ? 'WebM' : 'WAV')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playTrack('raw')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer ${btnCls}`}
+                >
+                  <Play className="w-3 h-3" aria-hidden="true" />
+                  Play Raw
+                </button>
+              </div>
             )}
           </div>
           <div className={`h-1 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
@@ -288,14 +360,26 @@ export default function RawVsCleanedPlayer() {
               </span>
             </div>
             {hasSamples && (
-              <button
-                type="button"
-                onClick={() => playTrack('clean')}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--th-accent)] text-slate-950 text-[11px] font-semibold cursor-pointer"
-              >
-                <Play className="w-3 h-3" aria-hidden="true" />
-                Play Cleaned
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={exportingKind === 'clean'}
+                  onClick={() => downloadCleanWav?.()}
+                  title={`Export enhanced ${sampleFormat === 'webm' ? 'WebM' : 'PCM16 WAV'} via Windows Save dialog`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${btnCls}`}
+                >
+                  <Download className="w-3 h-3" aria-hidden="true" />
+                  {exportingKind === 'clean' ? 'Saving...' : (sampleFormat === 'webm' ? 'WebM' : 'WAV')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => playTrack('clean')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--th-accent)] text-slate-950 text-[11px] font-semibold cursor-pointer"
+                >
+                  <Play className="w-3 h-3" aria-hidden="true" />
+                  Play Cleaned
+                </button>
+              </div>
             )}
           </div>
           <div className={`h-1 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>

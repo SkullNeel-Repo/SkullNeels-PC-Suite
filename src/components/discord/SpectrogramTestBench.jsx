@@ -516,9 +516,14 @@ export default function SpectrogramTestBench() {
     };
 
     const renderFrame = (now) => {
-      rafId = requestAnimationFrame(renderFrame);
-      if (document.visibilityState !== 'visible') return;
-      if (now - lastDrawMs < 33) return; // ~30 FPS smooth low-overhead waterfall
+      if (document.visibilityState !== 'visible' || document.documentElement.getAttribute('data-visual-sleep') === 'true') {
+        rafId = 0;
+        return;
+      }
+      if (now - lastDrawMs < 40) { // ~25 FPS smooth low-overhead waterfall
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
       lastDrawMs = now;
 
       const { mode: curMode, scale: curScale, isolatedBand: curBand, frozen: isFrozen, bypassAll: isBypass, isLight: light, isActive: micLive, benchRunning: benchLive } = liveRefs.current;
@@ -608,11 +613,34 @@ export default function SpectrogramTestBench() {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.drawImage(scrollCanvas, 0, 0, cssW, cssH);
       drawOverlay(g, cssW, cssH, sampleRate, curMode, curScale, curBand, light, sourceType);
+
+      // Idle spectrogram renders once and stops spinning rAF until source starts
+      if (sourceType !== 'idle' && document.visibilityState === 'visible' && document.documentElement.getAttribute('data-visual-sleep') !== 'true') {
+        rafId = requestAnimationFrame(renderFrame);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(rafId);
-  }, [rawAnalyserRef, cleanAnalyserRef]);
+    const syncLoop = () => {
+      if (document.visibilityState === 'visible' && document.documentElement.getAttribute('data-visual-sleep') !== 'true') {
+        if (!rafId) rafId = requestAnimationFrame(renderFrame);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    syncLoop();
+    document.addEventListener('visibilitychange', syncLoop);
+    const mo = new MutationObserver(syncLoop);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-visual-sleep'] });
+    return () => {
+      document.removeEventListener('visibilitychange', syncLoop);
+      mo.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [rawAnalyserRef, cleanAnalyserRef, activeSource]);
 
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
