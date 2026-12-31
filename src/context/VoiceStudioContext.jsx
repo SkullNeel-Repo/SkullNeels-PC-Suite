@@ -1354,18 +1354,25 @@ export function VoiceStudioProvider({ children, onLog }) {
     if (hpNodeRef.current) {
       hpNodeRef.current.frequency.setTargetAtTime(!activeBypass && prefs.highPassOn ? prefs.highPassHz : 20, t, 0.025);
     }
-    if (hum50Ref.current) {
-      const h50On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(50)));
-      hum50Ref.current.Q.setTargetAtTime(h50On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
-    }
-    if (hum60Ref.current) {
-      const h60On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(60)));
-      hum60Ref.current.Q.setTargetAtTime(h60On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
-    }
-    if (hum120Ref.current) {
-      const h120On = !activeBypass && (prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(120)));
-      hum120Ref.current.Q.setTargetAtTime(h120On ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001, t, 0.02);
-    }
+    const applyHumFilterState = (node, active) => {
+      if (!node) return;
+      if (active) {
+        node.gain.cancelScheduledValues?.(t);
+        node.gain.setValueAtTime(0, t);
+        node.Q.cancelScheduledValues?.(t);
+        node.Q.setValueAtTime(PODCAST_MASTERING_PROFILE.humNotchQ, t);
+        if (node.type !== 'notch') node.type = 'notch';
+      } else {
+        if (node.type !== 'peaking') node.type = 'peaking';
+        node.gain.cancelScheduledValues?.(t);
+        node.gain.setValueAtTime(0, t);
+        node.Q.cancelScheduledValues?.(t);
+        node.Q.setValueAtTime(1, t);
+      }
+    };
+    applyHumFilterState(hum50Ref.current, !activeBypass && Boolean(prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(50))));
+    applyHumFilterState(hum60Ref.current, !activeBypass && Boolean(prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(60))));
+    applyHumFilterState(hum120Ref.current, !activeBypass && Boolean(prefs.humFilterOn || (prefs.humAutoDetect && humDetectedHz.includes(120))));
     if (mudCutRef.current) {
       mudCutRef.current.gain.setTargetAtTime(!activeBypass && prefs.eqOn ? PODCAST_MASTERING_PROFILE.mudCutDb : 0, t, 0.025);
     }
@@ -1773,13 +1780,20 @@ export function VoiceStudioProvider({ children, onLog }) {
       hp.Q.value = 0.707;
       hpNodeRef.current = hp;
 
-      // Surgical 50/60/120 Hz ground-hum notch filters (eliminates buzzing with zero vocal coloration)
-      const useHumInit = curPrefs.humFilterOn !== false;
+      // Surgical 50/60/120 Hz ground-hum notch filters (flat peaking gain=0 no-op when inactive — never Q=0.001 notch!)
+      const useHumInit = Boolean(curPrefs.humFilterOn);
       const makeHumNotch = (freq) => {
         const n = ctx.createBiquadFilter();
-        n.type = 'notch';
         n.frequency.value = freq;
-        n.Q.value = useHumInit ? PODCAST_MASTERING_PROFILE.humNotchQ : 0.001;
+        if (useHumInit) {
+          n.type = 'notch';
+          n.Q.value = PODCAST_MASTERING_PROFILE.humNotchQ;
+          n.gain.value = 0;
+        } else {
+          n.type = 'peaking';
+          n.Q.value = 1;
+          n.gain.value = 0;
+        }
         return n;
       };
       const hum50 = makeHumNotch(PODCAST_MASTERING_PROFILE.humNotchHz[0]);

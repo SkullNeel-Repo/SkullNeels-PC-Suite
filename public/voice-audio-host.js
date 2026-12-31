@@ -482,6 +482,23 @@
     return out;
   }
 
+  function setHumFilterState(node, active, t, notchQ = 10) {
+    if (!node) return;
+    if (active) {
+      node.gain.cancelScheduledValues?.(t);
+      node.gain.setValueAtTime(0, t);
+      node.Q.cancelScheduledValues?.(t);
+      node.Q.setValueAtTime(notchQ, t);
+      if (node.type !== 'notch') node.type = 'notch';
+    } else {
+      if (node.type !== 'peaking') node.type = 'peaking';
+      node.gain.cancelScheduledValues?.(t);
+      node.gain.setValueAtTime(0, t);
+      node.Q.cancelScheduledValues?.(t);
+      node.Q.setValueAtTime(1, t);
+    }
+  }
+
   function applyConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
     currentCfg = { ...(currentCfg || {}), ...cfg };
@@ -491,9 +508,9 @@
     const hasWorklet = Boolean(rnnoiseNode);
 
     if (hpNode) hpNode.frequency.setTargetAtTime(!bypass && currentCfg.highPassOn ? (currentCfg.highPassHz || 80) : 20, t, 0.025);
-    if (hum50) hum50.Q.setTargetAtTime(!bypass && (currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(50))) ? 10 : 0.001, t, 0.02);
-    if (hum60) hum60.Q.setTargetAtTime(!bypass && (currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(60))) ? 10 : 0.001, t, 0.02);
-    if (hum120) hum120.Q.setTargetAtTime(!bypass && (currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(120))) ? 10 : 0.001, t, 0.02);
+    setHumFilterState(hum50, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(50))), t, 10);
+    setHumFilterState(hum60, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(60))), t, 10);
+    setHumFilterState(hum120, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(120))), t, 10);
     if (mudCut) mudCut.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? -1.5 : 0, t, 0.025);
     if (eqLow) eqLow.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqLowDb || 0) : 0, t, 0.025);
     if (eqMid) eqMid.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqMidDb || 0) : 0, t, 0.025);
@@ -976,9 +993,11 @@
 
       const mkNotch = (f) => {
         const n = ctx.createBiquadFilter();
-        n.type = 'notch';
+        // Flat unity no-op until this specific 50/60/120 Hz hum is enabled or detected (never Q=0.001 notch!)
+        n.type = 'peaking';
         n.frequency.value = f;
-        n.Q.value = 0.001;
+        n.Q.value = 1;
+        n.gain.value = 0;
         return n;
       };
       hum50 = mkNotch(50);
