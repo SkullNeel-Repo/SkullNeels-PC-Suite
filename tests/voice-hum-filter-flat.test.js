@@ -142,3 +142,146 @@ test('3x hum filter nodes stay exact 0.0 dB across 20 Hz-20 kHz when off/bypasse
     }
   }
 });
+
+// Direct Form II Transposed RBJ biquad filter matching Web Audio BiquadFilterNode physics
+function processBiquadRbj(samples, sr, type, freq, q, gainDb = 0) {
+  const w0 = (2 * Math.PI * freq) / sr;
+  const cosw0 = Math.cos(w0);
+  const sinw0 = Math.sin(w0);
+  const alpha = sinw0 / (2 * Math.max(0.1, q));
+  const A = Math.pow(10, gainDb / 40);
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+  if (type === 'notch') {
+    b0 = 1; b1 = -2 * cosw0; b2 = 1;
+    a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+  } else if (type === 'highpass') {
+    b0 = (1 + cosw0) / 2; b1 = -(1 + cosw0); b2 = (1 + cosw0) / 2;
+    a0 = 1 + alpha; a1 = -2 * cosw0; a2 = 1 - alpha;
+  } else if (type === 'peaking') {
+    b0 = 1 + alpha * A; b1 = -2 * cosw0; b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A; a1 = -2 * cosw0; a2 = 1 - alpha / A;
+  }
+  const nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0, na1 = a1 / a0, na2 = a2 / a0;
+  const out = new Float32Array(samples.length);
+  let z1 = 0, z2 = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const x = samples[i];
+    const y = nb0 * x + z1;
+    z1 = nb1 * x - na1 * y + z2;
+    z2 = nb2 * x - na2 * y;
+    out[i] = y;
+  }
+  return out;
+}
+
+function rmsDbOf(buf, skip = 0) {
+  let sq = 0;
+  const n = buf.length - skip;
+  for (let i = skip; i < buf.length; i += 1) sq += buf[i] * buf[i];
+  return 20 * Math.log10(Math.max(1e-12, Math.sqrt(sq / Math.max(1, n))));
+}
+
+test('end-to-end hp -> hum50 -> hum60 -> hum120 -> rnnoise-worklet graph stays flat when inactive and notches only detected hum', () => {
+  const sr = 48000;
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
+  const workletSrc = fs.readFileSync(path.join(ROOT, 'public', 'rnnoise-worklet.js'), 'utf8');
+  const wasmBytes = fs.readFileSync(path.join(ROOT, 'public', 'rnnoise.wasm'));
+
+  const hostSetHum = extractHelper(
+    hostSrc,
+    /function setHumFilterState\(node, active, t, notchQ = 10\) \{[\s\S]*?\n  \}/,
+    'setHumFilterState'
+  );
+
+  // Measure real time-domain sine transmission across the full audible band through hp -> hum50 -> hum60 -> hum120
+  const measureChain = (testHz, activeMask, hpOn = false) => {
+    const nodes = [makeMockBiquad(50), makeMockBiquad(60), makeMockBiquad(120)];
+    nodes.forEach((n, idx) => hostSetHum(n, Boolean(activeMask[idx]), 1.0, 10));
+    const len = 9600; // 200 ms @ 48 kHz
+    const input = new Float32Array(len);
+    for (let i = 0; i < len; i += 1) input[i] = 0.2 * Math.sin((2 * Math.PI * testHz * i) / sr);
+    let sig = processBiquadRbj(input, sr, 'highpass', hpOn ? 80 : 20, 0.707, 0);
+    for (const n of nodes) sig = processBiquadRbj(sig, sr, n.type, n.frequency.value, n.Q.value, n.gain.value);
+    const inDb = rmsDbOf(input, 4800);
+    const outDb = rmsDbOf(sig, 4800);
+    return { deltaDb: outDb - inDb, sig };
+  };
+
+  // Inactive hum chain (all 3 off) must stay flat ~0.0 dB across 20 Hz-20 kHz
+  for (const f of [20, 50, 60, 120, 250, 500, 1000, 3200, 8000, 16000, 20000]) {
+    const nodes = [makeMockBiquad(50), makeMockBiquad(60), makeMockBiquad(120)];
+    nodes.forEach((n) => hostSetHum(n, false, 1.0, 10));
+    const len = 9600;
+    const input = new Float32Array(len);
+    for (let i = 0; i < len; i += 1) input[i] = 0.2 * Math.sin((2 * Math.PI * f * i) / sr);
+    let sig = input;
+    for (const n of nodes) sig = processBiquadRbj(sig, sr, n.type, n.frequency.value, n.Q.value, n.gain.value);
+    const delta = rmsDbOf(sig, 4800) - rmsDbOf(input, 4800);
+    assert.ok(Math.abs(delta) < 1e-4, `Inactive 3x hum chain altered ${f} Hz by ${delta.toFixed(5)} dB`);
+  }
+
+  // Selective 60 Hz hum detected: notches 60 Hz >= 18 dB while keeping 250 Hz..16 kHz transparent
+  const cut60 = measureChain(60, [false, true, false], false);
+  assert.ok(cut60.deltaDb <= -18, `Expected 60 Hz notch <= -18 dB, got ${cut60.deltaDb.toFixed(2)} dB`);
+  for (const f of [250, 500, 1000, 3200, 8000, 16000]) {
+    const res = measureChain(f, [false, true, false], false);
+    assert.ok(Math.abs(res.deltaDb) < 0.25, `Expected ${f} Hz flat with 60 Hz notch active, got ${res.deltaDb.toFixed(3)} dB`);
+  }
+
+  // Feed filtered 180 Hz speech-like tone straight into live rnnoise-worklet and confirm clean finite output
+  const chainOut = measureChain(180, [false, true, false], true).sig;
+  let Registered = null;
+  const sb = {
+    Float32Array, Uint8Array, WebAssembly, Math, Number, Array, Object,
+    currentTime: 0, sampleRate: sr,
+    performance: { now: () => 0 },
+    AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {}, onmessage: null }; } },
+    registerProcessor: (_name, Cls) => { Registered = Cls; }
+  };
+  vm.runInNewContext(workletSrc, sb);
+  const proc = new Registered({ processorOptions: { enabled: true, strength: 0.9, toneGuardOn: true, tonePreserve: 0.35 } });
+  proc.port.onmessage({ data: { type: 'init', wasmBytes } });
+  const inQ = new Float32Array(128);
+  const outL = new Float32Array(128);
+  const outR = new Float32Array(128);
+  let nonZero = 0;
+  for (let p = 0; p + 128 <= chainOut.length; p += 128) {
+    inQ.set(chainOut.subarray(p, p + 128));
+    sb.currentTime = p / sr;
+    proc.process([[inQ]], [[outL, outR]]);
+    for (let i = 0; i < 128; i += 1) {
+      assert.equal(Number.isFinite(outL[i]), true);
+      assert.equal(outL[i], outR[i]);
+      if (Math.abs(outL[i]) > 1e-4) nonZero += 1;
+    }
+  }
+  proc.port.onmessage({ data: { type: 'dispose' } });
+  assert.ok(nonZero > 4000, `Expected continuous worklet output after hum chain, got ${nonZero}`);
+});
+
+test('monitor Feedback-Loop Guard rejects default/communications aliases and browser fallback avoids ctx.destination', async () => {
+  const { isValidMonitorOutputLabel } = await loadDspMath();
+  const ctxSrc = fs.readFileSync(path.join(ROOT, 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
+
+  assert.equal(isValidMonitorOutputLabel('Default - Headphones (Realtek(R) Audio)'), false);
+  assert.equal(isValidMonitorOutputLabel('Communications - Speakers (Realtek(R) Audio)'), false);
+  assert.equal(isValidMonitorOutputLabel('Headphones (Realtek(R) Audio)'), true);
+
+  // startSession & refreshDevices must pick monitor strictly from getCleanMonitorOutputs / monitorDevices
+  assert.match(ctxSrc, /const cleanMons = getCleanMonitorOutputs\(outs\);/);
+  assert.match(ctxSrc, /const candidateMon = monitorDevices\.find\(\(o\) => o\.deviceId === curPrefs\.monitorOutputId\) \|\| monitorDevices\[0\] \|\| null;/);
+  assert.match(ctxSrc, /candidateMon\.deviceId !== validOut\.deviceId/);
+
+  // Non-Electron fallback must route monitor audio via dedicated <audio> + setSinkId, NEVER ctx.destination
+  assert.equal(/rawMonitor\.connect\(ctx\.destination\)/.test(ctxSrc), false);
+  assert.equal(/cleanMonitor\.connect\(ctx\.destination\)/.test(ctxSrc), false);
+  assert.match(ctxSrc, /rawMonitor\.connect\(monitorDest\);/);
+  assert.match(ctxSrc, /cleanMonitor\.connect\(monitorDestRef\.current\);/);
+  assert.match(ctxSrc, /<audio ref=\{monitorAudioRef\} hidden playsInline aria-hidden="true" \/>/);
+  assert.match(ctxSrc, /const applyFallbackMonitor = useCallback/);
+
+  // Host spectrogram preserves full native FFT bin resolution (no 4:1 rumble averaging loss)
+  assert.match(hostSrc, /const binCount = rawAnalyser\.frequencyBinCount;/);
+  assert.equal(/const outBins = 256;/.test(hostSrc), false);
+});

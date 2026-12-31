@@ -288,6 +288,7 @@ export function isVirtualCableLabel(label) {
 export function isValidMonitorOutputLabel(label) {
   const s = String(label || '').trim();
   if (!s) return false;
+  if (/^(?:default|communications)\s*-\s*/i.test(s)) return false;
   return !VIRTUAL_CABLE_RE.test(s);
 }
 

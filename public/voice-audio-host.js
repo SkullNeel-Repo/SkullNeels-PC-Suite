@@ -673,36 +673,22 @@
       return;
     }
     if (specTimer) return;
-    const rawFull = new Uint8Array(rawAnalyser.frequencyBinCount);
-    const cleanFull = new Uint8Array(cleanAnalyser.frequencyBinCount);
-    const outBins = 256;
-    const step = Math.max(1, Math.floor(rawFull.length / outBins));
+    const binCount = rawAnalyser.frequencyBinCount; // Full 1024 bins @ 2048 FFT (~23.4 Hz resolution @ 48 kHz)
+    const rawBins = new Uint8Array(binCount);
+    const cleanBins = new Uint8Array(binCount);
     specTimer = setInterval(() => {
       if (!wantMeters || !wantSpectrogram || !ctx || !rawAnalyser || !cleanAnalyser) {
         stopSpectrogramFeed();
         return;
       }
-      rawAnalyser.getByteFrequencyData(rawFull);
-      cleanAnalyser.getByteFrequencyData(cleanFull);
-      const rawBins = new Uint8Array(outBins);
-      const cleanBins = new Uint8Array(outBins);
-      for (let i = 0; i < outBins; i += 1) {
-        let rm = 0;
-        let cm = 0;
-        const base = i * step;
-        for (let k = 0; k < step && base + k < rawFull.length; k += 1) {
-          if (rawFull[base + k] > rm) rm = rawFull[base + k];
-          if (cleanFull[base + k] > cm) cm = cleanFull[base + k];
-        }
-        rawBins[i] = rm;
-        cleanBins[i] = cm;
-      }
+      rawAnalyser.getByteFrequencyData(rawBins);
+      cleanAnalyser.getByteFrequencyData(cleanBins);
       send({
         type: 'spectrogram',
         sampleRate: ctx.sampleRate,
         bypassAll: Boolean(currentCfg?.bypassAll),
-        rawBins,
-        cleanBins
+        rawBins: rawBins.slice(0),
+        cleanBins: cleanBins.slice(0)
       });
     }, 66); // ~15 Hz strictly while tab is visible & open (0% in tray!)
   }

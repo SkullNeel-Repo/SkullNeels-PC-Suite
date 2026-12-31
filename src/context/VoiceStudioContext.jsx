@@ -31,7 +31,6 @@ import {
   resolveAutoVoiceRoute,
   pickPreferredBridgeOutput,
   getCleanMonitorOutputs,
-  pickPreferredMonitorOutput,
   getDiscordPairForBridgeOutput,
   isValidVirtualBridgeOutputLabel,
   isVirtualLoopbackMicLabel,
@@ -197,6 +196,8 @@ export function VoiceStudioProvider({ children, onLog }) {
   const timerRef = useRef(0);
   const bridgeAudioRef = useRef(null);
   const bridgeDestRef = useRef(null);
+  const monitorAudioRef = useRef(null);
+  const monitorDestRef = useRef(null);
   const rawRecDestRef = useRef(null);
   const rawAnalyserRef = useRef(null);
   const cleanAnalyserRef = useRef(null);
@@ -916,11 +917,11 @@ export function VoiceStudioProvider({ children, onLog }) {
             next = { ...next, selectedOutputId: cable.deviceId };
           }
         }
-        // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge!)
-        const selectedMon = outs.find((o) => o.deviceId === next.monitorOutputId);
-        const needsMonPick = !selectedMon || !isValidMonitorOutputLabel(selectedMon.label);
-        if (needsMonPick) {
-          const hp = pickPreferredMonitorOutput(outs);
+        // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge or default alias!)
+        const cleanMons = getCleanMonitorOutputs(outs);
+        const selectedMon = cleanMons.find((o) => o.deviceId === next.monitorOutputId);
+        if (!selectedMon) {
+          const hp = cleanMons[0] || null;
           if (hp && hp.deviceId && next.monitorOutputId !== hp.deviceId) {
             next = { ...next, monitorOutputId: hp.deviceId };
           }
@@ -1502,6 +1503,12 @@ export function VoiceStudioProvider({ children, onLog }) {
         bridgeAudioRef.current.srcObject = null;
       } catch {}
     }
+    if (monitorAudioRef.current) {
+      try {
+        monitorAudioRef.current.pause();
+        monitorAudioRef.current.srcObject = null;
+      } catch {}
+    }
     [rawRecRef, cleanRecRef].forEach((ref) => {
       if (ref.current && ref.current.state !== 'inactive') {
         try { ref.current.stop(); } catch {}
@@ -1551,6 +1558,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       ctxRef.current = null;
     }
     bridgeDestRef.current = null;
+    monitorDestRef.current = null;
     rawRecDestRef.current = null;
     rawAnalyserRef.current = null;
     cleanAnalyserRef.current = null;
@@ -1614,6 +1622,65 @@ export function VoiceStudioProvider({ children, onLog }) {
     if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
   }, [teardownAudioGraph]);
 
+  const applyFallbackMonitor = useCallback(async (mode, chosenMon, activeBridgeId) => {
+    const audioEl = monitorAudioRef.current;
+    const dest = monitorDestRef.current;
+    const cleanMode = mode === 'raw' || mode === 'clean' ? mode : 'off';
+    const cutGains = () => {
+      if (ctxRef.current) {
+        const t = ctxRef.current.currentTime;
+        if (rawMonitorGainRef.current) rawMonitorGainRef.current.gain.setTargetAtTime(0, t, 0.01);
+        if (cleanMonitorGainRef.current) cleanMonitorGainRef.current.gain.setTargetAtTime(0, t, 0.01);
+      }
+      if (audioEl) {
+        try { audioEl.pause(); audioEl.srcObject = null; } catch {}
+      }
+    };
+    if (cleanMode === 'off') {
+      cutGains();
+      setMonitorStatus('idle');
+      setMonitorNote('');
+      return;
+    }
+    const nextId = chosenMon?.deviceId || '';
+    const nextLabel = chosenMon?.displayLabel || chosenMon?.label || '';
+    if (!nextId || !isValidMonitorOutputLabel(nextLabel) || (activeBridgeId && nextId === activeBridgeId)) {
+      cutGains();
+      setMonitorStatus('blocked');
+      setMonitorNote(
+        !nextId
+          ? 'Pick your real Headphones in Monitor Output to hear Raw / Cleaned (never a virtual cable).'
+          : 'Blocked monitor routing into a virtual cable or default alias to prevent mic leak / feedback into Discord.'
+      );
+      return;
+    }
+    if (!audioEl || !dest || typeof audioEl.setSinkId !== 'function') {
+      cutGains();
+      setMonitorStatus('error');
+      setMonitorNote('Headphone output routing (setSinkId) unavailable in this browser.');
+      return;
+    }
+    try {
+      await audioEl.setSinkId(nextId);
+      audioEl.srcObject = dest.stream;
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
+      await audioEl.play();
+      if (ctxRef.current) {
+        const t = ctxRef.current.currentTime;
+        const allow = !liveSettingsRef.current.muted;
+        if (rawMonitorGainRef.current) rawMonitorGainRef.current.gain.setTargetAtTime(allow && cleanMode === 'raw' ? 0.85 : 0, t, 0.015);
+        if (cleanMonitorGainRef.current) cleanMonitorGainRef.current.gain.setTargetAtTime(allow && cleanMode === 'clean' ? 0.85 : 0, t, 0.015);
+      }
+      setMonitorStatus('active');
+      setMonitorNote(`Monitoring ${cleanMode === 'raw' ? 'Raw' : 'Cleaned'} → "${nextLabel}".`);
+    } catch (err) {
+      cutGains();
+      setMonitorStatus('error');
+      setMonitorNote(err?.message || 'Could not play monitor audio to selected Headphones.');
+    }
+  }, []);
+
   const startSession = useCallback(async (opts = {}) => {
     const isReconnect = Boolean(opts?.isReconnect);
     if (isActive && !isReconnect) return;
@@ -1638,8 +1705,8 @@ export function VoiceStudioProvider({ children, onLog }) {
         : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
       const outObj = outputDevices.find((o) => o.deviceId === curPrefs.selectedOutputId);
       const validOut = outObj && isValidVirtualBridgeOutputLabel(outObj.label) ? outObj : pickPreferredBridgeOutput(outputDevices);
-      const monObj = outputDevices.find((o) => o.deviceId === curPrefs.monitorOutputId);
-      const validMon = monObj && isValidMonitorOutputLabel(monObj.label) ? monObj : pickPreferredMonitorOutput(outputDevices);
+      const candidateMon = monitorDevices.find((o) => o.deviceId === curPrefs.monitorOutputId) || monitorDevices[0] || null;
+      const validMon = candidateMon && (!validOut?.deviceId || candidateMon.deviceId !== validOut.deviceId) ? candidateMon : null;
       const res = await window.electronAPI.sendAudioHostCommand({
         type: 'start',
         config: {
@@ -1759,14 +1826,16 @@ export function VoiceStudioProvider({ children, onLog }) {
       rawHumAnalyser.fftSize = 8192;
       source.connect(rawHumAnalyser);
       const rawMonitor = ctx.createGain();
-      rawMonitor.gain.value = curListen === 'raw' ? 0.85 : 0;
+      rawMonitor.gain.value = 0;
       rawMonitorGainRef.current = rawMonitor;
+      const monitorDest = ctx.createMediaStreamDestination();
+      monitorDestRef.current = monitorDest;
       const rawRecDest = ctx.createMediaStreamDestination();
       rawRecDestRef.current = rawRecDest;
 
       source.connect(rawAnalyser);
       rawAnalyser.connect(rawMonitor);
-      rawMonitor.connect(ctx.destination);
+      rawMonitor.connect(monitorDest);
       source.connect(rawRecDest);
 
       // Processed chain: Input Gain -> High-Pass -> Tone/Leveler Worklet -> 3-Band EQ -> De-Esser -> Gate -> Soft Limiter -> Mute
@@ -1972,7 +2041,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       cleanAnalyserRef.current = cleanAnalyser;
 
       const cleanMonitor = ctx.createGain();
-      cleanMonitor.gain.value = curListen === 'clean' ? 0.85 : 0;
+      cleanMonitor.gain.value = 0;
       cleanMonitorGainRef.current = cleanMonitor;
 
       const bridgeDest = ctx.createMediaStreamDestination();
@@ -1999,7 +2068,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       limiter.connect(muteGain);
       muteGain.connect(cleanAnalyser);
       cleanAnalyser.connect(cleanMonitor);
-      cleanMonitor.connect(ctx.destination);
+      cleanMonitor.connect(monitorDestRef.current);
       cleanAnalyser.connect(bridgeDest);
 
       // Optional lossless PCM capture taps for loudness-matched A/B & WAV export (zero audio change)
@@ -2260,6 +2329,11 @@ export function VoiceStudioProvider({ children, onLog }) {
       if (curPrefs.bridgeAutoOn && curPrefs.selectedOutputId) {
         await applyBridgeSink(true, curPrefs.selectedOutputId);
       }
+      const effectiveListen = opts?.overrideListenMode || curListen;
+      if (effectiveListen === 'raw' || effectiveListen === 'clean') {
+        const chosenMon = monitorDevices.find((o) => o.deviceId === curPrefs.monitorOutputId) || monitorDevices[0] || null;
+        await applyFallbackMonitor(effectiveListen, chosenMon, curPrefs.selectedOutputId);
+      }
       setStatusNote(
         curEngine.gpuOffloadActive
           ? `${curEngine.shortLabel} active at ${(ctx.sampleRate / 1000).toFixed(0)} kHz — GPU driver handling denoising.`
@@ -2280,7 +2354,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       );
       stopSession();
     }
-  }, [isActive, refreshDevices, applyBridgeSink, stopSession, teardownAudioGraph, updatePrefs, outputDevices, useDedicatedHost]);
+  }, [isActive, refreshDevices, applyBridgeSink, applyFallbackMonitor, stopSession, teardownAudioGraph, updatePrefs, outputDevices, monitorDevices, useDedicatedHost]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => !prev);
@@ -2295,15 +2369,19 @@ export function VoiceStudioProvider({ children, onLog }) {
     const nextId = found ? found.deviceId : '';
     const nextLabel = found ? found.displayLabel : '';
     updatePrefs({ monitorOutputId: nextId });
-    if (useDedicatedHost && isActive && listenMode !== 'off') {
-      window.electronAPI?.sendAudioHostCommand?.({
-        type: 'monitor',
-        mode: listenMode,
-        outputId: nextId,
-        outputLabel: nextLabel
-      })?.catch?.(() => {});
+    if (isActive && listenMode !== 'off') {
+      if (useDedicatedHost) {
+        window.electronAPI?.sendAudioHostCommand?.({
+          type: 'monitor',
+          mode: listenMode,
+          outputId: nextId,
+          outputLabel: nextLabel
+        })?.catch?.(() => {});
+      } else {
+        applyFallbackMonitor(listenMode, found || null, liveSettingsRef.current.prefs.selectedOutputId);
+      }
     }
-  }, [monitorDevices, updatePrefs, useDedicatedHost, isActive, listenMode]);
+  }, [monitorDevices, updatePrefs, useDedicatedHost, isActive, listenMode, applyFallbackMonitor]);
 
   const setListenMode = useCallback((mode) => {
     const nextMode = mode === 'raw' || mode === 'clean' ? mode : 'off';
@@ -2313,25 +2391,27 @@ export function VoiceStudioProvider({ children, onLog }) {
       setMonitorNote('');
       if (useDedicatedHost && isActive) {
         window.electronAPI?.sendAudioHostCommand?.({ type: 'monitor', mode: 'off', outputId: '', outputLabel: '' })?.catch?.(() => {});
+      } else if (!useDedicatedHost && isActive) {
+        applyFallbackMonitor('off', null, '');
       }
       return;
     }
     const chosen = monitorDevices.find((d) => d.deviceId === liveSettingsRef.current.prefs.monitorOutputId) || monitorDevices[0] || null;
+    if (!isActive) {
+      startSessionRef.current?.({ overrideListenMode: nextMode });
+      return;
+    }
     if (useDedicatedHost) {
-      if (!isActive) {
-        startSessionRef.current?.({ overrideListenMode: nextMode });
-        return;
-      }
       window.electronAPI?.sendAudioHostCommand?.({
         type: 'monitor',
         mode: nextMode,
         outputId: chosen?.deviceId || '',
         outputLabel: chosen?.displayLabel || ''
       })?.catch?.(() => {});
-    } else if (!isActive) {
-      startSessionRef.current?.({ overrideListenMode: nextMode });
+    } else {
+      applyFallbackMonitor(nextMode, chosen, liveSettingsRef.current.prefs.selectedOutputId);
     }
-  }, [monitorDevices, useDedicatedHost, isActive]);
+  }, [monitorDevices, useDedicatedHost, isActive, applyFallbackMonitor]);
 
   const setSpectrogramVisible = useCallback((enabled) => {
     if (!useDedicatedHost) return;
@@ -3300,8 +3380,9 @@ export function VoiceStudioProvider({ children, onLog }) {
 
   return (
     <VoiceStudioContext.Provider value={value}>
-      {/* Single persistent hidden bridge <audio> element kept alive across tabs & tray */}
+      {/* Single persistent hidden bridge & monitor <audio> elements kept alive across tabs & tray */}
       <audio ref={bridgeAudioRef} hidden playsInline aria-hidden="true" />
+      <audio ref={monitorAudioRef} hidden playsInline aria-hidden="true" />
       {children}
     </VoiceStudioContext.Provider>
   );
