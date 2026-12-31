@@ -122,6 +122,16 @@
     }
   }
 
+  function ensureCampplusRing(sr) {
+    const safeSr = Math.max(8000, Math.min(192000, Math.round(Number(sr) || 48000)));
+    if (campplusRing.length !== safeSr) {
+      campplusRing = new Float32Array(safeSr); // Exact 1.0s rolling window at any native sample rate (8-192 kHz)
+      campplusWritePos = 0;
+      campplusFilled = 0;
+    }
+    return safeSr;
+  }
+
   function disposeCampplusWorker() {
     if (campplusPendingEnroll) {
       const p = campplusPendingEnroll;
@@ -771,8 +781,10 @@
           else rawAnalyser.getFloatTimeDomainData(rawBuf);
           readHumBuf = true;
         }
+        const sr = ensureCampplusRing(ctx.sampleRate);
         const chunk = rawHumAnalyser ? rawHumBuf : rawBuf;
-        const stepLen = Math.min(chunk.length, 4800);
+        const stepLen = Math.min(chunk.length, Math.round(sr * 0.1));
+        const minCampplusSamples = Math.round(sr * 0.5);
         const startOff = chunk.length - stepLen;
         let sqC = 0;
         for (let i = 0; i < stepLen; i += 1) {
@@ -783,7 +795,7 @@
         }
         campplusFilled = Math.min(campplusRing.length, campplusFilled + stepLen);
         const rmsC = Math.sqrt(sqC / Math.max(1, stepLen));
-        if (rmsC >= 0.004 && campplusFilled >= 24000 && campplusLiveTicks >= 5 && !campplusBusy) {
+        if (rmsC >= 0.004 && campplusFilled >= minCampplusSamples && campplusLiveTicks >= 5 && !campplusBusy) {
           campplusLiveTicks = 0;
           campplusBusy = true;
           const ordered = new Float32Array(campplusFilled);
