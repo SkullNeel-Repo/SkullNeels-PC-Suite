@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.10",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.10 — Maintenance & Feature Release",
+      "changes": [
+        "Isolate real-time audio into dedicated hidden audio-only window so main UI hibernates in tray",
+        "Add 2-step Voice Studio layout, local 20-dim Acoustic Voiceprint speaker lock, Pro Mode Tone Drawer (de-esser, plosive guard, de-reverb, VAD-gated clarity restore), read-only Voicemeeter diagnostics, SHA-256 verified optional ONNX packs, lean ONNX WASM runtime, and native Windows Save dialogs for WAV/Report exports"
+      ],
+      "fixes": [
+        "Eliminate 100 Hz RNNoise comb filter with exact 480-sample dry alignment, dual-mono -1.0 dBTP guard, NaN safety, time-based 350 ms speaker hold, and drift-resilient ring buffer",
+        "Wire hidden audio host headphone A/B monitor gains, 8192-sample hum detection, local voiceprint matcher, calibration meters, crash recovery, bridge sink forwarding, and duplicate capture guards"
+      ]
+    },
+    {
       "version": "2.8.9",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.9 — VB-CABLE Direct Wire, Podcast Mastering & Zero-Dropout Voice",
