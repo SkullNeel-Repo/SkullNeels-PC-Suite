@@ -39,9 +39,17 @@ const DRIFT_KP = 0.0000018; // Proportional gain (samples -> rate delta)
 const GATE_CLOSED_FLOOR = 0.15; // -16 dB soft floor when user explicitly enables Noise Gate
 const DEESS_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 5500) / INTERNAL_SR);
 const PLOSIVE_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 135) / INTERNAL_SR);
-const SPEAKER_BALANCED_FLOOR = 0.1778; // -15 dB on non-enrolled voices (Balanced Room)
-const SPEAKER_STRICT_FLOOR = 0.0251; // -32 dB on non-enrolled voices (Strict Only-Me)
-const SPEAKER_FAIL_OPEN_SEC = 1.5; // Never permanently mute user if matcher worker pauses
+const AEC_FRAME_16K = 160; // 10.0 ms @ 16 kHz (exact 3:1 decimation from 48 kHz)
+const AEC_TAPS = 256; // 16 ms adaptive FIR echo tail @ 16 kHz (~0.1% CPU)
+const AEC_REF_SIZE = 16384; // Power-of-2 ring buffer (~1.0s @ 16 kHz)
+const AEC_REF_MASK = AEC_REF_SIZE - 1;
+const AEC_ENV_LEN = 128; // 128 * 40 samples = 320 ms envelope lag search window
+const AEC_ENV_MASK = AEC_ENV_LEN - 1;
+const AEC_MAX_DELAY_BINS = 64; // 64 * 2.5 ms = 160 ms max bulk delay tracking
+const AEC_LEAK = 0.99992;
+const AEC_NORM_EPS = 0.004;
+const AEC_RES_FLOOR_BALANCED = 0.0251; // -32 dB residual echo cut
+const AEC_RES_FLOOR_AGGRESSIVE = 0.01; // -40 dB residual echo cut
 
 const LATENCY_PROFILES = {
   ultra_low: { prefillSamples: FRAME_SIZE * 2, maxQueuedSamples: FRAME_SIZE * 4, label: 'Ultra-Low (20 ms)' },
@@ -88,27 +96,36 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.revFastEnv = 0;
     this.revSlowEnv = 0;
     this.revGain = 1.0;
-    this.tseStrictness = 'off'; // 'off' | 'balanced' | 'strict' (activated only when voiceprint enrolled)
-    this.speakerTargetGain = 1.0;
-    this.speakerGain = 1.0;
-    this.lastSpeakerMsgAt = -10;
-    this.speakerMatchedUntil = -10;
+
+    // Zero-allocation 16 kHz WASAPI Loopback Reference AEC (cancels Discord, YouTube, and any Windows output)
+    this.loopbackAecOn = true;
+    this.loopbackAecMode = 'balanced'; // 'off' | 'balanced' | 'aggressive'
+    this.aecRefRing = new Float32Array(AEC_REF_SIZE);
+    this.aecRefWrite = 0;
+    this.aecRefRead = 0;
+    this.aecRefCount = 0;
+    this.aecHist = new Float32Array(AEC_REF_SIZE);
+    this.aecHistWrite = 0;
+    this.aecW = new Float32Array(AEC_TAPS);
+    this.aecX = new Float32Array(AEC_TAPS);
+    this.aecXWrite = 0;
+    this.aecFar16 = new Float32Array(AEC_FRAME_16K);
+    this.aecNear16 = new Float32Array(AEC_FRAME_16K);
+    this.aecYHat16 = new Float32Array(AEC_FRAME_16K);
+    this.aecPrevYHat = 0;
+    this.aecFarEnv = new Float32Array(AEC_ENV_LEN);
+    this.aecNearEnv = new Float32Array(AEC_ENV_LEN);
+    this.aecEnvWrite = 0;
+    this.aecEnvFrames = 0;
+    this.aecDelaySamples = 0;
+    this.aecResGain = 1.0;
+    this.aecLastRefRms = 0;
+    this.aecDoubleTalk = false;
+    this.lastAecCutDb = 0;
+    this.aecActiveNow = false;
+    this.aecLastFrameAt = -10;
 
     // Live quality telemetry accumulators
-    this.useExternalNeural = false;
-    this.neuralActiveNow = false;
-    this.neuralOutRing = new Float32Array(BUF_SIZE);
-    this.neuralOutWrite = 0;
-    this.neuralOutRead = 0;
-    this.neuralOutCount = 0;
-    this.neuralHopSlots = [
-      new Float32Array(FRAME_SIZE),
-      new Float32Array(FRAME_SIZE),
-      new Float32Array(FRAME_SIZE),
-      new Float32Array(FRAME_SIZE)
-    ];
-    this.neuralHopSlotIdx = 0;
-    this.neuralFrameScratch = new Float32Array(FRAME_SIZE);
     this.clipCount = 0;
     this.noiseFloorRms = 0.0008;
     this.speechRmsEst = 0.05;
@@ -198,8 +215,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     }
     if (typeof procOpts.plosiveGuardOn === 'boolean') this.plosiveGuardOn = procOpts.plosiveGuardOn;
     if (Number.isFinite(procOpts.deReverbStrength)) this.deReverbStrength = Math.max(0, Math.min(1, procOpts.deReverbStrength));
-    if (Number.isFinite(procOpts.clarityRestore)) this.clarityRestore = Math.max(0, Math.min(1, procOpts.clarityRestore));
-    if (typeof procOpts.tseStrictness === 'string') this.tseStrictness = procOpts.tseStrictness;
+    if (typeof procOpts.clarityRestore === 'number' && Number.isFinite(procOpts.clarityRestore)) this.clarityRestore = Math.max(0, Math.min(1, procOpts.clarityRestore));
+    if (typeof procOpts.loopbackAecOn === 'boolean') this.loopbackAecOn = procOpts.loopbackAecOn;
+    if (procOpts.loopbackAecMode === 'off' || procOpts.loopbackAecMode === 'balanced' || procOpts.loopbackAecMode === 'aggressive') {
+      this.loopbackAecMode = procOpts.loopbackAecMode;
+    }
     if (Number.isFinite(procOpts.strength)) {
       this.strength = Math.max(0, Math.min(1, procOpts.strength));
       this.smoothedMix = this.strength;
@@ -218,15 +238,39 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'init' && msg.wasmBytes) {
         this._initWasm(msg.wasmBytes);
+      } else if (msg.type === 'aec_ref' && msg.samples) {
+        const src = msg.samples;
+        const isInt16 = src instanceof Int16Array;
+        const len = src.length | 0;
+        if (len > 0) {
+          // Keep queue bounded so latency never grows unbounded (~120 ms max buffer)
+          if (this.aecRefCount > 1920) {
+            const drop = this.aecRefCount - 640;
+            this.aecRefRead = (this.aecRefRead + drop) & AEC_REF_MASK;
+            this.aecRefCount -= drop;
+          }
+          let aw = this.aecRefWrite;
+          const ring = this.aecRefRing;
+          const inv = 1.0 / 32768.0;
+          for (let i = 0; i < len; i += 1) {
+            const s = isInt16 ? src[i] * inv : (Number.isFinite(src[i]) ? src[i] : 0);
+            ring[aw] = s;
+            aw = (aw + 1) & AEC_REF_MASK;
+          }
+          this.aecRefWrite = aw;
+          this.aecRefCount += len;
+          if (this.aecRefCount > AEC_REF_SIZE - 1) this.aecRefCount = AEC_REF_SIZE - 1;
+          this.aecLastFrameAt = currentTime;
+        }
       } else if (msg.type === 'config') {
         if (typeof msg.enabled === 'boolean') this.enabled = msg.enabled;
-        if (typeof msg.useExternalNeural === 'boolean') {
-          this.useExternalNeural = msg.useExternalNeural;
-          if (!this.useExternalNeural) {
-            this.neuralOutRead = this.neuralOutWrite;
-            this.neuralOutCount = 0;
-            this.neuralActiveNow = false;
-          }
+        if (typeof msg.loopbackAecOn === 'boolean') {
+          this.loopbackAecOn = msg.loopbackAecOn;
+          if (!this.loopbackAecOn) this._resetAec();
+        }
+        if (msg.loopbackAecMode === 'off' || msg.loopbackAecMode === 'balanced' || msg.loopbackAecMode === 'aggressive') {
+          this.loopbackAecMode = msg.loopbackAecMode;
+          if (this.loopbackAecMode === 'off') this._resetAec();
         }
         if (typeof msg.bypassAll === 'boolean') this.bypassAll = msg.bypassAll;
         if (typeof msg.autoLevelOn === 'boolean') {
@@ -265,47 +309,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         if (Number.isFinite(msg.clarityRestore)) {
           this.clarityRestore = Math.max(0, Math.min(1, msg.clarityRestore));
         }
-        if (typeof msg.tseStrictness === 'string') {
-          this.tseStrictness = msg.tseStrictness;
-          if (this.tseStrictness === 'off') {
-            this.speakerTargetGain = 1.0;
-            this.speakerGain = 1.0;
-          }
-        }
         if (Number.isFinite(msg.strength)) this.strength = Math.max(0, Math.min(1, msg.strength));
         if (typeof msg.toneGuardOn === 'boolean') this.toneGuardOn = msg.toneGuardOn;
         if (Number.isFinite(msg.tonePreserve)) this.tonePreserve = Math.max(0, Math.min(1, msg.tonePreserve));
         if (Number.isFinite(msg.outputGain)) this.outputGain = Math.max(0.1, Math.min(16, msg.outputGain));
         if (typeof msg.latencyProfile === 'string') this._applyProfile(msg.latencyProfile);
-      } else if (msg.type === 'speaker_match') {
-        this.lastSpeakerMsgAt = currentTime;
-        if (this.tseStrictness === 'off' || msg.enrolled === false) {
-          this.speakerTargetGain = 1.0;
-        } else if (msg.matched) {
-          this.speakerTargetGain = 1.0;
-          this.speakerMatchedUntil = currentTime + 0.35; // 350 ms time-based hold (cadence-independent)
-        } else if (msg.hasSpeech) {
-          if (currentTime < this.speakerMatchedUntil) {
-            this.speakerTargetGain = 1.0;
-          } else {
-            this.speakerTargetGain = this.tseStrictness === 'balanced' ? SPEAKER_BALANCED_FLOOR : SPEAKER_STRICT_FLOOR;
-          }
-        }
-      } else if (msg.type === 'neural_enhanced' && msg.samples && msg.samples.length === FRAME_SIZE) {
-        const src = msg.samples;
-        // Keep queue bounded so latency never grows unbounded on slow CPUs
-        if (this.neuralOutCount > BUF_SIZE - FRAME_SIZE) {
-          this.neuralOutRead = (this.neuralOutRead + FRAME_SIZE) & BUF_MASK;
-          this.neuralOutCount -= FRAME_SIZE;
-        }
-        let nw = this.neuralOutWrite;
-        for (let i = 0; i < FRAME_SIZE; i += 1) {
-          const s = src[i];
-          this.neuralOutRing[nw] = Number.isFinite(s) ? s : 0;
-          nw = (nw + 1) & BUF_MASK;
-        }
-        this.neuralOutWrite = nw;
-        this.neuralOutCount += FRAME_SIZE;
       } else if (msg.type === 'reset_stats') {
         this.underruns = 0;
         this.overruns = 0;
@@ -316,6 +324,27 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         this._cleanup();
       }
     };
+  }
+
+  _resetAec() {
+    this.aecRefRead = this.aecRefWrite;
+    this.aecRefCount = 0;
+    this.aecHist.fill(0);
+    this.aecHistWrite = 0;
+    this.aecW.fill(0);
+    this.aecX.fill(0);
+    this.aecXWrite = 0;
+    this.aecFarEnv.fill(0);
+    this.aecNearEnv.fill(0);
+    this.aecEnvWrite = 0;
+    this.aecEnvFrames = 0;
+    this.aecDelaySamples = 0;
+    this.aecResGain = 1.0;
+    this.aecPrevYHat = 0;
+    this.aecLastRefRms = 0;
+    this.aecDoubleTalk = false;
+    this.lastAecCutDb = 0;
+    this.aecActiveNow = false;
   }
 
   _resetQueues() {
@@ -343,13 +372,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.clarityLp = 0;
     this.clarityGain = 0;
     this.prevFinalOut = 0;
-    this.speakerGain = 1.0;
-    this.speakerTargetGain = 1.0;
     this.inResampPos = 0;
     this.inPrevSample = 0;
-    this.neuralOutRead = this.neuralOutWrite;
-    this.neuralOutCount = 0;
-    this.neuralActiveNow = false;
+    this._resetAec();
   }
 
   _applyProfile(key) {
@@ -480,39 +505,22 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.inRead = rd;
     this.inCount -= FRAME_SIZE;
 
-    // Optional external DPDFNet2 48 kHz ONNX neural denoiser path (comb-filter-free, zero allocs)
-    // Seamless instant fallback to bundled RNNoise WASM whenever worker queue runs dry.
-    let useNeuralWet = false;
-    let vad = 0;
-    if (this.useExternalNeural) {
-      const slot = this.neuralHopSlots[this.neuralHopSlotIdx];
-      this.neuralHopSlotIdx = (this.neuralHopSlotIdx + 1) & 3;
-      slot.set(dryFrame);
-      this.port.postMessage({ type: 'neural_hop', samples: slot });
-      if (this.neuralOutCount >= FRAME_SIZE) {
-        let nr = this.neuralOutRead;
-        const nRing = this.neuralOutRing;
-        const nOut = this.neuralFrameScratch;
-        let sqN = 0;
-        for (let i = 0; i < FRAME_SIZE; i += 1) {
-          const ns = nRing[nr];
-          nOut[i] = ns;
-          sqN += ns * ns;
-          nr = (nr + 1) & BUF_MASK;
-        }
-        this.neuralOutRead = nr;
-        this.neuralOutCount -= FRAME_SIZE;
-        const nRms = Math.sqrt(sqN / FRAME_SIZE);
-        vad = nRms >= 0.01 ? 0.85 : (nRms >= 0.003 ? 0.48 : 0.1);
-        useNeuralWet = true;
-      }
+    // Stage 0: Zero-allocation 16 kHz WASAPI Loopback Reference AEC (cancels Discord, YouTube & any output device)
+    const aecFeedFresh = this.loopbackAecOn
+      && this.loopbackAecMode !== 'off'
+      && this.aecRefCount >= AEC_FRAME_16K;
+    if (aecFeedFresh) {
+      this._runLoopbackAec(dryFrame, f32, inIdx);
+      this.aecActiveNow = true;
+    } else {
+      this.aecActiveNow = false;
+      this.aecDoubleTalk = false;
+      this.aecResGain += (1.0 - this.aecResGain) * 0.25;
+      this.lastAecCutDb = 0;
     }
-    this.neuralActiveNow = useNeuralWet;
 
-    // RNNoise STFT overlap-add outputs denoised frame N-1 (480 samples delayed vs dryFrame N)
-    if (!useNeuralWet) {
-      vad = this.wasmExports.j(this.state, this.outPtr, this.inPtr);
-    }
+    // Run RNNoise WASM STFT overlap-add denoiser on AEC-cleaned 48 kHz frame
+    const vad = this.wasmExports.j(this.state, this.outPtr, this.inPtr);
     this.lastVad = vad;
 
     // 180 ms VAD hangtime hysteresis prevents snapping shut mid-word or causing breathing tails
@@ -595,12 +603,6 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     let fastE = this.revFastEnv;
     let slowE = this.revSlowEnv;
     let rGain = this.revGain;
-    let spGain = this.speakerGain;
-    // Fail-open safety: never leave user muted if speaker-match worker stops sending updates
-    const spTarget = (this.tseStrictness === 'off' || (currentTime - this.lastSpeakerMsgAt) > SPEAKER_FAIL_OPEN_SEC)
-      ? 1.0
-      : this.speakerTargetGain;
-    const spCoeff = spTarget > spGain ? 0.0022 : 0.00035; // ~9 ms open, ~60 ms smooth close
     const useDeEss = this.dynamicDeEsserOn && this.dynamicDeEsserDb < -0.2;
     const deMin = this.deEssMinGain;
     const usePlosive = this.plosiveGuardOn;
@@ -618,12 +620,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     let wr = this.outWrite;
     let peak = this.peakOut;
 
-    const neuralScratch = this.neuralFrameScratch;
     for (let i = 0; i < FRAME_SIZE; i += 1) {
-      // Exact 480-sample delay match for RNNoise; pure enhanced output when DPDFNet2 worker is active (zero comb filter)
+      // Exact 480-sample delay match eliminates RNNoise comb filtering
       const dryAligned = hasPrev ? prevDryFrame[i] : 0;
-      const wetS = useNeuralWet ? neuralScratch[i] : (f32[outIdx + i] * SCALE_FROM_INT16);
-      let blended = useNeuralWet ? wetS : (wetS * curMix + dryAligned * (1.0 - curMix));
+      const wetS = f32[outIdx + i] * SCALE_FROM_INT16;
+      let blended = wetS * curMix + dryAligned * (1.0 - curMix);
 
       // 1. Dynamic De-Esser: split-band high (>5.5 kHz) detector — ducks ONLY harsh S/T spikes
       deLp += DEESS_LPF_ALPHA * (blended - deLp);
@@ -672,9 +673,6 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         blended += (blended - clLp) * clAmt;
       }
 
-      // 4. Audio-thread Speaker-Lock Gate (Off / Balanced Room -15 dB / Strict Only-Me -32 dB)
-      spGain += (spTarget - spGain) * spCoeff;
-
       // Track chest/fundamental low-band energy before makeup gain for honest tone match %
       dLp += LOW_LPF_ALPHA * (dryAligned - dLp);
       wLp += LOW_LPF_ALPHA * (blended - wLp);
@@ -684,11 +682,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
 
       // Smooth manual gain glide prevents zipper clicks when adjusting the Gain slider
       curGain += (targetGain - curGain) * GAIN_SMOOTH_ALPHA;
-      const preLimAbs = (blended * curGain * curLvl * curGate * spGain);
+      const preLimAbs = (blended * curGain * curLvl * curGate);
       if (preLimAbs > 0.99 || preLimAbs < -0.99) clips += 1;
 
       // Transparent tone-preserving soft-knee gain + inter-sample -1.0 dBTP guard
-      let finalS = this._applyTonePreservingGain(blended, curLvl * curGate * spGain, curGain);
+      let finalS = this._applyTonePreservingGain(blended, curLvl * curGate, curGain);
       if (!Number.isFinite(finalS)) finalS = 0;
       const midEst = (prevOut + finalS) * 0.5;
       const midAbs = midEst < 0 ? -midEst : midEst;
@@ -723,7 +721,6 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.clarityLp = clLp;
     this.clarityGain = clAmt;
     this.prevFinalOut = prevOut;
-    this.speakerGain = spGain;
     this.clipCount = clips;
     this.lastDeEssCutDb = Math.round(20 * Math.log10(Math.max(0.1, minDeEss)) * 10) / 10;
     this.lastPlosiveCutDb = Math.round(20 * Math.log10(Math.max(0.1, minPlosive)) * 10) / 10;
@@ -756,6 +753,197 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       const wRatio = Math.max(0, Math.min(1, wetLowRms / (wetRms + 1e-6)));
       const score = Math.max(55, Math.min(100, Math.round(100 - Math.abs(dRatio - wRatio) * 120)));
       this.lastToneScore = Math.round(this.lastToneScore * 0.75 + score * 0.25);
+    }
+  }
+
+  /**
+   * Zero-allocation 16 kHz delay-aligned NLMS Echo Canceller + Double-Talk Detector +
+   * Far-End-Gated Residual Echo Suppressor. Subtracts Discord, YouTube, and game bleed
+   * from `dryFrame` and updates `f32[inIdx..inIdx+479]` BEFORE RNNoise WASM executes.
+   */
+  _runLoopbackAec(dryFrame, f32, inIdx) {
+    const far16 = this.aecFar16;
+    const near16 = this.aecNear16;
+    const yHat16 = this.aecYHat16;
+    const refRing = this.aecRefRing;
+    const hist = this.aecHist;
+    const w = this.aecW;
+    const x = this.aecX;
+
+    let rr = this.aecRefRead;
+    let hw = this.aecHistWrite;
+    let farSq = 0;
+    let nearSq = 0;
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      const fS = refRing[rr];
+      rr = (rr + 1) & AEC_REF_MASK;
+      far16[k] = fS;
+      hist[hw] = fS;
+      hw = (hw + 1) & AEC_REF_MASK;
+      const b = k * 3;
+      const nS = (dryFrame[b] + dryFrame[b + 1] + dryFrame[b + 2]) * (1.0 / 3.0);
+      near16[k] = nS;
+      farSq += fS * fS;
+      nearSq += nS * nS;
+    }
+    this.aecRefRead = rr;
+    this.aecRefCount -= AEC_FRAME_16K;
+    this.aecHistWrite = hw;
+
+    const farRms = Math.sqrt(farSq / AEC_FRAME_16K);
+    const nearRms = Math.sqrt(nearSq / AEC_FRAME_16K);
+    this.aecLastRefRms = farRms;
+
+    // Record 4 coarse envelope bins (2.5 ms each) per 10 ms frame for bulk delay tracking
+    const fEnv = this.aecFarEnv;
+    const nEnv = this.aecNearEnv;
+    let ew = this.aecEnvWrite;
+    for (let seg = 0; seg < 4; seg += 1) {
+      let fe = 0;
+      let ne = 0;
+      const base = seg * 40;
+      for (let j = 0; j < 40; j += 1) {
+        const fv = far16[base + j];
+        const nv = near16[base + j];
+        fe += fv < 0 ? -fv : fv;
+        ne += nv < 0 ? -nv : nv;
+      }
+      fEnv[ew] = fe * 0.025;
+      nEnv[ew] = ne * 0.025;
+      ew = (ew + 1) & AEC_ENV_MASK;
+    }
+    this.aecEnvWrite = ew;
+    this.aecEnvFrames += 1;
+
+    // Estimate bulk acoustic/USB delay (0..160 ms) every ~200 ms strictly while far-end is active
+    if (farRms >= 0.004 && this.aecEnvFrames >= 20) {
+      this.aecEnvFrames = 0;
+      let bestLag = 0;
+      let bestCorr = 0;
+      const win = 48; // 120 ms correlation window
+      for (let lag = 0; lag <= AEC_MAX_DELAY_BINS; lag += 1) {
+        let dot = 0;
+        let ef = 0;
+        let en = 0;
+        for (let m = 0; m < win; m += 1) {
+          const nIdx = (ew - 1 - m + AEC_ENV_LEN) & AEC_ENV_MASK;
+          const fIdx = (nIdx - lag + AEC_ENV_LEN) & AEC_ENV_MASK;
+          const fv = fEnv[fIdx];
+          const nv = nEnv[nIdx];
+          dot += fv * nv;
+          ef += fv * fv;
+          en += nv * nv;
+        }
+        const norm = dot / Math.sqrt(Math.max(1e-10, ef * en));
+        if (norm > bestCorr) {
+          bestCorr = norm;
+          bestLag = lag;
+        }
+      }
+      if (bestCorr >= 0.35) {
+        this.aecDelaySamples = bestLag * 40;
+      }
+    }
+
+    // Fast idle bypass when Windows output is silent (0% wasted MACs!)
+    if (farRms < 0.0008) {
+      this.aecDoubleTalk = false;
+      this.aecResGain += (1.0 - this.aecResGain) * 0.25;
+      this.lastAecCutDb = 0;
+      return;
+    }
+
+    const isAggressive = this.loopbackAecMode === 'aggressive';
+    const mu = isAggressive ? 0.36 : 0.24;
+    const resFloor = isAggressive ? AEC_RES_FLOOR_AGGRESSIVE : AEC_RES_FLOOR_BALANCED;
+    const histReadBase = (hw - AEC_FRAME_16K - this.aecDelaySamples + AEC_REF_SIZE) & AEC_REF_MASK;
+
+    // Run 256-tap circular NLMS across the 160-sample (10 ms) frame
+    let xw = this.aecXWrite;
+    let errSq = 0;
+    let ySq = 0;
+    let dotNearErr = 0;
+    const allowAdapt = !(nearRms > farRms * (isAggressive ? 2.8 : 2.1));
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      const fDel = hist[(histReadBase + k) & AEC_REF_MASK];
+      x[xw] = fDel;
+      let y = 0;
+      let p = AEC_NORM_EPS;
+      let xr = xw;
+      for (let t = 0; t < AEC_TAPS; t += 1) {
+        const xv = x[xr];
+        y += w[t] * xv;
+        p += xv * xv;
+        xr = xr === 0 ? AEC_TAPS - 1 : xr - 1;
+      }
+      let err = near16[k] - y;
+      if (!Number.isFinite(err) || !Number.isFinite(y)) {
+        w.fill(0);
+        y = 0;
+        err = near16[k];
+      }
+      yHat16[k] = y;
+      ySq += y * y;
+      errSq += err * err;
+      dotNearErr += near16[k] * err;
+      if (allowAdapt) {
+        const step = (mu * err) / p;
+        xr = xw;
+        for (let t = 0; t < AEC_TAPS; t += 1) {
+          let wt = w[t] * AEC_LEAK + step * x[xr];
+          if (wt > 4.0) wt = 4.0;
+          else if (wt < -4.0) wt = -4.0;
+          w[t] = wt;
+          xr = xr === 0 ? AEC_TAPS - 1 : xr - 1;
+        }
+      }
+      xw += 1;
+      if (xw >= AEC_TAPS) xw = 0;
+    }
+    this.aecXWrite = xw;
+
+    const errRms = Math.sqrt(errSq / AEC_FRAME_16K);
+    const yRms = Math.sqrt(ySq / AEC_FRAME_16K);
+    // Double-talk detector using true ERLE + residual correlation (never crushes user voice even during loud YouTube/Discord!)
+    const erleRatio = errRms / (nearRms + 1e-6);
+    const corrNearErr = dotNearErr / Math.sqrt(Math.max(1e-10, nearSq * errSq));
+    const echoOnly = farRms >= 0.002 && (
+      erleRatio <= (isAggressive ? 0.62 : 0.50)
+      || (yRms <= 0.001 && nearRms <= farRms * 0.45) // initial unconverged weak bleed only
+    );
+    this.aecDoubleTalk = !echoOnly && nearRms >= 0.004 && (erleRatio > 0.60 || corrNearErr > 0.65);
+    const resTarget = echoOnly ? resFloor : 1.0;
+    const resCoeff = resTarget < this.aecResGain ? 0.35 : 0.65; // fast open on double-talk so first syllable isn't clipped!
+    const resStart = this.aecResGain;
+    this.aecResGain += (resTarget - this.aecResGain) * resCoeff;
+    const resStep = (this.aecResGain - resStart) / FRAME_SIZE;
+
+    // Upsample adaptive echo estimate back to 48 kHz and subtract from full-bandwidth dryFrame
+    let curRes = resStart;
+    let prevY = this.aecPrevYHat;
+    let outSq = 0;
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      const yCur = yHat16[k];
+      const dY = (yCur - prevY) * (1.0 / 3.0);
+      const base = k * 3;
+      for (let s = 0; s < 3; s += 1) {
+        const idx = base + s;
+        const y48 = prevY + dY * (s + 1);
+        let cleaned = (dryFrame[idx] - y48) * curRes;
+        if (!Number.isFinite(cleaned)) cleaned = 0;
+        dryFrame[idx] = cleaned;
+        f32[inIdx + idx] = cleaned * SCALE_TO_INT16;
+        outSq += cleaned * cleaned;
+        curRes += resStep;
+      }
+      prevY = yCur;
+    }
+    this.aecPrevYHat = prevY;
+    const outRms = Math.sqrt(outSq / FRAME_SIZE);
+    if (nearRms > 0.0005) {
+      this.lastAecCutDb = Math.round(Math.max(-45, Math.min(6, 20 * Math.log10(Math.max(0.00001, outRms) / nearRms))) * 10) / 10;
+    } else {
+      this.lastAecCutDb = 0;
     }
   }
 
@@ -976,7 +1164,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       const noiseFloorDb = this.noiseFloorRms > 0.00003 ? Math.max(-90, Math.min(-10, Math.round(20 * Math.log10(this.noiseFloorRms)))) : -90;
       const speechDb = this.speechRmsEst > 0.00003 ? Math.max(-90, Math.min(0, Math.round(20 * Math.log10(this.speechRmsEst)))) : -90;
       const snrDb = Math.max(0, Math.round(speechDb - noiseFloorDb));
-      const speakerGateDb = Math.round(20 * Math.log10(Math.max(0.01, this.speakerGain)) * 10) / 10;
+      const aecRefDb = this.aecLastRefRms > 0.00003 ? Math.max(-90, Math.min(0, Math.round(20 * Math.log10(this.aecLastRefRms)))) : -90;
       const levelerDb = Math.round(20 * Math.log10(Math.max(0.25, this.levelerGain)) * 10) / 10;
       this.port.postMessage({
         type: 'stats',
@@ -999,10 +1187,13 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         deEssCutDb: this.lastDeEssCutDb,
         plosiveCutDb: this.lastPlosiveCutDb,
         deReverbCutDb: this.lastDeReverbCutDb,
-        speakerGateDb,
+        aecActive: this.aecActiveNow,
+        aecRefDb,
+        aecEchoCutDb: this.lastAecCutDb,
+        aecDelayMs: Math.round((this.aecDelaySamples / 16) * 10) / 10,
+        aecDoubleTalk: this.aecDoubleTalk,
         toneMatchPct: this.lastToneScore,
-        activeMixPct: this.neuralActiveNow ? 100 : Math.round(this.smoothedMix * 100),
-        neuralActive: this.neuralActiveNow,
+        activeMixPct: Math.round(this.smoothedMix * 100),
         peakDbfs,
         levelerDb,
         latencyProfile: this.profileKey

@@ -3644,10 +3644,7 @@ export function createWebElectronAPI() {
       return { ok: true, value: st.ducking };
     },
     launchVoicemeeter: async () => ({ ok: false, error: 'Voicemeeter launch is unavailable in web preview.' }),
-    getVoiceModelStatus: async () => ({ ok: true, modelsDir: '', onnxRuntimeBundled: false, models: [] }),
-    downloadVoiceModel: async () => ({ ok: false, error: 'Model downloads require the Windows Desktop app.' }),
-    deleteVoiceModel: async () => ({ ok: true }),
-    onVoiceModelProgress: () => () => {},
+    listRenderDevices: async () => ({ ok: true, devices: [] }),
     sendAudioHostCommand: async () => ({ ok: false, error: 'Hidden audio host unavailable in web preview.' }),
     onAudioHostEvent: () => () => {},
     getAudioResourceUsage: async () => ({ ok: false, unavailable: true }),

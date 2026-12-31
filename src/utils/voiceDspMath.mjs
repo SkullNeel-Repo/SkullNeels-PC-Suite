@@ -106,8 +106,8 @@ export const VOICE_FOCUS_MODES = Object.freeze([
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
 const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
-const VALID_ENGINE_MODES = new Set(['auto', 'dpdfnet2', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
-const VALID_TSE_STRICTNESS = new Set(['off', 'balanced', 'strict']);
+const VALID_ENGINE_MODES = new Set(['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+const VALID_AEC_MODES = new Set(['off', 'balanced', 'aggressive']);
 const VALID_LATENCY_PROFILES = new Set(RING_BUFFER_PROFILES.map((p) => p.id));
 
 export const PODCAST_MASTERING_PROFILE = Object.freeze({
@@ -172,7 +172,7 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'original',
   voiceFocusMode: 'strong', // 'gentle' | 'balanced' | 'strong'
   enginePref: 'auto', // 'auto' | 'gpu_only'
-  engineMode: 'auto', // 'auto' | 'dpdfnet2' | 'rnnoise_wasm' | 'gpu_driver' | 'transparent'
+  engineMode: 'auto', // 'auto' | 'rnnoise_wasm' | 'gpu_driver' | 'transparent'
   latencyProfile: 'balanced', // 'ultra_low' (20ms) | 'balanced' (30ms) | 'safe_burst' (40ms)
   proMode: false,
   rnnoiseOn: true, // Active on standard mics; auto-bypassed when NVIDIA Broadcast / AMD GPU mic driver is running
@@ -197,8 +197,10 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   plosiveGuardOn: true, // Adaptive sub-135 Hz P/B air-pop & desk-bump suppressor (only triggers on bursts)
   deReverbStrength: 0, // Room de-reverb / hollow-echo tightener (0..1)
   clarityRestore: 0, // Speech-VAD-gated anti-hiss >3.5 kHz air recovery (0..1; 0 dB in silence)
-  tseStrictness: 'strict', // 'off' | 'balanced' (-15 dB) | 'strict' (-32 dB) when voiceprint enrolled
-  perMicAutoRecall: true, // Automatically saves/restores settings & voiceprint per physical mic
+  loopbackAecOn: true, // True Windows WASAPI Loopback Reference AEC (cancels Discord + YouTube + any output device)
+  loopbackAecMode: 'balanced', // 'off' | 'balanced' (-32 dB RES) | 'aggressive' (-40 dB RES)
+  loopbackDeviceId: '', // '' = auto-track Windows Default Output
+  perMicAutoRecall: true, // Automatically saves/restores settings per physical mic
   noiseGateOn: true, // Soft silence gate (-52 dB, -16 dB floor) cleans room hiss between words without chopping speech
   gateThresholdDb: -52,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
@@ -262,7 +264,9 @@ export function sanitizeVoicePrefs(raw) {
     plosiveGuardOn: typeof raw.plosiveGuardOn === 'boolean' ? raw.plosiveGuardOn : DEFAULT_VOICE_PREFS.plosiveGuardOn,
     deReverbStrength: clampFloat(raw.deReverbStrength, 0, 1, DEFAULT_VOICE_PREFS.deReverbStrength),
     clarityRestore: clampFloat(raw.clarityRestore, 0, 1, DEFAULT_VOICE_PREFS.clarityRestore),
-    tseStrictness: VALID_TSE_STRICTNESS.has(raw.tseStrictness) ? raw.tseStrictness : DEFAULT_VOICE_PREFS.tseStrictness,
+    loopbackAecOn: typeof raw.loopbackAecOn === 'boolean' ? raw.loopbackAecOn : DEFAULT_VOICE_PREFS.loopbackAecOn,
+    loopbackAecMode: VALID_AEC_MODES.has(raw.loopbackAecMode) ? raw.loopbackAecMode : DEFAULT_VOICE_PREFS.loopbackAecMode,
+    loopbackDeviceId: typeof raw.loopbackDeviceId === 'string' ? raw.loopbackDeviceId.slice(0, 260) : '',
     perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,
     noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
     gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
@@ -614,7 +618,7 @@ export function checkSampleRateMismatch({ contextRateHz = null, trackRateHz = nu
         actualHz: Math.round(c.hz),
         source: c.source,
         title: `${c.source} is running at ${actualKhz} kHz (auto-resampled to 48 kHz)`,
-        fix: 'Streaming resampler converts native 8–192 kHz automatically to 48 kHz for RNNoise/DPDFNet2. Matching 48 kHz in Windows Sound is optional for lowest latency.'
+        fix: 'Streaming resampler converts native 8–192 kHz automatically to 48 kHz for RNNoise WASM + Loopback AEC. Matching 48 kHz in Windows Sound is optional for lowest latency.'
       };
     }
   }

@@ -1866,7 +1866,6 @@ function setupIpc() {
     return await appstore.installRuntimesPack(packId || 'all', sendWingetProgress);
   }));
   voiceAudioHost = createVoiceAudioWindowController({
-    getUserDataPath: () => userDataDir,
     getDistDir: () => path.join(__dirname, '..', 'dist'),
     onHostEvent: (payload) => {
       if (payload?.type === 'started') {

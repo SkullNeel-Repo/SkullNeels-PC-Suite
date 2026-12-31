@@ -1,7 +1,7 @@
 /**
- * Minimal hidden audio-only engine host (zero UI, zero CSS, zero React, zero 3D).
+ * Minimal hidden audio-only engine host (zero UI, zero CSS, zero React, zero 3D, zero ONNX).
  * Runs inside a dedicated sandboxed BrowserWindow so mainWindow can keep
- * `backgroundThrottling: true` and hibernate completely in the system tray.
+ * `backgroundThrottling: true` and hibernate completely in the system tray (<= 1% CPU / ~0% GPU).
  */
 (function initVoiceAudioHost() {
   const api = window.voiceAudioHostAPI;
@@ -57,26 +57,6 @@
   let activeMonitorSinkId = '';
   let activeMonitorLabel = '';
   let humTicks = 0;
-  let speakerTicks = 0;
-  let speakerMatchPct = null;
-  let speakerMatched = true;
-  let ortWasmBinary = null;
-  let dpdfnetWorker = null;
-  let dpdfnetReady = false;
-  let dpdfnetInFlight = 0;
-  let dpdfnetInferMsAvg = 0;
-  let dpdfnetLoading = false;
-  let campplusWorker = null;
-  let campplusReady = false;
-  let campplusBusy = false;
-  let campplusLoading = false;
-  let campplusReqId = 0;
-  let campplusPendingEnroll = null;
-  let campplusLiveTicks = 0;
-  let campplusRing = new Float32Array(48000); // ~1.0s rolling window for live CAM++ verification
-  let campplusWritePos = 0;
-  let campplusFilled = 0;
-  let lastNeuralError = '';
   const humHits = { 50: 0, 60: 0, 120: 0 };
   const humMisses = { 50: 0, 60: 0, 120: 0 };
   const humActive = { 50: false, 60: false, 120: false };
@@ -86,398 +66,35 @@
   const monitorAudio = document.getElementById('monitorOut');
   const VIRTUAL_BRIDGE_RE = /\b(cable input|vb-audio|vb cable|voicemeeter|virtual audio|aux input|hi-fi cable)\b/i;
 
-  function emitNeuralStatus() {
-    const hasNeuralVp = Array.isArray(currentCfg?.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length >= 32;
-    send({
-      type: 'neural_status',
-      dpdfnetReady,
-      dpdfnetActive: Boolean(dpdfnetReady && (currentCfg?.engineMode === 'auto' || currentCfg?.engineMode === 'dpdfnet2') && !currentCfg?.bypassAll && currentCfg?.rnnoiseEnabled !== false),
-      dpdfnetInferMsAvg: Math.round(dpdfnetInferMsAvg * 100) / 100,
-      campplusReady,
-      campplusActive: Boolean(campplusReady && hasNeuralVp && (currentCfg?.tseStrictness || 'off') !== 'off' && !currentCfg?.bypassAll),
-      neuralError: lastNeuralError
-    });
-  }
-
-  async function ensureOrtWasmBinary() {
-    if (ortWasmBinary) return ortWasmBinary;
-    try {
-      const resp = await fetch('./ort/ort-wasm-simd-threaded.wasm');
-      if (resp.ok) ortWasmBinary = await resp.arrayBuffer();
-    } catch {}
-    return ortWasmBinary;
-  }
-
-  function disposeDpdfnetWorker() {
-    if (dpdfnetWorker) {
-      try { dpdfnetWorker.postMessage({ type: 'dispose' }); } catch {}
-      try { dpdfnetWorker.terminate(); } catch {}
-      dpdfnetWorker = null;
-    }
-    dpdfnetReady = false;
-    dpdfnetInFlight = 0;
-    dpdfnetInferMsAvg = 0;
-    if (rnnoiseNode) {
-      try { rnnoiseNode.port.postMessage({ type: 'config', useExternalNeural: false }); } catch {}
-    }
-  }
-
-  function ensureCampplusRing(sr) {
-    const safeSr = Math.max(8000, Math.min(192000, Math.round(Number(sr) || 48000)));
-    if (campplusRing.length !== safeSr) {
-      campplusRing = new Float32Array(safeSr); // Exact 1.0s rolling window at any native sample rate (8-192 kHz)
-      campplusWritePos = 0;
-      campplusFilled = 0;
-    }
-    return safeSr;
-  }
-
-  function disposeCampplusWorker() {
-    if (campplusPendingEnroll) {
-      const p = campplusPendingEnroll;
-      campplusPendingEnroll = null;
-      send({ type: 'capture_enroll_done', sampleRate: p.sampleRate, pcm: p.pcmBuf });
-    }
-    if (campplusWorker) {
-      try { campplusWorker.postMessage({ type: 'dispose' }); } catch {}
-      try { campplusWorker.terminate(); } catch {}
-      campplusWorker = null;
-    }
-    campplusReady = false;
-    campplusBusy = false;
-    campplusFilled = 0;
-    campplusWritePos = 0;
-    campplusRing.fill(0);
-  }
-
-  function cosineSimilarity(a, b) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.length === 0) return 0;
-    let dot = 0;
-    let ea = 0;
-    let eb = 0;
-    for (let i = 0; i < a.length; i += 1) {
-      const x = Number(a[i]) || 0;
-      const y = Number(b[i]) || 0;
-      dot += x * y;
-      ea += x * x;
-      eb += y * y;
-    }
-    return dot / Math.sqrt(Math.max(1e-12, ea * eb));
-  }
-
-  async function syncNeuralWorkers(forceReload = false) {
-    if (forceReload) {
-      disposeDpdfnetWorker();
-      disposeCampplusWorker();
-      lastNeuralError = '';
-    }
-    const wantDpdf = Boolean(
-      ctx
-      && currentCfg
-      && (currentCfg.engineMode === 'auto' || currentCfg.engineMode === 'dpdfnet2')
-      && !currentCfg.bypassAll
-      && currentCfg.rnnoiseEnabled !== false
-    );
-    if (!wantDpdf) {
-      if (dpdfnetWorker) disposeDpdfnetWorker();
-    } else if (!dpdfnetWorker && !dpdfnetLoading && typeof api.readVerifiedModelBytes === 'function') {
-      dpdfnetLoading = true;
-      try {
-        const res = await api.readVerifiedModelBytes('dpdfnet2_48khz_hr');
-        if (res?.ok && res.bytes && ctx && wantDpdf) {
-          const wasmBin = await ensureOrtWasmBinary();
-          const worker = new Worker('./dpdfnet-worker.js', { type: 'module' });
-          dpdfnetWorker = worker;
-          worker.onmessage = (ev) => {
-            const m = ev?.data;
-            if (!m || worker !== dpdfnetWorker) return;
-            if (m.type === 'ready') {
-              dpdfnetReady = Boolean(m.ok);
-              if (!m.ok) {
-                lastNeuralError = m.error || 'DPDFNet2 worker init failed.';
-                disposeDpdfnetWorker();
-              } else {
-                lastNeuralError = '';
-                applyConfig({});
-              }
-              emitNeuralStatus();
-            } else if (m.type === 'enhanced' && m.samples) {
-              dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
-              if (Number.isFinite(m.inferMs)) {
-                dpdfnetInferMsAvg = dpdfnetInferMsAvg === 0 ? m.inferMs : (dpdfnetInferMsAvg * 0.85 + m.inferMs * 0.15);
-              }
-              if (rnnoiseNode) {
-                try { rnnoiseNode.port.postMessage({ type: 'neural_enhanced', samples: m.samples }, [m.samples.buffer]); } catch {}
-              }
-            } else if (m.type === 'error') {
-              dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
-              lastNeuralError = m.error || 'DPDFNet2 inference error.';
-            }
-          };
-          worker.onerror = () => {
-            if (worker !== dpdfnetWorker) return;
-            lastNeuralError = 'DPDFNet2 worker crashed — fell back to RNNoise WASM.';
-            disposeDpdfnetWorker();
-            emitNeuralStatus();
-          };
-          const modelCopy = res.bytes instanceof Uint8Array ? res.bytes.slice(0).buffer : res.bytes;
-          const wasmCopy = wasmBin ? wasmBin.slice(0) : null;
-          worker.postMessage({ type: 'init', modelBytes: modelCopy, wasmBinary: wasmCopy }, wasmCopy ? [modelCopy, wasmCopy] : [modelCopy]);
-        }
-      } catch (err) {
-        lastNeuralError = err?.message || '';
-      } finally {
-        dpdfnetLoading = false;
-      }
-    }
-
-    if (ctx && !campplusWorker && !campplusLoading && typeof api.readVerifiedModelBytes === 'function') {
-      campplusLoading = true;
-      try {
-        const res = await api.readVerifiedModelBytes('campplus_voxceleb');
-        if (res?.ok && res.bytes && ctx) {
-          const wasmBin = await ensureOrtWasmBinary();
-          const worker = new Worker('./campplus-worker.js', { type: 'module' });
-          campplusWorker = worker;
-          worker.onmessage = (ev) => {
-            const m = ev?.data;
-            if (!m || worker !== campplusWorker) return;
-            if (m.type === 'ready') {
-              campplusReady = Boolean(m.ok);
-              if (!m.ok) {
-                lastNeuralError = m.error || 'CAM++ worker init failed.';
-                disposeCampplusWorker();
-              } else {
-                lastNeuralError = '';
-              }
-              emitNeuralStatus();
-            } else if (m.type === 'embedding') {
-              campplusBusy = false;
-              if (campplusPendingEnroll && campplusPendingEnroll.requestId === m.requestId) {
-                const p = campplusPendingEnroll;
-                campplusPendingEnroll = null;
-                send({
-                  type: 'capture_enroll_done',
-                  sampleRate: p.sampleRate,
-                  pcm: p.pcmBuf,
-                  neuralVector: m.ok ? m.vector : null,
-                  neuralDim: m.ok ? m.dim : 0,
-                  matcherKind: m.ok ? 'campplus_onnx' : 'acoustic_local'
-                });
-                return;
-              }
-              // Live CAM++ verification result
-              if (m.ok && Array.isArray(m.vector) && Array.isArray(currentCfg?.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length === m.vector.length) {
-                const cos = cosineSimilarity(currentCfg.voiceprintNeuralVector, m.vector);
-                const strictness = currentCfg.tseStrictness || 'strict';
-                const threshold = strictness === 'balanced' ? 0.42 : 0.56;
-                const score = Math.max(0, Math.min(1, (cos + 0.1) / 0.95));
-                const matched = cos >= threshold;
-                speakerMatchPct = Math.round(score * 100);
-                speakerMatched = matched;
-                if (rnnoiseNode) {
-                  try {
-                    rnnoiseNode.port.postMessage({ type: 'speaker_match', enrolled: true, hasSpeech: true, matched, score });
-                  } catch {}
-                }
-              }
-            }
-          };
-          worker.onerror = () => {
-            if (worker !== campplusWorker) return;
-            lastNeuralError = 'CAM++ worker crashed — fell back to local acoustic voiceprint.';
-            disposeCampplusWorker();
-            emitNeuralStatus();
-          };
-          const modelCopy = res.bytes instanceof Uint8Array ? res.bytes.slice(0).buffer : res.bytes;
-          const wasmCopy = wasmBin ? wasmBin.slice(0) : null;
-          worker.postMessage({ type: 'init', modelBytes: modelCopy, wasmBinary: wasmCopy }, wasmCopy ? [modelCopy, wasmCopy] : [modelCopy]);
-        }
-      } catch (err) {
-        lastNeuralError = err?.message || '';
-      } finally {
-        campplusLoading = false;
-      }
-    }
-    emitNeuralStatus();
-  }
-
-  // Lightweight local 20-dim CMN mel + F0 acoustic voiceprint matcher (mirrors src/utils/voiceprintEngine.mjs)
-  const VP_DIM = 20;
-  const VP_MEL_BANDS = 16;
-  const VP_MEL_CENTERS = (() => {
-    const lo = 2595 * Math.log10(1 + 90 / 700);
-    const hi = 2595 * Math.log10(1 + 6800 / 700);
-    const arr = new Float32Array(VP_MEL_BANDS);
-    for (let b = 0; b < VP_MEL_BANDS; b += 1) {
-      arr[b] = 700 * (Math.pow(10, (lo + ((hi - lo) * b) / (VP_MEL_BANDS - 1)) / 2595) - 1);
-    }
-    return arr;
-  })();
-
-  function vpGoertzel(frame, n, sr, hz) {
-    const w = (2 * Math.PI * hz) / sr;
-    const coeff = 2 * Math.cos(w);
-    let s1 = 0;
-    let s2 = 0;
-    for (let i = 0; i < n; i += 1) {
-      const s0 = frame[i] + coeff * s1 - s2;
-      s2 = s1;
-      s1 = s0;
-    }
-    return Math.max(1e-12, (s1 * s1 + s2 * s2 - coeff * s1 * s2) / (n * n));
-  }
-
-  function vpPitch(frame, n, sr) {
-    const minLag = Math.max(16, Math.floor(sr / 360));
-    const maxLag = Math.min(Math.floor(n * 0.6), Math.floor(sr / 70));
-    if (maxLag <= minLag) return 0;
-    let e0 = 0;
-    for (let i = 0; i < n; i += 1) e0 += frame[i] * frame[i];
-    if (e0 < 1e-6) return 0;
-    let bestLag = 0;
-    let bestCorr = 0;
-    for (let lag = minLag; lag <= maxLag; lag += 2) {
-      let dot = 0;
-      let e1 = 0;
-      let e2 = 0;
-      const lim = n - lag;
-      for (let i = 0; i < lim; i += 2) {
-        const a = frame[i];
-        const b = frame[i + lag];
-        dot += a * b;
-        e1 += a * a;
-        e2 += b * b;
-      }
-      const norm = dot / Math.sqrt(Math.max(1e-12, e1 * e2));
-      if (norm > bestCorr) { bestCorr = norm; bestLag = lag; }
-    }
-    return bestCorr >= 0.42 && bestLag > 0 ? sr / bestLag : 0;
-  }
-
-  function scoreVoiceprint(enrolledVec, samples, sr, strictness) {
-    if (!Array.isArray(enrolledVec) || enrolledVec.length !== VP_DIM || !samples || samples.length < 1536) {
-      return { hasSpeech: false, score: 1, matched: true };
-    }
-    const frameLen = Math.max(512, Math.round(sr * 0.025));
-    const hop = Math.round(frameLen * 0.8);
-    if (samples.length < frameLen * 3) return { hasSpeech: false, score: 0, matched: false };
-    const bandSum = new Float64Array(VP_MEL_BANDS);
-    const frame = new Float32Array(frameLen);
-    const frameBands = new Float64Array(VP_MEL_BANDS);
-    const pitches = [];
-    let centroidSum = 0;
-    let tiltSum = 0;
-    let voiced = 0;
-    for (let start = 0; start + frameLen <= samples.length; start += hop) {
-      let sq = 0;
-      let zcr = 0;
-      for (let i = 0; i < frameLen; i += 1) {
-        const s = samples[start + i];
-        frame[i] = s * 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameLen - 1)));
-        sq += s * s;
-        if (i > 0 && ((samples[start + i - 1] >= 0) !== (s >= 0))) zcr += 1;
-      }
-      if (Math.sqrt(sq / frameLen) < 0.004 || (zcr / frameLen) > 0.28) continue;
-      const pitch = vpPitch(frame, frameLen, sr);
-      if (pitch <= 0) continue;
-      let logSum = 0;
-      let wFreq = 0;
-      let totE = 1e-12;
-      for (let b = 0; b < VP_MEL_BANDS; b += 1) {
-        const e = vpGoertzel(frame, frameLen, sr, VP_MEL_CENTERS[b]);
-        const lv = Math.log(e);
-        frameBands[b] = lv;
-        logSum += lv;
-        wFreq += e * VP_MEL_CENTERS[b];
-        totE += e;
-      }
-      const meanLog = logSum / VP_MEL_BANDS;
-      for (let b = 0; b < VP_MEL_BANDS; b += 1) bandSum[b] += frameBands[b] - meanLog;
-      pitches.push(pitch);
-      centroidSum += (wFreq / totE) / 4000;
-      tiltSum += (frameBands[VP_MEL_BANDS - 1] + frameBands[VP_MEL_BANDS - 2] - frameBands[0] - frameBands[1]) * 0.25;
-      voiced += 1;
-    }
-    if (voiced < 3) return { hasSpeech: false, score: 0, matched: false };
-    pitches.sort((a, b) => a - b);
-    const medF0 = pitches[Math.floor(pitches.length * 0.5)];
-    const spreadF0 = Math.min(2, (pitches[Math.floor(pitches.length * 0.75)] - pitches[Math.floor(pitches.length * 0.25)]) / 60);
-    const raw = new Float64Array(VP_DIM);
-    for (let b = 0; b < VP_MEL_BANDS; b += 1) raw[b] = bandSum[b] / voiced;
-    raw[16] = ((medF0 - 175) / 100) * 2.2;
-    raw[17] = spreadF0 * 0.8;
-    raw[18] = (centroidSum / voiced) * 1.4;
-    raw[19] = (tiltSum / voiced) * 0.5;
-    let sqN = 0;
-    for (let i = 0; i < VP_DIM; i += 1) sqN += raw[i] * raw[i];
-    const invN = sqN > 1e-18 ? 1 / Math.sqrt(sqN) : 0;
-    let dot = 0;
-    let ea = 0;
-    let eb = 0;
-    for (let i = 0; i < VP_DIM; i += 1) {
-      const a = Number(enrolledVec[i]) || 0;
-      const b = raw[i] * invN;
-      dot += a * b;
-      ea += a * a;
-      eb += b * b;
-    }
-    const cos = dot / Math.sqrt(Math.max(1e-12, ea * eb));
-    const score = Math.max(0, Math.min(1, (cos + 0.15) / 1.05));
-    const threshold = strictness === 'balanced' ? 0.58 : 0.72;
-    return { hasSpeech: true, score: Math.round(score * 1000) / 1000, matched: score >= threshold };
-  }
-
   function send(payload) {
     try { api.sendEvent(payload); } catch {}
   }
 
-  function goertzelPower(samples, n, sr, hz) {
-    const w = (2 * Math.PI * hz) / sr;
-    const coeff = 2 * Math.cos(w);
-    let s1 = 0;
-    let s2 = 0;
-    const invNm1 = 1 / (n - 1);
-    let winSum = 0;
-    for (let i = 0; i < n; i += 1) {
-      const win = 0.5 * (1 - Math.cos(2 * Math.PI * i * invNm1));
-      winSum += win;
-      const s0 = samples[i] * win + coeff * s1 - s2;
-      s2 = s1;
-      s1 = s0;
-    }
-    const p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-    return Math.max(0, p / Math.max(1, winSum * winSum * 0.25));
-  }
-
   function detectHum(samples, sr) {
     const n = samples.length;
-    if (n < 512) return [];
-    let sq = 0;
-    for (let i = 0; i < n; i += 1) sq += samples[i] * samples[i];
-    const rms = Math.sqrt(sq / n);
-    if (rms < 0.0001 || rms > 0.25) return [];
-    const minP = Math.pow(10, -72 / 10);
-    const probes = [
-      { hz: 50, low: 26, high: 74 },
-      { hz: 60, low: 34, high: 86 },
-      { hz: 120, low: 92, high: 148 }
-    ];
-    const powers = {};
-    const out = [];
-    for (let i = 0; i < probes.length; i += 1) {
-      const p = probes[i];
-      const tp = goertzelPower(samples, n, sr, p.hz);
-      powers[p.hz] = tp;
-      if (tp < minP) continue;
-      const nm = Math.max(1e-12, goertzelPower(samples, n, sr, p.low), goertzelPower(samples, n, sr, p.high));
-      if (10 * Math.log10(Math.max(1e-12, tp) / nm) >= 9) out.push(p.hz);
+    if (n < 1024) return [];
+    const goertzel = (hz) => {
+      const k = Math.round((n * hz) / sr);
+      const w = (2 * Math.PI * k) / n;
+      const coeff = 2 * Math.cos(w);
+      let s1 = 0;
+      let s2 = 0;
+      for (let i = 0; i < n; i += 1) {
+        const s0 = samples[i] + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+      }
+      return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / n;
+    };
+    const found = [];
+    for (const hz of [50, 60, 120]) {
+      const e = goertzel(hz);
+      const nLo = goertzel(hz - 8);
+      const nHi = goertzel(hz + 8);
+      const floor = Math.max(1e-6, (nLo + nHi) * 0.5);
+      if (e > 0.0007 && e / floor >= 6.5) found.push(hz);
     }
-    if (out.includes(50) && out.includes(60)) {
-      const drop = powers[50] >= powers[60] ? 60 : 50;
-      out.splice(out.indexOf(drop), 1);
-    }
-    return out;
+    return found;
   }
 
   function concatChunks(chunks) {
@@ -536,51 +153,38 @@
     if (rawMonitorGain && cleanMonitorGain) {
       const mode = currentCfg.listenMode || 'off';
       const allowMon = monitorStatus === 'active' && !currentCfg.muted;
-      rawMonitorGain.gain.setTargetAtTime(allowMon && mode === 'raw' ? 0.85 : 0, t, 0.02);
-      cleanMonitorGain.gain.setTargetAtTime(allowMon && mode === 'clean' ? 0.85 : 0, t, 0.02);
+      rawMonitorGain.gain.setTargetAtTime(allowMon && mode === 'raw' ? 0.85 : 0, t, 0.015);
+      cleanMonitorGain.gain.setTargetAtTime(allowMon && mode === 'clean' ? 0.85 : 0, t, 0.015);
     }
-
     if (rnnoiseNode) {
-      const useDen = !bypass && Boolean(currentCfg.rnnoiseEnabled);
-      const wantExternalNeural = Boolean(
-        dpdfnetReady
-        && (currentCfg.engineMode === 'auto' || currentCfg.engineMode === 'dpdfnet2')
-        && !bypass
-        && currentCfg.rnnoiseEnabled !== false
-      );
-      const hasVp = Array.isArray(currentCfg.voiceprintVector) && currentCfg.voiceprintVector.length === VP_DIM;
-      const hasNeuralVp = Array.isArray(currentCfg.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length >= 32;
-      rnnoiseNode.port.postMessage({
-        type: 'config',
-        enabled: useDen || wantExternalNeural,
-        useExternalNeural: wantExternalNeural,
-        bypassAll: bypass,
-        autoLevelOn: Boolean(currentCfg.autoLevelOn && Math.abs(currentCfg.inputGainDb || 0) < 0.5),
-        noiseGateOn: Boolean(currentCfg.noiseGateOn),
-        gateThresholdDb: Number.isFinite(currentCfg.gateThresholdDb) ? currentCfg.gateThresholdDb : -60,
-        dynamicDeEsserOn: Boolean(currentCfg.dynamicDeEsserOn),
-        dynamicDeEsserDb: Number.isFinite(currentCfg.dynamicDeEsserDb) ? currentCfg.dynamicDeEsserDb : -4.5,
-        plosiveGuardOn: currentCfg.plosiveGuardOn !== false,
-        deReverbStrength: Number.isFinite(currentCfg.deReverbStrength) ? currentCfg.deReverbStrength : 0,
-        clarityRestore: Number.isFinite(currentCfg.clarityRestore) ? currentCfg.clarityRestore : 0,
-        tseStrictness: (hasVp || (campplusReady && hasNeuralVp)) ? (currentCfg.tseStrictness || 'off') : 'off',
-        strength: (useDen || wantExternalNeural) ? (Number.isFinite(currentCfg.rnnoiseStrength) ? currentCfg.rnnoiseStrength : 0.85) : 0,
-        toneGuardOn: currentCfg.toneGuardOn !== false,
-        tonePreserve: Number.isFinite(currentCfg.tonePreserve) ? currentCfg.tonePreserve : 0.72,
-        outputGain: DB_TO_GAIN(currentCfg.inputGainDb || 0),
-        latencyProfile: currentCfg.latencyProfile || 'balanced'
-      });
-      if ((!hasVp && !(campplusReady && hasNeuralVp)) || currentCfg.tseStrictness === 'off' || bypass) {
-        rnnoiseNode.port.postMessage({ type: 'speaker_match', enrolled: false, hasSpeech: false, matched: true, score: 1 });
-        speakerMatchPct = null;
-        speakerMatched = true;
-      }
+      const rnEnabled = !bypass && currentCfg.rnnoiseEnabled !== false;
+      try {
+        rnnoiseNode.port.postMessage({
+          type: 'config',
+          enabled: rnEnabled,
+          bypassAll: bypass,
+          autoLevelOn: Boolean(currentCfg.autoLevelOn && Math.abs(currentCfg.inputGainDb || 0) < 0.5),
+          noiseGateOn: Boolean(currentCfg.noiseGateOn),
+          gateThresholdDb: currentCfg.gateThresholdDb ?? -52,
+          dynamicDeEsserOn: Boolean(currentCfg.dynamicDeEsserOn),
+          dynamicDeEsserDb: currentCfg.dynamicDeEsserDb ?? -4.5,
+          plosiveGuardOn: currentCfg.plosiveGuardOn !== false,
+          deReverbStrength: currentCfg.deReverbStrength ?? 0,
+          clarityRestore: currentCfg.clarityRestore ?? 0,
+          loopbackAecOn: currentCfg.loopbackAecOn !== false,
+          loopbackAecMode: currentCfg.loopbackAecMode || 'balanced',
+          strength: currentCfg.rnnoiseStrength ?? 0.9,
+          toneGuardOn: currentCfg.toneGuardOn !== false,
+          tonePreserve: currentCfg.tonePreserve ?? 0.35,
+          outputGain: DB_TO_GAIN(currentCfg.inputGainDb || 0),
+          latencyProfile: currentCfg.latencyProfile || 'balanced'
+        });
+      } catch {}
     }
-    emitNeuralStatus();
   }
 
   async function applyBridgeOutput(enabled, sinkId, sinkLabel) {
-    if (!bridgeAudio || !bridgeDest || !enabled || !sinkId) {
+    if (!enabled || !sinkId || !bridgeAudio || !bridgeDest) {
       if (bridgeAudio) {
         try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
       }
@@ -601,7 +205,6 @@
       activeBridgeSinkId = sinkId;
       bridgeStatus = 'active';
       bridgeNote = `Streaming ${ctx ? (ctx.sampleRate / 1000).toFixed(ctx.sampleRate % 1000 === 0 ? 0 : 1) : '48'} kHz dual-mono → "${sinkLabel || 'Virtual Bridge'}".`;
-      // Hard Feedback-Loop Guard: if monitor was somehow pointing at the same sink, cut monitor immediately.
       if (activeMonitorSinkId && activeMonitorSinkId === sinkId) {
         await applyMonitorOutput('off', '', '');
       }
@@ -725,34 +328,13 @@
     meterTimer = setInterval(() => {
       if (!ctx || !rawAnalyser || !cleanAnalyser) return;
       const needHum = Boolean(currentCfg && currentCfg.humAutoDetect && !currentCfg.humFilterOn && !currentCfg.bypassAll);
-      const hasNeuralVp = Boolean(
-        campplusReady
-        && campplusWorker
-        && currentCfg
-        && Array.isArray(currentCfg.voiceprintNeuralVector)
-        && currentCfg.voiceprintNeuralVector.length >= 32
-        && (currentCfg.tseStrictness || 'off') !== 'off'
-        && !currentCfg.bypassAll
-        && rnnoiseNode
-      );
-      const hasVp = Boolean(
-        currentCfg
-        && Array.isArray(currentCfg.voiceprintVector)
-        && currentCfg.voiceprintVector.length === VP_DIM
-        && (currentCfg.tseStrictness || 'off') !== 'off'
-        && !currentCfg.bypassAll
-        && rnnoiseNode
-      );
-      // When mainWindow is hidden in tray and neither auto-hum nor voiceprint needs audio, skip FFT reads completely!
-      if (!wantMeters && !needHum && !hasVp && !hasNeuralVp) return;
+      if (!wantMeters && !needHum) return;
 
-      let readHumBuf = false;
       humTicks += 1;
       if (needHum && humTicks >= 8) {
         humTicks = 0;
         if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
         else rawAnalyser.getFloatTimeDomainData(rawBuf);
-        readHumBuf = true;
         const det = detectHum(rawHumAnalyser ? rawHumBuf : rawBuf, ctx.sampleRate);
         let changed = false;
         [50, 60, 120].forEach((hz) => {
@@ -771,70 +353,6 @@
           applyConfig({});
           send({ type: 'hum_detected', hz: activeHumHz });
         }
-      }
-
-      speakerTicks += 1;
-      campplusLiveTicks += 1;
-      if (hasNeuralVp) {
-        if (!readHumBuf) {
-          if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
-          else rawAnalyser.getFloatTimeDomainData(rawBuf);
-          readHumBuf = true;
-        }
-        const sr = ensureCampplusRing(ctx.sampleRate);
-        const chunk = rawHumAnalyser ? rawHumBuf : rawBuf;
-        const stepLen = Math.min(chunk.length, Math.round(sr * 0.1));
-        const minCampplusSamples = Math.round(sr * 0.5);
-        const startOff = chunk.length - stepLen;
-        let sqC = 0;
-        for (let i = 0; i < stepLen; i += 1) {
-          const s = chunk[startOff + i];
-          sqC += s * s;
-          campplusRing[campplusWritePos] = s;
-          campplusWritePos = (campplusWritePos + 1) % campplusRing.length;
-        }
-        campplusFilled = Math.min(campplusRing.length, campplusFilled + stepLen);
-        const rmsC = Math.sqrt(sqC / Math.max(1, stepLen));
-        if (rmsC >= 0.004 && campplusFilled >= minCampplusSamples && campplusLiveTicks >= 5 && !campplusBusy) {
-          campplusLiveTicks = 0;
-          campplusBusy = true;
-          const ordered = new Float32Array(campplusFilled);
-          const readStart = (campplusWritePos - campplusFilled + campplusRing.length) % campplusRing.length;
-          const firstPart = Math.min(campplusFilled, campplusRing.length - readStart);
-          ordered.set(campplusRing.subarray(readStart, readStart + firstPart), 0);
-          if (firstPart < campplusFilled) {
-            ordered.set(campplusRing.subarray(0, campplusFilled - firstPart), firstPart);
-          }
-          campplusReqId += 1;
-          try {
-            campplusWorker.postMessage({ type: 'extract', requestId: campplusReqId, samples: ordered, sampleRate: ctx.sampleRate }, [ordered.buffer]);
-          } catch {
-            campplusBusy = false;
-          }
-        }
-      } else if (hasVp && speakerTicks >= 3) {
-        speakerTicks = 0;
-        if (!readHumBuf) {
-          if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
-          else rawAnalyser.getFloatTimeDomainData(rawBuf);
-        }
-        const res = scoreVoiceprint(
-          currentCfg.voiceprintVector,
-          rawHumAnalyser ? rawHumBuf : rawBuf,
-          ctx.sampleRate,
-          currentCfg.tseStrictness || 'strict'
-        );
-        speakerMatchPct = res.hasSpeech ? Math.round(res.score * 100) : null;
-        speakerMatched = res.hasSpeech ? res.matched : true;
-        try {
-          rnnoiseNode.port.postMessage({
-            type: 'speaker_match',
-            enrolled: true,
-            hasSpeech: res.hasSpeech,
-            matched: res.matched,
-            score: res.score
-          });
-        } catch {}
       }
 
       if (!wantMeters) return;
@@ -859,9 +377,7 @@
         inputDb,
         outputDb,
         vadScore: vadValue,
-        gateOpen: vadValue >= 0.45 || inputDb >= (currentCfg?.gateThresholdDb ?? -60),
-        speakerMatchPct,
-        speakerMatched,
+        gateOpen: vadValue >= 0.45 || inputDb >= (currentCfg?.gateThresholdDb ?? -52),
         rawWavePreview,
         wavePreview,
         workletStats
@@ -872,8 +388,6 @@
   async function stopSession() {
     stopMeters();
     stopSpectrogramFeed();
-    disposeDpdfnetWorker();
-    disposeCampplusWorker();
     activeCapture = null;
     if (bridgeAudio) {
       try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
@@ -914,10 +428,7 @@
     monitorStatus = 'idle';
     monitorNote = '';
     workletStats = null;
-    speakerMatchPct = null;
-    speakerMatched = true;
     humTicks = 0;
-    speakerTicks = 0;
     [50, 60, 120].forEach((hz) => {
       humHits[hz] = 0;
       humMisses[hz] = 0;
@@ -986,7 +497,6 @@
       source.connect(rawHumAnalyser);
 
       monitorDest = ctx.createMediaStreamDestination();
-      monitorDest.channelCount = 2;
       rawMonitorGain = ctx.createGain();
       rawMonitorGain.gain.value = 0;
       rawAnalyser.connect(rawMonitorGain);
@@ -1029,12 +539,16 @@
       deEsser.type = 'peaking';
       deEsser.frequency.value = 6500;
       deEsser.Q.value = 2.2;
-
       gateNode = ctx.createGain();
       gateNode.gain.value = 1.0;
+
       limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1.0;
+      limiter.knee.value = 2;
+      limiter.ratio.value = 20;
       limiter.attack.value = 0.001;
-      limiter.release.value = 0.08;
+      limiter.release.value = 0.06;
+
       muteGain = ctx.createGain();
       muteGain.gain.value = 1.0;
 
@@ -1042,7 +556,6 @@
       cleanAnalyser.fftSize = 2048;
       cleanAnalyser.smoothingTimeConstant = 0.62;
       bridgeDest = ctx.createMediaStreamDestination();
-      bridgeDest.channelCount = 2;
 
       try {
         await ctx.audioWorklet.addModule('./rnnoise-worklet.js');
@@ -1054,7 +567,11 @@
           rnnoiseNode = new AudioWorkletNode(ctx, 'rnnoise-worklet', {
             numberOfInputs: 1,
             numberOfOutputs: 1,
-            outputChannelCount: [2]
+            outputChannelCount: [2],
+            processorOptions: {
+              loopbackAecOn: currentCfg.loopbackAecOn !== false,
+              loopbackAecMode: currentCfg.loopbackAecMode || 'balanced'
+            }
           });
           rnnoiseNode.port.onmessage = (ev) => {
             const m = ev?.data;
@@ -1066,14 +583,6 @@
               vadValue = Number(m.value) || 0;
             } else if (m.type === 'stats') {
               workletStats = m;
-            } else if (m.type === 'neural_hop' && m.samples && dpdfnetWorker && dpdfnetReady && dpdfnetInFlight < 3) {
-              dpdfnetInFlight += 1;
-              try {
-                const copy = new Float32Array(m.samples);
-                dpdfnetWorker.postMessage({ type: 'frame', samples: copy }, [copy.buffer]);
-              } catch {
-                dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
-              }
             }
           };
           const copy = wasmBytes.slice(0);
@@ -1125,27 +634,7 @@
               activeCapture[slot].push(m.data);
             } else if (m.type === 'done') {
               activeCapture.done += 1;
-              if (activeCapture.purpose === 'enroll' && slot === 'raw') {
-                const rawPcm = concatChunks(activeCapture.raw);
-                activeCapture = null;
-                if (campplusReady && campplusWorker && !campplusBusy) {
-                  campplusBusy = true;
-                  campplusReqId += 1;
-                  const pcmCopy = new Float32Array(rawPcm);
-                  const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
-                  campplusPendingEnroll = { requestId: campplusReqId, sampleRate: ctx.sampleRate, pcmBuf: rawBufAligned };
-                  try {
-                    campplusWorker.postMessage({ type: 'extract', requestId: campplusReqId, samples: pcmCopy, sampleRate: ctx.sampleRate }, [pcmCopy.buffer]);
-                  } catch {
-                    campplusBusy = false;
-                    campplusPendingEnroll = null;
-                    send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawBufAligned });
-                  }
-                } else {
-                  const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
-                  send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawBufAligned });
-                }
-              } else if (activeCapture.done >= 2) {
+              if (activeCapture.done >= 2) {
                 const rawPcm = concatChunks(activeCapture.raw);
                 const cleanPcm = concatChunks(activeCapture.clean);
                 activeCapture = null;
@@ -1187,7 +676,6 @@
       }
 
       applyConfig(currentCfg);
-      void syncNeuralWorkers(false);
       if (currentCfg.bridgeAutoOn && currentCfg.outputId) {
         await applyBridgeOutput(true, currentCfg.outputId, currentCfg.outputLabel);
       }
@@ -1214,6 +702,17 @@
     }
   }
 
+  // Forward 16 kHz WASAPI loopback far-end PCM directly into RNNoise/AEC worklet (zero UI bounce!)
+  if (typeof api.onAecRef === 'function') {
+    api.onAecRef((pcm) => {
+      if (!rnnoiseNode || !pcm || !pcm.length) return;
+      try {
+        const samples = pcm instanceof Int16Array ? pcm.slice(0) : new Int16Array(pcm);
+        rnnoiseNode.port.postMessage({ type: 'aec_ref', samples }, [samples.buffer]);
+      } catch {}
+    });
+  }
+
   api.onCommand((cmd) => {
     if (!cmd || typeof cmd !== 'object') return;
     if (cmd.type === 'start') {
@@ -1222,9 +721,13 @@
       void stopSession();
     } else if (cmd.type === 'config') {
       applyConfig(cmd.config);
-      if (ctx) void syncNeuralWorkers(false);
-    } else if (cmd.type === 'reload_models') {
-      if (ctx) void syncNeuralWorkers(true);
+    } else if (cmd.type === 'loopback_aec') {
+      if (currentCfg) {
+        currentCfg.loopbackAecOn = Boolean(cmd.enabled);
+        if (cmd.mode) currentCfg.loopbackAecMode = cmd.mode;
+        if (typeof cmd.deviceId === 'string') currentCfg.loopbackDeviceId = cmd.deviceId;
+      }
+      applyConfig({});
     } else if (cmd.type === 'bridge') {
       void applyBridgeOutput(Boolean(cmd.enabled), cmd.outputId || '', cmd.outputLabel || '');
     } else if (cmd.type === 'monitor') {
@@ -1240,21 +743,15 @@
     } else if (cmd.type === 'want_spectrogram') {
       wantSpectrogram = Boolean(cmd.enabled);
       syncSpectrogramFeed();
-    } else if (cmd.type === 'speaker_match') {
-      if (rnnoiseNode) rnnoiseNode.port.postMessage(cmd);
     } else if (cmd.type === 'start_capture') {
-      if (!rawCap || !ctx) {
-        send({ type: 'capture_failed', purpose: cmd.purpose || 'ab', message: 'Lossless PCM capture worklet is unavailable in this session.' });
-        return;
-      }
-      if (cmd.purpose !== 'enroll' && !cleanCap) {
-        send({ type: 'capture_failed', purpose: cmd.purpose || 'ab', message: 'Cleaned PCM capture tap is unavailable in this session.' });
+      if (!rawCap || !cleanCap || !ctx) {
+        send({ type: 'capture_failed', purpose: 'ab', message: 'Lossless PCM capture worklet is unavailable in this session.' });
         return;
       }
       const maxSamples = (ctx.sampleRate || 48000) * Math.max(1, Math.min(10, Number(cmd.seconds) || 5));
-      activeCapture = { purpose: cmd.purpose || 'ab', raw: [], clean: [], done: 0 };
+      activeCapture = { purpose: 'ab', raw: [], clean: [], done: 0 };
       rawCap.port.postMessage({ type: 'start', maxSamples });
-      if (cmd.purpose !== 'enroll' && cleanCap) cleanCap.port.postMessage({ type: 'start', maxSamples });
+      cleanCap.port.postMessage({ type: 'start', maxSamples });
     } else if (cmd.type === 'stop_capture') {
       try { rawCap?.port?.postMessage({ type: 'stop' }); } catch {}
       try { cleanCap?.port?.postMessage({ type: 'stop' }); } catch {}

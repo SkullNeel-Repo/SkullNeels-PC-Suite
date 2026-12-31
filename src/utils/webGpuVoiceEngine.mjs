@@ -4,9 +4,8 @@
  * Live engine priority (never reports an engine that isn't actually processing live audio):
  *  1. NVIDIA Broadcast / RTX Voice (auto-detected & auto-selected first)
  *  2. AMD Noise Suppression / AMD Streaming Audio (auto-detected & auto-selected second)
- *  3. Bundled RNNoise WASM AudioWorklet (phase-aligned 48 kHz real-time suppression)
+ *  3. Bundled RNNoise WASM AudioWorklet + WASAPI Loopback Reference AEC (<= 1% CPU)
  *  4. Transparent DSP (Gain + single soft-knee true-peak limiter only)
- *  (Stage B ONNX WebGPU / ONNX WASM + Voiceprint TSE slots activate only once packs are installed.)
  *
  * NOTE: The previously unused 3-sample RMS `VOICE_DSP_WGSL` shader has been retired so every
  * status badge strictly reflects the real live processing path.
@@ -27,9 +26,8 @@ export const VOICEMEETER_CATALOG_ID = 'voicemeeter';
 export const VB_CABLE_OFFICIAL_URL = 'https://vb-audio.com/Cable/';
 
 export const ENGINE_MODE_OPTIONS = Object.freeze([
-  { id: 'auto', label: 'Auto', desc: 'GPU vendor driver first, otherwise DPDFNet2 ONNX (if installed) or RNNoise WASM' },
-  { id: 'dpdfnet2', label: 'DPDFNet2 ONNX', desc: '48 kHz DeepFilterNet-family neural pack (falls back to RNNoise WASM when not installed)' },
-  { id: 'rnnoise_wasm', label: 'RNNoise WASM', desc: 'Phase-aligned 48 kHz neural noise suppression (offline bundled)' },
+  { id: 'auto', label: 'Auto', desc: 'GPU vendor driver first, otherwise ultra-lean RNNoise WASM + Loopback AEC (<= 1% CPU)' },
+  { id: 'rnnoise_wasm', label: 'RNNoise WASM', desc: 'Phase-aligned 48 kHz neural noise suppression + Loopback AEC (offline bundled)' },
   { id: 'gpu_driver', label: 'GPU Driver', desc: 'NVIDIA Broadcast or AMD Noise Suppression virtual mic only' },
   { id: 'transparent', label: 'Transparent', desc: 'Original untouched voice — Gain + single true-peak limiter only' }
 ]);
@@ -100,7 +98,50 @@ export function stripChromiumDevicePrefix(label) {
 export function isVirtualLoopbackMicLabel(label) {
   const s = stripChromiumDevicePrefix(label);
   if (!s || NVIDIA_MIC_RE.test(s) || AMD_MIC_RE.test(s)) return false;
-  return /\b(voicemeeter\s+out|cable\s+output|virtual\s+audio\s+cable|hi-fi\s+cable\s+output)\b/i.test(s);
+  return /\b(voicemeeter\s+out|cable\s+output|virtual\s+audio\s+cable|hi-fi\s+cable\s+output|stereo\s+mix|what\s+u\s+hear|wave\s+out\s+mix|wasapi\s+loopback|desktop\s+audio|pc\s+audio)\b/i.test(s);
+}
+
+/**
+ * Flags digital leak risks where Discord/YouTube audio can bypass acoustic AEC directly into the mic.
+ */
+export function detectDigitalLeakRisks({ selectedMicLabel = '', inputDevices = [], voicemeeterRunning = false } = {}) {
+  const risks = [];
+  const mic = stripChromiumDevicePrefix(selectedMicLabel);
+  if (mic && /\b(stereo\s+mix|what\s+u\s+hear|wave\s+out\s+mix|desktop\s+audio|pc\s+audio)\b/i.test(mic)) {
+    risks.push({
+      id: 'stereo_mix_selected',
+      severity: 'critical',
+      title: 'System audio loopback selected as mic',
+      detail: `"${mic}" sends ALL Discord & YouTube playback directly into your mic. Switch Input Mic to your real physical headset/USB mic.`
+    });
+  } else if (mic && /\b(voicemeeter\s+out|cable\s+output)\b/i.test(mic)) {
+    risks.push({
+      id: 'virtual_loopback_selected',
+      severity: 'warning',
+      title: 'Virtual loopback selected as mic',
+      detail: `"${mic}" can carry desktop/Discord audio digitally. Pick your physical microphone directly in Voice Studio.`
+    });
+  }
+  const hasStereoMix = (Array.isArray(inputDevices) ? inputDevices : []).some((d) =>
+    /\b(stereo\s+mix|what\s+u\s+hear|wave\s+out\s+mix)\b/i.test(String(d?.label || ''))
+  );
+  if (hasStereoMix && !risks.some((r) => r.id === 'stereo_mix_selected')) {
+    risks.push({
+      id: 'stereo_mix_present',
+      severity: 'info',
+      title: 'Stereo Mix detected (auto-hidden)',
+      detail: 'Stereo Mix is hidden from the Input Mic picker so YouTube/Discord audio cannot accidentally route into your mic.'
+    });
+  }
+  if (voicemeeterRunning) {
+    risks.push({
+      id: 'voicemeeter_b1_hint',
+      severity: 'info',
+      title: 'Voicemeeter running — check B1 buttons',
+      detail: 'Make sure B1 is OFF on your Voicemeeter Desktop/VAIO strip so Discord & YouTube never bleed digitally into Voicemeeter Out B1.'
+    });
+  }
+  return risks;
 }
 
 export function isValidVirtualBridgeOutputLabel(label) {
@@ -277,7 +318,6 @@ export function resolveAutoVoiceRoute({
   manualMicOverride = false,
   engineMode = 'auto',
   rnnoiseActive = false,
-  dpdfnetActive = false,
   installedOptions = []
 } = {}) {
   const mics = Array.isArray(inputDevices) ? inputDevices.filter((d) => d && d.deviceId) : [];
@@ -402,48 +442,6 @@ export function resolveAutoVoiceRoute({
     };
   }
 
-  if (dpdfnetActive && virtualBridgeOut) {
-    return {
-      routeId: 'dpdfnet2_bridge_ready',
-      activeEngine: 'dpdfnet2_onnx',
-      priority: 2.5,
-      vendor: 'onnx_wasm',
-      label: 'DPDFNet2 48 kHz ONNX · Neural',
-      shortLabel: 'DPDFNet2 ONNX',
-      badgeTone: 'emerald',
-      gpuComputeActive: false,
-      needsVirtualBridge: false,
-      autoPickedDeviceId: '',
-      autoPickedDeviceLabel: '',
-      bridgeOutputId: virtualBridgeOut.deviceId,
-      bridgeOutputLabel: virtualBridgeOut.label || 'Virtual Cable Input',
-      discordInputDevice: virtualBridgeMicName,
-      discordGuide: `Select "${virtualBridgeMicName}" as Input Device in Discord → Voice & Video, and keep Discord Krisp Off.`,
-      summary: 'Verified DPDFNet2 48 kHz HR ONNX neural model is actively denoising your voice via the bundled ONNX WASM worker.'
-    };
-  }
-
-  if (dpdfnetActive && !virtualBridgeOut) {
-    return {
-      routeId: 'dpdfnet2_needs_bridge',
-      activeEngine: 'dpdfnet2_onnx',
-      priority: 2.5,
-      vendor: 'onnx_wasm',
-      label: 'DPDFNet2 ONNX · Bridge Needed',
-      shortLabel: 'DPDFNet2 ONNX',
-      badgeTone: 'amber',
-      gpuComputeActive: false,
-      needsVirtualBridge: true,
-      autoPickedDeviceId: '',
-      autoPickedDeviceLabel: '',
-      bridgeOutputId: '',
-      bridgeOutputLabel: '',
-      discordInputDevice: 'CABLE Output / Voicemeeter Out B1',
-      discordGuide: 'Install VB-CABLE (recommended direct wire) or Voicemeeter so Discord receives your DPDFNet2-cleaned voice.',
-      summary: 'Verified DPDFNet2 48 kHz HR ONNX model is ready. Add a virtual audio bridge to feed Discord.'
-    };
-  }
-
   if (rnnoiseActive && virtualBridgeOut) {
     return {
       routeId: 'rnnoise_bridge_ready',
@@ -525,22 +523,19 @@ export function computeAutoStudioStages({
 } = {}) {
   const running = Boolean(isActive && !bypassAll);
   const vendorGpu = route?.routeId === 'nvidia_broadcast' || route?.routeId === 'amd_noise_suppression';
-  const dpdfnetLive = route?.activeEngine === 'dpdfnet2_onnx';
-  const denoiserLive = Boolean(vendorGpu || dpdfnetLive || rnnoiseActive);
+  const denoiserLive = Boolean(vendorGpu || rnnoiseActive);
   const isResampling = Number(nativeSampleRate) > 0 && Math.abs(Number(nativeSampleRate) - 48000) > 50;
 
   return [
     {
       id: 'noise_removal',
-      label: vendorGpu ? 'GPU Denoise' : dpdfnetLive ? 'DPDFNet2 ONNX' : rnnoiseActive ? 'RNNoise WASM' : 'Noise Removal',
+      label: vendorGpu ? 'GPU Denoise' : rnnoiseActive ? 'RNNoise WASM' : 'Noise Removal',
       state: running && denoiserLive ? 'active' : bypassAll && isActive ? 'bypassed' : denoiserLive ? 'ready' : 'unavailable',
       detail: vendorGpu
         ? `Handled by ${route.shortLabel}`
-        : dpdfnetLive
-          ? 'Verified DPDFNet2 48 kHz HR ONNX neural worker (auto-falls back to RNNoise WASM if busy)'
-          : rnnoiseActive
-            ? 'Phase-aligned 48 kHz RNNoise AudioWorklet (zero comb filter)'
-            : 'Enable Auto, DPDFNet2 ONNX, or RNNoise WASM, or select a GPU vendor mic'
+        : rnnoiseActive
+          ? 'Ultra-lean phase-aligned 48 kHz RNNoise AudioWorklet (<= 1% CPU)'
+          : 'Enable Auto or RNNoise WASM, or select a GPU vendor mic'
     },
     {
       id: 'tone_guard',
@@ -560,11 +555,13 @@ export function computeAutoStudioStages({
     },
     {
       id: 'leak_fix',
-      label: 'Echo Cancel',
+      label: leakCancelMode === 'loopback' ? 'Loopback AEC' : 'Echo Cancel',
       state: running && leakCancelMode !== 'off' ? 'active' : bypassAll && isActive ? 'bypassed' : 'off',
-      detail: leakCancelMode === 'aec'
-        ? 'Built-in Adaptive Echo Cancellation (speakers)'
-        : 'Off (recommended for headsets so words are never ducked)'
+      detail: leakCancelMode === 'loopback'
+        ? 'WASAPI Loopback Reference AEC cancelling Discord, YouTube & any output device'
+        : leakCancelMode === 'aec'
+          ? 'Browser Adaptive Echo Cancellation'
+          : 'Off — enable Echo Leak Shield to block Discord & YouTube bleed'
     },
     {
       id: 'auto_level',
@@ -774,8 +771,6 @@ export function computeGpuComputeTelemetry({
   bypassAll = false,
   route = null,
   rnnoiseActive = false,
-  dpdfnetActive = false,
-  dpdfnetInferMsAvg = null,
   workletBudgetPct = null,
   workletAvgUs = null,
   systemGpuUsage = null
@@ -792,17 +787,14 @@ export function computeGpuComputeTelemetry({
 
   const isNvidia = route?.routeId === 'nvidia_broadcast';
   const isAmd = route?.routeId === 'amd_noise_suppression';
-  const isDpdfnet = !isNvidia && !isAmd && (dpdfnetActive || route?.activeEngine === 'dpdfnet2_onnx');
-  const isRnnoise = !isNvidia && !isAmd && !isDpdfnet && (rnnoiseActive || route?.activeEngine === 'rnnoise_wasm');
+  const isRnnoise = !isNvidia && !isAmd && (rnnoiseActive || route?.activeEngine === 'rnnoise_wasm');
   const engineLabel = isNvidia
     ? 'GPU Vendor Driver'
     : isAmd
       ? 'GPU Vendor Driver'
-      : isDpdfnet
-        ? 'DPDFNet2 ONNX'
-        : isRnnoise
-          ? 'RNNoise WASM'
-          : 'Transparent DSP';
+      : isRnnoise
+        ? 'RNNoise + AEC'
+        : 'Transparent DSP';
 
   if (!isActive) {
     return {
@@ -835,23 +827,6 @@ export function computeGpuComputeTelemetry({
       detail: sysPct !== null
         ? `${route?.label || engineLabel} active inside vendor driver · Total system GPU utilization: ${sysPct}%.`
         : `${route?.label || engineLabel} active inside vendor driver.`
-    };
-  }
-
-  if (isDpdfnet) {
-    const inferMs = Number.isFinite(Number(dpdfnetInferMsAvg)) && dpdfnetInferMsAvg !== null
-      ? Math.round(Number(dpdfnetInferMsAvg) * 100) / 100
-      : null;
-    const pct = inferMs !== null ? Math.min(100, Math.round((inferMs / 10) * 100)) : 0;
-    const tone = inferMs === null ? 'emerald' : inferMs >= 9 ? 'red' : inferMs >= 7 ? 'amber' : 'emerald';
-    return {
-      engineLabel,
-      meterPct: pct,
-      readout: inferMs !== null ? `${inferMs.toFixed(2)} ms / 10 ms` : 'ONNX Active',
-      tone,
-      detail: inferMs !== null
-        ? `Real DPDFNet2 48 kHz ONNX worker inference time: ${inferMs.toFixed(2)} ms per 10 ms frame.`
-        : 'DPDFNet2 48 kHz HR ONNX worker actively enhancing audio.'
     };
   }
 

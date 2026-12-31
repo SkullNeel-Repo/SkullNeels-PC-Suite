@@ -9,6 +9,6 @@ function subscribe(channel, cb) {
 
 contextBridge.exposeInMainWorld('voiceAudioHostAPI', {
   onCommand: (cb) => subscribe('voice-host:command', cb),
-  sendEvent: (payload) => ipcRenderer.send('voice-host:event', payload),
-  readVerifiedModelBytes: (modelId) => ipcRenderer.invoke('voice-host:readModelBytes', modelId)
+  onAecRef: (cb) => subscribe('voice-host:aecRef', cb),
+  sendEvent: (payload) => ipcRenderer.send('voice-host:event', payload)
 });

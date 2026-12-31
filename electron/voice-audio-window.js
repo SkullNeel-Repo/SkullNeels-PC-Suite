@@ -9,10 +9,9 @@
 const fs = require('fs');
 const path = require('path');
 const { BrowserWindow, ipcMain } = require('electron');
-const voiceModels = require('./engines/voice-models');
+const telemetryService = require('./engines/telemetry-service');
 
 function createVoiceAudioWindowController({
-  getUserDataPath,
   onHostEvent,
   getDistDir
 } = {}) {
@@ -21,6 +20,57 @@ function createVoiceAudioWindowController({
   let resolveReady = null;
   let ipcRegistered = false;
   let lastError = '';
+  let loopbackHandle = null;
+  let loopbackDeviceId = '';
+
+  function stopLoopbackAec() {
+    if (loopbackHandle) {
+      try { loopbackHandle.stop?.(); } catch {}
+      loopbackHandle = null;
+      loopbackDeviceId = '';
+    }
+  }
+
+  async function syncLoopbackAec(enabled, deviceId = '') {
+    const cleanId = typeof deviceId === 'string' ? deviceId.trim().slice(0, 260) : '';
+    if (!enabled || !hostWin || hostWin.isDestroyed()) {
+      stopLoopbackAec();
+      return;
+    }
+    if (loopbackHandle && loopbackDeviceId === cleanId) return;
+    stopLoopbackAec();
+    try {
+      const res = await telemetryService.createAudioLoopbackStreamer({
+        deviceId: cleanId,
+        onFrame: (pcm) => {
+          if (!hostWin || hostWin.isDestroyed()) {
+            stopLoopbackAec();
+            return;
+          }
+          try { hostWin.webContents.send('voice-host:aecRef', pcm); } catch {}
+        },
+        onStatus: (st) => {
+          if (typeof onHostEvent === 'function') {
+            onHostEvent({ type: 'aec_status', ...st });
+          }
+        },
+        onExit: () => {
+          loopbackHandle = null;
+          loopbackDeviceId = '';
+        }
+      });
+      if (res?.ok) {
+        loopbackHandle = res;
+        loopbackDeviceId = cleanId;
+      } else if (typeof onHostEvent === 'function') {
+        onHostEvent({ type: 'aec_status', ok: false, active: false, error: res?.error || 'WASAPI loopback unavailable.' });
+      }
+    } catch (err) {
+      if (typeof onHostEvent === 'function') {
+        onHostEvent({ type: 'aec_status', ok: false, active: false, error: err?.message || 'WASAPI loopback failed.' });
+      }
+    }
+  }
 
   function resolveHostHtmlPath() {
     const distDir = typeof getDistDir === 'function' ? getDistDir() : path.join(__dirname, '..', 'dist');
@@ -40,26 +90,11 @@ function createVoiceAudioWindowController({
         resolveReady = null;
         done(true);
       }
+      if (payload && payload.type === 'stopped') {
+        stopLoopbackAec();
+      }
       if (typeof onHostEvent === 'function' && payload && typeof payload === 'object') {
         onHostEvent(payload);
-      }
-    });
-
-    ipcMain.handle('voice-host:readModelBytes', async (event, modelId) => {
-      if (!hostWin || hostWin.isDestroyed() || event?.sender?.id !== hostWin.webContents?.id) {
-        return { ok: false, error: 'Unauthorized caller.' };
-      }
-      const spec = voiceModels.getModelSpec(modelId);
-      if (!spec) return { ok: false, error: 'Unknown model ID.' };
-      const dir = voiceModels.getVoiceModelsDir(getUserDataPath?.());
-      const filePath = path.join(dir, spec.fileName);
-      const check = await voiceModels.verifyVoiceModelFile(filePath, spec);
-      if (!check.valid) return { ok: false, error: `Model integrity failed (${check.reason}).` };
-      try {
-        const buf = fs.readFileSync(filePath);
-        return { ok: true, modelId: spec.id, fileName: spec.fileName, bytes: buf };
-      } catch (err) {
-        return { ok: false, error: err?.message || 'Could not read model bytes.' };
       }
     });
   }
@@ -98,6 +133,7 @@ function createVoiceAudioWindowController({
       ev.preventDefault();
     });
     hostWin.webContents.on('render-process-gone', (_ev, details) => {
+      stopLoopbackAec();
       lastError = `Hidden audio host exited (${details?.reason || 'crashed'}).`;
       const prevWin = hostWin;
       hostWin = null;
@@ -114,6 +150,7 @@ function createVoiceAudioWindowController({
       }
     });
     hostWin.on('closed', () => {
+      stopLoopbackAec();
       hostWin = null;
       readyPromise = null;
       resolveReady = null;
@@ -165,6 +202,21 @@ function createVoiceAudioWindowController({
     }
     try {
       hostWin.webContents.send('voice-host:command', command);
+      if (command.type === 'start') {
+        const cfg = command.config || {};
+        const wantAec = Boolean(cfg.loopbackAecOn !== false && cfg.loopbackAecMode !== 'off' && !cfg.bypassAll);
+        syncLoopbackAec(wantAec, cfg.loopbackDeviceId || '');
+      } else if (command.type === 'stop') {
+        stopLoopbackAec();
+      } else if (command.type === 'loopback_aec') {
+        syncLoopbackAec(Boolean(command.enabled && command.mode !== 'off'), command.deviceId || '');
+      } else if (command.type === 'config' && command.config) {
+        const cfg = command.config;
+        if ('loopbackAecOn' in cfg || 'loopbackAecMode' in cfg || 'loopbackDeviceId' in cfg || 'bypassAll' in cfg) {
+          const wantAec = Boolean(cfg.loopbackAecOn !== false && cfg.loopbackAecMode !== 'off' && !cfg.bypassAll);
+          syncLoopbackAec(wantAec, cfg.loopbackDeviceId || loopbackDeviceId);
+        }
+      }
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err?.message || 'Failed to send command to audio host.' };
@@ -172,6 +224,7 @@ function createVoiceAudioWindowController({
   }
 
   function destroyHostWindow() {
+    stopLoopbackAec();
     if (hostWin && !hostWin.isDestroyed()) {
       try { hostWin.destroy(); } catch {}
     }
@@ -197,6 +250,7 @@ function createVoiceAudioWindowController({
     ensureHostWindow,
     sendCommand,
     destroyHostWindow,
+    stopLoopbackAec,
     getHostPid,
     isHostAlive
   };

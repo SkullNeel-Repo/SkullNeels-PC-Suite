@@ -39,7 +39,6 @@ import RawVsCleanedPlayer from './RawVsCleanedPlayer';
 import DiscordReadinessValidatorCard from './DiscordReadinessValidatorCard';
 import SpectrogramTestBench from './SpectrogramTestBench';
 import VoiceStudioWalkthrough from './VoiceStudioWalkthrough';
-import VoiceprintCard from './VoiceprintCard';
 import ProModeToneDrawer from './ProModeToneDrawer';
 
 function getRouteBadgeClass(tone, isLight) {
@@ -106,6 +105,10 @@ export default function VoiceInputStudioPanel() {
     humDetectedHz,
     gpuComputeTelemetry,
     leakCancelMode,
+    renderDevices,
+    refreshRenderDevices,
+    digitalLeakRisks,
+    aecStatus,
     workletStats,
     ringHealth,
     resourceUsage,
@@ -631,8 +634,41 @@ export default function VoiceInputStudioPanel() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px]" style={{ borderColor: 'rgba(255,255,255,0.12)' }} role="group" aria-label="Echo Leak Shield mode">
+                <span className="font-semibold px-1" style={{ color: 'var(--text-muted)' }}>Echo Shield</span>
+                {[
+                  { id: 'off', label: 'Off' },
+                  { id: 'balanced', label: 'Balanced' },
+                  { id: 'aggressive', label: 'Max' }
+                ].map((opt) => {
+                  const active = (prefs.loopbackAecOn === false ? 'off' : (prefs.loopbackAecMode || 'balanced')) === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updatePrefs({
+                        loopbackAecOn: opt.id !== 'off',
+                        loopbackAecMode: opt.id === 'off' ? 'balanced' : opt.id
+                      })}
+                      className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {isActive && workletStats?.aecActive && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono tabular-nums text-[10px]">
+                    {workletStats.aecEchoCutDb < -0.5 ? `AEC ${workletStats.aecEchoCutDb.toFixed(0)} dB` : 'AEC Live'}
+                  </span>
+                )}
+              </div>
               <label
-                title="Keep OFF for headsets/headphones so game or Discord audio never ducks or eats your words. Turn ON only if using open speakers."
+                title="Browser-only Echo Cancellation fallback. Leave OFF on Windows Desktop when Loopback Echo Shield is active to avoid double-AEC pumping."
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer whitespace-nowrap ${btnCls}`}
               >
                 <input
@@ -641,7 +677,7 @@ export default function VoiceInputStudioPanel() {
                   onChange={(e) => updatePrefs({ echoCancel: e.target.checked })}
                   className="accent-[var(--th-accent)] cursor-pointer"
                 />
-                Echo Cancel (Speakers)
+                Browser AEC
               </label>
             </div>
           </div>
@@ -817,7 +853,7 @@ export default function VoiceInputStudioPanel() {
             <span className="text-[13.5px] font-bold">Advanced Tweaks</span>
             {!step2Open && (
               <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-                Only My Voice · Neural Packs · De-Esser · Plosive · De-Reverb · Clarity · EQ · Discord Check
+                Loopback Reference Output · Leak Audit · De-Esser · Plosive · De-Reverb · Clarity · EQ · Discord Check
               </span>
             )}
           </div>
@@ -828,8 +864,64 @@ export default function VoiceInputStudioPanel() {
 
         {step2Open && (
           <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${borderCls}`}>
-            {/* Only My Voice (Local Acoustic Voiceprint + Verified Optional Neural Packs) */}
-            <VoiceprintCard />
+            {/* WASAPI Loopback Reference Output Device & Digital Leak Guard */}
+            <div className={`rounded-xl border p-3.5 space-y-2.5 ${wellCls}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[12.5px] font-bold">Echo Leak Shield — Reference Output Device</div>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Cancels Discord voices, browser YouTube playback, and game audio from this Windows output device using 100% user-mode WASAPI loopback (&lt;= 1% CPU).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => refreshRenderDevices?.()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${btnCls}`}
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  Refresh Outputs
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="aec-loopback-device" className="text-[11.5px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  Reference Output:
+                </label>
+                <select
+                  id="aec-loopback-device"
+                  value={prefs.loopbackDeviceId || ''}
+                  onChange={(e) => updatePrefs({ loopbackDeviceId: e.target.value })}
+                  className={`flex-1 min-w-[220px] rounded-lg border px-2.5 py-1.5 text-[12px] ${btnCls}`}
+                >
+                  <option value="">Auto-Track Windows Default Output (Recommended)</option>
+                  {(renderDevices || []).map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}{d.isDefault ? ' (Default)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {aecStatus?.error && (
+                  <span className="text-[11px] text-amber-300">{aecStatus.error}</span>
+                )}
+              </div>
+              {digitalLeakRisks?.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {digitalLeakRisks.map((r) => (
+                    <div
+                      key={r.id}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                        r.severity === 'critical'
+                          ? 'border-red-400/40 bg-red-500/10 text-red-200'
+                          : r.severity === 'warning'
+                            ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                            : 'border-white/10 bg-white/[0.03]'
+                      }`}
+                    >
+                      <strong>{r.title}:</strong> {r.detail}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Optional Pro Mode Tone Drawer (collapsed by default) */}
             <ProModeToneDrawer />
@@ -942,7 +1034,7 @@ export default function VoiceInputStudioPanel() {
             <span className="text-[13px] font-bold">Diagnostics &amp; Discord Checklist</span>
             {!diagOpen && (
               <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-                {liveRateHz ? `${Math.round(liveRateHz / 1000)} kHz` : '48 kHz'} · {autoVoiceRoute.shortLabel} · {bridgeDiagnostics?.driftPpm ? `${bridgeDiagnostics.driftPpm > 0 ? '+' : ''}${bridgeDiagnostics.driftPpm} ppm drift · ` : ''}Leak Fix: {leakCancelMode === 'aec' ? 'Built-in AEC' : 'Off'}
+                {liveRateHz ? `${Math.round(liveRateHz / 1000)} kHz` : '48 kHz'} · {autoVoiceRoute.shortLabel} · {bridgeDiagnostics?.driftPpm ? `${bridgeDiagnostics.driftPpm > 0 ? '+' : ''}${bridgeDiagnostics.driftPpm} ppm drift · ` : ''}Leak Fix: {leakCancelMode === 'loopback' ? 'WASAPI Loopback AEC' : leakCancelMode === 'aec' ? 'Browser AEC' : 'Off'}
               </span>
             )}
           </div>
@@ -990,9 +1082,9 @@ export default function VoiceInputStudioPanel() {
                     <div>Quality Telemetry: <strong>Floor {workletStats.noiseFloorDb ?? -90} dB · SNR {workletStats.snrDb ?? 0} dB · Clips {workletStats.clipCount ?? 0}</strong></div>
                   )}
                   {workletStats && (
-                    <div>Dynamic Cuts: <strong>De-Ess {workletStats.deEssCutDb ?? 0} dB · Plosive {workletStats.plosiveCutDb ?? 0} dB · De-Reverb {workletStats.deReverbCutDb ?? 0} dB · Speaker {workletStats.speakerGateDb ?? 0} dB</strong></div>
+                    <div>Dynamic Cuts: <strong>De-Ess {workletStats.deEssCutDb ?? 0} dB · Plosive {workletStats.plosiveCutDb ?? 0} dB · De-Reverb {workletStats.deReverbCutDb ?? 0} dB · AEC {workletStats.aecEchoCutDb ?? 0} dB ({workletStats.aecDelayMs ?? 0} ms)</strong></div>
                   )}
-                  <div>Echo Cancel: <strong>{leakCancelMode === 'aec' ? 'Built-in Adaptive Echo Cancellation' : 'Off (headset-safe)'}</strong></div>
+                  <div>Echo Cancel: <strong>{leakCancelMode === 'loopback' ? 'WASAPI Loopback Reference AEC (Discord + YouTube + Games)' : leakCancelMode === 'aec' ? 'Browser Adaptive Echo Cancellation' : 'Off'}</strong></div>
                   {ringHealth && <div>Buffer Health: <strong>{ringHealth.summary}</strong></div>}
                 </div>
               </div>

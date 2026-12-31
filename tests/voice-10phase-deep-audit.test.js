@@ -60,7 +60,7 @@ function createCaptureWorklet() {
   return { proc: new Registered(), events };
 }
 
-test('Phase 1: hidden audio host HTML/JS/window integrity (monitor gains, 8192 hum, voiceprint matcher, crash handler)', () => {
+test('Phase 1: hidden audio host HTML/JS/window integrity (monitor gains, 8192 hum, loopback AEC, crash handler)', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.html'), 'utf8');
   const hostJs = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
   const winJs = fs.readFileSync(path.join(ROOT, 'electron', 'voice-audio-window.js'), 'utf8');
@@ -73,28 +73,27 @@ test('Phase 1: hidden audio host HTML/JS/window integrity (monitor gains, 8192 h
   assert.match(hostJs, /VIRTUAL_BRIDGE_RE\.test/);
   assert.match(hostJs, /activeBridgeSinkId && nextSink === activeBridgeSinkId/);
 
-  // Host JS wires real headphone A/B monitor gains, 8192-sample hum analyser, voiceprint matcher, mel fix, and capture_failed
+  // Host JS wires real headphone A/B monitor gains, 8192-sample hum analyser, loopback AEC bridge, and capture_failed
   assert.match(hostJs, /rawMonitorGain\s*=\s*ctx\.createGain\(\)/);
   assert.match(hostJs, /cleanMonitorGain\s*=\s*ctx\.createGain\(\)/);
   assert.match(hostJs, /rawHumAnalyser\.fftSize\s*=\s*8192/);
-  assert.match(hostJs, /Math\.pow\(10,\s*\(lo\s*\+/); // fixed /2595 inside exponent
-  assert.match(hostJs, /scoreVoiceprint\(/);
+  assert.match(hostJs, /api\.onAecRef\(/);
   assert.match(hostJs, /capture_failed/);
   assert.match(hostJs, /limiter\.knee\.setTargetAtTime/);
 
-  // Window controller handles render-process-gone crash recovery & clears ready timer
+  // Window controller handles render-process-gone crash recovery, loopback cleanup, & clears ready timer
   assert.match(winJs, /render-process-gone/);
   assert.match(winJs, /crashed:\s*true/);
   assert.match(winJs, /clearTimeout\(readyTimer\)/);
+  assert.match(winJs, /stopLoopbackAec\(\)/);
 
-  // Context forwards bridge, voiceprintVector, calibration meters, and capture_failed cleanly
+  // Context forwards bridge, calibration meters, and capture_failed cleanly
   assert.match(ctxSrc, /type:\s*'bridge'/);
-  assert.match(ctxSrc, /voiceprintVector:\s*voiceprintInfo\?\.vector\s*\|\|\s*null/);
   assert.match(ctxSrc, /ev\.type\s*===\s*'capture_failed'/);
   assert.match(ctxSrc, /calibDataRef\.current\.phase\s*===\s*'quiet'/);
 });
 
-test('Phase 2: rnnoise-worklet edge cases (NaN safety, bypass transition, latency profiles, dual-mono L===R, -1.0 dBTP ceiling, time-based speaker hold)', () => {
+test('Phase 2: rnnoise-worklet edge cases (NaN safety, bypass transition, latency profiles, dual-mono L===R, -1.0 dBTP ceiling)', () => {
   const { proc, sandbox } = createRnnoiseWorklet({
     enabled: true,
     strength: 0.9,
@@ -132,17 +131,6 @@ test('Phase 2: rnnoise-worklet edge cases (NaN safety, bypass transition, latenc
   assert.equal(proc.profileKey, 'ultra_low');
   assert.ok(proc.outCount <= proc.maxQueuedSamples);
 
-  // Time-based speaker hold survives multiple unmatched messages within 350 ms window, then closes after expiry
-  proc.port.onmessage({ data: { type: 'config', tseStrictness: 'strict' } });
-  sandbox.currentTime = 2.0;
-  proc.port.onmessage({ data: { type: 'speaker_match', enrolled: true, hasSpeech: true, matched: true, score: 0.9 } });
-  sandbox.currentTime = 2.2;
-  proc.port.onmessage({ data: { type: 'speaker_match', enrolled: true, hasSpeech: true, matched: false, score: 0.2 } });
-  assert.equal(proc.speakerTargetGain, 1.0, 'must hold open inside 350 ms syllable grace window');
-  sandbox.currentTime = 2.5;
-  proc.port.onmessage({ data: { type: 'speaker_match', enrolled: true, hasSpeech: true, matched: false, score: 0.2 } });
-  assert.ok(proc.speakerTargetGain < 0.05, 'must attenuate after 350 ms hold expires');
-
   // Bypass toggle resets queues cleanly
   proc.port.onmessage({ data: { type: 'config', bypassAll: true } });
   inQ.fill(0.25);
@@ -160,7 +148,7 @@ test('Phase 2: rnnoise-worklet edge cases (NaN safety, bypass transition, latenc
   proc.port.onmessage({ data: { type: 'dispose' } });
 });
 
-test('Phase 3: pcm-capture-worklet prevents duplicate done events and dpdfnet-worker handles short frames & dispose', () => {
+test('Phase 3: pcm-capture-worklet prevents duplicate done events', () => {
   const { proc, events } = createCaptureWorklet();
   proc.port.onmessage({ data: { type: 'start', maxSamples: 4800 } });
   const blk = new Float32Array(256).fill(0.1);
@@ -170,11 +158,6 @@ test('Phase 3: pcm-capture-worklet prevents duplicate done events and dpdfnet-wo
   // Extra stop after auto-completion MUST NOT emit a duplicate done event
   proc.port.onmessage({ data: { type: 'stop' } });
   assert.equal(events.filter((e) => e.type === 'done').length, 1);
-
-  const workerSrc = fs.readFileSync(path.join(ROOT, 'public', 'dpdfnet-worker.js'), 'utf8');
-  assert.match(workerSrc, /analysisHist\.fill\(0,\s*HOP\)/);
-  assert.match(workerSrc, /await session\?\.release\?\.\(\)/);
-  assert.match(workerSrc, /DPDFNet2 frame inference failed/);
 });
 
 test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, presets, WAV, hum)', async () => {
@@ -189,7 +172,7 @@ test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, pres
     rnnoiseStrength: NaN,
     clarityRestore: 5,
     deReverbStrength: -2,
-    tseStrictness: 'invalid',
+    loopbackAecMode: 'invalid',
     engineMode: 'magic'
   });
   assert.equal(fuzzed.presetId, 'original');
@@ -198,7 +181,7 @@ test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, pres
   assert.equal(fuzzed.rnnoiseStrength, 0.9);
   assert.equal(fuzzed.clarityRestore, 1);
   assert.equal(fuzzed.deReverbStrength, 0);
-  assert.equal(fuzzed.tseStrictness, 'strict');
+  assert.equal(fuzzed.loopbackAecMode, 'balanced');
   assert.equal(fuzzed.engineMode, 'auto');
 
   // computeSampleLevels ignores NaN safely
@@ -221,16 +204,13 @@ test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, pres
   assert.equal(math.parseImportedPresetsJson('x'.repeat(100_005)).ok, false);
 });
 
-test('Phase 5: voiceprintEngine LRU cap (16) and webGpuVoiceEngine honest telemetry strings', async () => {
-  const vp = await loadMjs('src/utils/voiceprintEngine.mjs');
+test('Phase 5: perMicProfiles LRU cap (16) and webGpuVoiceEngine honest telemetry strings', async () => {
+  const pm = await loadMjs('src/utils/perMicProfiles.mjs');
   const eng = await loadMjs('src/utils/webGpuVoiceEngine.mjs');
-
-  assert.equal(vp.extractVoiceprint(new Float32Array(100), 48000).ok, false);
-  assert.equal(vp.scoreVoiceprintSimilarity(null, new Float32Array(4800), 48000).matched, true);
 
   let map = {};
   for (let i = 0; i < 20; i += 1) {
-    map = vp.savePerMicProfileEntry(map, { key: `lbl:mic_${i}`, label: `Mic ${i}` });
+    map = pm.savePerMicProfileEntry(map, { key: `lbl:mic_${i}`, label: `Mic ${i}` });
   }
   assert.equal(Object.keys(map).length, 16, 'LRU must cap stored mic profiles at 16');
 
@@ -241,70 +221,16 @@ test('Phase 5: voiceprintEngine LRU cap (16) and webGpuVoiceEngine honest teleme
   assert.match(tel.detail, /−1\.0 dBTP/);
 });
 
-test('Phase 6: voice-models download stream handles 200 OK, hash mismatch delete, blocked redirect, and HTTP 404', async () => {
-  const voiceModels = require('../electron/engines/voice-models');
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-vm-deep-'));
-  try {
-    const spec = voiceModels.VOICE_MODEL_CATALOG[0];
-    const makeMockHttps = (handler) => ({
-      get(url, _opts, cb) {
-        const req = new EventEmitter();
-        req.setTimeout = () => {};
-        req.destroy = (err) => { if (err) req.emit('error', err); };
-        process.nextTick(() => handler(url, cb, req));
-        return req;
-      }
-    });
-
-    // HTTP 404 failure
-    const r404 = await voiceModels.downloadVoiceModel(spec.id, {
-      userDataPath: tmpDir,
-      httpsMod: makeMockHttps((_u, cb) => {
-        const res = new EventEmitter();
-        res.statusCode = 404;
-        res.resume = () => {};
-        cb(res);
-      })
-    });
-    assert.equal(r404.ok, false);
-    assert.match(r404.error, /HTTP 404/);
-
-    // Redirect to non-allowlisted host blocked
-    const rRedirect = await voiceModels.downloadVoiceModel(spec.id, {
-      userDataPath: tmpDir,
-      httpsMod: makeMockHttps((_u, cb) => {
-        const res = new EventEmitter();
-        res.statusCode = 302;
-        res.headers = { location: 'https://evil.example/fake.onnx' };
-        res.resume = () => {};
-        cb(res);
-      })
-    });
-    assert.equal(rRedirect.ok, false);
-    assert.match(rRedirect.error, /allowlist/i);
-
-    // Symlink rejection in verifyVoiceModelFile
-    const linkTest = path.join(tmpDir, 'nonexistent.onnx');
-    assert.equal((await voiceModels.verifyVoiceModelFile(linkTest, spec)).reason, 'missing');
-
-    // Oversized stream aborted & temp .part cleaned up
-    const rBig = await voiceModels.downloadVoiceModel(spec.id, {
-      userDataPath: tmpDir,
-      httpsMod: makeMockHttps((_u, cb) => {
-        const res = new EventEmitter();
-        res.statusCode = 200;
-        res.destroy = () => {};
-        cb(res);
-        process.nextTick(() => {
-          res.emit('data', Buffer.alloc(spec.sizeBytes + 8192));
-        });
-      })
-    });
-    assert.equal(rBig.ok, false);
-    assert.match(rBig.error, /exceeded expected size/i);
-    assert.equal(fs.existsSync(path.join(voiceModels.getVoiceModelsDir(tmpDir), `${spec.fileName}.part`)), false);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+test('Phase 6: removed speaker lock & ONNX stack stay completely absent', () => {
+  for (const rel of [
+    'electron/engines/voice-models.js',
+    'public/dpdfnet-worker.js',
+    'public/campplus-worker.js',
+    'public/ort',
+    'src/utils/voiceprintEngine.mjs',
+    'src/components/discord/VoiceprintCard.jsx'
+  ]) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} must remain removed`);
   }
 });
 
@@ -339,7 +265,7 @@ test('Phase 8 & 9: Context preset sync, webm save fallback, Walkthrough jump, an
 
   assert.match(ctxSrc, /clarityRestore:\s*Number\.isFinite\(p\.clarityRestore\)\s*\?\s*p\.clarityRestore\s*:\s*0/);
   assert.match(ctxSrc, /!filename\.toLowerCase\(\)\.endsWith\('\.webm'\)/);
-  assert.match(ctxSrc, /deleteVoiceprint[\s\S]*voiceprintVector:\s*null/);
+  assert.match(ctxSrc, /loopbackAecMode/);
 
   const playerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');
   assert.match(panelSrc, /Soft-knee −1\.0 dBTP ceiling/);

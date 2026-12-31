@@ -1015,6 +1015,115 @@ class NativeTelemetryService extends EventEmitter {
     return { ok: false, activeProcesses: [], activeServices: [], rebootPending: false };
   }
 
+  /**
+   * Lists active Windows Core Audio render endpoints (for optional Loopback AEC target selection).
+   */
+  async listRenderDevices(options = {}) {
+    if (process.platform !== 'win32') return { ok: false, devices: [] };
+    const res = await this.runOneShot(['--list-render-devices'], { timeoutMs: options.timeoutMs || 5000 });
+    if (!res || !res.ok || !res.stdout) return { ok: false, devices: [] };
+    try {
+      const parsed = JSON.parse(String(res.stdout).trim().split(/\r?\n/).pop());
+      if (parsed && parsed.ok && Array.isArray(parsed.devices)) {
+        return {
+          ok: true,
+          devices: parsed.devices
+            .filter((d) => d && typeof d.id === 'string' && d.id.length > 0)
+            .map((d) => ({
+              id: String(d.id).slice(0, 260),
+              name: String(d.name || d.id).slice(0, 200),
+              isDefault: Boolean(d.isDefault)
+            }))
+        };
+      }
+    } catch {}
+    return { ok: false, devices: [] };
+  }
+
+  /**
+   * Starts a verified user-mode WASAPI loopback capture stream (`sn_telemetry.exe --audio-loopback`).
+   * Emits 16 kHz mono Int16Array frames (`160` samples = 10 ms) parsed from 8-byte 'SNLB' headers.
+   * @param {{ deviceId?: string, onFrame?: (pcm: Int16Array) => void, onStatus?: (st: object) => void, onExit?: (code: number | null) => void }} [params]
+   * @param {object} [options]
+   */
+  async createAudioLoopbackStreamer({ deviceId = '', onFrame, onStatus, onExit } = {}, options = {}) {
+    if (process.platform !== 'win32') {
+      return { ok: false, error: 'WASAPI loopback requires Windows.', stop() {} };
+    }
+    const ctx = await this.getExecutionContext(options);
+    const exePath = await this.ensureCompiledBinary(options);
+    const verifiedExe = this.verifyResolvedExecutable(exePath, ctx);
+    if (!verifiedExe) {
+      return { ok: false, error: 'Verified native telemetry helper unavailable.', stop() {} };
+    }
+
+    const args = ['--audio-loopback'];
+    const cleanId = typeof deviceId === 'string' ? deviceId.trim() : '';
+    if (cleanId && cleanId.length <= 260 && !/[\r\n\0]/.test(cleanId)) {
+      args.push('--device-id', cleanId);
+    }
+
+    const child = spawn(verifiedExe, args, {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true
+    });
+    let stopped = false;
+    let carry = Buffer.alloc(0);
+
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      try { child.stdin?.end(); } catch {}
+      const timer = setTimeout(() => {
+        try { if (!child.killed) child.kill(); } catch {}
+      }, 250);
+      if (typeof timer.unref === 'function') timer.unref();
+    };
+
+    child.stdout?.on('data', (chunk) => {
+      if (stopped || !chunk || chunk.length === 0) return;
+      carry = carry.length > 0 ? Buffer.concat([carry, chunk]) : Buffer.from(chunk);
+      let pos = 0;
+      while (pos + 8 <= carry.length) {
+        if (
+          carry[pos] !== 0x53 || carry[pos + 1] !== 0x4E
+          || carry[pos + 2] !== 0x4C || carry[pos + 3] !== 0x42
+        ) {
+          pos += 1;
+          continue;
+        }
+        const count = carry.readUInt16LE(pos + 4);
+        if (count === 0 || count > 2048) {
+          pos += 4;
+          continue;
+        }
+        const frameEnd = pos + 8 + count * 2;
+        if (frameEnd > carry.length) break;
+        const pcm = new Int16Array(count);
+        for (let i = 0; i < count; i += 1) {
+          pcm[i] = carry.readInt16LE(pos + 8 + i * 2);
+        }
+        pos = frameEnd;
+        try { onFrame?.(pcm); } catch {}
+      }
+      carry = pos > 0 ? carry.subarray(pos) : carry;
+      if (carry.length > 65536) carry = Buffer.alloc(0);
+    });
+
+    child.on('error', (err) => {
+      if (!stopped) onStatus?.({ ok: false, error: err?.message || 'Loopback process error.' });
+    });
+    child.on('close', (code) => {
+      if (!stopped) {
+        stopped = true;
+        onExit?.(code);
+      }
+    });
+
+    onStatus?.({ ok: true, active: true, deviceId: cleanId });
+    return { ok: true, stop };
+  }
+
   stop() {
     this.isStopping = true;
     this.wantHw = false;

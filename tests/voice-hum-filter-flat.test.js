@@ -335,33 +335,3 @@ test('192 kHz capture cap, monitor sink reset/reuse, dynamic kHz copy, and host 
   assert.match(winSrc, /readyTimer = setTimeout\(\(\) => \{\s*readyTimer = null;\s*resolve\(false\);\s*\}, 2500\);/);
   assert.match(winSrc, /const win = await ensureHostWindow\(\);\s*if \(!win\) \{/);
 });
-
-test('CAM++ rolling ring buffer scales dynamically to 1.0s window / 0.1s step / 0.5s trigger across 8-192 kHz', () => {
-  const hostSrc = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
-  assert.match(hostSrc, /function ensureCampplusRing\(sr\)/);
-  assert.match(hostSrc, /const sr = ensureCampplusRing\(ctx\.sampleRate\);/);
-  assert.match(hostSrc, /const stepLen = Math\.min\(chunk\.length, Math\.round\(sr \* 0\.1\)\);/);
-  assert.match(hostSrc, /const minCampplusSamples = Math\.round\(sr \* 0\.5\);/);
-  assert.equal(/campplusFilled >= 24000/.test(hostSrc), false);
-  assert.equal(/Math\.min\(chunk\.length, 4800\)/.test(hostSrc), false);
-
-  // Execute extracted ensureCampplusRing helper at 8 kHz, 44.1 kHz, 48 kHz, and 192 kHz
-  const m = hostSrc.match(/function ensureCampplusRing\(sr\) \{[\s\S]*?\n  \}/);
-  assert.ok(m, 'ensureCampplusRing must exist');
-  const sb = {
-    Float32Array,
-    Math,
-    Number,
-    campplusRing: new Float32Array(48000),
-    campplusWritePos: 123,
-    campplusFilled: 456
-  };
-  vm.runInNewContext(m[0], sb);
-  for (const sr of [8000, 44100, 48000, 192000]) {
-    const safe = sb.ensureCampplusRing(sr);
-    assert.equal(safe, sr);
-    assert.equal(sb.campplusRing.length, sr, `expected 1.0s ring (${sr}) at ${sr} Hz`);
-    assert.equal(sb.campplusWritePos, 0);
-    assert.equal(sb.campplusFilled, 0);
-  }
-});

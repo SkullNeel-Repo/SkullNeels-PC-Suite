@@ -16,14 +16,12 @@ test('Revamp: hidden audio host, native WAV/Report export, strict budget IPCs, a
   assert.equal(CHANNEL_VALIDATORS['audio:saveWavFile']([{ filename: 'x', base64: '' }]).valid, false);
   assert.equal(CHANNEL_VALIDATORS['audio:saveVoiceReport']([{ activeEngine: 'RNNoise WASM' }]).valid, true);
 
-  // 2. Hidden audio host HTML/JS/Preload + lean ONNX WASM bundle exist
+  // 2. Hidden audio host HTML/JS/Preload exist (zero ONNX Runtime Web bloat)
   assert.ok(fs.existsSync(path.join(root, 'electron', 'voice-audio-window.js')));
   assert.ok(fs.existsSync(path.join(root, 'electron', 'voice-audio-preload.js')));
   assert.ok(fs.existsSync(path.join(root, 'public', 'voice-audio-host.html')));
   assert.ok(fs.existsSync(path.join(root, 'public', 'voice-audio-host.js')));
-  assert.ok(fs.existsSync(path.join(root, 'public', 'dpdfnet-worker.js')));
-  assert.ok(fs.existsSync(path.join(root, 'public', 'ort', 'ort.wasm.min.mjs')));
-  assert.ok(fs.existsSync(path.join(root, 'public', 'ort', 'ort-wasm-simd-threaded.wasm')));
+  assert.equal(fs.existsSync(path.join(root, 'public', 'ort')), false);
 
   // 3. Spectrogram rAF loop strictly cancels on hidden/visualSleep; duplicate panel rAF loop removed
   const specSrc = fs.readFileSync(path.join(root, 'src/components/discord/SpectrogramTestBench.jsx'), 'utf8');
@@ -105,36 +103,4 @@ test('Revamp: rnnoise-worklet outputs clean dual-mono 48 kHz capped at -1.0 dBTP
   }
   proc.port.onmessage({ data: { type: 'dispose' } });
   assert.ok(maxAbs <= 0.892, `expected -1.0 dBTP ceiling (<= 0.8913), got ${maxAbs.toFixed(4)}`);
-});
-
-test('Revamp: DPDFNet2 960-pt mixed-radix STFT/ISTFT Vorbis overlap-add achieves perfect reconstruction', () => {
-  const root = path.join(__dirname, '..');
-  const workerSrc = fs.readFileSync(path.join(root, 'public', 'dpdfnet-worker.js'), 'utf8');
-  const sandbox = { Float32Array, Float64Array, Uint8Array, Math };
-  vm.runInNewContext(`${workerSrc}\nglobalThis.__exports = { analyzeFrameToSpec, synthesizeSpecToFrame, N_FFT, HOP, N_BINS };`, sandbox);
-  const { analyzeFrameToSpec, synthesizeSpecToFrame, N_FFT, HOP, N_BINS } = sandbox.__exports;
-
-  const total = HOP * 8;
-  const sig = new Float32Array(total);
-  for (let i = 0; i < total; i += 1) {
-    sig[i] = 0.3 * Math.sin((2 * Math.PI * 337 * i) / 48000) + 0.15 * Math.cos((2 * Math.PI * 1973 * i) / 48000);
-  }
-  const recon = new Float32Array(total + N_FFT);
-  const frame = new Float32Array(N_FFT);
-  const spec = new Float32Array(N_BINS * 2);
-  const out = new Float32Array(N_FFT);
-
-  for (let pos = 0; pos + N_FFT <= total; pos += HOP) {
-    frame.set(sig.subarray(pos, pos + N_FFT));
-    analyzeFrameToSpec(frame, spec);
-    synthesizeSpecToFrame(spec, out);
-    for (let i = 0; i < N_FFT; i += 1) recon[pos + i] += out[i];
-  }
-
-  let maxErr = 0;
-  for (let i = HOP; i < total - HOP; i += 1) {
-    const err = Math.abs(recon[i] - sig[i]);
-    if (err > maxErr) maxErr = err;
-  }
-  assert.ok(maxErr < 1e-5, `expected exact Vorbis 960-pt STFT/ISTFT reconstruction (<1e-5), got ${maxErr}`);
 });

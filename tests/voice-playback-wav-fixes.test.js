@@ -91,7 +91,6 @@ test('P1: RawVsCleanedPlayer, VirtualBridgeInstallerCard, Context, and live wave
   assert.match(ctxSrc, /bytesToFloat32Array\(ev\.rawPcm\)/);
   assert.match(ctxSrc, /bytesToFloat32Array\(ev\.cleanPcm\)/);
   assert.match(ctxSrc, /recFailSafeTimerRef/);
-  assert.match(ctxSrc, /enrollFailSafeTimerRef/);
   assert.match(ctxSrc, /hostWavePreview/);
 
   // Optimizer: VB-CABLE vs Voicemeeter disk detection split

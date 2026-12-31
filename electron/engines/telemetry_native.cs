@@ -3610,6 +3610,406 @@ public static class SkullNeelTelemetry {
     }
   }
 
+  // ── Pure User-Mode Windows Core Audio (WASAPI) Loopback Reference Capture ───
+  static readonly Guid CLSID_MMDeviceEnumerator = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+  static readonly Guid IID_IMMDeviceEnumerator = new Guid("A95664D2-9614-4F35-A746-DE8DB63617E6");
+  static readonly Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
+  static readonly Guid IID_IAudioCaptureClient = new Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
+  static readonly Guid KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = new Guid("00000003-0000-0010-8000-00AA00389B71");
+  static readonly Guid KSDATAFORMAT_SUBTYPE_PCM = new Guid("00000001-0000-0010-8000-00AA00389B71");
+  static readonly PropertyKey PKEY_Device_FriendlyName = new PropertyKey {
+    fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+    pid = 14
+  };
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct PropertyKey {
+    public Guid fmtid;
+    public uint pid;
+  }
+
+  [StructLayout(LayoutKind.Explicit, Size = 24)]
+  struct PropVariant {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr ptrVal;
+  }
+
+  [DllImport("ole32.dll")]
+  static extern int PropVariantClear(ref PropVariant pvar);
+
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    int GetCount(out uint cProps);
+    int GetAt(uint iProp, out PropertyKey pkey);
+    int GetValue(ref PropertyKey key, out PropVariant pv);
+    int SetValue(ref PropertyKey key, ref PropVariant pv);
+    int Commit();
+  }
+
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    int OpenPropertyStore(uint stgmAccess, out IPropertyStore ppProperties);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+    int GetState(out uint pdwState);
+  }
+
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceCollection {
+    int GetCount(out uint pcDevices);
+    int Item(uint nDevice, out IMMDevice ppDevice);
+  }
+
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, uint dwStateMask, out IMMDeviceCollection ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+    int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+    int RegisterEndpointNotificationCallback(IntPtr pClient);
+    int UnregisterEndpointNotificationCallback(IntPtr pClient);
+  }
+
+  [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioClient {
+    int Initialize(int shareMode, uint streamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, IntPtr audioSessionGuid);
+    int GetBufferSize(out uint pNumBufferFrames);
+    int GetStreamLatency(out long phnsLatency);
+    int GetCurrentPadding(out uint pNumPaddingFrames);
+    int IsFormatSupported(int shareMode, IntPtr pFormat, out IntPtr ppClosestMatch);
+    int GetMixFormat(out IntPtr ppDeviceFormat);
+    int GetDevicePeriod(out long phnsDefaultDevicePeriod, out long phnsMinimumDevicePeriod);
+    int Start();
+    int Stop();
+    int Reset();
+    int SetEventHandle(IntPtr eventHandle);
+    int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+  }
+
+  [ComImport, Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioCaptureClient {
+    int GetBuffer(out IntPtr ppData, out uint pNumFramesToRead, out uint pdwFlags, out ulong pu64DevicePosition, out ulong pu64QPCPosition);
+    int ReleaseBuffer(uint numFramesRead);
+    int GetNextPacketSize(out uint pNumFramesInNextPacket);
+  }
+
+  static string GetDeviceFriendlyName(IMMDevice dev) {
+    IPropertyStore store = null;
+    try {
+      if (dev.OpenPropertyStore(0, out store) != 0 || store == null) return "";
+      var key = PKEY_Device_FriendlyName;
+      PropVariant pv;
+      if (store.GetValue(ref key, out pv) != 0) return "";
+      try {
+        if (pv.vt == 31 && pv.ptrVal != IntPtr.Zero) { // VT_LPWSTR
+          return Marshal.PtrToStringUni(pv.ptrVal) ?? "";
+        }
+        return "";
+      } finally {
+        try { PropVariantClear(ref pv); } catch {}
+      }
+    } catch {
+      return "";
+    } finally {
+      if (store != null) try { Marshal.ReleaseComObject(store); } catch {}
+    }
+  }
+
+  static int ListRenderDevicesOneShot() {
+    IMMDeviceEnumerator enumerator = null;
+    IMMDeviceCollection col = null;
+    IMMDevice defDev = null;
+    try {
+      Type enumType = Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator);
+      enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType);
+      string defaultId = "";
+      try {
+        if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out defDev) == 0 && defDev != null) {
+          defDev.GetId(out defaultId);
+          defaultId = defaultId ?? "";
+        }
+      } catch {}
+      var sb = new StringBuilder();
+      sb.Append("{\"ok\":true,\"devices\":[");
+      if (enumerator.EnumAudioEndpoints(0 /* eRender */, 1 /* DEVICE_STATE_ACTIVE */, out col) == 0 && col != null) {
+        uint count = 0;
+        col.GetCount(out count);
+        bool first = true;
+        for (uint i = 0; i < count; i++) {
+          IMMDevice dev = null;
+          try {
+            if (col.Item(i, out dev) != 0 || dev == null) continue;
+            string id = "";
+            dev.GetId(out id);
+            if (string.IsNullOrEmpty(id)) continue;
+            string name = GetDeviceFriendlyName(dev);
+            if (string.IsNullOrEmpty(name)) name = id;
+            bool isDef = !string.IsNullOrEmpty(defaultId) && id.Equals(defaultId, StringComparison.OrdinalIgnoreCase);
+            if (!first) sb.Append(',');
+            first = false;
+            sb.Append("{\"id\":\"").Append(EscapeJson(id))
+              .Append("\",\"name\":\"").Append(EscapeJson(name))
+              .Append("\",\"isDefault\":").Append(isDef ? "true" : "false").Append('}');
+          } finally {
+            if (dev != null) try { Marshal.ReleaseComObject(dev); } catch {}
+          }
+        }
+      }
+      sb.Append("]}");
+      Console.WriteLine(sb.ToString());
+      return 0;
+    } catch (Exception ex) {
+      Console.WriteLine("{\"ok\":false,\"devices\":[],\"error\":\"" + EscapeJson(ex.Message) + "\"}");
+      return 1;
+    } finally {
+      if (defDev != null) try { Marshal.ReleaseComObject(defDev); } catch {}
+      if (col != null) try { Marshal.ReleaseComObject(col); } catch {}
+      if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch {}
+    }
+  }
+
+  static void WriteLoopbackFrame(Stream stdout, byte[] frameBuf, short[] samples, int count) {
+    // 8-byte header: 'S','N','L','B', uint16 sampleCount, uint16 srDiv100 (160 = 16 kHz)
+    frameBuf[0] = 0x53; frameBuf[1] = 0x4E; frameBuf[2] = 0x4C; frameBuf[3] = 0x42;
+    frameBuf[4] = (byte)(count & 0xFF);
+    frameBuf[5] = (byte)((count >> 8) & 0xFF);
+    frameBuf[6] = 160; frameBuf[7] = 0;
+    int off = 8;
+    for (int i = 0; i < count; i++) {
+      short v = samples[i];
+      frameBuf[off++] = (byte)(v & 0xFF);
+      frameBuf[off++] = (byte)((v >> 8) & 0xFF);
+    }
+    stdout.Write(frameBuf, 0, off);
+    stdout.Flush();
+  }
+
+  static int RunAudioLoopback(string requestedDeviceId) {
+    bool keepRunning = true;
+    // Exit immediately if parent Electron/Node closes stdin or crashes (zero orphaned processes)
+    var stdinWatch = new Thread(() => {
+      try {
+        Stream sin = Console.OpenStandardInput();
+        byte[] tmp = new byte[64];
+        while (keepRunning) {
+          int r = sin.Read(tmp, 0, tmp.Length);
+          if (r <= 0) { keepRunning = false; break; }
+        }
+      } catch {
+        keepRunning = false;
+      }
+    }) { IsBackground = true };
+    stdinWatch.Start();
+
+    try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch {}
+
+    const int TARGET_SR = 16000;
+    const int FRAME_SAMPLES = 160; // 10 ms @ 16 kHz
+    const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
+    const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
+
+    Stream stdout = Console.OpenStandardOutput();
+    short[] outFrame = new short[FRAME_SAMPLES];
+    byte[] rawPacket = new byte[8 + FRAME_SAMPLES * 2];
+    int outPos = 0;
+    bool autoTrackDefault = string.IsNullOrEmpty(requestedDeviceId);
+    string activeDevId = "";
+    long lastDefaultCheckMs = 0;
+    long lastEmitMs = MonotonicMs();
+    double resampPos = 0.0;
+    float prevMono = 0f;
+
+    IMMDeviceEnumerator enumerator = null;
+    try {
+      Type enumType = Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator);
+      enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType);
+    } catch {
+      return 1;
+    }
+
+    while (keepRunning) {
+      IMMDevice dev = null;
+      IAudioClient client = null;
+      IAudioCaptureClient capture = null;
+      IntPtr pFmt = IntPtr.Zero;
+      try {
+        int hr;
+        if (autoTrackDefault) {
+          hr = enumerator.GetDefaultAudioEndpoint(0, 0, out dev);
+        } else {
+          hr = enumerator.GetDevice(requestedDeviceId, out dev);
+        }
+        if (hr != 0 || dev == null) {
+          Thread.Sleep(250);
+          continue;
+        }
+        string curId = "";
+        dev.GetId(out curId);
+        activeDevId = curId ?? "";
+
+        object clientObj;
+        Guid iidClient = IID_IAudioClient;
+        hr = dev.Activate(ref iidClient, 23 /* CLSCTX_ALL */, IntPtr.Zero, out clientObj);
+        if (hr != 0 || clientObj == null) { Thread.Sleep(250); continue; }
+        client = (IAudioClient)clientObj;
+
+        hr = client.GetMixFormat(out pFmt);
+        if (hr != 0 || pFmt == IntPtr.Zero) { Thread.Sleep(250); continue; }
+
+        ushort wFormatTag = (ushort)Marshal.ReadInt16(pFmt, 0);
+        ushort nChannels = (ushort)Marshal.ReadInt16(pFmt, 2);
+        int nSamplesPerSec = Marshal.ReadInt32(pFmt, 4);
+        ushort wBitsPerSample = (ushort)Marshal.ReadInt16(pFmt, 14);
+        ushort cbSize = (ushort)Marshal.ReadInt16(pFmt, 16);
+        bool isFloat = (wFormatTag == 3);
+        bool isPcm = (wFormatTag == 1);
+        if (wFormatTag == 0xFFFE && cbSize >= 22) {
+          byte[] guidBytes = new byte[16];
+          Marshal.Copy(IntPtr.Add(pFmt, 24), guidBytes, 0, 16);
+          Guid subType = new Guid(guidBytes);
+          isFloat = (subType == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+          isPcm = (subType == KSDATAFORMAT_SUBTYPE_PCM);
+        }
+        if (nChannels == 0 || nSamplesPerSec < 8000 || (!isFloat && !isPcm)) {
+          Thread.Sleep(500);
+          continue;
+        }
+
+        // 50 ms shared-mode loopback buffer (500,000 * 100 ns)
+        hr = client.Initialize(0 /* SHARED */, AUDCLNT_STREAMFLAGS_LOOPBACK, 500000, 0, pFmt, IntPtr.Zero);
+        if (hr != 0) { Thread.Sleep(250); continue; }
+
+        object capObj;
+        Guid iidCap = IID_IAudioCaptureClient;
+        hr = client.GetService(ref iidCap, out capObj);
+        if (hr != 0 || capObj == null) { Thread.Sleep(250); continue; }
+        capture = (IAudioCaptureClient)capObj;
+
+        hr = client.Start();
+        if (hr != 0) { Thread.Sleep(250); continue; }
+
+        double inStep = (double)nSamplesPerSec / TARGET_SR;
+        int bytesPerSample = Math.Max(1, wBitsPerSample / 8);
+        int frameBytes = nChannels * bytesPerSample;
+        byte[] managedRaw = new byte[16384];
+        resampPos = 0.0;
+        prevMono = 0f;
+        lastDefaultCheckMs = MonotonicMs();
+        lastEmitMs = lastDefaultCheckMs;
+
+        while (keepRunning) {
+          bool gotAny = false;
+          uint packetFrames = 0;
+          if (capture.GetNextPacketSize(out packetFrames) != 0) break;
+
+          while (packetFrames > 0 && keepRunning) {
+            IntPtr pData;
+            uint numFrames;
+            uint flags;
+            ulong devPos;
+            ulong qpcPos;
+            if (capture.GetBuffer(out pData, out numFrames, out flags, out devPos, out qpcPos) != 0) {
+              packetFrames = 0;
+              break;
+            }
+            gotAny = true;
+            try {
+              int n = (int)numFrames;
+              if (n > 0) {
+                bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || pData == IntPtr.Zero;
+                float[] mono = new float[n];
+                if (!silent) {
+                  int need = n * frameBytes;
+                  if (managedRaw.Length < need) managedRaw = new byte[need];
+                  Marshal.Copy(pData, managedRaw, 0, need);
+                  float invCh = 1.0f / nChannels;
+                  for (int f = 0; f < n; f++) {
+                    int baseOff = f * frameBytes;
+                    float sum = 0f;
+                    for (int ch = 0; ch < nChannels; ch++) {
+                      int o = baseOff + ch * bytesPerSample;
+                      if (isFloat && bytesPerSample == 4) {
+                        sum += BitConverter.ToSingle(managedRaw, o);
+                      } else if (isPcm && bytesPerSample == 2) {
+                        sum += BitConverter.ToInt16(managedRaw, o) / 32768.0f;
+                      } else if (isPcm && bytesPerSample == 3) {
+                        int v = (managedRaw[o] | (managedRaw[o + 1] << 8) | ((sbyte)managedRaw[o + 2] << 16));
+                        sum += v / 8388608.0f;
+                      } else if (isPcm && bytesPerSample == 4) {
+                        sum += BitConverter.ToInt32(managedRaw, o) / 2147483648.0f;
+                      }
+                    }
+                    float s = sum * invCh;
+                    if (float.IsNaN(s) || float.IsInfinity(s)) s = 0f;
+                    mono[f] = s;
+                  }
+                }
+                while (resampPos < n) {
+                  int idx = (int)resampPos;
+                  float frac = (float)(resampPos - idx);
+                  float val = idx == 0 ? (prevMono + (mono[0] - prevMono) * frac) : (mono[idx - 1] + (mono[idx] - mono[idx - 1]) * frac);
+                  if (val > 1f) val = 1f;
+                  else if (val < -1f) val = -1f;
+                  outFrame[outPos++] = (short)(val * 32767.0f);
+                  if (outPos >= FRAME_SAMPLES) {
+                    WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
+                    outPos = 0;
+                    lastEmitMs = MonotonicMs();
+                  }
+                  resampPos += inStep;
+                }
+                resampPos -= n;
+                prevMono = mono[n - 1];
+              }
+            } finally {
+              capture.ReleaseBuffer(numFrames);
+            }
+            if (capture.GetNextPacketSize(out packetFrames) != 0) break;
+          }
+
+          long nowMs = MonotonicMs();
+          if (!gotAny) {
+            // Keep reference clock aligned with zero frames when Windows render device is silent
+            if (nowMs - lastEmitMs >= 10) {
+              Array.Clear(outFrame, 0, FRAME_SAMPLES);
+              WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
+              outPos = 0;
+              lastEmitMs = nowMs;
+            }
+            Thread.Sleep(8);
+          }
+
+          // Auto-track Windows Default Output switching every ~1.5s
+          if (autoTrackDefault && (nowMs - lastDefaultCheckMs >= 1500)) {
+            lastDefaultCheckMs = nowMs;
+            IMMDevice curDef = null;
+            try {
+              if (enumerator.GetDefaultAudioEndpoint(0, 0, out curDef) == 0 && curDef != null) {
+                string nextId = "";
+                curDef.GetId(out nextId);
+                if (!string.IsNullOrEmpty(nextId) && !nextId.Equals(activeDevId, StringComparison.OrdinalIgnoreCase)) {
+                  break; // Re-open seamlessly on the new default render endpoint
+                }
+              }
+            } catch {} finally {
+              if (curDef != null) try { Marshal.ReleaseComObject(curDef); } catch {}
+            }
+          }
+        }
+      } catch {
+        Thread.Sleep(250);
+      } finally {
+        if (client != null) try { client.Stop(); } catch {}
+        if (pFmt != IntPtr.Zero) try { Marshal.FreeCoTaskMem(pFmt); } catch {}
+        if (capture != null) try { Marshal.ReleaseComObject(capture); } catch {}
+        if (client != null) try { Marshal.ReleaseComObject(client); } catch {}
+        if (dev != null) try { Marshal.ReleaseComObject(dev); } catch {}
+      }
+    }
+
+    if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch {}
+    return 0;
+  }
+
   public static int Main(string[] args) {
     if (args != null && args.Length > 0) {
       bool wantWuLock = false;
@@ -3621,6 +4021,16 @@ public static class SkullNeelTelemetry {
 
       for (int i = 0; i < args.Length; i++) {
         string arg = (args[i] ?? "").Trim();
+        if (arg.Equals("--list-render-devices", StringComparison.OrdinalIgnoreCase)) {
+          return ListRenderDevicesOneShot();
+        }
+        if (arg.Equals("--audio-loopback", StringComparison.OrdinalIgnoreCase)) {
+          string reqDev = null;
+          if (i + 1 < args.Length && args[i + 1].Equals("--device-id", StringComparison.OrdinalIgnoreCase) && i + 2 < args.Length) {
+            reqDev = args[i + 2];
+          }
+          return RunAudioLoopback(reqDev);
+        }
         if (arg.Equals("--trim-ram", StringComparison.OrdinalIgnoreCase)) {
           return TrimWorkingSetsOneShot();
         }

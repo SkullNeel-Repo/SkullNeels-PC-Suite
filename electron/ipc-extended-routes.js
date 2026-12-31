@@ -7,7 +7,6 @@ const culpritTriage = require('./engines/culprit-triage');
 const displayLatencyAudit = require('./engines/display-latency-audit');
 const discordOptimizer = require('./engines/discord-optimizer');
 const voiceAudioOptimizer = require('./engines/voice-audio-optimizer');
-const voiceModels = require('./engines/voice-models');
 const systemHealthChecks = require('./engines/system-health-checks');
 const browserOptimizer = require('./engines/browser-optimizer');
 const browserMemory = require('./engines/browser-memory');
@@ -1365,23 +1364,8 @@ function registerExtendedIpcRoutes({
   ipcMain.handle('audio:launchVoicemeeter', ipcValidator.guard('audio:launchVoicemeeter', async () => {
     return await voiceAudioOptimizer.launchVoicemeeter();
   }));
-  ipcMain.handle('audio:getVoiceModelStatus', ipcValidator.guard('audio:getVoiceModelStatus', async () => {
-    return await voiceModels.getVoiceModelStatus({ userDataPath });
-  }));
-  ipcMain.handle('audio:downloadVoiceModel', ipcValidator.guard('audio:downloadVoiceModel', async (e, modelId) => {
-    return await voiceModels.downloadVoiceModel(modelId, {
-      userDataPath,
-      onProgress: (prog) => {
-        try {
-          if (e?.sender && !e.sender.isDestroyed()) {
-            e.sender.send('audio:voiceModelProgress', prog);
-          }
-        } catch {}
-      }
-    });
-  }));
-  ipcMain.handle('audio:deleteVoiceModel', ipcValidator.guard('audio:deleteVoiceModel', async (_e, modelId) => {
-    return await voiceModels.deleteVoiceModel(modelId, { userDataPath });
+  ipcMain.handle('audio:listRenderDevices', ipcValidator.guard('audio:listRenderDevices', async () => {
+    return await telemetryService.listRenderDevices();
   }));
   ipcMain.handle('browsers:revertBrowser', ipcValidator.guard('browsers:revertBrowser', async (_e, browserId) => {
     return await browserOptimizer.revertBrowserChanges(browserId, { userDataPath });

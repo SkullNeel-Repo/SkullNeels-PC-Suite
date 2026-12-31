@@ -367,7 +367,7 @@ test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -
   assert.equal(r4.gpuComputeActive, false);
 
   // Explicit engineMode options override auto-pick cleanly
-  assert.deepEqual(ENGINE_MODE_OPTIONS.map((o) => o.id), ['auto', 'dpdfnet2', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+  assert.deepEqual(ENGINE_MODE_OPTIONS.map((o) => o.id), ['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
   const forcedTrans = resolveAutoVoiceRoute({ inputDevices: devices, engineMode: 'transparent' });
   assert.equal(forcedTrans.routeId, 'transparent_dsp');
   const forcedGpuMissing = resolveAutoVoiceRoute({ inputDevices: [devices[0]], engineMode: 'gpu_driver' });
@@ -477,7 +477,7 @@ test('validateDiscordVoiceReadiness and computeGpuComputeTelemetry produce hones
     workletAvgUs: 330,
     systemGpuUsage: 22
   });
-  assert.equal(rnnoiseLive.engineLabel, 'RNNoise WASM');
+  assert.equal(rnnoiseLive.engineLabel, 'RNNoise + AEC');
   assert.equal(rnnoiseLive.meterPct, 13);
   assert.equal(rnnoiseLive.tone, 'emerald');
   assert.match(rnnoiseLive.readout, /12\.5% thread/);
@@ -1092,7 +1092,7 @@ test('Zero-dropout underrun crossfade & headset-safe echoCancel default prevent 
   assert.ok(processMatch && !/\bnew\s+/.test(processMatch[0]), 'process() must stay allocation-free');
 
   const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
-  assert.match(panelSrc, /Echo Cancel \(Speakers\)/);
+  assert.match(panelSrc, /Echo Shield/);
 });
 
 

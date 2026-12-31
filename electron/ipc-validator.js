@@ -1740,24 +1740,15 @@ const CHANNEL_VALIDATORS = {
   'audio:launchVoicemeeter': () => ok([]),
   'audio:setStudioActive': (args) => ok([Boolean(args[0])]),
   'audio:setHotkeys': (args) => ok([Boolean(args[0])]),
-  'audio:getVoiceModelStatus': () => ok([]),
-  'audio:downloadVoiceModel': (args) => {
-    const idRes = validateString(args[0], { maxLength: 64, label: 'modelId' });
-    if (!idRes.valid) return idRes;
-    if (!/^[a-z0-9_]{3,64}$/.test(idRes.value)) return fail('Invalid voice model pack ID.');
-    return ok([idRes.value]);
-  },
-  'audio:deleteVoiceModel': (args) => {
-    const idRes = validateString(args[0], { maxLength: 64, label: 'modelId' });
-    if (!idRes.valid) return idRes;
-    if (!/^[a-z0-9_]{3,64}$/.test(idRes.value)) return fail('Invalid voice model pack ID.');
-    return ok([idRes.value]);
-  },
+  'audio:listRenderDevices': () => ok([]),
   'audio:hostCommand': (args) => {
     const cmd = args[0];
     if (!cmd || typeof cmd !== 'object' || Array.isArray(cmd)) return fail('audio:hostCommand payload must be an object.');
-    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'monitor', 'want_meters', 'want_spectrogram', 'speaker_match', 'start_capture', 'stop_capture', 'reload_models']);
+    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'monitor', 'loopback_aec', 'want_meters', 'want_spectrogram', 'start_capture', 'stop_capture']);
     if (!allowed.has(cmd.type)) return fail(`Invalid audio host command: ${String(cmd.type)}`);
+    if (cmd.type === 'loopback_aec' && typeof cmd.deviceId === 'string' && cmd.deviceId.length > 260) {
+      return fail('Invalid loopback device ID.');
+    }
     return ok([cmd]);
   },
   'audio:getResourceUsage': () => ok([]),
