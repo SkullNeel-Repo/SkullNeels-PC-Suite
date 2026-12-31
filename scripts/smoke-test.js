@@ -952,6 +952,33 @@ async function runSmokeTest() {
     }
     assertOk(trapFailures.length === 0, `Runtime traps recorded:\n  ${trapFailures.join('\n  ')}`);
 
+    // Verify real Chromium CSP permits local blob: PCM16 WAV playback inside <audio>
+    const blobWavCheck = await evalRenderer(async () => {
+      const sr = 48000;
+      const n = 12000; // 0.25s
+      const buf = new ArrayBuffer(44 + n * 2);
+      const dv = new DataView(buf);
+      const w = (o, s) => { for (let i = 0; i < s.length; i += 1) dv.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+      dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true);
+      dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      w(36, 'data'); dv.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i += 1) dv.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * 440 * i) / sr) * 8000), true);
+      const url = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      const a = document.createElement('audio');
+      a.preload = 'metadata';
+      a.src = url;
+      const ok = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ ok: false, reason: 'timeout', duration: a.duration || 0 }), 2500);
+        a.onloadedmetadata = () => { clearTimeout(timer); resolve({ ok: true, duration: a.duration, error: a.error?.code || 0 }); };
+        a.onerror = () => { clearTimeout(timer); resolve({ ok: false, reason: 'error', code: a.error?.code || 0, message: a.error?.message || '' }); };
+      });
+      URL.revokeObjectURL(url);
+      return ok;
+    });
+    assertOk(blobWavCheck?.ok && blobWavCheck.duration > 0.2, `Expected real Electron <audio> blob: WAV metadata load (duration > 0.2s), got ${JSON.stringify(blobWavCheck)}`);
+
     // Clean shutdown
     const exitPromise = new Promise((resolve) => {
       child.once('exit', (code, signal) => resolve({ code, signal }));

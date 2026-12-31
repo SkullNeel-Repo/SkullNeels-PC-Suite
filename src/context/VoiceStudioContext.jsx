@@ -45,6 +45,7 @@ import {
   detectMainsHumFrequencies,
   computeLoudnessMatchGains,
   encodeMonoWavPcm16,
+  bytesToFloat32Array,
   concatFloat32Chunks,
   diagnoseVoicemeeterAndBridge
 } from '../utils/voiceAudioDiagnostics.mjs';
@@ -132,7 +133,9 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [workletStats, setWorkletStats] = useState(null);
   const [humDetectedHz, setHumDetectedHz] = useState([]);
   const [loudnessMatch, setLoudnessMatch] = useState(null);
+  const [captureInfo, setCaptureInfo] = useState(null); // { durationSec, rawPeakDb, isSilent, sampleCount }
   const [sampleFormat, setSampleFormat] = useState('none'); // 'none' | 'wav' | 'webm'
+  const [hostWavePreview, setHostWavePreview] = useState(null); // { raw: number[], clean: number[] }
   const [micProfiles, setMicProfiles] = useState(() => loadPerMicProfilesMap(typeof window !== 'undefined' ? window.localStorage : null));
   const [enrollingVoiceprint, setEnrollingVoiceprint] = useState(false);
   const [enrollSecondsLeft, setEnrollSecondsLeft] = useState(0);
@@ -218,6 +221,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const humDetectRef = useRef({ ticks: 0, hits: { 50: 0, 60: 0, 120: 0 }, misses: { 50: 0, 60: 0, 120: 0 }, active: { 50: false, 60: false, 120: false } });
   const speakerTickRef = useRef(0);
   const enrollTimerRef = useRef(0);
+  const enrollFailSafeTimerRef = useRef(0);
   const enrollCountdownRef = useRef(0);
   const lastRecalledMicRef = useRef('');
   const recallingMicRef = useRef(false);
@@ -233,6 +237,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const calibTimerRef = useRef(0);
   const calibDataRef = useRef({ phase: 'idle', quiet: [], speech: [] });
   const recTimerRef = useRef(0);
+  const recFailSafeTimerRef = useRef(0);
   const recCountdownRef = useRef(0);
   const onLogRef = useRef(onLog);
   const wasmBytesRef = useRef(null);
@@ -576,6 +581,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         setOutputDb(-90);
         setGateOpen(false);
         setWorkletStats(null);
+        setHostWavePreview(null);
         setNeuralStatus({
           dpdfnetReady: false,
           dpdfnetActive: false,
@@ -615,16 +621,24 @@ export function VoiceStudioProvider({ children, onLog }) {
           setGateOpen(Boolean(ev.gateOpen));
           if (ev.speakerMatchPct !== undefined) setSpeakerMatchPct(ev.speakerMatchPct);
           if (ev.speakerMatched !== undefined) setSpeakerMatched(Boolean(ev.speakerMatched));
+          if (Array.isArray(ev.wavePreview)) {
+            setHostWavePreview({
+              raw: Array.isArray(ev.rawWavePreview) ? ev.rawWavePreview : ev.wavePreview,
+              clean: ev.wavePreview
+            });
+          }
           if (ev.workletStats) setWorkletStats(ev.workletStats);
         }
       } else if (ev.type === 'capture_failed') {
         if (ev.purpose === 'enroll') {
           if (enrollTimerRef.current) { clearTimeout(enrollTimerRef.current); enrollTimerRef.current = 0; }
+          if (enrollFailSafeTimerRef.current) { clearTimeout(enrollFailSafeTimerRef.current); enrollFailSafeTimerRef.current = 0; }
           if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
           setEnrollingVoiceprint(false);
           setEnrollSecondsLeft(0);
         } else {
           if (recTimerRef.current) { clearTimeout(recTimerRef.current); recTimerRef.current = 0; }
+          if (recFailSafeTimerRef.current) { clearTimeout(recFailSafeTimerRef.current); recFailSafeTimerRef.current = 0; }
           if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
           setRecording(false);
           setRecordSecondsLeft(0);
@@ -638,11 +652,12 @@ export function VoiceStudioProvider({ children, onLog }) {
         setMicPermissionDenied(denied);
         setErrorNote(ev.message || 'Could not start hidden audio host.');
       } else if (ev.type === 'capture_enroll_done' && ev.pcm) {
-        const rawPcm = new Float32Array(ev.pcm);
+        const rawPcm = bytesToFloat32Array(ev.pcm);
         const sr = Number(ev.sampleRate) || 48000;
         const fp = extractVoiceprint(rawPcm, sr);
         rawPcm.fill(0);
         if (enrollTimerRef.current) { clearTimeout(enrollTimerRef.current); enrollTimerRef.current = 0; }
+        if (enrollFailSafeTimerRef.current) { clearTimeout(enrollFailSafeTimerRef.current); enrollFailSafeTimerRef.current = 0; }
         if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
         setEnrollingVoiceprint(false);
         setEnrollSecondsLeft(0);
@@ -677,12 +692,22 @@ export function VoiceStudioProvider({ children, onLog }) {
           );
         }
       } else if (ev.type === 'capture_ab_done' && ev.rawPcm && ev.cleanPcm) {
-        const rawPcm = new Float32Array(ev.rawPcm);
-        const cleanPcm = new Float32Array(ev.cleanPcm);
+        const rawPcm = bytesToFloat32Array(ev.rawPcm);
+        const cleanPcm = bytesToFloat32Array(ev.cleanPcm);
         const sr = Number(ev.sampleRate) || 48000;
         if (recTimerRef.current) { clearTimeout(recTimerRef.current); recTimerRef.current = 0; }
+        if (recFailSafeTimerRef.current) { clearTimeout(recFailSafeTimerRef.current); recFailSafeTimerRef.current = 0; }
         if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
+        setRecordSecondsLeft(0);
+        setRecording(false);
+        if (rawPcm.length < 480 || cleanPcm.length < 480) {
+          setErrorNote('Recorded take captured zero audio samples. Check your Input Mic, ensure it is not muted in Windows Sound, or restart your PC after installing VB-CABLE.');
+          return;
+        }
         const match = computeLoudnessMatchGains(rawPcm, cleanPcm, sr);
+        const rawPeakDb = Number.isFinite(Number(ev.rawPeakDb)) ? Math.round(Number(ev.rawPeakDb) * 10) / 10 : match.raw.peakDb;
+        const isSilent = rawPeakDb <= -75;
+        const durationSec = Math.round((rawPcm.length / sr) * 10) / 10;
         const rawWav = encodeMonoWavPcm16(rawPcm, sr, 1.0);
         const cleanWav = encodeMonoWavPcm16(cleanPcm, sr, 1.0);
         rawWavBufRef.current = rawWav;
@@ -692,10 +717,14 @@ export function VoiceStudioProvider({ children, onLog }) {
         setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
         setCleanSampleUrl(URL.createObjectURL(new Blob([cleanWav], { type: 'audio/wav' })));
         setLoudnessMatch(match);
+        setCaptureInfo({ durationSec, rawPeakDb, isSilent, sampleCount: rawPcm.length });
         setSampleFormat('wav');
-        setRecordSecondsLeft(0);
-        setRecording(false);
-        setStatusNote('Lossless 48 kHz WAV samples ready — click Export Raw/Enhanced WAV to save via Windows Save dialog.');
+        if (isSilent) {
+          setErrorNote(`Captured ${durationSec.toFixed(1)}s take, but microphone signal was silent (${rawPeakDb} dBFS). Check your mic mute switch, Windows Input volume, or restart your PC if you just installed VB-CABLE.`);
+        } else {
+          setErrorNote('');
+          setStatusNote(`Lossless ${durationSec.toFixed(1)}s 48 kHz WAV ready (peak ${rawPeakDb} dBFS) — press Play or Export WAV.`);
+        }
       }
     });
     return typeof unsub === 'function' ? unsub : undefined;
@@ -1416,6 +1445,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       clearTimeout(recTimerRef.current);
       recTimerRef.current = 0;
     }
+    if (recFailSafeTimerRef.current) {
+      clearTimeout(recFailSafeTimerRef.current);
+      recFailSafeTimerRef.current = 0;
+    }
     if (recCountdownRef.current) {
       clearInterval(recCountdownRef.current);
       recCountdownRef.current = 0;
@@ -1450,10 +1483,15 @@ export function VoiceStudioProvider({ children, onLog }) {
       clearTimeout(enrollTimerRef.current);
       enrollTimerRef.current = 0;
     }
+    if (enrollFailSafeTimerRef.current) {
+      clearTimeout(enrollFailSafeTimerRef.current);
+      enrollFailSafeTimerRef.current = 0;
+    }
     if (enrollCountdownRef.current) {
       clearInterval(enrollCountdownRef.current);
       enrollCountdownRef.current = 0;
     }
+    setHostWavePreview(null);
     setEnrollingVoiceprint(false);
     setEnrollSecondsLeft(0);
     setSpeakerMatchPct(null);
@@ -1998,6 +2036,12 @@ export function VoiceStudioProvider({ children, onLog }) {
                   setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
                   setCleanSampleUrl(URL.createObjectURL(new Blob([cleanWav], { type: 'audio/wav' })));
                   setLoudnessMatch(match);
+                  setCaptureInfo({
+                    durationSec: Math.round((rawPcm.length / sr) * 10) / 10,
+                    rawPeakDb: match.raw.peakDb,
+                    isSilent: match.raw.peakDb <= -75,
+                    sampleCount: rawPcm.length
+                  });
                   setSampleFormat('wav');
                   setRecordSecondsLeft(0);
                   setRecording(false);
@@ -2262,6 +2306,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       clearTimeout(recTimerRef.current);
       recTimerRef.current = 0;
     }
+    if (recFailSafeTimerRef.current) {
+      clearTimeout(recFailSafeTimerRef.current);
+      recFailSafeTimerRef.current = 0;
+    }
     if (recCountdownRef.current) {
       clearInterval(recCountdownRef.current);
       recCountdownRef.current = 0;
@@ -2288,6 +2336,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     setRawSampleUrl('');
     setCleanSampleUrl('');
     setLoudnessMatch(null);
+    setCaptureInfo(null);
     setSampleFormat('none');
     setStatusNote('Cleared comparison samples.');
   }, []);
@@ -2472,7 +2521,8 @@ export function VoiceStudioProvider({ children, onLog }) {
       enrollTimerRef.current = window.setTimeout(() => {
         window.electronAPI?.sendAudioHostCommand?.({ type: 'stop_capture' })?.catch?.(() => {});
         // Fail-safe reset if host never replies (prevents permanently stuck button)
-        window.setTimeout(() => {
+        enrollFailSafeTimerRef.current = window.setTimeout(() => {
+          enrollFailSafeTimerRef.current = 0;
           if (enrollCountdownRef.current) { clearInterval(enrollCountdownRef.current); enrollCountdownRef.current = 0; }
           setEnrollingVoiceprint(false);
           setEnrollSecondsLeft(0);
@@ -2541,7 +2591,8 @@ export function VoiceStudioProvider({ children, onLog }) {
       recTimerRef.current = window.setTimeout(() => {
         window.electronAPI?.sendAudioHostCommand?.({ type: 'stop_capture' })?.catch?.(() => {});
         // Fail-safe reset if host never replies (prevents permanently stuck button)
-        window.setTimeout(() => {
+        recFailSafeTimerRef.current = window.setTimeout(() => {
+          recFailSafeTimerRef.current = 0;
           if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
           setRecording(false);
           setRecordSecondsLeft(0);
@@ -2968,7 +3019,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     rawSampleUrl,
     cleanSampleUrl,
     loudnessMatch,
+    captureInfo,
     sampleFormat,
+    hostWavePreview,
     downloadRawWav,
     downloadCleanWav,
     exportVoiceReport,
@@ -3094,7 +3147,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     rawSampleUrl,
     cleanSampleUrl,
     loudnessMatch,
+    captureInfo,
     sampleFormat,
+    hostWavePreview,
     downloadRawWav,
     downloadCleanWav,
     exportVoiceReport,

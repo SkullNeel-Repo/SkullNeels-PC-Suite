@@ -231,6 +231,32 @@ export function encodeMonoWavPcm16(samples, sampleRate = 48000, linearGain = 1.0
 }
 
 /**
+ * Safely converts an ArrayBuffer, Float32Array, Uint8Array, or Node Buffer received
+ * over Electron IPC into a contiguous Float32Array by reinterpreting 4-byte float32
+ * samples (respecting byteOffset and byteLength — never turning raw bytes into floats).
+ */
+export function bytesToFloat32Array(input) {
+  if (!input) return new Float32Array(0);
+  if (input instanceof Float32Array) {
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    const usableBytes = input.byteLength - (input.byteLength % 4);
+    if (usableBytes <= 0) return new Float32Array(0);
+    return new Float32Array(input, 0, usableBytes / 4);
+  }
+  if (ArrayBuffer.isView(input)) {
+    const usableBytes = input.byteLength - (input.byteLength % 4);
+    if (usableBytes <= 0) return new Float32Array(0);
+    const copied = new Uint8Array(usableBytes);
+    const view = new Uint8Array(input.buffer, input.byteOffset, usableBytes);
+    copied.set(view);
+    return new Float32Array(copied.buffer);
+  }
+  return new Float32Array(0);
+}
+
+/**
  * Merges an array of Float32Array chunks into a single contiguous Float32Array.
  */
 export function concatFloat32Chunks(chunks = []) {

@@ -43,6 +43,7 @@ export default function RawVsCleanedPlayer() {
     rawSampleUrl,
     cleanSampleUrl,
     loudnessMatch,
+    captureInfo,
     sampleFormat,
     downloadRawWav,
     downloadCleanWav,
@@ -60,6 +61,17 @@ export default function RawVsCleanedPlayer() {
   const pendingAutoRecordRef = useRef(false);
   const [activePlayback, setActivePlayback] = useState('none'); // 'none' | 'raw' | 'clean'
   const [matchLoudness, setMatchLoudness] = useState(true);
+  const [playbackError, setPlaybackError] = useState('');
+  const [rawDuration, setRawDuration] = useState(0);
+  const [cleanDuration, setCleanDuration] = useState(0);
+
+  // Reset playback state cleanly whenever a new recording arrives or samples are cleared
+  useEffect(() => {
+    setPlaybackError('');
+    setActivePlayback('none');
+    setRawDuration(0);
+    setCleanDuration(0);
+  }, [rawSampleUrl, cleanSampleUrl]);
 
   // Keep playback volumes loudness-matched when enabled (attenuates louder track — zero clipping)
   useEffect(() => {
@@ -103,11 +115,20 @@ export default function RawVsCleanedPlayer() {
     const target = which === 'raw' ? rawEl : cleanEl;
     const other = which === 'raw' ? cleanEl : rawEl;
     try {
+      setPlaybackError('');
       other.pause();
       if (target.ended) target.currentTime = 0;
-      target.play().catch(() => {});
+      const playPromise = target.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err) => {
+          setActivePlayback('none');
+          setPlaybackError(err?.message || 'Could not play recorded audio sample.');
+        });
+      }
       setActivePlayback(which);
-    } catch {}
+    } catch (err) {
+      setPlaybackError(err?.message || 'Could not play recorded audio sample.');
+    }
   };
 
   const handleInstantFlip = () => {
@@ -118,6 +139,7 @@ export default function RawVsCleanedPlayer() {
     const fromEl = switchToClean ? rawEl : cleanEl;
     const toEl = switchToClean ? cleanEl : rawEl;
     try {
+      setPlaybackError('');
       const syncPos = Number.isFinite(fromEl.currentTime) ? fromEl.currentTime : 0;
       fromEl.pause();
       if (syncPos > 0 && (!Number.isFinite(toEl.duration) || syncPos < toEl.duration)) {
@@ -125,9 +147,17 @@ export default function RawVsCleanedPlayer() {
       } else {
         toEl.currentTime = 0;
       }
-      toEl.play().catch(() => {});
+      const playPromise = toEl.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err) => {
+          setActivePlayback('none');
+          setPlaybackError(err?.message || 'Could not switch playback stream.');
+        });
+      }
       setActivePlayback(switchToClean ? 'clean' : 'raw');
-    } catch {}
+    } catch (err) {
+      setPlaybackError(err?.message || 'Could not switch playback stream.');
+    }
   };
 
   const handleClear = () => {
@@ -135,11 +165,13 @@ export default function RawVsCleanedPlayer() {
       rawAudioRef.current?.pause();
       cleanAudioRef.current?.pause();
     } catch {}
+    setPlaybackError('');
     setActivePlayback('none');
     clearComparisonSamples?.();
   };
 
   const hasSamples = Boolean(rawSampleUrl && cleanSampleUrl);
+  const canExport = hasSamples && (!captureInfo || captureInfo.sampleCount >= 480);
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
 
   return (
@@ -285,6 +317,18 @@ export default function RawVsCleanedPlayer() {
         </div>
       )}
 
+      {/* Playback / Empty / Silent Take Alert */}
+      {(playbackError || (hasSamples && captureInfo?.isSilent)) && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-300"
+        >
+          {playbackError
+            ? `Playback error: ${playbackError}`
+            : `Silent take captured (${captureInfo.durationSec.toFixed(1)}s · ${captureInfo.rawPeakDb} dBFS). Check your mic mute switch, Windows Input volume, or restart your PC if you just installed VB-CABLE.`}
+        </div>
+      )}
+
       {/* Side-by-Side Dual Decks */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Left Deck: Raw Microphone */}
@@ -296,14 +340,18 @@ export default function RawVsCleanedPlayer() {
               <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
               <span className="text-[12.5px] font-bold">Raw Microphone</span>
               <span className="text-[10.5px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {isActive ? `${Math.round(inputDb)} dB` : 'Unprocessed'}
+                {isActive
+                  ? `${Math.round(inputDb)} dB`
+                  : captureInfo
+                    ? `${captureInfo.durationSec.toFixed(1)}s · ${captureInfo.isSilent ? 'Silent' : `${captureInfo.rawPeakDb} dB`}`
+                    : (rawDuration > 0 ? `${rawDuration.toFixed(1)}s` : 'Unprocessed')}
               </span>
             </div>
             {hasSamples && (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={exportingKind === 'raw'}
+                  disabled={exportingKind === 'raw' || !canExport}
                   onClick={() => downloadRawWav?.()}
                   title={`Export raw ${sampleFormat === 'webm' ? 'WebM' : 'PCM16 WAV'} via Windows Save dialog`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${btnCls}`}
@@ -313,8 +361,9 @@ export default function RawVsCleanedPlayer() {
                 </button>
                 <button
                   type="button"
+                  disabled={!canExport}
                   onClick={() => playTrack('raw')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer ${btnCls}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${btnCls}`}
                 >
                   <Play className="w-3 h-3" aria-hidden="true" />
                   Play Raw
@@ -332,8 +381,11 @@ export default function RawVsCleanedPlayer() {
             <audio
               ref={rawAudioRef}
               controls
+              preload="metadata"
               src={rawSampleUrl}
-              onPlay={() => setActivePlayback('raw')}
+              onLoadedMetadata={(e) => setRawDuration(Number(e.currentTarget?.duration) || 0)}
+              onError={() => setPlaybackError('Could not load raw audio sample for playback. Try recording a new 5-second take.')}
+              onPlay={() => { setPlaybackError(''); setActivePlayback('raw'); }}
               onEnded={() => setActivePlayback((cur) => (cur === 'raw' ? 'none' : cur))}
               className="w-full h-8"
               aria-label="Raw microphone 5 second recording"
@@ -356,14 +408,18 @@ export default function RawVsCleanedPlayer() {
               <span className="w-2 h-2 rounded-full bg-[var(--th-accent)] shrink-0" aria-hidden="true" />
               <span className="text-[12.5px] font-bold text-[var(--th-accent)]">Cleaned Output</span>
               <span className="text-[10.5px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {isActive ? `${Math.round(outputDb)} dB` : 'Auto Studio'}
+                {isActive
+                  ? `${Math.round(outputDb)} dB`
+                  : cleanDuration > 0
+                    ? `${cleanDuration.toFixed(1)}s`
+                    : (captureInfo ? `${captureInfo.durationSec.toFixed(1)}s` : 'Auto Studio')}
               </span>
             </div>
             {hasSamples && (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={exportingKind === 'clean'}
+                  disabled={exportingKind === 'clean' || !canExport}
                   onClick={() => downloadCleanWav?.()}
                   title={`Export enhanced ${sampleFormat === 'webm' ? 'WebM' : 'PCM16 WAV'} via Windows Save dialog`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${btnCls}`}
@@ -373,8 +429,9 @@ export default function RawVsCleanedPlayer() {
                 </button>
                 <button
                   type="button"
+                  disabled={!canExport}
                   onClick={() => playTrack('clean')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--th-accent)] text-slate-950 text-[11px] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--th-accent)] text-slate-950 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                 >
                   <Play className="w-3 h-3" aria-hidden="true" />
                   Play Cleaned
@@ -392,8 +449,11 @@ export default function RawVsCleanedPlayer() {
             <audio
               ref={cleanAudioRef}
               controls
+              preload="metadata"
               src={cleanSampleUrl}
-              onPlay={() => setActivePlayback('clean')}
+              onLoadedMetadata={(e) => setCleanDuration(Number(e.currentTarget?.duration) || 0)}
+              onError={() => setPlaybackError('Could not load enhanced audio sample for playback. Try recording a new 5-second take.')}
+              onPlay={() => { setPlaybackError(''); setActivePlayback('clean'); }}
               onEnded={() => setActivePlayback((cur) => (cur === 'clean' ? 'none' : cur))}
               className="w-full h-8"
               aria-label="Cleaned studio output 5 second recording"

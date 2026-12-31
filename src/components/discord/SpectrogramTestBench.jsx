@@ -79,6 +79,7 @@ export default function SpectrogramTestBench() {
     isActive,
     bypassAll,
     liveRateHz,
+    useDedicatedHost,
     rawAnalyserRef,
     cleanAnalyserRef,
     gpuComputeTelemetry
@@ -506,11 +507,17 @@ export default function SpectrogramTestBench() {
         drawTickSet(0, cssH);
       }
 
-      if (sourceType === 'idle') {
+      if (sourceType === 'idle' || (useDedicatedHost && !benchRunning)) {
         g.font = '600 12px ui-sans-serif, system-ui, sans-serif';
         g.textAlign = 'center';
         g.fillStyle = light ? 'rgba(15, 23, 42, 0.55)' : 'rgba(226, 232, 240, 0.52)';
-        g.fillText('Click "Run Signal Bench" or "Start Auto Studio" to stream real-time spectrogram', plotW / 2, cssH / 2);
+        g.fillText(
+          useDedicatedHost && isActive
+            ? 'Hidden audio host active for low CPU/GPU — click "Run Signal Bench" for offline waterfall testing'
+            : 'Click "Run Signal Bench" or "Start Auto Studio" to stream real-time spectrogram',
+          plotW / 2,
+          cssH / 2
+        );
       }
       g.restore();
     };
@@ -640,7 +647,7 @@ export default function SpectrogramTestBench() {
       mo.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [rawAnalyserRef, cleanAnalyserRef, activeSource]);
+  }, [rawAnalyserRef, cleanAnalyserRef, activeSource, useDedicatedHost, benchRunning, isActive]);
 
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();

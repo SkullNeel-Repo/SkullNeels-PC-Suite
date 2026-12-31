@@ -27,6 +27,7 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
   const isLight = Boolean(theme?.isLight);
 
   const {
+    audioStatus,
     autoVoiceRoute,
     virtualCableOutputs,
     voicemeeterRunning,
@@ -44,6 +45,8 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
   const hasCable = virtualCableOutputs.length > 0;
   const hasVoicemeeter = virtualCableOutputs.some((c) => /voicemeeter/i.test(String(c?.label || '')));
   const hasVbCable = virtualCableOutputs.some((c) => /\b(cable input|vb-?audio|vb-?cable|hi-fi cable)\b/i.test(String(c?.label || '')));
+  const bridgeOption = audioStatus?.guidance?.options?.find((o) => o.id === 'local_virtual_bridge');
+  const vbCableNeedsReboot = Boolean(bridgeOption?.vbCableInstalledOnDisk && !hasVbCable);
   const needsRescanAfterInstall = bridgeInstallState === 'ready' && !hasVoicemeeter;
 
   const shellCls = isLight
@@ -115,13 +118,17 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase border ${
                 hasVbCable
                   ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
-                  : 'bg-[var(--th-accent)]/15 text-[var(--th-accent)] border-[var(--th-accent)]/35'
+                  : vbCableNeedsReboot
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                    : 'bg-[var(--th-accent)]/15 text-[var(--th-accent)] border-[var(--th-accent)]/35'
               }`}>
-                {hasVbCable ? 'Detected · Direct Wire' : 'Recommended (Direct Wire)'}
+                {hasVbCable ? 'Detected · Direct Wire' : vbCableNeedsReboot ? 'Restart PC to Activate' : 'Recommended (Direct Wire)'}
               </span>
             </div>
             <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              Passive direct wire (<strong>CABLE Input → CABLE Output</strong>) — no mixer app needed, always active. Opens VB-Audio&apos;s official page; install it, then click Re-Scan Devices.
+              {vbCableNeedsReboot
+                ? 'VB-CABLE driver is installed on disk, but Windows has not activated CABLE Input / CABLE Output yet. Restart your PC once, then reopen Voice Studio.'
+                : <>Passive direct wire (<strong>CABLE Input → CABLE Output</strong>) — no mixer app needed, always active. Opens VB-Audio&apos;s official page; install it, then click Re-Scan Devices.</>}
             </p>
           </div>
           <button
@@ -129,7 +136,7 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
             onClick={openVbCableUrl}
             className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--th-accent)] text-slate-950 text-[12px] font-semibold cursor-pointer hover:opacity-95 transition-opacity"
           >
-            {hasVbCable ? 'VB-CABLE Portal (Reinstall)' : 'Get Recommended VB-CABLE'}
+            {hasVbCable ? 'VB-CABLE Portal (Reinstall)' : vbCableNeedsReboot ? 'VB-CABLE Portal (Help)' : 'Get Recommended VB-CABLE'}
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>

@@ -40,6 +40,7 @@ app.setPath('userData', userDataDir);
 const isElevatedLaunch = process.argv.includes('--as-admin');
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 app.commandLine.appendSwitch('disable-gpu-program-cache');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disk-cache-dir', path.join(userDataDir, isElevatedLaunch ? 'HttpCacheAdmin' : 'HttpCache'));
 
 const systemInfo = require('./engines/system-info');
@@ -1967,12 +1968,18 @@ function setupIpc() {
   ipcMain.handle('audio:saveWavFile', ipcValidator.guard('audio:saveWavFile', async (_e, payload) => {
     try {
       const buf = Buffer.from(payload.base64, 'base64');
-      if (buf.length < 44 || buf.length > 26_214_400) {
-        return { ok: false, error: 'Invalid WAV file size.' };
+      if (buf.length <= 44 || buf.length > 26_214_400) {
+        return { ok: false, error: 'WAV recording is empty or exceeds the 25 MB limit.' };
       }
       if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
         return { ok: false, error: 'Buffer is not a valid RIFF/WAVE file.' };
       }
+      const dataChunkSize = buf.readUInt32LE(40);
+      const byteRate = buf.readUInt32LE(28) || 96000;
+      if (dataChunkSize < 960 || buf.length < 44 + Math.min(dataChunkSize, 960)) {
+        return { ok: false, error: 'WAV recording contains no usable audio samples.' };
+      }
+      const durationSec = Math.round((dataChunkSize / byteRate) * 100) / 100;
       const safeName = payload.filename.endsWith('.wav') ? payload.filename : `${payload.filename}.wav`;
       const dialogOpts = {
         title: 'Export Voice Studio WAV',
@@ -1986,7 +1993,7 @@ function setupIpc() {
         return { ok: true, canceled: true, filePath: '' };
       }
       fs.writeFileSync(saveRes.filePath, buf);
-      return { ok: true, canceled: false, filePath: saveRes.filePath, bytes: buf.length };
+      return { ok: true, canceled: false, filePath: saveRes.filePath, bytes: buf.length, durationSec };
     } catch (err) {
       return { ok: false, error: err?.message || 'Could not save WAV file.' };
     }

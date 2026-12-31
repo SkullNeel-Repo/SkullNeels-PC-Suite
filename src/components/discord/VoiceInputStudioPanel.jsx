@@ -114,6 +114,7 @@ export default function VoiceInputStudioPanel() {
     ringHealth,
     resourceUsage,
     useDedicatedHost,
+    hostWavePreview,
     discordReadiness,
     validatingDiscord,
     validateDiscordVoice,
@@ -186,8 +187,65 @@ export default function VoiceInputStudioPanel() {
       g.stroke();
     };
 
-    if (!isActive || useDedicatedHost) {
+    if (!isActive) {
       drawIdle();
+      return undefined;
+    }
+
+    if (useDedicatedHost) {
+      if (!hostWavePreview?.clean?.length) {
+        drawIdle();
+        return undefined;
+      }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const width = canvas.clientWidth || 320;
+      const height = canvas.clientHeight || 56;
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      const g = canvas.getContext('2d');
+      if (!g) return undefined;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, width, height);
+      const accent = getComputedStyle(canvas).getPropertyValue('--th-accent').trim() || '#f97316';
+      const rawArr = hostWavePreview.raw || hostWavePreview.clean;
+      const cleanArr = hostWavePreview.clean;
+      if (prefs.vizMode === 'spectrum') {
+        const bars = Math.min(36, cleanArr.length);
+        const gap = 3;
+        const barW = Math.max(2, (width - gap * (bars - 1)) / bars);
+        for (let i = 0; i < bars; i += 1) {
+          const v = Math.min(1, Math.abs(cleanArr[i]) * 4.5);
+          const bh = Math.max(2, v * (height - 8));
+          g.fillStyle = bypassAll ? '#f59e0b' : accent;
+          g.globalAlpha = 0.25 + v * 0.75;
+          g.fillRect(i * (barW + gap), height - bh - 4, barW, bh);
+        }
+        g.globalAlpha = 1;
+      } else {
+        g.strokeStyle = isLight ? 'rgba(100,116,139,0.38)' : 'rgba(148,163,184,0.3)';
+        g.lineWidth = 1.25;
+        g.beginPath();
+        for (let i = 0; i < rawArr.length; i += 1) {
+          const x = (i / Math.max(1, rawArr.length - 1)) * width;
+          const y = height / 2 + rawArr[i] * (height * 0.44);
+          if (i === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+
+        g.strokeStyle = bypassAll ? '#f59e0b' : accent;
+        g.lineWidth = 2;
+        g.beginPath();
+        for (let i = 0; i < cleanArr.length; i += 1) {
+          const x = (i / Math.max(1, cleanArr.length - 1)) * width;
+          const y = height / 2 + cleanArr[i] * (height * 0.44);
+          if (i === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+      }
       return undefined;
     }
 
@@ -292,7 +350,7 @@ export default function VoiceInputStudioPanel() {
       mo.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [isActive, useDedicatedHost, isLight, prefs.vizMode, bypassAll, rawAnalyserRef, cleanAnalyserRef]);
+  }, [isActive, useDedicatedHost, hostWavePreview, isLight, prefs.vizMode, bypassAll, rawAnalyserRef, cleanAnalyserRef]);
 
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
   const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);

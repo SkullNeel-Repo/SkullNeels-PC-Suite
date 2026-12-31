@@ -181,6 +181,8 @@ function buildVoiceCompanionGuidance(gpuInfo = null, installedTools = {}) {
     tier: 'routing',
     worksOn: 'Already-installed Windows virtual audio endpoints',
     installed: Boolean(installedTools.vbCable),
+    vbCableInstalledOnDisk: Boolean(installedTools.vbCableInstalledOnDisk),
+    voicemeeterInstalledOnDisk: Boolean(installedTools.voicemeeterInstalledOnDisk),
     officialUrl: '',
     summary: installedTools.vbCable
       ? 'Local virtual audio endpoint detected — select it in Voice Input Studio Routing and match the paired output inside Discord → Voice & Video.'
@@ -260,6 +262,10 @@ function detectInstalledAudioCompanions(env = process.env, fsMod = fs) {
   const exists = (p) => {
     try { return Boolean(p && fsMod.existsSync(p)); } catch { return false; }
   };
+  const vbCableInstalledOnDisk =
+    exists(path.join(pf, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe')) ||
+    exists(path.join(pf86, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe'));
+  const voicemeeterInstalledOnDisk = Boolean(findVoicemeeterExePath(env, fsMod));
   return {
     nvidiaBroadcast: exists(path.join(pf, 'NVIDIA Corporation', 'NVIDIA Broadcast', 'NVIDIA Broadcast.exe')),
     amdNoiseSuppression: exists(path.join(pf, 'AMD', 'CNext', 'CNext', 'RadeonSoftware.exe')),
@@ -267,10 +273,9 @@ function detectInstalledAudioCompanions(env = process.env, fsMod = fs) {
       exists(path.join(pf, 'Intel', 'Intel Audio', 'IntelAudioService.exe')) ||
       exists(path.join(pf, 'Intel', 'Arc Control', 'ArcControl.exe')) ||
       exists(path.join(pf, 'Intel', 'Intel Graphics Software', 'IntelGraphicsSoftware.exe')),
-    vbCable:
-      exists(path.join(pf, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe')) ||
-      exists(path.join(pf86, 'VB', 'CABLE', 'VBCABLE_ControlPanel.exe')) ||
-      Boolean(findVoicemeeterExePath(env, fsMod))
+    vbCableInstalledOnDisk,
+    voicemeeterInstalledOnDisk,
+    vbCable: vbCableInstalledOnDisk || voicemeeterInstalledOnDisk
   };
 }
 

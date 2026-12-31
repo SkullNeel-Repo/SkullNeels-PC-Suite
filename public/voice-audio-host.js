@@ -703,6 +703,14 @@
       for (let i = 0; i < cleanBuf.length; i += 1) sClean += cleanBuf[i] * cleanBuf[i];
       const inputDb = SCALE_TO_DB(Math.sqrt(sRaw / rawBuf.length));
       const outputDb = SCALE_TO_DB(Math.sqrt(sClean / cleanBuf.length));
+      const wavePreview = new Array(48);
+      const rawWavePreview = new Array(48);
+      const rawStep = rawBuf.length / 48;
+      const cleanStep = cleanBuf.length / 48;
+      for (let i = 0; i < 48; i += 1) {
+        rawWavePreview[i] = Math.round(rawBuf[Math.floor(i * rawStep)] * 1000) / 1000;
+        wavePreview[i] = Math.round(cleanBuf[Math.floor(i * cleanStep)] * 1000) / 1000;
+      }
       send({
         type: 'meters',
         inputDb,
@@ -711,6 +719,8 @@
         gateOpen: vadValue >= 0.45 || inputDb >= (currentCfg?.gateThresholdDb ?? -60),
         speakerMatchPct,
         speakerMatched,
+        rawWavePreview,
+        wavePreview,
         workletStats
       });
     }, 100);
@@ -805,6 +815,13 @@
         ctx = new AudioContext({ latencyHint: 'interactive' });
       }
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') {
+        send({
+          type: 'error',
+          name: 'AudioContextSuspended',
+          message: `Audio engine stayed ${ctx.state} in hidden host — click Start Auto Studio again.`
+        });
+      }
 
       const source = ctx.createMediaStreamSource(stream);
       rawAnalyser = ctx.createAnalyser();
@@ -903,7 +920,13 @@
           const copy = wasmBytes.slice(0);
           rnnoiseNode.port.postMessage({ type: 'init', wasmBytes: copy }, [copy]);
         }
-      } catch {}
+      } catch (workletErr) {
+        send({
+          type: 'error',
+          name: 'RnnoiseWorkletError',
+          message: workletErr?.message || 'Could not load RNNoise AudioWorklet — running direct pass-through.'
+        });
+      }
 
       source.connect(hp);
       hp.connect(hum50);
@@ -950,22 +973,40 @@
                   campplusBusy = true;
                   campplusReqId += 1;
                   const pcmCopy = new Float32Array(rawPcm);
-                  campplusPendingEnroll = { requestId: campplusReqId, sampleRate: ctx.sampleRate, pcmBuf: rawPcm.buffer };
+                  const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
+                  campplusPendingEnroll = { requestId: campplusReqId, sampleRate: ctx.sampleRate, pcmBuf: rawBufAligned };
                   try {
                     campplusWorker.postMessage({ type: 'extract', requestId: campplusReqId, samples: pcmCopy, sampleRate: ctx.sampleRate }, [pcmCopy.buffer]);
                   } catch {
                     campplusBusy = false;
                     campplusPendingEnroll = null;
-                    send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawPcm.buffer });
+                    send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawBufAligned });
                   }
                 } else {
-                  send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawPcm.buffer });
+                  const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
+                  send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawBufAligned });
                 }
               } else if (activeCapture.done >= 2) {
                 const rawPcm = concatChunks(activeCapture.raw);
                 const cleanPcm = concatChunks(activeCapture.clean);
                 activeCapture = null;
-                send({ type: 'capture_ab_done', sampleRate: ctx.sampleRate, rawPcm: rawPcm.buffer, cleanPcm: cleanPcm.buffer });
+                let rawPeak = 0;
+                for (let i = 0; i < rawPcm.length; i += 1) {
+                  const a = Math.abs(rawPcm[i]);
+                  if (a > rawPeak) rawPeak = a;
+                }
+                const rawPeakDb = SCALE_TO_DB(rawPeak);
+                const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
+                const cleanBufAligned = cleanPcm.buffer.slice(cleanPcm.byteOffset, cleanPcm.byteOffset + cleanPcm.byteLength);
+                send({
+                  type: 'capture_ab_done',
+                  sampleRate: ctx.sampleRate,
+                  rawPcm: rawBufAligned,
+                  cleanPcm: cleanBufAligned,
+                  rawSampleCount: rawPcm.length,
+                  cleanSampleCount: cleanPcm.length,
+                  rawPeakDb
+                });
               }
             }
           };
@@ -976,7 +1017,15 @@
         cleanCap = mkCap('clean');
         source.connect(rawCap);
         cleanAnalyser.connect(cleanCap);
-      } catch {}
+      } catch (capErr) {
+        rawCap = null;
+        cleanCap = null;
+        send({
+          type: 'capture_failed',
+          purpose: 'ab',
+          message: capErr?.message || 'Lossless PCM capture worklet failed to load.'
+        });
+      }
 
       applyConfig(currentCfg);
       void syncNeuralWorkers(false);
