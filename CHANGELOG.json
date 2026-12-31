@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.11",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.11 — Maintenance & Feature Release",
+      "changes": [
+        "Wire live DPDFNet2 48 kHz ONNX denoiser and CAM++ 16 kHz neural speaker verification workers with seamless RNNoise/local fallback and hot-reload"
+      ],
+      "fixes": [
+        "Allow local blob/mediastream media playback in index.html CSP to fix 0:00/0:00 disabled players",
+        "Enable autoplay-policy for hidden audio host, decode Electron IPC float32 PCM safely, reject empty header-only WAV exports, report addModule/suspend errors, add visible-only live waveform preview, and surface VB-CABLE reboot-pending status"
+      ]
+    },
+    {
       "version": "2.8.10",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.10 — Maintenance & Feature Release",
