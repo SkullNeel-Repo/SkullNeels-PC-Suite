@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.13",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.13 — Maintenance & Feature Release",
+      "changes": [
+        "Voice Studio v2.8.13: Replaced Q=0.001 inactive hum notches with flat peaking gain=0 no-ops (eliminates >15 dB vocal-band dip at 250 Hz), closed default/communications monitor Feedback-Loop Guard hole, isolated browser fallback monitoring onto dedicated setSinkId <audio>, raised pcm-capture-worklet cap to 192 kHz (2.88M samples), scaled CAM++ rolling ring buffer dynamically across 8-192 kHz, preserved full native 1024-bin FFT rumble resolution (23.4 Hz @ 48 kHz), reused active headset sink on Hear Raw/Cleaned flips, cleared stale monitor sink vars on stop, formatted live kHz WAV status text, made 2.5s host ready timeout fail honestly, and added end-to-end Web Audio graph regression tests."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.8.12",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.12 — Maintenance & Feature Release",
