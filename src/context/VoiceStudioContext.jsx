@@ -16,6 +16,7 @@ import {
   matchReconnectMic,
   checkSampleRateMismatch,
   isVirtualCableLabel,
+  isValidMonitorOutputLabel,
   dbToGain,
   rmsToDb,
   computeGateTargetGain,
@@ -29,6 +30,8 @@ import {
 import {
   resolveAutoVoiceRoute,
   pickPreferredBridgeOutput,
+  getCleanMonitorOutputs,
+  pickPreferredMonitorOutput,
   getDiscordPairForBridgeOutput,
   isValidVirtualBridgeOutputLabel,
   isVirtualLoopbackMicLabel,
@@ -114,7 +117,9 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [muted, setMuted] = useState(false);
   const [bypassAll, setBypassAll] = useState(false);
   const [reconnectState, setReconnectState] = useState('idle'); // 'idle' | 'waiting' | 'reconnecting'
-  const [listenMode, setListenMode] = useState('off'); // 'off' | 'raw' | 'clean'
+  const [listenMode, setListenModeRaw] = useState('off'); // 'off' | 'raw' | 'clean'
+  const [monitorStatus, setMonitorStatus] = useState('idle'); // 'idle' | 'active' | 'blocked' | 'error'
+  const [monitorNote, setMonitorNote] = useState('');
   const [bridgeStatus, setBridgeStatus] = useState('idle'); // 'idle' | 'active' | 'unsupported' | 'error'
   const [bridgeNote, setBridgeNote] = useState('');
   const [rnnoiseReady, setRnnoiseReady] = useState(false);
@@ -230,6 +235,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const cleanSampleUrlRef = useRef('');
   const rawWavBufRef = useRef(null);
   const cleanWavBufRef = useRef(null);
+  const hostSpectrogramRef = useRef({ rawBins: null, cleanBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 });
   const useDedicatedHost = typeof navigator !== 'undefined'
     && /Electron/i.test(navigator.userAgent || '')
     && typeof window !== 'undefined'
@@ -577,6 +583,9 @@ export function VoiceStudioProvider({ children, onLog }) {
         setIsActive(false);
         setMuted(false);
         setBridgeStatus('idle');
+        setMonitorStatus('idle');
+        setMonitorNote('');
+        hostSpectrogramRef.current = { rawBins: null, cleanBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 };
         setInputDb(-90);
         setOutputDb(-90);
         setGateOpen(false);
@@ -605,6 +614,17 @@ export function VoiceStudioProvider({ children, onLog }) {
       } else if (ev.type === 'bridge_status') {
         setBridgeStatus(ev.bridgeStatus || 'idle');
         setBridgeNote(ev.bridgeNote || '');
+      } else if (ev.type === 'monitor_status') {
+        setMonitorStatus(ev.monitorStatus || 'idle');
+        setMonitorNote(ev.monitorNote || '');
+      } else if (ev.type === 'spectrogram' && ev.rawBins && ev.cleanBins) {
+        hostSpectrogramRef.current = {
+          rawBins: ev.rawBins instanceof Uint8Array ? ev.rawBins : new Uint8Array(ev.rawBins),
+          cleanBins: ev.cleanBins instanceof Uint8Array ? ev.cleanBins : new Uint8Array(ev.cleanBins),
+          sampleRate: Number(ev.sampleRate) || 48000,
+          bypassAll: Boolean(ev.bypassAll),
+          updatedAt: Date.now()
+        };
       } else if (ev.type === 'hum_detected' && Array.isArray(ev.hz)) {
         setHumDetectedHz(ev.hz);
       } else if (ev.type === 'meters') {
@@ -896,6 +916,15 @@ export function VoiceStudioProvider({ children, onLog }) {
             next = { ...next, selectedOutputId: cable.deviceId };
           }
         }
+        // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge!)
+        const selectedMon = outs.find((o) => o.deviceId === next.monitorOutputId);
+        const needsMonPick = !selectedMon || !isValidMonitorOutputLabel(selectedMon.label);
+        if (needsMonPick) {
+          const hp = pickPreferredMonitorOutput(outs);
+          if (hp && hp.deviceId && next.monitorOutputId !== hp.deviceId) {
+            next = { ...next, monitorOutputId: hp.deviceId };
+          }
+        }
         return next;
       });
 
@@ -943,6 +972,11 @@ export function VoiceStudioProvider({ children, onLog }) {
 
   const virtualCableOutputs = useMemo(
     () => outputDevices.filter((o) => isVirtualCableLabel(o.label)),
+    [outputDevices]
+  );
+
+  const monitorDevices = useMemo(
+    () => getCleanMonitorOutputs(outputDevices),
     [outputDevices]
   );
 
@@ -1021,9 +1055,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       leakCancelMode,
       autoLevelOn: prefs.autoLevelOn,
       toneGuardOn: prefs.toneGuardOn,
-      bridgeActive: bridgeStatus === 'active'
+      bridgeActive: bridgeStatus === 'active',
+      nativeSampleRate: liveRateHz || 48000
     }),
-    [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, prefs.humFilterOn, humDetectedHz, leakCancelMode, prefs.autoLevelOn, prefs.toneGuardOn, bridgeStatus]
+    [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, prefs.humFilterOn, humDetectedHz, leakCancelMode, prefs.autoLevelOn, prefs.toneGuardOn, bridgeStatus, liveRateHz]
   );
 
   // Explicit microphone selection (respects manual override vs automatic vendor GPU priority)
@@ -1535,6 +1570,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     setMuted(false);
     setBypassAll(false);
     setBridgeStatus('idle');
+    setMonitorStatus('idle');
+    setMonitorNote('');
+    hostSpectrogramRef.current = { rawBins: null, cleanBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 };
     setLiveRateHz(null);
     setTrackRateHz(null);
     setLiveLatencyMs(null);
@@ -1593,6 +1631,8 @@ export function VoiceStudioProvider({ children, onLog }) {
         : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
       const outObj = outputDevices.find((o) => o.deviceId === curPrefs.selectedOutputId);
       const validOut = outObj && isValidVirtualBridgeOutputLabel(outObj.label) ? outObj : pickPreferredBridgeOutput(outputDevices);
+      const monObj = outputDevices.find((o) => o.deviceId === curPrefs.monitorOutputId);
+      const validMon = monObj && isValidMonitorOutputLabel(monObj.label) ? monObj : pickPreferredMonitorOutput(outputDevices);
       const res = await window.electronAPI.sendAudioHostCommand({
         type: 'start',
         config: {
@@ -1600,9 +1640,11 @@ export function VoiceStudioProvider({ children, onLog }) {
           deviceId: targetDeviceId || '',
           outputId: validOut?.deviceId || '',
           outputLabel: stripChromiumDevicePrefix(validOut?.label || ''),
+          monitorOutputId: validMon?.deviceId || '',
+          monitorOutputLabel: stripChromiumDevicePrefix(validMon?.label || ''),
           muted: false,
           bypassAll: Boolean(liveSettingsRef.current.bypassAll),
-          listenMode: curListen,
+          listenMode: opts?.overrideListenMode || curListen,
           rnnoiseEnabled: effectiveWorkletDenoise,
           tseStrictness: activeVoiceprintRef.current ? (curPrefs.tseStrictness || 'strict') : 'off',
           voiceprintVector: activeVoiceprintRef.current?.vector || null,
@@ -1621,7 +1663,6 @@ export function VoiceStudioProvider({ children, onLog }) {
         echoCancellation: curPrefs.echoCancel,
         autoGainControl: curPrefs.autoGain,
         channelCount: 1,
-        sampleRate: 48000,
         latency: 0.01
       };
       if (targetDeviceId) {
@@ -1690,7 +1731,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       const profileCfg = RING_BUFFER_PROFILES.find((p) => p.id === curPrefs.latencyProfile) || RING_BUFFER_PROFILES[1];
       let ctx;
       try {
-        ctx = new AudioCtx({ latencyHint: profileCfg.latencyHint, sampleRate: 48000 });
+        ctx = new AudioCtx({ latencyHint: profileCfg.latencyHint });
       } catch {
         ctx = new AudioCtx({ latencyHint: 'interactive' });
       }
@@ -2234,6 +2275,54 @@ export function VoiceStudioProvider({ children, onLog }) {
   const toggleBypassAll = useCallback(() => {
     setBypassAll((prev) => !prev);
   }, []);
+
+  const setMonitorOutput = useCallback((deviceId) => {
+    const found = monitorDevices.find((d) => d.deviceId === deviceId);
+    const nextId = found ? found.deviceId : '';
+    const nextLabel = found ? found.displayLabel : '';
+    updatePrefs({ monitorOutputId: nextId });
+    if (useDedicatedHost && isActive && listenMode !== 'off') {
+      window.electronAPI?.sendAudioHostCommand?.({
+        type: 'monitor',
+        mode: listenMode,
+        outputId: nextId,
+        outputLabel: nextLabel
+      })?.catch?.(() => {});
+    }
+  }, [monitorDevices, updatePrefs, useDedicatedHost, isActive, listenMode]);
+
+  const setListenMode = useCallback((mode) => {
+    const nextMode = mode === 'raw' || mode === 'clean' ? mode : 'off';
+    setListenModeRaw(nextMode);
+    if (nextMode === 'off') {
+      setMonitorStatus('idle');
+      setMonitorNote('');
+      if (useDedicatedHost && isActive) {
+        window.electronAPI?.sendAudioHostCommand?.({ type: 'monitor', mode: 'off', outputId: '', outputLabel: '' })?.catch?.(() => {});
+      }
+      return;
+    }
+    const chosen = monitorDevices.find((d) => d.deviceId === liveSettingsRef.current.prefs.monitorOutputId) || monitorDevices[0] || null;
+    if (useDedicatedHost) {
+      if (!isActive) {
+        startSessionRef.current?.({ overrideListenMode: nextMode });
+        return;
+      }
+      window.electronAPI?.sendAudioHostCommand?.({
+        type: 'monitor',
+        mode: nextMode,
+        outputId: chosen?.deviceId || '',
+        outputLabel: chosen?.displayLabel || ''
+      })?.catch?.(() => {});
+    } else if (!isActive) {
+      startSessionRef.current?.({ overrideListenMode: nextMode });
+    }
+  }, [monitorDevices, useDedicatedHost, isActive]);
+
+  const setSpectrogramVisible = useCallback((enabled) => {
+    if (!useDedicatedHost) return;
+    window.electronAPI?.sendAudioHostCommand?.({ type: 'want_spectrogram', enabled: Boolean(enabled) })?.catch?.(() => {});
+  }, [useDedicatedHost]);
 
   // Listen to safe OS-level global shortcuts from Electron main process
   useEffect(() => {
@@ -2987,6 +3076,12 @@ export function VoiceStudioProvider({ children, onLog }) {
     toggleBypassAll,
     listenMode,
     setListenMode,
+    monitorDevices,
+    monitorStatus,
+    monitorNote,
+    setMonitorOutput,
+    hostSpectrogramRef,
+    setSpectrogramVisible,
     bridgeStatus,
     bridgeNote,
     inputDb,
@@ -3119,6 +3214,12 @@ export function VoiceStudioProvider({ children, onLog }) {
     toggleMute,
     toggleBypassAll,
     listenMode,
+    setListenMode,
+    monitorDevices,
+    monitorStatus,
+    monitorNote,
+    setMonitorOutput,
+    setSpectrogramVisible,
     bridgeStatus,
     bridgeNote,
     inputDb,

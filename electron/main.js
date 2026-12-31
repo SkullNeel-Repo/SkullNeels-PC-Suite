@@ -377,7 +377,9 @@ function syncVisualSleep() {
   lastVisualSleep = state;
   try {
     if (voiceAudioHost?.isHostAlive?.()) {
-      voiceAudioHost.sendCommand({ type: 'want_meters', enabled: Boolean(state.winVisible && !state.sleeping) });
+      const visible = Boolean(state.winVisible && !state.sleeping);
+      voiceAudioHost.sendCommand({ type: 'want_meters', enabled: visible });
+      if (!visible) voiceAudioHost.sendCommand({ type: 'want_spectrogram', enabled: false });
     }
   } catch {}
   try {

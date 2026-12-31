@@ -17,27 +17,28 @@
  */
 
 const FRAME_SIZE = 480; // 10.0 ms @ 48 kHz (required by RNNoise)
-const BUF_SIZE = 4096; // Power of 2 (>= 8.5x FRAME_SIZE)
+const INTERNAL_SR = 48000;
+const BUF_SIZE = 8192; // Power of 2 (headroom for 8 kHz -> 48 kHz -> 192 kHz streaming resample)
 const BUF_MASK = BUF_SIZE - 1;
 const SCALE_TO_INT16 = 32768.0;
 const SCALE_FROM_INT16 = 1.0 / 32768.0;
-const QUANTUM_BUDGET_US = (128 / 48000) * 1000000; // 2666.7 us per 128-sample render quantum
 const SOFT_KNEE_START = 0.66834392; // -3.5 dBFS transparent knee
 const TRUE_PEAK_CEILING = 0.89125094; // -1.0 dBFS inter-sample true-peak ceiling (Discord Opus safe)
-const CLARITY_LPF_ALPHA = 0.37; // ~3.5 kHz split-band clarity restore @ 48 kHz (VAD-gated anti-hiss)
-const LOW_LPF_ALPHA = 0.031; // ~240 Hz 1-pole low-band tracker @ 48 kHz (chest fundamental warmth)
+// Internal DSP runs at exact 48 kHz regardless of native mic sample rate (8–192 kHz)
+const CLARITY_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 3500) / INTERNAL_SR);
+const LOW_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 240) / INTERNAL_SR);
 const LEVELER_TARGET_RMS = 0.1585; // -16 dBFS target vocal level
 const LEVELER_MIN_GAIN = 0.75; // -2.5 dB max cut (prevents bass pumping)
 const LEVELER_MAX_GAIN = 1.45; // +3.2 dB max boost (keeps natural dynamics)
 const VAD_HANG_FRAMES = 18; // 180 ms hold @ 10 ms/frame — eliminates mid-word chop & breathing tails
-const MAX_ACTIVE_VOWEL_MIX = 0.72; // Cap denoising on active vowels so natural timbre stays intact
+const MAX_ACTIVE_VOWEL_MIX = 0.88; // Stronger natural cleanup while phase alignment keeps timbre intact
 const GAIN_SMOOTH_ALPHA = 0.015; // ~1.4 ms sample-accurate gain glide (zero slider zipper noise)
 const DRIFT_DEADBAND_SAMPLES = 240; // ±5 ms fill deadband before engaging micro rate nudging
 const DRIFT_MAX_RATE_DELTA = 0.002; // ±2000 ppm (< 0.035 semitones, inaudible pitch shift)
 const DRIFT_KP = 0.0000018; // Proportional gain (samples -> rate delta)
 const GATE_CLOSED_FLOOR = 0.15; // -16 dB soft floor when user explicitly enables Noise Gate
-const DEESS_LPF_ALPHA = 0.52; // ~5.5 kHz split-band boundary @ 48 kHz for dynamic sibilance detector
-const PLOSIVE_LPF_ALPHA = 0.0175; // ~135 Hz split-band boundary @ 48 kHz for P/B air pop detector
+const DEESS_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 5500) / INTERNAL_SR);
+const PLOSIVE_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 135) / INTERNAL_SR);
 const SPEAKER_BALANCED_FLOOR = 0.1778; // -15 dB on non-enrolled voices (Balanced Room)
 const SPEAKER_STRICT_FLOOR = 0.0251; // -32 dB on non-enrolled voices (Strict Only-Me)
 const SPEAKER_FAIL_OPEN_SEC = 1.5; // Never permanently mute user if matcher worker pauses
@@ -114,16 +115,28 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.lastDeEssCutDb = 0;
     this.lastPlosiveCutDb = 0;
     this.lastDeReverbCutDb = 0;
-    this.strength = 0.85;
+    this.strength = 0.90;
     this.toneGuardOn = true;
-    this.tonePreserve = 0.72;
+    this.tonePreserve = 0.35;
     this.outputGain = 1.0;
     this.smoothedGain = 1.0;
-    this.smoothedMix = 0.85;
-    this.prevSmoothedMix = 0.85;
+    this.smoothedMix = 0.90;
+    this.prevSmoothedMix = 0.90;
+    // Universal native sample-rate streaming resampler (8 kHz -> 192 kHz <-> internal 48 kHz)
+    const rawSr = typeof sampleRate === 'number' && Number.isFinite(sampleRate) && sampleRate >= 8000
+      ? Math.min(192000, Math.round(sampleRate))
+      : INTERNAL_SR;
+    this.nativeRate = rawSr;
+    this.resamplingActive = Math.abs(rawSr - INTERNAL_SR) > 50;
+    this.inStep = rawSr / INTERNAL_SR; // native samples per 1 internal 48 kHz sample
+    this.outBaseStep = INTERNAL_SR / rawSr; // internal 48 kHz samples per 1 native output sample
+    this.inResampPos = 0;
+    this.inPrevSample = 0;
+    this.lastNoiseCutDb = 0;
     this.profileKey = 'balanced';
     this.prefillSamples = LATENCY_PROFILES.balanced.prefillSamples;
     this.maxQueuedSamples = LATENCY_PROFILES.balanced.maxQueuedSamples;
+    this._applyProfile('balanced');
 
     this.wasmExports = null;
     this.memory = null;
@@ -332,6 +345,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.prevFinalOut = 0;
     this.speakerGain = 1.0;
     this.speakerTargetGain = 1.0;
+    this.inResampPos = 0;
+    this.inPrevSample = 0;
     this.neuralOutRead = this.neuralOutWrite;
     this.neuralOutCount = 0;
     this.neuralActiveNow = false;
@@ -339,10 +354,20 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
 
   _applyProfile(key) {
     const prof = LATENCY_PROFILES[key] || LATENCY_PROFILES.balanced;
-    if (this.profileKey === key && this.prefillSamples === prof.prefillSamples) return;
-    this.profileKey = LATENCY_PROFILES[key] ? key : 'balanced';
-    this.prefillSamples = prof.prefillSamples;
-    this.maxQueuedSamples = prof.maxQueuedSamples;
+    const nextKey = LATENCY_PROFILES[key] ? key : 'balanced';
+    // At low sample rates (< 38.4 kHz, e.g. 8–32 kHz), one 128-sample native quantum exceeds
+    // 160–768 internal 48 kHz samples; guarantee headroom so ring never starves into underruns.
+    const needsExtraHeadroom = this.outBaseStep > 1.25;
+    const targetPrefill = needsExtraHeadroom
+      ? Math.min(BUF_SIZE - FRAME_SIZE * 4, Math.max(prof.prefillSamples, Math.ceil(128 * this.outBaseStep) + FRAME_SIZE * 2))
+      : prof.prefillSamples;
+    const targetMaxQueued = needsExtraHeadroom
+      ? Math.min(BUF_SIZE - FRAME_SIZE, Math.max(prof.maxQueuedSamples, targetPrefill + FRAME_SIZE * 3))
+      : prof.maxQueuedSamples;
+    if (this.profileKey === nextKey && this.prefillSamples === targetPrefill && this.maxQueuedSamples === targetMaxQueued) return;
+    this.profileKey = nextKey;
+    this.prefillSamples = targetPrefill;
+    this.maxQueuedSamples = targetMaxQueued;
     if (this.outCount > this.maxQueuedSamples) {
       const drop = Math.floor((this.outCount - this.prefillSamples) / FRAME_SIZE) * FRAME_SIZE;
       if (drop > 0) {
@@ -499,10 +524,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const isSpeechActive = vad >= 0.45 || this.vadHangRemaining > 0;
 
     // VAD-guided adaptive wet/dry mix (phase-aligned to prevDryFrame — ZERO comb filtering!)
+    // Tighter speech retention (max ~15% raw bleed at default tonePreserve=0.35) gives clear, natural cleanup.
     let targetMix = this.strength;
     if (this.toneGuardOn && this.tonePreserve > 0.001) {
       const speechFactor = isSpeechActive ? Math.max(0.55, Math.min(1, (vad - 0.15) / 0.45)) : 0;
-      const maxRetain = this.tonePreserve * 0.44;
+      const maxRetain = this.tonePreserve * 0.35;
       targetMix = this.strength * (1.0 - maxRetain * speechFactor);
       if (isSpeechActive && targetMix > MAX_ACTIVE_VOWEL_MIX) {
         targetMix = MAX_ACTIVE_VOWEL_MIX;
@@ -713,6 +739,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
 
     // Update speech-only smart auto-leveler & honest tone score during active speech frames
     const wetRms = Math.sqrt(wetSq / FRAME_SIZE);
+    if (hasPrev && dryRms > 0.0001) {
+      const cutDb = 20 * Math.log10(Math.max(0.00001, wetRms) / dryRms);
+      this.lastNoiseCutDb = Math.round(Math.max(-45, Math.min(12, cutDb)) * 10) / 10;
+    }
     // Very smooth speech-only leveling so low-end bass never pumps during gain changes
     if (this.autoLevelOn && dryRms >= 0.01 && vad >= 0.5) {
       const desired = Math.max(LEVELER_MIN_GAIN, Math.min(LEVELER_MAX_GAIN, LEVELER_TARGET_RMS / (wetRms + 1e-6)));
@@ -782,14 +812,42 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const outBuf = this.outBuf;
     const n = input.length;
 
-    // 1. Write incoming render quantum into power-of-2 input FIFO
+    // 1. Write incoming render quantum into power-of-2 48 kHz input FIFO (streaming resample when nativeRate !== 48 kHz)
     let inWr = this.inWrite;
-    for (let i = 0; i < n; i += 1) {
-      inBuf[inWr] = input[i];
-      inWr = (inWr + 1) & BUF_MASK;
+    if (!this.resamplingActive) {
+      for (let i = 0; i < n; i += 1) {
+        const s = Number.isFinite(input[i]) ? input[i] : 0;
+        inBuf[inWr] = s;
+        inWr = (inWr + 1) & BUF_MASK;
+      }
+      this.inCount += n;
+    } else {
+      const step = this.inStep;
+      let pos = this.inResampPos;
+      let prev = this.inPrevSample;
+      let written = 0;
+      while (pos < n) {
+        const idx = pos | 0;
+        const frac = pos - idx;
+        let s;
+        if (idx === 0) {
+          const cur0 = Number.isFinite(input[0]) ? input[0] : 0;
+          s = prev + (cur0 - prev) * frac;
+        } else {
+          const s0 = Number.isFinite(input[idx - 1]) ? input[idx - 1] : 0;
+          const s1 = idx < n && Number.isFinite(input[idx]) ? input[idx] : s0;
+          s = s0 + (s1 - s0) * frac;
+        }
+        inBuf[inWr] = s;
+        inWr = (inWr + 1) & BUF_MASK;
+        written += 1;
+        pos += step;
+      }
+      this.inResampPos = pos - n;
+      this.inPrevSample = n > 0 && Number.isFinite(input[n - 1]) ? input[n - 1] : prev;
+      this.inCount += written;
     }
     this.inWrite = inWr;
-    this.inCount += n;
 
     // 2. Frame-aligned overrun guard (never break 480-sample RNNoise phase alignment)
     if (this.inCount > this.maxQueuedSamples) {
@@ -842,10 +900,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.driftRate += (targetRate - this.driftRate) * 0.05;
     }
 
-    const neededSamples = n * this.driftRate + 2;
+    const outStep = this.outBaseStep * this.driftRate;
+    const neededSamples = n * outStep + 2;
     if (this.primed && this.outCount >= neededSamples) {
       let rdPos = this.outReadPos;
-      const step = this.driftRate;
       for (let i = 0; i < n; i += 1) {
         const i0 = rdPos | 0;
         const i1 = (i0 + 1) & BUF_MASK;
@@ -857,11 +915,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
           this.fadeInRemaining -= 1;
         }
         output[i] = s;
-        rdPos += step;
+        rdPos += outStep;
         if (rdPos >= BUF_SIZE) rdPos -= BUF_SIZE;
       }
       this.outReadPos = rdPos;
-      this.outCount -= n * step;
+      this.outCount -= n * outStep;
       if (this.outCount < 0) this.outCount = 0;
       this.lastOutSample = output[n - 1];
     } else if (!this.primed) {
@@ -908,10 +966,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     if (now - this.lastStatsReportAt >= 1.0) {
       this.lastStatsReportAt = now;
       const avgUs = this.procCount > 0 ? this.procUsSum / this.procCount : 0;
-      const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
+      const budgetUs = (128 / this.nativeRate) * 1000000;
       const totalQueued = this.inCount + this.outCount;
-      const queueDelayMs = (totalQueued / sr) * 1000;
-      const bufferFillMs = (this.outCount / sr) * 1000;
+      const queueDelayMs = (totalQueued / INTERNAL_SR) * 1000;
+      const bufferFillMs = (this.outCount / INTERNAL_SR) * 1000;
       const ringFillPct = Math.min(100, Math.round((totalQueued / (this.maxQueuedSamples * 2)) * 100));
       const driftPpm = Math.round((this.driftRate - 1.0) * 1_000_000);
       const peakDbfs = this.peakOut > 0.00001 ? Math.max(-90, Math.min(0, Math.round(20 * Math.log10(this.peakOut) * 10) / 10)) : -90;
@@ -924,7 +982,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         type: 'stats',
         processUsAvg: Math.round(avgUs),
         processUsPeak: Math.round(this.procUsPeak),
-        budgetPct: Math.min(100, Math.round((avgUs / QUANTUM_BUDGET_US) * 1000) / 10),
+        budgetPct: Math.min(100, Math.round((avgUs / budgetUs) * 1000) / 10),
         queueDelayMs: Math.round(queueDelayMs * 10) / 10,
         bufferFillMs: Math.round(bufferFillMs * 10) / 10,
         driftPpm,
@@ -934,6 +992,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         clipCount: this.clipCount,
         noiseFloorDb,
         snrDb,
+        noiseCutDb: this.lastNoiseCutDb,
+        nativeSampleRate: this.nativeRate,
+        internalSampleRate: INTERNAL_SR,
+        resamplingActive: this.resamplingActive,
         deEssCutDb: this.lastDeEssCutDb,
         plosiveCutDb: this.lastPlosiveCutDb,
         deReverbCutDb: this.lastDeReverbCutDb,

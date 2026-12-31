@@ -36,18 +36,26 @@
   let rawHumAnalyser = null;
   let cleanAnalyser = null;
   let bridgeDest = null;
+  let monitorDest = null;
   let rawCap = null;
   let cleanCap = null;
   let meterTimer = 0;
+  let specTimer = 0;
   let wasmBytes = null;
   let currentCfg = null;
   let wantMeters = false;
+  let wantSpectrogram = false;
   let activeCapture = null;
   let vadValue = 0;
   let workletStats = null;
   let rnnoiseReady = false;
   let bridgeStatus = 'idle';
   let bridgeNote = '';
+  let activeBridgeSinkId = '';
+  let monitorStatus = 'idle';
+  let monitorNote = '';
+  let activeMonitorSinkId = '';
+  let activeMonitorLabel = '';
   let humTicks = 0;
   let speakerTicks = 0;
   let speakerMatchPct = null;
@@ -75,6 +83,8 @@
   let activeHumHz = [];
 
   const bridgeAudio = document.getElementById('bridgeOut');
+  const monitorAudio = document.getElementById('monitorOut');
+  const VIRTUAL_BRIDGE_RE = /\b(cable input|vb-audio|vb cable|voicemeeter|virtual audio|aux input|hi-fi cable)\b/i;
 
   function emitNeuralStatus() {
     const hasNeuralVp = Array.isArray(currentCfg?.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length >= 32;
@@ -498,8 +508,9 @@
     if (muteGain) muteGain.gain.setTargetAtTime(currentCfg.muted ? 0 : 1, t, 0.012);
     if (rawMonitorGain && cleanMonitorGain) {
       const mode = currentCfg.listenMode || 'off';
-      rawMonitorGain.gain.setTargetAtTime(mode === 'raw' && !currentCfg.muted ? 0.85 : 0, t, 0.02);
-      cleanMonitorGain.gain.setTargetAtTime(mode === 'clean' && !currentCfg.muted ? 0.85 : 0, t, 0.02);
+      const allowMon = monitorStatus === 'active' && !currentCfg.muted;
+      rawMonitorGain.gain.setTargetAtTime(allowMon && mode === 'raw' ? 0.85 : 0, t, 0.02);
+      cleanMonitorGain.gain.setTargetAtTime(allowMon && mode === 'clean' ? 0.85 : 0, t, 0.02);
     }
 
     if (rnnoiseNode) {
@@ -546,6 +557,7 @@
       if (bridgeAudio) {
         try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
       }
+      activeBridgeSinkId = '';
       bridgeStatus = 'idle';
       bridgeNote = '';
       send({ type: 'bridge_status', bridgeStatus, bridgeNote });
@@ -559,13 +571,123 @@
       bridgeAudio.muted = false;
       bridgeAudio.volume = 1.0;
       await bridgeAudio.play();
+      activeBridgeSinkId = sinkId;
       bridgeStatus = 'active';
-      bridgeNote = `Streaming 48 kHz dual-mono → "${sinkLabel || 'Virtual Bridge'}".`;
+      bridgeNote = `Streaming ${ctx ? (ctx.sampleRate / 1000).toFixed(ctx.sampleRate % 1000 === 0 ? 0 : 1) : '48'} kHz dual-mono → "${sinkLabel || 'Virtual Bridge'}".`;
+      // Hard Feedback-Loop Guard: if monitor was somehow pointing at the same sink, cut monitor immediately.
+      if (activeMonitorSinkId && activeMonitorSinkId === sinkId) {
+        await applyMonitorOutput('off', '', '');
+      }
     } catch (err) {
+      activeBridgeSinkId = '';
       bridgeStatus = 'error';
       bridgeNote = err?.message || 'Could not route audio to virtual bridge.';
     }
     send({ type: 'bridge_status', bridgeStatus, bridgeNote });
+  }
+
+  async function applyMonitorOutput(mode, sinkId, sinkLabel) {
+    const cleanMode = mode === 'raw' || mode === 'clean' ? mode : 'off';
+    const nextSink = typeof sinkId === 'string' ? sinkId : activeMonitorSinkId;
+    const nextLabel = typeof sinkLabel === 'string' && sinkLabel ? sinkLabel : activeMonitorLabel;
+    if (cleanMode === 'off') {
+      if (rawMonitorGain && ctx) rawMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
+      if (cleanMonitorGain && ctx) cleanMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
+      if (monitorAudio) {
+        try { monitorAudio.pause(); monitorAudio.srcObject = null; } catch {}
+      }
+      monitorStatus = 'idle';
+      monitorNote = '';
+      send({ type: 'monitor_status', monitorStatus, monitorNote });
+      return;
+    }
+    // Hard Feedback-Loop Guard: NEVER route Hear Raw / Hear Cleaned into a virtual cable or bridge sink!
+    if (!nextSink || (activeBridgeSinkId && nextSink === activeBridgeSinkId) || VIRTUAL_BRIDGE_RE.test(nextLabel || '')) {
+      if (rawMonitorGain && ctx) rawMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+      if (cleanMonitorGain && ctx) cleanMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+      if (monitorAudio) {
+        try { monitorAudio.pause(); monitorAudio.srcObject = null; } catch {}
+      }
+      monitorStatus = 'blocked';
+      monitorNote = !nextSink
+        ? 'Pick your real Headphones in Monitor Output to hear Raw / Cleaned (never a virtual cable).'
+        : 'Blocked monitor routing into a virtual cable to prevent mic leak / feedback into Discord.';
+      send({ type: 'monitor_status', monitorStatus, monitorNote });
+      return;
+    }
+    if (!monitorAudio || !monitorDest || typeof monitorAudio.setSinkId !== 'function') {
+      monitorStatus = 'error';
+      monitorNote = 'Headphone output routing (setSinkId) unavailable in this session.';
+      send({ type: 'monitor_status', monitorStatus, monitorNote });
+      return;
+    }
+    try {
+      await monitorAudio.setSinkId(nextSink);
+      monitorAudio.srcObject = monitorDest.stream;
+      monitorAudio.muted = false;
+      monitorAudio.volume = 1.0;
+      await monitorAudio.play();
+      activeMonitorSinkId = nextSink;
+      activeMonitorLabel = nextLabel;
+      monitorStatus = 'active';
+      monitorNote = `Monitoring ${cleanMode === 'raw' ? 'Raw' : 'Cleaned'} → "${nextLabel || 'Headphones'}".`;
+      if (rawMonitorGain && cleanMonitorGain && ctx) {
+        const allowMon = !currentCfg?.muted;
+        rawMonitorGain.gain.setTargetAtTime(allowMon && cleanMode === 'raw' ? 0.85 : 0, ctx.currentTime, 0.015);
+        cleanMonitorGain.gain.setTargetAtTime(allowMon && cleanMode === 'clean' ? 0.85 : 0, ctx.currentTime, 0.015);
+      }
+    } catch (err) {
+      monitorStatus = 'error';
+      monitorNote = err?.message || 'Could not play monitor audio to selected Headphones.';
+    }
+    send({ type: 'monitor_status', monitorStatus, monitorNote });
+  }
+
+  function stopSpectrogramFeed() {
+    if (specTimer) {
+      clearInterval(specTimer);
+      specTimer = 0;
+    }
+  }
+
+  function syncSpectrogramFeed() {
+    if (!wantMeters || !wantSpectrogram || !ctx || !rawAnalyser || !cleanAnalyser) {
+      stopSpectrogramFeed();
+      return;
+    }
+    if (specTimer) return;
+    const rawFull = new Uint8Array(rawAnalyser.frequencyBinCount);
+    const cleanFull = new Uint8Array(cleanAnalyser.frequencyBinCount);
+    const outBins = 256;
+    const step = Math.max(1, Math.floor(rawFull.length / outBins));
+    specTimer = setInterval(() => {
+      if (!wantMeters || !wantSpectrogram || !ctx || !rawAnalyser || !cleanAnalyser) {
+        stopSpectrogramFeed();
+        return;
+      }
+      rawAnalyser.getByteFrequencyData(rawFull);
+      cleanAnalyser.getByteFrequencyData(cleanFull);
+      const rawBins = new Uint8Array(outBins);
+      const cleanBins = new Uint8Array(outBins);
+      for (let i = 0; i < outBins; i += 1) {
+        let rm = 0;
+        let cm = 0;
+        const base = i * step;
+        for (let k = 0; k < step && base + k < rawFull.length; k += 1) {
+          if (rawFull[base + k] > rm) rm = rawFull[base + k];
+          if (cleanFull[base + k] > cm) cm = cleanFull[base + k];
+        }
+        rawBins[i] = rm;
+        cleanBins[i] = cm;
+      }
+      send({
+        type: 'spectrogram',
+        sampleRate: ctx.sampleRate,
+        bypassAll: Boolean(currentCfg?.bypassAll),
+        rawBins,
+        cleanBins
+      });
+    }, 66); // ~15 Hz strictly while tab is visible & open (0% in tray!)
   }
 
   function stopMeters() {
@@ -728,11 +850,15 @@
 
   async function stopSession() {
     stopMeters();
+    stopSpectrogramFeed();
     disposeDpdfnetWorker();
     disposeCampplusWorker();
     activeCapture = null;
     if (bridgeAudio) {
       try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
+    }
+    if (monitorAudio) {
+      try { monitorAudio.pause(); monitorAudio.srcObject = null; } catch {}
     }
     [rnnoiseNode, rawCap, cleanCap].forEach((n) => {
       if (n) {
@@ -757,9 +883,13 @@
     rawMonitorGain = null;
     cleanMonitorGain = null;
     bridgeDest = null;
+    monitorDest = null;
     rnnoiseReady = false;
     bridgeStatus = 'idle';
     bridgeNote = '';
+    activeBridgeSinkId = '';
+    monitorStatus = 'idle';
+    monitorNote = '';
     workletStats = null;
     speakerMatchPct = null;
     speakerMatched = true;
@@ -783,7 +913,6 @@
         echoCancellation: Boolean(currentCfg.echoCancel),
         autoGainControl: Boolean(currentCfg.autoGain),
         channelCount: 1,
-        sampleRate: 48000,
         latency: 0.01
       };
       if (currentCfg.deviceId) constraints.deviceId = { exact: currentCfg.deviceId };
@@ -808,9 +937,10 @@
         };
       }
 
+      // Accept native sample rate (8 kHz BT to 192 kHz interfaces); rnnoise-worklet resamples internally to/from 48 kHz
       const prof = PROFILES[currentCfg.latencyProfile] || PROFILES.balanced;
       try {
-        ctx = new AudioContext({ latencyHint: prof.latencyHint, sampleRate: 48000 });
+        ctx = new AudioContext({ latencyHint: prof.latencyHint });
       } catch {
         ctx = new AudioContext({ latencyHint: 'interactive' });
       }
@@ -826,15 +956,18 @@
       const source = ctx.createMediaStreamSource(stream);
       rawAnalyser = ctx.createAnalyser();
       rawAnalyser.fftSize = 2048;
+      rawAnalyser.smoothingTimeConstant = 0.62;
       rawHumAnalyser = ctx.createAnalyser();
       rawHumAnalyser.fftSize = 8192;
       source.connect(rawAnalyser);
       source.connect(rawHumAnalyser);
 
+      monitorDest = ctx.createMediaStreamDestination();
+      monitorDest.channelCount = 2;
       rawMonitorGain = ctx.createGain();
       rawMonitorGain.gain.value = 0;
       rawAnalyser.connect(rawMonitorGain);
-      rawMonitorGain.connect(ctx.destination);
+      rawMonitorGain.connect(monitorDest);
 
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
@@ -881,7 +1014,8 @@
       muteGain.gain.value = 1.0;
 
       cleanAnalyser = ctx.createAnalyser();
-      cleanAnalyser.fftSize = 1024;
+      cleanAnalyser.fftSize = 2048;
+      cleanAnalyser.smoothingTimeConstant = 0.62;
       bridgeDest = ctx.createMediaStreamDestination();
       bridgeDest.channelCount = 2;
 
@@ -949,7 +1083,7 @@
       cleanMonitorGain = ctx.createGain();
       cleanMonitorGain.gain.value = 0;
       cleanAnalyser.connect(cleanMonitorGain);
-      cleanMonitorGain.connect(ctx.destination);
+      cleanMonitorGain.connect(monitorDest);
       cleanAnalyser.connect(bridgeDest);
 
       try {
@@ -1032,7 +1166,11 @@
       if (currentCfg.bridgeAutoOn && currentCfg.outputId) {
         await applyBridgeOutput(true, currentCfg.outputId, currentCfg.outputLabel);
       }
+      if (currentCfg.listenMode && currentCfg.listenMode !== 'off') {
+        await applyMonitorOutput(currentCfg.listenMode, currentCfg.monitorOutputId || '', currentCfg.monitorOutputLabel || '');
+      }
       startMeters();
+      syncSpectrogramFeed();
       send({
         type: 'started',
         liveRateHz: ctx.sampleRate,
@@ -1064,8 +1202,19 @@
       if (ctx) void syncNeuralWorkers(true);
     } else if (cmd.type === 'bridge') {
       void applyBridgeOutput(Boolean(cmd.enabled), cmd.outputId || '', cmd.outputLabel || '');
+    } else if (cmd.type === 'monitor') {
+      if (currentCfg) {
+        currentCfg.listenMode = cmd.mode || 'off';
+        if (typeof cmd.outputId === 'string') currentCfg.monitorOutputId = cmd.outputId;
+        if (typeof cmd.outputLabel === 'string') currentCfg.monitorOutputLabel = cmd.outputLabel;
+      }
+      void applyMonitorOutput(cmd.mode || 'off', cmd.outputId || '', cmd.outputLabel || '');
     } else if (cmd.type === 'want_meters') {
       wantMeters = Boolean(cmd.enabled);
+      syncSpectrogramFeed();
+    } else if (cmd.type === 'want_spectrogram') {
+      wantSpectrogram = Boolean(cmd.enabled);
+      syncSpectrogramFeed();
     } else if (cmd.type === 'speaker_match') {
       if (rnnoiseNode) rnnoiseNode.port.postMessage(cmd);
     } else if (cmd.type === 'start_capture') {

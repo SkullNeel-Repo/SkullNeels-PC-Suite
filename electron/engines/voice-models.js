@@ -191,8 +191,17 @@ function downloadStreamToPart({ url, partPath, spec, onProgress, httpsMod, redir
     const fail = (err) => {
       if (settled) return;
       settled = true;
-      if (outStream) {
-        try { outStream.destroy(); } catch {}
+      if (outStream && !outStream.closed) {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          safeUnlink(partPath);
+          reject(err);
+        };
+        outStream.once('close', finish);
+        try { outStream.destroy(); } catch { finish(); }
+        return;
       }
       safeUnlink(partPath);
       reject(err);

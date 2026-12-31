@@ -32,10 +32,15 @@ export default function RawVsCleanedPlayer() {
     : 'chrono-well border-white/[0.12] text-slate-100 hover:border-white/25 hover:bg-white/[0.08]';
 
   const {
+    prefs,
     isActive,
     startSession,
     listenMode,
     setListenMode,
+    monitorDevices,
+    monitorStatus,
+    monitorNote,
+    setMonitorOutput,
     inputDb,
     outputDb,
     recording,
@@ -314,6 +319,42 @@ export default function RawVsCleanedPlayer() {
             />
           </div>
           <span className="font-mono tabular-nums shrink-0">{recordSecondsLeft || 5}s left</span>
+        </div>
+      )}
+
+      {/* Headphone Monitor Output Picker (isolated real headset — Hard Feedback-Loop Guard blocks virtual cables) */}
+      <div className={`rounded-xl border px-3 py-2 flex flex-col sm:flex-row sm:items-center gap-2 text-[11.5px] ${wellCls}`}>
+        <label htmlFor="monitor-output-select" className="font-semibold shrink-0 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+          <Volume2 className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+          Headphones (Monitor Only)
+        </label>
+        <select
+          id="monitor-output-select"
+          value={prefs?.monitorOutputId || ''}
+          onChange={(e) => setMonitorOutput?.(e.target.value)}
+          className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg border text-[11.5px] cursor-pointer focus:outline-none focus:border-[var(--th-accent)] ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.1]'}`}
+          style={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+        >
+          {monitorDevices?.length > 0 ? (
+            monitorDevices.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>{d.displayLabel}</option>
+            ))
+          ) : (
+            <option value="">No real headphones/speakers detected</option>
+          )}
+        </select>
+        {monitorStatus === 'blocked' ? (
+          <span className="text-[11px] font-semibold text-amber-400 shrink-0">Loop Guard Blocked</span>
+        ) : monitorStatus === 'active' ? (
+          <span className="text-[11px] font-semibold text-emerald-400 shrink-0">Safe Headset Out</span>
+        ) : (
+          <span className="text-[10.5px] shrink-0" style={{ color: 'var(--text-muted)' }}>Virtual cables excluded</span>
+        )}
+      </div>
+
+      {monitorNote && (monitorStatus === 'blocked' || monitorStatus === 'error') && (
+        <div role="alert" className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-300">
+          {monitorNote}
         </div>
       )}
 

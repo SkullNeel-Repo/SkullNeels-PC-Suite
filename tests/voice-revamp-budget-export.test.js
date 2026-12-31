@@ -25,25 +25,27 @@ test('Revamp: hidden audio host, native WAV/Report export, strict budget IPCs, a
   assert.ok(fs.existsSync(path.join(root, 'public', 'ort', 'ort.wasm.min.mjs')));
   assert.ok(fs.existsSync(path.join(root, 'public', 'ort', 'ort-wasm-simd-threaded.wasm')));
 
-  // 3. rAF loops strictly cancel on hidden/visualSleep (never re-enqueue before checking visibility)
-  for (const rel of ['src/components/discord/VoiceInputStudioPanel.jsx', 'src/components/discord/SpectrogramTestBench.jsx']) {
-    const src = fs.readFileSync(path.join(root, rel), 'utf8');
-    assert.equal(
-      /const renderFrame = \(now\) => \{\s*rafId = requestAnimationFrame\(renderFrame\);\s*if \(document\.visibilityState/.test(src),
-      false,
-      `${rel} must check visibility BEFORE scheduling next rAF`
-    );
-    assert.match(src, /data-visual-sleep/);
-    assert.match(src, /cancelAnimationFrame/);
-  }
+  // 3. Spectrogram rAF loop strictly cancels on hidden/visualSleep; duplicate panel rAF loop removed
+  const specSrc = fs.readFileSync(path.join(root, 'src/components/discord/SpectrogramTestBench.jsx'), 'utf8');
+  assert.equal(
+    /const renderFrame = \(now\) => \{\s*rafId = requestAnimationFrame\(renderFrame\);\s*if \(document\.visibilityState/.test(specSrc),
+    false,
+    'SpectrogramTestBench.jsx must check visibility BEFORE scheduling next rAF'
+  );
+  assert.match(specSrc, /data-visual-sleep/);
+  assert.match(specSrc, /cancelAnimationFrame/);
+  const panelOnlySrc = fs.readFileSync(path.join(root, 'src/components/discord/VoiceInputStudioPanel.jsx'), 'utf8');
+  assert.equal(/requestAnimationFrame\(/.test(panelOnlySrc), false, 'Duplicate waveform rAF loop must be removed from VoiceInputStudioPanel.jsx');
 
-  // 4. 2-Step layout preserves VoiceStudioWalkthrough and collapses Step 2 (unmounting Spectrogram)
-  const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
+  // 4. 2-Step layout preserves VoiceStudioWalkthrough, promotes SpectrogramTestBench to Step 1, and collapses Step 2
+  const panelSrc = panelOnlySrc;
   assert.match(panelSrc, /<VoiceStudioWalkthrough/);
   assert.match(panelSrc, /Step 1/);
   assert.match(panelSrc, /Step 2/);
   assert.match(panelSrc, /const \[step2Open, setStep2Open\] = useState\(false\);/);
-  assert.match(panelSrc, /\{step2Open && \([\s\S]*<SpectrogramTestBench \/>/);
+  const specIdx = panelSrc.indexOf('<SpectrogramTestBench />');
+  const step2Idx = panelSrc.indexOf('{step2Open && (');
+  assert.ok(specIdx > 0 && step2Idx > 0 && specIdx < step2Idx, 'SpectrogramTestBench must be promoted into Step 1 before Step 2');
 
   // 5. Native Save dialog Export WAV, Export Report, and Open Folder wired cleanly
   const playerSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');

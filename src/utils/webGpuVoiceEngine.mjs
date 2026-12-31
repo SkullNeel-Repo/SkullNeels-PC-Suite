@@ -180,6 +180,49 @@ export function pickPreferredBridgeOutput(outputDevices = []) {
   return outs[0] || null;
 }
 
+/**
+ * Returns real physical Headphones / Speakers outputs strictly excluding ALL virtual audio
+ * cables (CABLE Input, Voicemeeter Input/AUX/VAIO3/In 1..5, Hi-Fi Cable Input) so Hear Raw /
+ * Hear Cleaned monitoring can never loop mic voice back into Discord.
+ */
+export function getCleanMonitorOutputs(outputDevices = []) {
+  const raw = Array.isArray(outputDevices) ? outputDevices.filter((o) => o && typeof o === 'object') : [];
+  const isAlias = (id) => id === 'default' || id === 'communications';
+  const deduped = [];
+  const seen = new Map();
+  for (const d of raw) {
+    if (isAlias(d.deviceId)) continue;
+    const clean = stripChromiumDevicePrefix(d.label);
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (isValidVirtualBridgeOutputLabel(clean) || isVirtualCableLabel(clean) || /\bvoicemeeter\b/i.test(lower)) {
+      continue;
+    }
+    const item = {
+      deviceId: d.deviceId ?? '',
+      kind: d.kind ?? 'audiooutput',
+      label: d.label ?? '',
+      displayLabel: clean
+    };
+    if (!seen.has(lower)) {
+      seen.set(lower, deduped.length);
+      deduped.push(item);
+    }
+  }
+  const rank = (item) => {
+    const s = item.displayLabel.toLowerCase();
+    if (/\b(headphone|headset|earphone|airpods|buds)\b/.test(s)) return 1;
+    if (/\bspeaker\b/.test(s)) return 2;
+    return 5;
+  };
+  return deduped.sort((a, b) => (rank(a) - rank(b)) || a.displayLabel.localeCompare(b.displayLabel));
+}
+
+export function pickPreferredMonitorOutput(outputDevices = []) {
+  const list = getCleanMonitorOutputs(outputDevices);
+  return list[0] || null;
+}
+
 export function pickPreferredDiscordBridgeMic(inputDevices = [], outputDevices = [], windowsEndpointInputs = []) {
   const candidates = [];
   const seen = new Set();
@@ -477,12 +520,14 @@ export function computeAutoStudioStages({
   leakCancelMode = 'off', // 'loopback' | 'aec' | 'off'
   autoLevelOn = false,
   toneGuardOn = true,
-  bridgeActive = false
+  bridgeActive = false,
+  nativeSampleRate = 48000
 } = {}) {
   const running = Boolean(isActive && !bypassAll);
   const vendorGpu = route?.routeId === 'nvidia_broadcast' || route?.routeId === 'amd_noise_suppression';
   const dpdfnetLive = route?.activeEngine === 'dpdfnet2_onnx';
   const denoiserLive = Boolean(vendorGpu || dpdfnetLive || rnnoiseActive);
+  const isResampling = Number(nativeSampleRate) > 0 && Math.abs(Number(nativeSampleRate) - 48000) > 50;
 
   return [
     {
@@ -499,9 +544,11 @@ export function computeAutoStudioStages({
     },
     {
       id: 'tone_guard',
-      label: 'Phase-Aligned Mix',
-      state: running && toneGuardOn && rnnoiseActive ? 'active' : bypassAll && isActive ? 'bypassed' : toneGuardOn ? 'ready' : 'off',
-      detail: 'Exact 480-sample dry/wet alignment keeps natural vocal harmonics'
+      label: isResampling ? `Resample (${(nativeSampleRate / 1000).toFixed(1)}↔48k)` : 'Phase-Aligned Mix',
+      state: running && (isResampling || (toneGuardOn && rnnoiseActive)) ? 'active' : bypassAll && isActive ? 'bypassed' : toneGuardOn ? 'ready' : 'off',
+      detail: isResampling
+        ? `Streaming zero-allocation resampler converting native ${(nativeSampleRate / 1000).toFixed(1)} kHz ↔ 48 kHz studio engine`
+        : 'Exact 480-sample dry/wet alignment keeps natural vocal harmonics'
     },
     {
       id: 'hum_guard',

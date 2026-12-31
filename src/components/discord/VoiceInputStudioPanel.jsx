@@ -1,9 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import {
   Mic,
   MicOff,
-  Volume2,
-  VolumeX,
   Square,
   Activity,
   ExternalLink,
@@ -102,8 +100,6 @@ export default function VoiceInputStudioPanel() {
     refreshDevices,
     selectMicrophone,
     engine,
-    recordSideBySideSample,
-    recording,
     autoVoiceRoute,
     autoStages,
     bridgeDiagnostics,
@@ -113,8 +109,6 @@ export default function VoiceInputStudioPanel() {
     workletStats,
     ringHealth,
     resourceUsage,
-    useDedicatedHost,
-    hostWavePreview,
     discordReadiness,
     validatingDiscord,
     validateDiscordVoice,
@@ -125,8 +119,6 @@ export default function VoiceInputStudioPanel() {
     retryReconnect,
     toggleMute,
     toggleBypassAll,
-    listenMode,
-    setListenMode,
     bridgeStatus,
     bridgeNote,
     voicemeeterRunning,
@@ -151,206 +143,13 @@ export default function VoiceInputStudioPanel() {
     startSession,
     stopSession,
     openMicPrivacy,
-    openSoundSettings,
-    rawAnalyserRef,
-    cleanAnalyserRef
+    openSoundSettings
   } = useVoiceStudio();
 
   const [diagOpen, setDiagOpen] = useState(false);
   const [step2Open, setStep2Open] = useState(false);
   const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
-  const canvasRef = useRef(null);
-
-  // Throttled ~25 FPS minimal visualizer — strictly cancels rAF when hidden/sleeping (zero tray GPU/CPU)
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-
-    const drawIdle = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const width = canvas.clientWidth || 320;
-      const height = canvas.clientHeight || 56;
-      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-      }
-      const g = canvas.getContext('2d');
-      if (!g) return;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, width, height);
-      g.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(226, 232, 240, 0.16)';
-      g.lineWidth = 1.5;
-      g.beginPath();
-      g.moveTo(0, height / 2);
-      g.lineTo(width, height / 2);
-      g.stroke();
-    };
-
-    if (!isActive) {
-      drawIdle();
-      return undefined;
-    }
-
-    if (useDedicatedHost) {
-      if (!hostWavePreview?.clean?.length) {
-        drawIdle();
-        return undefined;
-      }
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const width = canvas.clientWidth || 320;
-      const height = canvas.clientHeight || 56;
-      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-      }
-      const g = canvas.getContext('2d');
-      if (!g) return undefined;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, width, height);
-      const accent = getComputedStyle(canvas).getPropertyValue('--th-accent').trim() || '#f97316';
-      const rawArr = hostWavePreview.raw || hostWavePreview.clean;
-      const cleanArr = hostWavePreview.clean;
-      if (prefs.vizMode === 'spectrum') {
-        const bars = Math.min(36, cleanArr.length);
-        const gap = 3;
-        const barW = Math.max(2, (width - gap * (bars - 1)) / bars);
-        for (let i = 0; i < bars; i += 1) {
-          const v = Math.min(1, Math.abs(cleanArr[i]) * 4.5);
-          const bh = Math.max(2, v * (height - 8));
-          g.fillStyle = bypassAll ? '#f59e0b' : accent;
-          g.globalAlpha = 0.25 + v * 0.75;
-          g.fillRect(i * (barW + gap), height - bh - 4, barW, bh);
-        }
-        g.globalAlpha = 1;
-      } else {
-        g.strokeStyle = isLight ? 'rgba(100,116,139,0.38)' : 'rgba(148,163,184,0.3)';
-        g.lineWidth = 1.25;
-        g.beginPath();
-        for (let i = 0; i < rawArr.length; i += 1) {
-          const x = (i / Math.max(1, rawArr.length - 1)) * width;
-          const y = height / 2 + rawArr[i] * (height * 0.44);
-          if (i === 0) g.moveTo(x, y);
-          else g.lineTo(x, y);
-        }
-        g.stroke();
-
-        g.strokeStyle = bypassAll ? '#f59e0b' : accent;
-        g.lineWidth = 2;
-        g.beginPath();
-        for (let i = 0; i < cleanArr.length; i += 1) {
-          const x = (i / Math.max(1, cleanArr.length - 1)) * width;
-          const y = height / 2 + cleanArr[i] * (height * 0.44);
-          if (i === 0) g.moveTo(x, y);
-          else g.lineTo(x, y);
-        }
-        g.stroke();
-      }
-      return undefined;
-    }
-
-    let rafId = 0;
-    let lastDrawMs = 0;
-    let rawBuf = null;
-    let cleanBuf = null;
-    let freqBuf = null;
-
-    const renderFrame = (now) => {
-      if (document.visibilityState !== 'visible' || document.documentElement.getAttribute('data-visual-sleep') === 'true') {
-        rafId = 0;
-        return;
-      }
-      if (now - lastDrawMs < 40) {
-        rafId = requestAnimationFrame(renderFrame);
-        return;
-      }
-      lastDrawMs = now;
-
-      const rawAn = rawAnalyserRef.current;
-      const cleanAn = cleanAnalyserRef.current;
-      if (!rawAn || !cleanAn) {
-        rafId = 0;
-        return;
-      }
-
-      if (!rawBuf || rawBuf.length !== rawAn.fftSize) rawBuf = new Float32Array(rawAn.fftSize);
-      if (!cleanBuf || cleanBuf.length !== cleanAn.fftSize) cleanBuf = new Float32Array(cleanAn.fftSize);
-      if (!freqBuf || freqBuf.length !== cleanAn.frequencyBinCount) freqBuf = new Uint8Array(cleanAn.frequencyBinCount);
-
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const width = canvas.clientWidth || 320;
-      const height = canvas.clientHeight || 56;
-      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-      }
-      const g = canvas.getContext('2d');
-      if (!g) return;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, width, height);
-
-      const accent = getComputedStyle(canvas).getPropertyValue('--th-accent').trim() || '#f97316';
-      if (prefs.vizMode === 'spectrum') {
-        cleanAn.getByteFrequencyData(freqBuf);
-        const bars = 36;
-        const gap = 3;
-        const barW = Math.max(2, (width - gap * (bars - 1)) / bars);
-        for (let i = 0; i < bars; i += 1) {
-          const idx = Math.floor((i / bars) * (freqBuf.length * 0.65));
-          const v = freqBuf[idx] / 255;
-          const bh = Math.max(2, v * (height - 8));
-          g.fillStyle = accent;
-          g.globalAlpha = 0.25 + v * 0.75;
-          g.fillRect(i * (barW + gap), height - bh - 4, barW, bh);
-        }
-        g.globalAlpha = 1;
-      } else {
-        rawAn.getFloatTimeDomainData(rawBuf);
-        cleanAn.getFloatTimeDomainData(cleanBuf);
-        g.strokeStyle = isLight ? 'rgba(100,116,139,0.38)' : 'rgba(148,163,184,0.3)';
-        g.lineWidth = 1.25;
-        g.beginPath();
-        for (let i = 0; i < rawBuf.length; i += 4) {
-          const x = (i / (rawBuf.length - 1)) * width;
-          const y = height / 2 + rawBuf[i] * (height * 0.44);
-          if (i === 0) g.moveTo(x, y);
-          else g.lineTo(x, y);
-        }
-        g.stroke();
-
-        g.strokeStyle = bypassAll ? '#f59e0b' : accent;
-        g.lineWidth = 2;
-        g.beginPath();
-        for (let i = 0; i < cleanBuf.length; i += 4) {
-          const x = (i / (cleanBuf.length - 1)) * width;
-          const y = height / 2 + cleanBuf[i] * (height * 0.44);
-          if (i === 0) g.moveTo(x, y);
-          else g.lineTo(x, y);
-        }
-        g.stroke();
-      }
-      rafId = requestAnimationFrame(renderFrame);
-    };
-
-    const syncLoop = () => {
-      if (document.visibilityState === 'visible' && document.documentElement.getAttribute('data-visual-sleep') !== 'true') {
-        if (!rafId) rafId = requestAnimationFrame(renderFrame);
-      } else if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-
-    syncLoop();
-    document.addEventListener('visibilitychange', syncLoop);
-    const mo = new MutationObserver(syncLoop);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-visual-sleep'] });
-    return () => {
-      document.removeEventListener('visibilitychange', syncLoop);
-      mo.disconnect();
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [isActive, useDedicatedHost, hostWavePreview, isLight, prefs.vizMode, bypassAll, rawAnalyserRef, cleanAnalyserRef]);
 
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
   const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
@@ -844,43 +643,32 @@ export default function VoiceInputStudioPanel() {
                 />
                 Echo Cancel (Speakers)
               </label>
-
-              <button
-                type="button"
-                disabled={!isActive || recording}
-                onClick={() => recordSideBySideSample?.()}
-                title={isActive ? 'Record a quick sample to compare raw vs cleaned voice' : 'Start Auto Studio first to test your mic'}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${btnCls}`}
-              >
-                <Mic className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
-                {recording ? 'Testing...' : 'Test My Mic (5s)'}
-              </button>
             </div>
           </div>
 
-          {/* Minimal Waveform / Spectrum Canvas */}
-          <div className={`rounded-lg border px-2 py-1 overflow-hidden ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.06]'}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums ${isActive && !muted && inputDb <= -88 ? 'text-amber-400' : (isActive && !muted && gateOpen ? 'text-emerald-400' : '')}`} style={!(isActive && !muted && (inputDb <= -88 || gateOpen)) ? { color: 'var(--text-muted)' } : undefined}>
-                <Activity className="w-3 h-3" aria-hidden="true" />
-                {isActive
-                  ? (muted
-                    ? 'Muted'
-                    : inputDb <= -88
-                      ? 'No Signal (−90 dB)'
-                      : bypassAll
-                        ? 'Raw Monitor'
-                        : gateOpen
-                          ? 'Voice Active'
-                          : 'Noise Floor')
-                  : 'Ready'}
-                {isActive && workletStats && !bypassAll && inputDb > -88 && (
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    {' · '}Tone {workletStats.toneMatchPct}%{' · '}{glitchCount === 0 ? '0 glitches' : `${glitchCount} glitches`}
-                  </span>
-                )}
-              </span>
+          {/* Live Status, Engine Load & Auto-Find Live Mic */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className={`inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums ${isActive && !muted && inputDb <= -88 ? 'text-amber-400' : (isActive && !muted && gateOpen ? 'text-emerald-400' : '')}`} style={!(isActive && !muted && (inputDb <= -88 || gateOpen)) ? { color: 'var(--text-muted)' } : undefined}>
+              <Activity className="w-3 h-3" aria-hidden="true" />
+              {isActive
+                ? (muted
+                  ? 'Muted'
+                  : inputDb <= -88
+                    ? 'No Signal (−90 dB)'
+                    : bypassAll
+                      ? 'Raw Monitor'
+                      : gateOpen
+                        ? 'Voice Active'
+                        : 'Noise Floor')
+                : 'Ready'}
+              {isActive && workletStats && !bypassAll && inputDb > -88 && (
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {' · '}{workletStats.resamplingActive ? `${(workletStats.nativeSampleRate / 1000).toFixed(1)}→48 kHz · ` : ''}Tone {workletStats.toneMatchPct}%{' · '}{glitchCount === 0 ? '0 glitches' : `${glitchCount} glitches`}
+                </span>
+              )}
+            </span>
 
+            <div className="flex flex-wrap items-center gap-2">
               {isActive && !muted && inputDb <= -88 && (
                 <button
                   type="button"
@@ -903,129 +691,80 @@ export default function VoiceInputStudioPanel() {
                 </button>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Real-time GPU Compute Load Meter (WebGPU shader dispatch % or system GPU %) */}
-                <div
-                  role="meter"
-                  aria-label={`${gpuComputeTelemetry.engineLabel} compute load`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={gpuComputeTelemetry.meterPct}
-                  title={gpuComputeTelemetry.detail}
-                  className={`inline-flex items-center gap-2 px-2 py-0.5 rounded-md border text-[10.5px] font-mono tabular-nums ${
-                    isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-white/[0.04] border-white/[0.08] text-slate-200'
+              <div
+                role="meter"
+                aria-label={`${gpuComputeTelemetry.engineLabel} compute load`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={gpuComputeTelemetry.meterPct}
+                title={gpuComputeTelemetry.detail}
+                className={`inline-flex items-center gap-2 px-2 py-0.5 rounded-md border text-[10.5px] font-mono tabular-nums ${
+                  isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-white/[0.04] border-white/[0.08] text-slate-200'
+                }`}
+              >
+                <Zap
+                  className={`w-3 h-3 shrink-0 ${
+                    gpuComputeTelemetry.tone === 'emerald'
+                      ? 'text-emerald-400'
+                      : gpuComputeTelemetry.tone === 'amber'
+                        ? 'text-amber-400'
+                        : gpuComputeTelemetry.tone === 'red'
+                          ? 'text-red-400'
+                          : gpuComputeTelemetry.tone === 'accent'
+                            ? 'text-[var(--th-accent)]'
+                            : 'text-slate-400'
                   }`}
-                >
-                  <Zap
-                    className={`w-3 h-3 shrink-0 ${
-                      gpuComputeTelemetry.tone === 'emerald'
-                        ? 'text-emerald-400'
+                  aria-hidden="true"
+                />
+                <span className="whitespace-nowrap font-semibold">{gpuComputeTelemetry.engineLabel}</span>
+                <div className={`w-14 h-1.5 rounded-full overflow-hidden shrink-0 ${isLight ? 'bg-slate-300' : 'bg-white/10'}`}>
+                  <div
+                    className={`h-full transition-transform duration-150 origin-left ${
+                      gpuComputeTelemetry.tone === 'red'
+                        ? 'bg-red-400'
                         : gpuComputeTelemetry.tone === 'amber'
-                          ? 'text-amber-400'
-                          : gpuComputeTelemetry.tone === 'red'
-                            ? 'text-red-400'
+                          ? 'bg-amber-400'
+                          : gpuComputeTelemetry.tone === 'emerald'
+                            ? 'bg-emerald-400'
                             : gpuComputeTelemetry.tone === 'accent'
-                              ? 'text-[var(--th-accent)]'
-                              : 'text-slate-400'
+                              ? 'bg-[var(--th-accent)]'
+                              : 'bg-slate-400/60'
                     }`}
-                    aria-hidden="true"
+                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, gpuComputeTelemetry.meterPct / 100))})` }}
                   />
-                  <span className="whitespace-nowrap font-semibold">{gpuComputeTelemetry.engineLabel}</span>
-                  <div className={`w-14 h-1.5 rounded-full overflow-hidden shrink-0 ${isLight ? 'bg-slate-300' : 'bg-white/10'}`}>
-                    <div
-                      className={`h-full transition-transform duration-150 origin-left ${
-                        gpuComputeTelemetry.tone === 'red'
-                          ? 'bg-red-400'
-                          : gpuComputeTelemetry.tone === 'amber'
-                            ? 'bg-amber-400'
-                            : gpuComputeTelemetry.tone === 'emerald'
-                              ? 'bg-emerald-400'
-                              : gpuComputeTelemetry.tone === 'accent'
-                                ? 'bg-[var(--th-accent)]'
-                                : 'bg-slate-400/60'
-                      }`}
-                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, gpuComputeTelemetry.meterPct / 100))})` }}
-                    />
-                  </div>
-                  <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-                    {gpuComputeTelemetry.readout}
-                  </span>
                 </div>
-
-                <div className={`inline-flex p-0.5 rounded-md border text-[10.5px] font-medium ${isLight ? 'bg-slate-100 border-slate-200' : 'bg-white/[0.04] border-white/[0.08]'}`}>
-                  {['waveform', 'spectrum'].map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => updatePrefs({ vizMode: mode })}
-                      className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
-                        prefs.vizMode === mode ? 'bg-[var(--th-accent)] text-slate-950 font-semibold' : ''
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
+                <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                  {gpuComputeTelemetry.readout}
+                </span>
               </div>
             </div>
-            <canvas
-              ref={canvasRef}
-              className="w-full h-[56px] block"
-              aria-label={`Live microphone ${prefs.vizMode} visualizer`}
-            />
           </div>
 
-          {/* Raw vs Enhanced Meters + Headphone A/B Monitor */}
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-center pt-0.5">
-            <div className="grid grid-cols-2 gap-3 text-[11px] font-mono tabular-nums">
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span style={{ color: 'var(--text-muted)' }}>Raw</span>
-                  <span>{Math.round(inputDb)} dB</span>
-                </div>
-                <div className={`h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
-                  <div
-                    className="h-full bg-slate-400 transition-transform duration-75 origin-left"
-                    style={{ transform: `scaleX(${meterPct(inputDb) / 100})` }}
-                  />
-                </div>
+          {/* Slim Raw vs Enhanced Level Meters (single monitor control lives in Raw vs Cleaned bar below) */}
+          <div className="grid grid-cols-2 gap-3 text-[11px] font-mono tabular-nums pt-0.5">
+            <div>
+              <div className="flex justify-between mb-1">
+                <span style={{ color: 'var(--text-muted)' }}>Raw Input</span>
+                <span>{Math.round(inputDb)} dB</span>
               </div>
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span style={{ color: 'var(--text-muted)' }}>{bypassAll ? 'Bypassed' : 'Enhanced'}</span>
-                  <span>{Math.round(outputDb)} dB</span>
-                </div>
-                <div className={`h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
-                  <div
-                    className={`h-full transition-transform duration-75 origin-left ${bypassAll ? 'bg-amber-400' : 'bg-[var(--th-accent)]'}`}
-                    style={{ transform: `scaleX(${meterPct(outputDb) / 100})` }}
-                  />
-                </div>
+              <div className={`h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
+                <div
+                  className="h-full bg-slate-400 transition-transform duration-75 origin-left"
+                  style={{ transform: `scaleX(${meterPct(inputDb) / 100})` }}
+                />
               </div>
             </div>
-
-            <div className={`inline-flex p-0.5 rounded-lg border gap-0.5 shrink-0 ${isLight ? 'bg-white border-slate-200' : 'bg-black/25 border-white/[0.08]'}`} role="group" aria-label="Headphone monitor">
-              {[
-                { id: 'off', label: 'Off', icon: VolumeX },
-                { id: 'raw', label: 'Raw', icon: Volume2 },
-                { id: 'clean', label: 'Enhanced', icon: Volume2 }
-              ].map((m) => {
-                const Icon = m.icon;
-                const active = listenMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setListenMode(m.id)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                      active ? 'bg-[var(--th-accent)] text-slate-950 font-semibold' : ''
-                    }`}
-                  >
-                    <Icon className="w-3 h-3" aria-hidden="true" />
-                    {m.label}
-                  </button>
-                );
-              })}
+            <div>
+              <div className="flex justify-between mb-1">
+                <span style={{ color: 'var(--text-muted)' }}>{bypassAll ? 'Bypassed' : 'Cleaned Output'}</span>
+                <span>{Math.round(outputDb)} dB</span>
+              </div>
+              <div className={`h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
+                <div
+                  className={`h-full transition-transform duration-75 origin-left ${bypassAll ? 'bg-amber-400' : 'bg-[var(--th-accent)]'}`}
+                  style={{ transform: `scaleX(${meterPct(outputDb) / 100})` }}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1045,7 +784,10 @@ export default function VoiceInputStudioPanel() {
         </div>
       </section>
 
-      {/* Live Side-by-Side Raw vs Cleaned Audio Comparison Player + Export WAV / Report */}
+      {/* Promoted Step 1 Live Split Raw/Clean Spectrogram (primary clarity waterfall) */}
+      <SpectrogramTestBench />
+
+      {/* Single Canonical Raw vs Cleaned Monitor, 5s A/B Player & Export Bar */}
       <RawVsCleanedPlayer />
 
       {/* 1-Click VB-CABLE / Voicemeeter Virtual Bridge Installer Helper Card (fallback section when bridge missing) */}
@@ -1075,7 +817,7 @@ export default function VoiceInputStudioPanel() {
             <span className="text-[13.5px] font-bold">Advanced Tweaks</span>
             {!step2Open && (
               <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-                Only My Voice · Neural Packs · De-Esser · Plosive · De-Reverb · Clarity · EQ · Spectrogram · Discord Check
+                Only My Voice · Neural Packs · De-Esser · Plosive · De-Reverb · Clarity · EQ · Discord Check
               </span>
             )}
           </div>
@@ -1096,9 +838,6 @@ export default function VoiceInputStudioPanel() {
             <div ref={readinessSectionRef}>
               <DiscordReadinessValidatorCard />
             </div>
-
-            {/* Live Audio Spectrogram Test Bench (unmounted when Step 2 is collapsed for ~0% idle GPU) */}
-            <SpectrogramTestBench />
           </div>
         )}
       </section>

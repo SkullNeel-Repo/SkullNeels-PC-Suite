@@ -147,7 +147,7 @@ test('audio:setStudioActive IPC validator and Electron tray hibernation guard ke
 
 test('rnnoise-worklet uses power-of-2 bitmask ring buffers, dryFrame scratchpad, frame-aligned overrun drop, and latency profiles', () => {
   const workletSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'rnnoise-worklet.js'), 'utf8');
-  assert.match(workletSrc, /const BUF_SIZE = 4096;/);
+  assert.match(workletSrc, /const BUF_SIZE = 8192;/);
   assert.match(workletSrc, /const BUF_MASK = BUF_SIZE - 1;/);
   assert.match(workletSrc, /this\.dryFrame = new Float32Array\(FRAME_SIZE\)/);
   assert.match(workletSrc, /this\.u8View\.copyWithin/);
@@ -548,9 +548,12 @@ test('VoiceStudioWalkthrough implements 4-step NVIDIA Broadcast-style guided flo
   assert.match(walkthroughSrc, /Noise Removal/);
   assert.match(walkthroughSrc, /Link Discord/);
   assert.match(walkthroughSrc, /refreshDevices\(\{ unlockLabels: true \}\)/);
+  const playerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');
   assert.match(walkthroughSrc, /Start Auto Studio/);
-  assert.match(walkthroughSrc, /setListenMode/);
-  assert.match(walkthroughSrc, /toggleBypassAll/);
+  assert.equal(/setListenMode/.test(walkthroughSrc), false, 'Duplicate monitor toggle must stay out of VoiceStudioWalkthrough');
+  assert.match(playerSrc, /setListenMode/);
+  assert.match(panelSrc, /toggleBypassAll/);
+  assert.equal(/toggleBypassAll/.test(walkthroughSrc), false, 'Duplicate bypass toggle must stay out of VoiceStudioWalkthrough');
   assert.match(walkthroughSrc, /validateDiscordVoice/);
   assert.match(walkthroughSrc, /scaleX\(/);
   assert.match(walkthroughSrc, /Show Guide/);
@@ -826,7 +829,7 @@ test('Verify Voice Pipeline: Voice Focus modes, linear Gain flatness, Auto-Find 
   assert.equal(VOICE_FOCUS_MODES[1].strength, 0.85);
   assert.equal(VOICE_FOCUS_MODES[2].strength, 0.96);
   assert.equal(sanitizeVoicePrefs({ voiceFocusMode: 'strong' }).voiceFocusMode, 'strong');
-  assert.equal(sanitizeVoicePrefs({ voiceFocusMode: 'invalid' }).voiceFocusMode, 'balanced');
+  assert.equal(sanitizeVoicePrefs({ voiceFocusMode: 'invalid' }).voiceFocusMode, 'strong');
   assert.equal(sanitizeVoicePrefs({ rnnoiseOn: false }).rnnoiseOn, false);
   assert.equal(sanitizeVoicePrefs({}).rnnoiseOn, true);
 
@@ -958,12 +961,12 @@ test('Pillar 1: Voicemeeter user-mode detection, safe Program Files-only launch,
   assert.match(cardSrc, /launchVoicemeeter\?\.\(\)/);
 });
 
-test('Pillar 2: computeGateTargetGain soft-expander never crushes -57 dB speech and DEFAULT_VOICE_PREFS.noiseGateOn is false', async () => {
+test('Pillar 2: computeGateTargetGain soft-expander never crushes -57 dB speech and DEFAULT_VOICE_PREFS enables gentle -52 dB soft gate', async () => {
   const { DEFAULT_VOICE_PREFS, sanitizeVoicePrefs, computeGateTargetGain } = await loadDspMath();
 
-  assert.equal(DEFAULT_VOICE_PREFS.noiseGateOn, false);
-  assert.equal(DEFAULT_VOICE_PREFS.gateThresholdDb, -60);
-  assert.equal(sanitizeVoicePrefs({}).noiseGateOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.noiseGateOn, true);
+  assert.equal(DEFAULT_VOICE_PREFS.gateThresholdDb, -52);
+  assert.equal(sanitizeVoicePrefs({}).noiseGateOn, true);
 
   // With RNNoise active and noiseGateOn false: soft expander never drops below 0.5 (-6 dB)
   assert.equal(computeGateTargetGain(-57, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: true }), 1.0);
@@ -1016,12 +1019,12 @@ test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural v
   const root = path.join(__dirname, '..');
   const sr = 48000;
 
-  // Original-First transparent default keeps EQ/hum off until hum is detected or preset enables them
+  // Default audible cleanup keeps EQ/hum off while enabling 80 Hz HPF + gentle -52 dB soft gate
   assert.equal(DEFAULT_VOICE_PREFS.presetId, 'original');
   assert.equal(DEFAULT_VOICE_PREFS.humFilterOn, false);
   assert.equal(DEFAULT_VOICE_PREFS.humAutoDetect, true);
   assert.equal(DEFAULT_VOICE_PREFS.eqOn, false);
-  assert.equal(DEFAULT_VOICE_PREFS.highPassOn, false);
+  assert.equal(DEFAULT_VOICE_PREFS.highPassOn, true);
   assert.equal(DEFAULT_VOICE_PREFS.deEsserOn, false);
   assert.equal(DEFAULT_VOICE_PREFS.highPassHz, 80);
   assert.equal(sanitizeVoicePrefs({}).humFilterOn, false);
@@ -1053,10 +1056,10 @@ test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural v
   assert.ok(mud <= -1.0 && mud >= -2.0, `expected 280 Hz mud cut in [-2.0, -1.0], got ${mud.toFixed(2)} dB`);
   assert.ok(pres >= 0.8 && pres <= 1.6, `expected 3200 Hz presence in [0.8, 1.6], got ${pres.toFixed(2)} dB`);
 
-  // 4. Worklet implements 180 ms VAD hangtime, vowel suppression cap (0.72), and zero allocations inside process()
+  // 4. Worklet implements 180 ms VAD hangtime, vowel suppression cap (0.88), and zero allocations inside process()
   const workletSrc = fs.readFileSync(path.join(root, 'public', 'rnnoise-worklet.js'), 'utf8');
   assert.match(workletSrc, /const VAD_HANG_FRAMES = 18;/);
-  assert.match(workletSrc, /const MAX_ACTIVE_VOWEL_MIX = 0\.72;/);
+  assert.match(workletSrc, /const MAX_ACTIVE_VOWEL_MIX = 0\.88;/);
   const processMatch = workletSrc.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(processMatch, 'process() method must exist');
   assert.equal(/\bnew\s+/.test(processMatch[0]), false, 'process() must perform zero heap allocations');

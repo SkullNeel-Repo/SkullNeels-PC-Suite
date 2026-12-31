@@ -66,10 +66,12 @@ test('Phase 1: hidden audio host HTML/JS/window integrity (monitor gains, 8192 h
   const winJs = fs.readFileSync(path.join(ROOT, 'electron', 'voice-audio-window.js'), 'utf8');
   const ctxSrc = fs.readFileSync(path.join(ROOT, 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
 
-  // Strict CSP with zero unsafe-eval & dead monitorOut removed
+  // Strict CSP with zero unsafe-eval & dedicated monitorOut guarded by Feedback-Loop Guard
   assert.equal(/['"]unsafe-eval['"]/.test(html), false);
   assert.match(html, /'wasm-unsafe-eval'/);
-  assert.equal(html.includes('id="monitorOut"'), false);
+  assert.equal(html.includes('id="monitorOut"'), true);
+  assert.match(hostJs, /VIRTUAL_BRIDGE_RE\.test/);
+  assert.match(hostJs, /activeBridgeSinkId && nextSink === activeBridgeSinkId/);
 
   // Host JS wires real headphone A/B monitor gains, 8192-sample hum analyser, voiceprint matcher, mel fix, and capture_failed
   assert.match(hostJs, /rawMonitorGain\s*=\s*ctx\.createGain\(\)/);
@@ -193,7 +195,7 @@ test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, pres
   assert.equal(fuzzed.presetId, 'original');
   assert.equal(fuzzed.inputGainDb, 18);
   assert.equal(fuzzed.highPassHz, 40);
-  assert.equal(fuzzed.rnnoiseStrength, 0.85);
+  assert.equal(fuzzed.rnnoiseStrength, 0.9);
   assert.equal(fuzzed.clarityRestore, 1);
   assert.equal(fuzzed.deReverbStrength, 0);
   assert.equal(fuzzed.tseStrictness, 'strict');
@@ -339,7 +341,8 @@ test('Phase 8 & 9: Context preset sync, webm save fallback, Walkthrough jump, an
   assert.match(ctxSrc, /!filename\.toLowerCase\(\)\.endsWith\('\.webm'\)/);
   assert.match(ctxSrc, /deleteVoiceprint[\s\S]*voiceprintVector:\s*null/);
 
+  const playerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');
   assert.match(panelSrc, /Soft-knee −1\.0 dBTP ceiling/);
-  assert.match(panelSrc, /Test My Mic \(5s\)/);
+  assert.match(playerSrc, /Start & Test \(5s\)|Test \(5s\)/);
   assert.match(panelSrc, /setStep2Open\(true\);/);
 });

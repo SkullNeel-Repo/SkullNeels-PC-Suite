@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
-  Headphones,
   ShieldCheck,
   Square,
   AudioWaveform
@@ -38,9 +37,6 @@ export default function VoiceStudioWalkthrough({
     isActive,
     bypassAll,
     reconnectState,
-    listenMode,
-    setListenMode,
-    toggleBypassAll,
     startSession,
     stopSession,
     discordReadiness,
@@ -229,28 +225,11 @@ export default function VoiceStudioWalkthrough({
                     {isActive ? (bypassAll ? 'Raw' : 'Live') : 'Off'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setListenMode(listenMode === 'clean' ? 'off' : 'clean')}
-                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-medium cursor-pointer ${
-                      listenMode === 'clean'
-                        ? 'bg-[var(--th-accent)]/15 border-[var(--th-accent)]/40 text-[var(--th-accent)]'
-                        : btnCls
-                    }`}
-                  >
-                    <Headphones className="w-3 h-3" aria-hidden="true" />
-                    {listenMode === 'clean' ? 'Hearing Clean' : 'Test Sound'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleBypassAll}
-                    aria-pressed={!bypassAll}
-                    className={`px-2 py-1 rounded-md border text-[10.5px] font-medium cursor-pointer ${btnCls}`}
-                  >
-                    {bypassAll ? 'Raw' : 'Auto'}
-                  </button>
-                </div>
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  {isActive
+                    ? (bypassAll ? 'Bypassed — raw mic active' : 'Live cleanup active · monitor & A/B below')
+                    : 'Start Auto Studio to enable live cleanup'}
+                </p>
               </div>
               <button
                 type="button"

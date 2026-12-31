@@ -170,23 +170,23 @@ export function computeBiquadMagnitudeDb(type, freqHz, q, gainDb, sampleRate, te
 
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'original',
-  voiceFocusMode: 'balanced', // 'gentle' | 'balanced' | 'strong'
+  voiceFocusMode: 'strong', // 'gentle' | 'balanced' | 'strong'
   enginePref: 'auto', // 'auto' | 'gpu_only'
-  engineMode: 'auto', // 'auto' | 'rnnoise_wasm' | 'gpu_driver' | 'transparent'
+  engineMode: 'auto', // 'auto' | 'dpdfnet2' | 'rnnoise_wasm' | 'gpu_driver' | 'transparent'
   latencyProfile: 'balanced', // 'ultra_low' (20ms) | 'balanced' (30ms) | 'safe_burst' (40ms)
   proMode: false,
   rnnoiseOn: true, // Active on standard mics; auto-bypassed when NVIDIA Broadcast / AMD GPU mic driver is running
-  rnnoiseStrength: 0.85,
+  rnnoiseStrength: 0.9,
   toneGuardOn: true,
-  tonePreserve: 0.72,
+  tonePreserve: 0.35, // ~15% max raw bleed during speech: clear noise removal without robotic timbre
   autoLevelOn: false, // Off by default so manual Gain is strictly linear with zero bass pumping
   inputGainDb: 0,
   limiterOn: true,
-  highPassOn: false, // Transparent Original-First default; opt-in via Broadcast Polish or Pro Mode
+  highPassOn: true, // Gentle 80 Hz rumble/AC/desk-bump cut for clearly cleaner voice out of the box
   highPassHz: PODCAST_MASTERING_PROFILE.hpHz,
   humFilterOn: false, // Manual override OFF by default; humAutoDetect engages only when hum is detected
   humAutoDetect: true, // Engages surgical 50/60/120 Hz notch strictly when real tonal hum is detected
-  eqOn: false, // Transparent Original-First default — zero tonal coloration unless enabled
+  eqOn: false, // Transparent EQ default — zero tonal coloration unless enabled
   eqLowDb: 0,
   eqMidDb: 0,
   eqHighDb: 0,
@@ -199,8 +199,8 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   clarityRestore: 0, // Speech-VAD-gated anti-hiss >3.5 kHz air recovery (0..1; 0 dB in silence)
   tseStrictness: 'strict', // 'off' | 'balanced' (-15 dB) | 'strict' (-32 dB) when voiceprint enrolled
   perMicAutoRecall: true, // Automatically saves/restores settings & voiceprint per physical mic
-  noiseGateOn: false, // Off by default; audio-thread gate runs ONLY when explicitly enabled
-  gateThresholdDb: -60,
+  noiseGateOn: true, // Soft silence gate (-52 dB, -16 dB floor) cleans room hiss between words without chopping speech
+  gateThresholdDb: -52,
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: false, // Off by default for headsets so Chromium AEC never ducks/eats words during game/call audio
   autoGain: false,
@@ -208,6 +208,7 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   selectedDeviceLabel: '',
   manualMicOverride: false,
   selectedOutputId: '',
+  monitorOutputId: '', // Dedicated real Headphones/Speakers output for Hear Raw / Hear Cleaned (never virtual bridge!)
   bridgeAutoOn: true, // Auto-stream cleaned mic to valid virtual bridge output (Voicemeeter Input / CABLE Input) for Discord
   autoStartBridge: false,
   hotkeysEnabled: true,
@@ -272,6 +273,7 @@ export function sanitizeVoicePrefs(raw) {
     selectedDeviceLabel: typeof raw.selectedDeviceLabel === 'string' ? raw.selectedDeviceLabel.slice(0, 120) : '',
     manualMicOverride: typeof raw.manualMicOverride === 'boolean' ? raw.manualMicOverride : false,
     selectedOutputId: typeof raw.selectedOutputId === 'string' ? raw.selectedOutputId : '',
+    monitorOutputId: typeof raw.monitorOutputId === 'string' ? raw.monitorOutputId : '',
     bridgeAutoOn: typeof raw.bridgeAutoOn === 'boolean' ? raw.bridgeAutoOn : DEFAULT_VOICE_PREFS.bridgeAutoOn,
     autoStartBridge: typeof raw.autoStartBridge === 'boolean' ? raw.autoStartBridge : false,
     hotkeysEnabled: typeof raw.hotkeysEnabled === 'boolean' ? raw.hotkeysEnabled : true,
@@ -281,6 +283,12 @@ export function sanitizeVoicePrefs(raw) {
 
 export function isVirtualCableLabel(label) {
   return VIRTUAL_CABLE_RE.test(String(label || ''));
+}
+
+export function isValidMonitorOutputLabel(label) {
+  const s = String(label || '').trim();
+  if (!s) return false;
+  return !VIRTUAL_CABLE_RE.test(s);
 }
 
 export function isGpuMicLabel(label) {
@@ -600,11 +608,12 @@ export function checkSampleRateMismatch({ contextRateHz = null, trackRateHz = nu
       const actualKhz = (c.hz / 1000).toFixed(c.hz % 1000 === 0 ? 0 : 1);
       return {
         mismatch: true,
+        activeResample: true,
         expectedHz,
         actualHz: Math.round(c.hz),
         source: c.source,
-        title: `${c.source} is running at ${actualKhz} kHz (48 kHz recommended)`,
-        fix: 'Switch your mic format to 48000 Hz in Windows Sound settings to avoid extra resampling delay and choppy voice.'
+        title: `${c.source} is running at ${actualKhz} kHz (auto-resampled to 48 kHz)`,
+        fix: 'Streaming resampler converts native 8–192 kHz automatically to 48 kHz for RNNoise/DPDFNet2. Matching 48 kHz in Windows Sound is optional for lowest latency.'
       };
     }
   }

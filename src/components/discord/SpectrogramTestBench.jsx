@@ -80,6 +80,8 @@ export default function SpectrogramTestBench() {
     bypassAll,
     liveRateHz,
     useDedicatedHost,
+    hostSpectrogramRef,
+    setSpectrogramVisible,
     rawAnalyserRef,
     cleanAnalyserRef,
     gpuComputeTelemetry
@@ -370,6 +372,24 @@ export default function SpectrogramTestBench() {
     setBandMetrics(INITIAL_METRICS);
   }, [isLight]);
 
+  // Tell hidden audio host to stream lightweight ~15 Hz spectrogram bins strictly while mounted & visible (0% in tray)
+  useEffect(() => {
+    if (!useDedicatedHost || !isActive || typeof setSpectrogramVisible !== 'function') return undefined;
+    const syncVis = () => {
+      const vis = document.visibilityState === 'visible' && document.documentElement.getAttribute('data-visual-sleep') !== 'true';
+      setSpectrogramVisible(vis);
+    };
+    syncVis();
+    document.addEventListener('visibilitychange', syncVis);
+    const mo = new MutationObserver(syncVis);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-visual-sleep'] });
+    return () => {
+      document.removeEventListener('visibilitychange', syncVis);
+      mo.disconnect();
+      setSpectrogramVisible(false);
+    };
+  }, [useDedicatedHost, isActive, setSpectrogramVisible]);
+
   // Clear waterfall buffer when switching mode/scale so columns stay aligned accurately
   useEffect(() => {
     clearFlagRef.current = true;
@@ -507,17 +527,11 @@ export default function SpectrogramTestBench() {
         drawTickSet(0, cssH);
       }
 
-      if (sourceType === 'idle' || (useDedicatedHost && !benchRunning)) {
+      if (sourceType === 'idle') {
         g.font = '600 12px ui-sans-serif, system-ui, sans-serif';
         g.textAlign = 'center';
         g.fillStyle = light ? 'rgba(15, 23, 42, 0.55)' : 'rgba(226, 232, 240, 0.52)';
-        g.fillText(
-          useDedicatedHost && isActive
-            ? 'Hidden audio host active for low CPU/GPU — click "Run Signal Bench" for offline waterfall testing'
-            : 'Click "Run Signal Bench" or "Start Auto Studio" to stream real-time spectrogram',
-          plotW / 2,
-          cssH / 2
-        );
+        g.fillText('Click "Run Signal Bench" or "Start Auto Studio" to stream real-time spectrogram', plotW / 2, cssH / 2);
       }
       g.restore();
     };
@@ -539,22 +553,38 @@ export default function SpectrogramTestBench() {
       const g = canvas.getContext('2d');
       if (!sctx || !g) return;
 
-      const rawAn = micLive ? rawAnalyserRef.current : (benchLive ? benchRawAnRef.current : null);
-      const cleanAn = micLive ? cleanAnalyserRef.current : (benchLive ? benchCleanAnRef.current : null);
+      const hostSpec = micLive && useDedicatedHost ? hostSpectrogramRef?.current : null;
+      const rawAn = micLive && !useDedicatedHost ? rawAnalyserRef.current : (benchLive ? benchRawAnRef.current : null);
+      const cleanAn = micLive && !useDedicatedHost ? cleanAnalyserRef.current : (benchLive ? benchCleanAnRef.current : null);
+      const hasHostBins = Boolean(hostSpec?.rawBins?.length && hostSpec?.cleanBins?.length);
       const sourceType = micLive ? 'mic' : benchLive ? 'bench' : 'idle';
-      const sampleRate = micLive
-        ? (rawAn?.context?.sampleRate || 48000)
-        : (benchCtxRef.current?.sampleRate || 48000);
+      const sampleRate = hasHostBins
+        ? (hostSpec.sampleRate || 48000)
+        : micLive
+          ? (rawAn?.context?.sampleRate || 48000)
+          : (benchCtxRef.current?.sampleRate || 48000);
 
-      if (rawAn && cleanAn && !isFrozen) {
-        const binCount = rawAn.frequencyBinCount;
-        if (!rawBins || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
-        if (!cleanBins || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
-        rawAn.getByteFrequencyData(rawBins);
-        if (isBypass) {
-          cleanBins.set(rawBins);
+      if ((hasHostBins || (rawAn && cleanAn)) && !isFrozen) {
+        if (hasHostBins) {
+          const binCount = hostSpec.rawBins.length;
+          if (!rawBins || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
+          if (!cleanBins || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
+          rawBins.set(hostSpec.rawBins);
+          if (isBypass || hostSpec.bypassAll) {
+            cleanBins.set(rawBins);
+          } else {
+            cleanBins.set(hostSpec.cleanBins);
+          }
         } else {
-          cleanAn.getByteFrequencyData(cleanBins);
+          const binCount = rawAn.frequencyBinCount;
+          if (!rawBins || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
+          if (!cleanBins || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
+          rawAn.getByteFrequencyData(rawBins);
+          if (isBypass) {
+            cleanBins.set(rawBins);
+          } else {
+            cleanAn.getByteFrequencyData(cleanBins);
+          }
         }
 
         const axisW = 50;
@@ -647,7 +677,7 @@ export default function SpectrogramTestBench() {
       mo.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [rawAnalyserRef, cleanAnalyserRef, activeSource, useDedicatedHost, benchRunning, isActive]);
+  }, [rawAnalyserRef, cleanAnalyserRef, hostSpectrogramRef, activeSource, useDedicatedHost]);
 
   const handleMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();

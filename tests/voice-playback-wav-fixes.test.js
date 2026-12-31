@@ -104,6 +104,8 @@ test('P1: RawVsCleanedPlayer, VirtualBridgeInstallerCard, Context, and live wave
   assert.equal(companions.vbCable, true);
   assert.match(bridgeSrc, /Restart PC to Activate/);
 
-  // Panel renders live hostWavePreview when useDedicatedHost is true
-  assert.match(panelSrc, /hostWavePreview\?\.clean\?\.length/);
+  // Panel mounts live SpectrogramTestBench in Step 1 consuming ref-backed hostSpectrogramRef
+  const specSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'SpectrogramTestBench.jsx'), 'utf8');
+  assert.match(panelSrc, /<SpectrogramTestBench \/>/);
+  assert.match(specSrc, /hostSpectrogramRef/);
 });
