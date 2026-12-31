@@ -179,8 +179,13 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     if (msg.type === 'init' && msg.modelBytes) {
       try {
         ort = await import('./ort/ort.wasm.min.mjs');
-        ort.env.wasm.wasmPaths = './ort/';
         ort.env.wasm.numThreads = 1;
+        ort.env.wasm.proxy = false;
+        if (msg.wasmBinary) {
+          ort.env.wasm.wasmBinary = msg.wasmBinary;
+        } else {
+          ort.env.wasm.wasmPaths = './ort/';
+        }
         session = await ort.InferenceSession.create(msg.modelBytes, { executionProviders: ['wasm'] });
         stateBuf = new Float32Array(STATE_SIZE);
         analysisHist.fill(0);

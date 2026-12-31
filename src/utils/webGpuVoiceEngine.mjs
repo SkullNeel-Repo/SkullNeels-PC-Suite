@@ -27,7 +27,8 @@ export const VOICEMEETER_CATALOG_ID = 'voicemeeter';
 export const VB_CABLE_OFFICIAL_URL = 'https://vb-audio.com/Cable/';
 
 export const ENGINE_MODE_OPTIONS = Object.freeze([
-  { id: 'auto', label: 'Auto', desc: 'GPU vendor driver first, otherwise phase-aligned RNNoise WASM' },
+  { id: 'auto', label: 'Auto', desc: 'GPU vendor driver first, otherwise DPDFNet2 ONNX (if installed) or RNNoise WASM' },
+  { id: 'dpdfnet2', label: 'DPDFNet2 ONNX', desc: '48 kHz DeepFilterNet-family neural pack (falls back to RNNoise WASM when not installed)' },
   { id: 'rnnoise_wasm', label: 'RNNoise WASM', desc: 'Phase-aligned 48 kHz neural noise suppression (offline bundled)' },
   { id: 'gpu_driver', label: 'GPU Driver', desc: 'NVIDIA Broadcast or AMD Noise Suppression virtual mic only' },
   { id: 'transparent', label: 'Transparent', desc: 'Original untouched voice — Gain + single true-peak limiter only' }
@@ -233,6 +234,7 @@ export function resolveAutoVoiceRoute({
   manualMicOverride = false,
   engineMode = 'auto',
   rnnoiseActive = false,
+  dpdfnetActive = false,
   installedOptions = []
 } = {}) {
   const mics = Array.isArray(inputDevices) ? inputDevices.filter((d) => d && d.deviceId) : [];
@@ -357,6 +359,48 @@ export function resolveAutoVoiceRoute({
     };
   }
 
+  if (dpdfnetActive && virtualBridgeOut) {
+    return {
+      routeId: 'dpdfnet2_bridge_ready',
+      activeEngine: 'dpdfnet2_onnx',
+      priority: 2.5,
+      vendor: 'onnx_wasm',
+      label: 'DPDFNet2 48 kHz ONNX · Neural',
+      shortLabel: 'DPDFNet2 ONNX',
+      badgeTone: 'emerald',
+      gpuComputeActive: false,
+      needsVirtualBridge: false,
+      autoPickedDeviceId: '',
+      autoPickedDeviceLabel: '',
+      bridgeOutputId: virtualBridgeOut.deviceId,
+      bridgeOutputLabel: virtualBridgeOut.label || 'Virtual Cable Input',
+      discordInputDevice: virtualBridgeMicName,
+      discordGuide: `Select "${virtualBridgeMicName}" as Input Device in Discord → Voice & Video, and keep Discord Krisp Off.`,
+      summary: 'Verified DPDFNet2 48 kHz HR ONNX neural model is actively denoising your voice via the bundled ONNX WASM worker.'
+    };
+  }
+
+  if (dpdfnetActive && !virtualBridgeOut) {
+    return {
+      routeId: 'dpdfnet2_needs_bridge',
+      activeEngine: 'dpdfnet2_onnx',
+      priority: 2.5,
+      vendor: 'onnx_wasm',
+      label: 'DPDFNet2 ONNX · Bridge Needed',
+      shortLabel: 'DPDFNet2 ONNX',
+      badgeTone: 'amber',
+      gpuComputeActive: false,
+      needsVirtualBridge: true,
+      autoPickedDeviceId: '',
+      autoPickedDeviceLabel: '',
+      bridgeOutputId: '',
+      bridgeOutputLabel: '',
+      discordInputDevice: 'CABLE Output / Voicemeeter Out B1',
+      discordGuide: 'Install VB-CABLE (recommended direct wire) or Voicemeeter so Discord receives your DPDFNet2-cleaned voice.',
+      summary: 'Verified DPDFNet2 48 kHz HR ONNX model is ready. Add a virtual audio bridge to feed Discord.'
+    };
+  }
+
   if (rnnoiseActive && virtualBridgeOut) {
     return {
       routeId: 'rnnoise_bridge_ready',
@@ -437,18 +481,21 @@ export function computeAutoStudioStages({
 } = {}) {
   const running = Boolean(isActive && !bypassAll);
   const vendorGpu = route?.routeId === 'nvidia_broadcast' || route?.routeId === 'amd_noise_suppression';
-  const denoiserLive = Boolean(vendorGpu || rnnoiseActive);
+  const dpdfnetLive = route?.activeEngine === 'dpdfnet2_onnx';
+  const denoiserLive = Boolean(vendorGpu || dpdfnetLive || rnnoiseActive);
 
   return [
     {
       id: 'noise_removal',
-      label: vendorGpu ? 'GPU Denoise' : rnnoiseActive ? 'RNNoise WASM' : 'Noise Removal',
+      label: vendorGpu ? 'GPU Denoise' : dpdfnetLive ? 'DPDFNet2 ONNX' : rnnoiseActive ? 'RNNoise WASM' : 'Noise Removal',
       state: running && denoiserLive ? 'active' : bypassAll && isActive ? 'bypassed' : denoiserLive ? 'ready' : 'unavailable',
       detail: vendorGpu
         ? `Handled by ${route.shortLabel}`
-        : rnnoiseActive
-          ? 'Phase-aligned 48 kHz RNNoise AudioWorklet (zero comb filter)'
-          : 'Enable Auto or RNNoise WASM, or select a GPU vendor mic'
+        : dpdfnetLive
+          ? 'Verified DPDFNet2 48 kHz HR ONNX neural worker (auto-falls back to RNNoise WASM if busy)'
+          : rnnoiseActive
+            ? 'Phase-aligned 48 kHz RNNoise AudioWorklet (zero comb filter)'
+            : 'Enable Auto, DPDFNet2 ONNX, or RNNoise WASM, or select a GPU vendor mic'
     },
     {
       id: 'tone_guard',
@@ -680,6 +727,8 @@ export function computeGpuComputeTelemetry({
   bypassAll = false,
   route = null,
   rnnoiseActive = false,
+  dpdfnetActive = false,
+  dpdfnetInferMsAvg = null,
   workletBudgetPct = null,
   workletAvgUs = null,
   systemGpuUsage = null
@@ -696,14 +745,17 @@ export function computeGpuComputeTelemetry({
 
   const isNvidia = route?.routeId === 'nvidia_broadcast';
   const isAmd = route?.routeId === 'amd_noise_suppression';
-  const isRnnoise = !isNvidia && !isAmd && (rnnoiseActive || route?.activeEngine === 'rnnoise_wasm');
+  const isDpdfnet = !isNvidia && !isAmd && (dpdfnetActive || route?.activeEngine === 'dpdfnet2_onnx');
+  const isRnnoise = !isNvidia && !isAmd && !isDpdfnet && (rnnoiseActive || route?.activeEngine === 'rnnoise_wasm');
   const engineLabel = isNvidia
     ? 'GPU Vendor Driver'
     : isAmd
       ? 'GPU Vendor Driver'
-      : isRnnoise
-        ? 'RNNoise WASM'
-        : 'Transparent DSP';
+      : isDpdfnet
+        ? 'DPDFNet2 ONNX'
+        : isRnnoise
+          ? 'RNNoise WASM'
+          : 'Transparent DSP';
 
   if (!isActive) {
     return {
@@ -736,6 +788,23 @@ export function computeGpuComputeTelemetry({
       detail: sysPct !== null
         ? `${route?.label || engineLabel} active inside vendor driver · Total system GPU utilization: ${sysPct}%.`
         : `${route?.label || engineLabel} active inside vendor driver.`
+    };
+  }
+
+  if (isDpdfnet) {
+    const inferMs = Number.isFinite(Number(dpdfnetInferMsAvg)) && dpdfnetInferMsAvg !== null
+      ? Math.round(Number(dpdfnetInferMsAvg) * 100) / 100
+      : null;
+    const pct = inferMs !== null ? Math.min(100, Math.round((inferMs / 10) * 100)) : 0;
+    const tone = inferMs === null ? 'emerald' : inferMs >= 9 ? 'red' : inferMs >= 7 ? 'amber' : 'emerald';
+    return {
+      engineLabel,
+      meterPct: pct,
+      readout: inferMs !== null ? `${inferMs.toFixed(2)} ms / 10 ms` : 'ONNX Active',
+      tone,
+      detail: inferMs !== null
+        ? `Real DPDFNet2 48 kHz ONNX worker inference time: ${inferMs.toFixed(2)} ms per 10 ms frame.`
+        : 'DPDFNet2 48 kHz HR ONNX worker actively enhancing audio.'
     };
   }
 

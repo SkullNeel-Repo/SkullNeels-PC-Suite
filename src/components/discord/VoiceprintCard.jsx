@@ -47,7 +47,8 @@ export default function VoiceprintCard() {
     deleteVoiceModel,
     modelDownloadingId,
     modelDownloadPct,
-    modelError
+    modelError,
+    neuralStatus
   } = useVoiceStudio();
 
   const [packsOpen, setPacksOpen] = useState(false);
@@ -70,7 +71,11 @@ export default function VoiceprintCard() {
                   ? 'bg-slate-100 border-slate-300 text-slate-600'
                   : 'bg-white/[0.05] border-white/10 text-slate-400'
             }`}>
-              {voiceprintInfo ? 'Acoustic Voiceprint (Local)' : 'Not Enrolled'}
+              {voiceprintInfo
+                ? (voiceprintInfo.matcherKind === 'campplus_onnx' && neuralStatus?.campplusReady
+                  ? 'CAM++ Neural (Local)'
+                  : 'Acoustic Voiceprint (Local)')
+                : 'Not Enrolled'}
             </span>
           </div>
           <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -179,7 +184,7 @@ export default function VoiceprintCard() {
         {packsOpen && (
           <div className={`px-3 pb-3 pt-2 border-t space-y-2 ${isLight ? 'border-slate-200' : 'border-white/[0.06]'}`}>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Downloaded strictly on request from official <code>k2-fsa/sherpa-onnx</code> GitHub Releases and verified with <code>crypto.timingSafeEqual</code> SHA-256. Stored locally as pure data files — zero executables. Lean ONNX WASM runtime (<code>public/ort/</code>, 14.9 MB) and verified 960-pt <code>dpdfnet-worker.js</code> STFT/ISTFT worker are bundled; live neural switching activates after end-to-end model pack testing.
+              Downloaded strictly on request from official <code>k2-fsa/sherpa-onnx</code> GitHub Releases and verified with <code>crypto.timingSafeEqual</code> SHA-256. Stored locally as pure data files — zero executables. Both packs execute live via the bundled lean ONNX Runtime Web WASM engine (<code>dpdfnet-worker.js</code> &amp; <code>campplus-worker.js</code>) with automatic fallback to RNNoise WASM / local acoustic voiceprint.
             </p>
             {modelError && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">

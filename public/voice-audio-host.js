@@ -52,12 +52,235 @@
   let speakerTicks = 0;
   let speakerMatchPct = null;
   let speakerMatched = true;
+  let ortWasmBinary = null;
+  let dpdfnetWorker = null;
+  let dpdfnetReady = false;
+  let dpdfnetInFlight = 0;
+  let dpdfnetInferMsAvg = 0;
+  let dpdfnetLoading = false;
+  let campplusWorker = null;
+  let campplusReady = false;
+  let campplusBusy = false;
+  let campplusLoading = false;
+  let campplusReqId = 0;
+  let campplusPendingEnroll = null;
+  let campplusLiveTicks = 0;
+  let campplusRing = new Float32Array(48000); // ~1.0s rolling window for live CAM++ verification
+  let campplusWritePos = 0;
+  let campplusFilled = 0;
+  let lastNeuralError = '';
   const humHits = { 50: 0, 60: 0, 120: 0 };
   const humMisses = { 50: 0, 60: 0, 120: 0 };
   const humActive = { 50: false, 60: false, 120: false };
   let activeHumHz = [];
 
   const bridgeAudio = document.getElementById('bridgeOut');
+
+  function emitNeuralStatus() {
+    const hasNeuralVp = Array.isArray(currentCfg?.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length >= 32;
+    send({
+      type: 'neural_status',
+      dpdfnetReady,
+      dpdfnetActive: Boolean(dpdfnetReady && (currentCfg?.engineMode === 'auto' || currentCfg?.engineMode === 'dpdfnet2') && !currentCfg?.bypassAll && currentCfg?.rnnoiseEnabled !== false),
+      dpdfnetInferMsAvg: Math.round(dpdfnetInferMsAvg * 100) / 100,
+      campplusReady,
+      campplusActive: Boolean(campplusReady && hasNeuralVp && (currentCfg?.tseStrictness || 'off') !== 'off' && !currentCfg?.bypassAll),
+      neuralError: lastNeuralError
+    });
+  }
+
+  async function ensureOrtWasmBinary() {
+    if (ortWasmBinary) return ortWasmBinary;
+    try {
+      const resp = await fetch('./ort/ort-wasm-simd-threaded.wasm');
+      if (resp.ok) ortWasmBinary = await resp.arrayBuffer();
+    } catch {}
+    return ortWasmBinary;
+  }
+
+  function disposeDpdfnetWorker() {
+    if (dpdfnetWorker) {
+      try { dpdfnetWorker.postMessage({ type: 'dispose' }); } catch {}
+      try { dpdfnetWorker.terminate(); } catch {}
+      dpdfnetWorker = null;
+    }
+    dpdfnetReady = false;
+    dpdfnetInFlight = 0;
+    dpdfnetInferMsAvg = 0;
+    if (rnnoiseNode) {
+      try { rnnoiseNode.port.postMessage({ type: 'config', useExternalNeural: false }); } catch {}
+    }
+  }
+
+  function disposeCampplusWorker() {
+    if (campplusPendingEnroll) {
+      const p = campplusPendingEnroll;
+      campplusPendingEnroll = null;
+      send({ type: 'capture_enroll_done', sampleRate: p.sampleRate, pcm: p.pcmBuf });
+    }
+    if (campplusWorker) {
+      try { campplusWorker.postMessage({ type: 'dispose' }); } catch {}
+      try { campplusWorker.terminate(); } catch {}
+      campplusWorker = null;
+    }
+    campplusReady = false;
+    campplusBusy = false;
+    campplusFilled = 0;
+    campplusWritePos = 0;
+    campplusRing.fill(0);
+  }
+
+  function cosineSimilarity(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.length === 0) return 0;
+    let dot = 0;
+    let ea = 0;
+    let eb = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      const x = Number(a[i]) || 0;
+      const y = Number(b[i]) || 0;
+      dot += x * y;
+      ea += x * x;
+      eb += y * y;
+    }
+    return dot / Math.sqrt(Math.max(1e-12, ea * eb));
+  }
+
+  async function syncNeuralWorkers(forceReload = false) {
+    if (forceReload) {
+      disposeDpdfnetWorker();
+      disposeCampplusWorker();
+      lastNeuralError = '';
+    }
+    const wantDpdf = Boolean(
+      ctx
+      && currentCfg
+      && (currentCfg.engineMode === 'auto' || currentCfg.engineMode === 'dpdfnet2')
+      && !currentCfg.bypassAll
+      && currentCfg.rnnoiseEnabled !== false
+    );
+    if (!wantDpdf) {
+      if (dpdfnetWorker) disposeDpdfnetWorker();
+    } else if (!dpdfnetWorker && !dpdfnetLoading && typeof api.readVerifiedModelBytes === 'function') {
+      dpdfnetLoading = true;
+      try {
+        const res = await api.readVerifiedModelBytes('dpdfnet2_48khz_hr');
+        if (res?.ok && res.bytes && ctx && wantDpdf) {
+          const wasmBin = await ensureOrtWasmBinary();
+          const worker = new Worker('./dpdfnet-worker.js', { type: 'module' });
+          dpdfnetWorker = worker;
+          worker.onmessage = (ev) => {
+            const m = ev?.data;
+            if (!m || worker !== dpdfnetWorker) return;
+            if (m.type === 'ready') {
+              dpdfnetReady = Boolean(m.ok);
+              if (!m.ok) {
+                lastNeuralError = m.error || 'DPDFNet2 worker init failed.';
+                disposeDpdfnetWorker();
+              } else {
+                lastNeuralError = '';
+                applyConfig({});
+              }
+              emitNeuralStatus();
+            } else if (m.type === 'enhanced' && m.samples) {
+              dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
+              if (Number.isFinite(m.inferMs)) {
+                dpdfnetInferMsAvg = dpdfnetInferMsAvg === 0 ? m.inferMs : (dpdfnetInferMsAvg * 0.85 + m.inferMs * 0.15);
+              }
+              if (rnnoiseNode) {
+                try { rnnoiseNode.port.postMessage({ type: 'neural_enhanced', samples: m.samples }, [m.samples.buffer]); } catch {}
+              }
+            } else if (m.type === 'error') {
+              dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
+              lastNeuralError = m.error || 'DPDFNet2 inference error.';
+            }
+          };
+          worker.onerror = () => {
+            if (worker !== dpdfnetWorker) return;
+            lastNeuralError = 'DPDFNet2 worker crashed — fell back to RNNoise WASM.';
+            disposeDpdfnetWorker();
+            emitNeuralStatus();
+          };
+          const modelCopy = res.bytes instanceof Uint8Array ? res.bytes.slice(0).buffer : res.bytes;
+          const wasmCopy = wasmBin ? wasmBin.slice(0) : null;
+          worker.postMessage({ type: 'init', modelBytes: modelCopy, wasmBinary: wasmCopy }, wasmCopy ? [modelCopy, wasmCopy] : [modelCopy]);
+        }
+      } catch (err) {
+        lastNeuralError = err?.message || '';
+      } finally {
+        dpdfnetLoading = false;
+      }
+    }
+
+    if (ctx && !campplusWorker && !campplusLoading && typeof api.readVerifiedModelBytes === 'function') {
+      campplusLoading = true;
+      try {
+        const res = await api.readVerifiedModelBytes('campplus_voxceleb');
+        if (res?.ok && res.bytes && ctx) {
+          const wasmBin = await ensureOrtWasmBinary();
+          const worker = new Worker('./campplus-worker.js', { type: 'module' });
+          campplusWorker = worker;
+          worker.onmessage = (ev) => {
+            const m = ev?.data;
+            if (!m || worker !== campplusWorker) return;
+            if (m.type === 'ready') {
+              campplusReady = Boolean(m.ok);
+              if (!m.ok) {
+                lastNeuralError = m.error || 'CAM++ worker init failed.';
+                disposeCampplusWorker();
+              } else {
+                lastNeuralError = '';
+              }
+              emitNeuralStatus();
+            } else if (m.type === 'embedding') {
+              campplusBusy = false;
+              if (campplusPendingEnroll && campplusPendingEnroll.requestId === m.requestId) {
+                const p = campplusPendingEnroll;
+                campplusPendingEnroll = null;
+                send({
+                  type: 'capture_enroll_done',
+                  sampleRate: p.sampleRate,
+                  pcm: p.pcmBuf,
+                  neuralVector: m.ok ? m.vector : null,
+                  neuralDim: m.ok ? m.dim : 0,
+                  matcherKind: m.ok ? 'campplus_onnx' : 'acoustic_local'
+                });
+                return;
+              }
+              // Live CAM++ verification result
+              if (m.ok && Array.isArray(m.vector) && Array.isArray(currentCfg?.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length === m.vector.length) {
+                const cos = cosineSimilarity(currentCfg.voiceprintNeuralVector, m.vector);
+                const strictness = currentCfg.tseStrictness || 'strict';
+                const threshold = strictness === 'balanced' ? 0.42 : 0.56;
+                const score = Math.max(0, Math.min(1, (cos + 0.1) / 0.95));
+                const matched = cos >= threshold;
+                speakerMatchPct = Math.round(score * 100);
+                speakerMatched = matched;
+                if (rnnoiseNode) {
+                  try {
+                    rnnoiseNode.port.postMessage({ type: 'speaker_match', enrolled: true, hasSpeech: true, matched, score });
+                  } catch {}
+                }
+              }
+            }
+          };
+          worker.onerror = () => {
+            if (worker !== campplusWorker) return;
+            lastNeuralError = 'CAM++ worker crashed — fell back to local acoustic voiceprint.';
+            disposeCampplusWorker();
+            emitNeuralStatus();
+          };
+          const modelCopy = res.bytes instanceof Uint8Array ? res.bytes.slice(0).buffer : res.bytes;
+          const wasmCopy = wasmBin ? wasmBin.slice(0) : null;
+          worker.postMessage({ type: 'init', modelBytes: modelCopy, wasmBinary: wasmCopy }, wasmCopy ? [modelCopy, wasmCopy] : [modelCopy]);
+        }
+      } catch (err) {
+        lastNeuralError = err?.message || '';
+      } finally {
+        campplusLoading = false;
+      }
+    }
+    emitNeuralStatus();
+  }
 
   // Lightweight local 20-dim CMN mel + F0 acoustic voiceprint matcher (mirrors src/utils/voiceprintEngine.mjs)
   const VP_DIM = 20;
@@ -281,10 +504,18 @@
 
     if (rnnoiseNode) {
       const useDen = !bypass && Boolean(currentCfg.rnnoiseEnabled);
+      const wantExternalNeural = Boolean(
+        dpdfnetReady
+        && (currentCfg.engineMode === 'auto' || currentCfg.engineMode === 'dpdfnet2')
+        && !bypass
+        && currentCfg.rnnoiseEnabled !== false
+      );
       const hasVp = Array.isArray(currentCfg.voiceprintVector) && currentCfg.voiceprintVector.length === VP_DIM;
+      const hasNeuralVp = Array.isArray(currentCfg.voiceprintNeuralVector) && currentCfg.voiceprintNeuralVector.length >= 32;
       rnnoiseNode.port.postMessage({
         type: 'config',
-        enabled: useDen,
+        enabled: useDen || wantExternalNeural,
+        useExternalNeural: wantExternalNeural,
         bypassAll: bypass,
         autoLevelOn: Boolean(currentCfg.autoLevelOn && Math.abs(currentCfg.inputGainDb || 0) < 0.5),
         noiseGateOn: Boolean(currentCfg.noiseGateOn),
@@ -294,19 +525,20 @@
         plosiveGuardOn: currentCfg.plosiveGuardOn !== false,
         deReverbStrength: Number.isFinite(currentCfg.deReverbStrength) ? currentCfg.deReverbStrength : 0,
         clarityRestore: Number.isFinite(currentCfg.clarityRestore) ? currentCfg.clarityRestore : 0,
-        tseStrictness: hasVp ? (currentCfg.tseStrictness || 'off') : 'off',
-        strength: useDen ? (Number.isFinite(currentCfg.rnnoiseStrength) ? currentCfg.rnnoiseStrength : 0.85) : 0,
+        tseStrictness: (hasVp || (campplusReady && hasNeuralVp)) ? (currentCfg.tseStrictness || 'off') : 'off',
+        strength: (useDen || wantExternalNeural) ? (Number.isFinite(currentCfg.rnnoiseStrength) ? currentCfg.rnnoiseStrength : 0.85) : 0,
         toneGuardOn: currentCfg.toneGuardOn !== false,
         tonePreserve: Number.isFinite(currentCfg.tonePreserve) ? currentCfg.tonePreserve : 0.72,
         outputGain: DB_TO_GAIN(currentCfg.inputGainDb || 0),
         latencyProfile: currentCfg.latencyProfile || 'balanced'
       });
-      if (!hasVp || currentCfg.tseStrictness === 'off' || bypass) {
+      if ((!hasVp && !(campplusReady && hasNeuralVp)) || currentCfg.tseStrictness === 'off' || bypass) {
         rnnoiseNode.port.postMessage({ type: 'speaker_match', enrolled: false, hasSpeech: false, matched: true, score: 1 });
         speakerMatchPct = null;
         speakerMatched = true;
       }
     }
+    emitNeuralStatus();
   }
 
   async function applyBridgeOutput(enabled, sinkId, sinkLabel) {
@@ -352,6 +584,16 @@
     meterTimer = setInterval(() => {
       if (!ctx || !rawAnalyser || !cleanAnalyser) return;
       const needHum = Boolean(currentCfg && currentCfg.humAutoDetect && !currentCfg.humFilterOn && !currentCfg.bypassAll);
+      const hasNeuralVp = Boolean(
+        campplusReady
+        && campplusWorker
+        && currentCfg
+        && Array.isArray(currentCfg.voiceprintNeuralVector)
+        && currentCfg.voiceprintNeuralVector.length >= 32
+        && (currentCfg.tseStrictness || 'off') !== 'off'
+        && !currentCfg.bypassAll
+        && rnnoiseNode
+      );
       const hasVp = Boolean(
         currentCfg
         && Array.isArray(currentCfg.voiceprintVector)
@@ -361,7 +603,7 @@
         && rnnoiseNode
       );
       // When mainWindow is hidden in tray and neither auto-hum nor voiceprint needs audio, skip FFT reads completely!
-      if (!wantMeters && !needHum && !hasVp) return;
+      if (!wantMeters && !needHum && !hasVp && !hasNeuralVp) return;
 
       let readHumBuf = false;
       humTicks += 1;
@@ -391,7 +633,43 @@
       }
 
       speakerTicks += 1;
-      if (hasVp && speakerTicks >= 3) {
+      campplusLiveTicks += 1;
+      if (hasNeuralVp) {
+        if (!readHumBuf) {
+          if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
+          else rawAnalyser.getFloatTimeDomainData(rawBuf);
+          readHumBuf = true;
+        }
+        const chunk = rawHumAnalyser ? rawHumBuf : rawBuf;
+        const stepLen = Math.min(chunk.length, 4800);
+        const startOff = chunk.length - stepLen;
+        let sqC = 0;
+        for (let i = 0; i < stepLen; i += 1) {
+          const s = chunk[startOff + i];
+          sqC += s * s;
+          campplusRing[campplusWritePos] = s;
+          campplusWritePos = (campplusWritePos + 1) % campplusRing.length;
+        }
+        campplusFilled = Math.min(campplusRing.length, campplusFilled + stepLen);
+        const rmsC = Math.sqrt(sqC / Math.max(1, stepLen));
+        if (rmsC >= 0.004 && campplusFilled >= 24000 && campplusLiveTicks >= 5 && !campplusBusy) {
+          campplusLiveTicks = 0;
+          campplusBusy = true;
+          const ordered = new Float32Array(campplusFilled);
+          const readStart = (campplusWritePos - campplusFilled + campplusRing.length) % campplusRing.length;
+          const firstPart = Math.min(campplusFilled, campplusRing.length - readStart);
+          ordered.set(campplusRing.subarray(readStart, readStart + firstPart), 0);
+          if (firstPart < campplusFilled) {
+            ordered.set(campplusRing.subarray(0, campplusFilled - firstPart), firstPart);
+          }
+          campplusReqId += 1;
+          try {
+            campplusWorker.postMessage({ type: 'extract', requestId: campplusReqId, samples: ordered, sampleRate: ctx.sampleRate }, [ordered.buffer]);
+          } catch {
+            campplusBusy = false;
+          }
+        }
+      } else if (hasVp && speakerTicks >= 3) {
         speakerTicks = 0;
         if (!readHumBuf) {
           if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
@@ -440,6 +718,8 @@
 
   async function stopSession() {
     stopMeters();
+    disposeDpdfnetWorker();
+    disposeCampplusWorker();
     activeCapture = null;
     if (bridgeAudio) {
       try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
@@ -610,6 +890,14 @@
               vadValue = Number(m.value) || 0;
             } else if (m.type === 'stats') {
               workletStats = m;
+            } else if (m.type === 'neural_hop' && m.samples && dpdfnetWorker && dpdfnetReady && dpdfnetInFlight < 3) {
+              dpdfnetInFlight += 1;
+              try {
+                const copy = new Float32Array(m.samples);
+                dpdfnetWorker.postMessage({ type: 'frame', samples: copy }, [copy.buffer]);
+              } catch {
+                dpdfnetInFlight = Math.max(0, dpdfnetInFlight - 1);
+              }
             }
           };
           const copy = wasmBytes.slice(0);
@@ -658,7 +946,21 @@
               if (activeCapture.purpose === 'enroll' && slot === 'raw') {
                 const rawPcm = concatChunks(activeCapture.raw);
                 activeCapture = null;
-                send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawPcm.buffer });
+                if (campplusReady && campplusWorker && !campplusBusy) {
+                  campplusBusy = true;
+                  campplusReqId += 1;
+                  const pcmCopy = new Float32Array(rawPcm);
+                  campplusPendingEnroll = { requestId: campplusReqId, sampleRate: ctx.sampleRate, pcmBuf: rawPcm.buffer };
+                  try {
+                    campplusWorker.postMessage({ type: 'extract', requestId: campplusReqId, samples: pcmCopy, sampleRate: ctx.sampleRate }, [pcmCopy.buffer]);
+                  } catch {
+                    campplusBusy = false;
+                    campplusPendingEnroll = null;
+                    send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawPcm.buffer });
+                  }
+                } else {
+                  send({ type: 'capture_enroll_done', sampleRate: ctx.sampleRate, pcm: rawPcm.buffer });
+                }
               } else if (activeCapture.done >= 2) {
                 const rawPcm = concatChunks(activeCapture.raw);
                 const cleanPcm = concatChunks(activeCapture.clean);
@@ -677,6 +979,7 @@
       } catch {}
 
       applyConfig(currentCfg);
+      void syncNeuralWorkers(false);
       if (currentCfg.bridgeAutoOn && currentCfg.outputId) {
         await applyBridgeOutput(true, currentCfg.outputId, currentCfg.outputLabel);
       }
@@ -707,6 +1010,9 @@
       void stopSession();
     } else if (cmd.type === 'config') {
       applyConfig(cmd.config);
+      if (ctx) void syncNeuralWorkers(false);
+    } else if (cmd.type === 'reload_models') {
+      if (ctx) void syncNeuralWorkers(true);
     } else if (cmd.type === 'bridge') {
       void applyBridgeOutput(Boolean(cmd.enabled), cmd.outputId || '', cmd.outputLabel || '');
     } else if (cmd.type === 'want_meters') {

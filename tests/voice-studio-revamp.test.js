@@ -367,7 +367,7 @@ test('resolveAutoVoiceRoute enforces NVIDIA Broadcast -> AMD Noise Suppression -
   assert.equal(r4.gpuComputeActive, false);
 
   // Explicit engineMode options override auto-pick cleanly
-  assert.deepEqual(ENGINE_MODE_OPTIONS.map((o) => o.id), ['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+  assert.deepEqual(ENGINE_MODE_OPTIONS.map((o) => o.id), ['auto', 'dpdfnet2', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
   const forcedTrans = resolveAutoVoiceRoute({ inputDevices: devices, engineMode: 'transparent' });
   assert.equal(forcedTrans.routeId, 'transparent_dsp');
   const forcedGpuMissing = resolveAutoVoiceRoute({ inputDevices: [devices[0]], engineMode: 'gpu_driver' });

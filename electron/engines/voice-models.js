@@ -37,7 +37,7 @@ const VOICE_MODEL_CATALOG = Object.freeze([
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/dpdfnet2_48khz_hr.onnx',
     license: 'MIT / Apache-2.0',
     summary: '48 kHz fullband DeepFilterNet-family speech enhancement model (pure ONNX weights).',
-    runtimeNote: 'Verified pack stored locally; ONNX Runtime Web WASM is bundled and ready for DPDFNet2 worker execution.'
+    runtimeNote: 'Verified pack executes live in dpdfnet-worker.js via bundled ONNX Runtime Web WASM (auto-falls back to RNNoise WASM if CPU falls behind).'
   }),
   Object.freeze({
     id: 'campplus_voxceleb',
@@ -49,7 +49,7 @@ const VOICE_MODEL_CATALOG = Object.freeze([
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx',
     license: 'Apache-2.0',
     summary: '192-dim neural speaker verification embedding model (pure ONNX weights).',
-    runtimeNote: 'Verified pack stored locally; acoustic local voiceprint runs immediately offline.'
+    runtimeNote: 'Verified pack executes live in campplus-worker.js via bundled ONNX Runtime Web WASM (acoustic local voiceprint remains as offline fallback).'
   })
 ]);
 

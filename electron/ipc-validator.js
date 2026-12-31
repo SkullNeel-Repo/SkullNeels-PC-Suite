@@ -1756,7 +1756,7 @@ const CHANNEL_VALIDATORS = {
   'audio:hostCommand': (args) => {
     const cmd = args[0];
     if (!cmd || typeof cmd !== 'object' || Array.isArray(cmd)) return fail('audio:hostCommand payload must be an object.');
-    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'want_meters', 'speaker_match', 'start_capture', 'stop_capture']);
+    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'want_meters', 'speaker_match', 'start_capture', 'stop_capture', 'reload_models']);
     if (!allowed.has(cmd.type)) return fail(`Invalid audio host command: ${String(cmd.type)}`);
     return ok([cmd]);
   },

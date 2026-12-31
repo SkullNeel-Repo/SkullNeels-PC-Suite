@@ -94,6 +94,20 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.speakerMatchedUntil = -10;
 
     // Live quality telemetry accumulators
+    this.useExternalNeural = false;
+    this.neuralActiveNow = false;
+    this.neuralOutRing = new Float32Array(BUF_SIZE);
+    this.neuralOutWrite = 0;
+    this.neuralOutRead = 0;
+    this.neuralOutCount = 0;
+    this.neuralHopSlots = [
+      new Float32Array(FRAME_SIZE),
+      new Float32Array(FRAME_SIZE),
+      new Float32Array(FRAME_SIZE),
+      new Float32Array(FRAME_SIZE)
+    ];
+    this.neuralHopSlotIdx = 0;
+    this.neuralFrameScratch = new Float32Array(FRAME_SIZE);
     this.clipCount = 0;
     this.noiseFloorRms = 0.0008;
     this.speechRmsEst = 0.05;
@@ -193,6 +207,14 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         this._initWasm(msg.wasmBytes);
       } else if (msg.type === 'config') {
         if (typeof msg.enabled === 'boolean') this.enabled = msg.enabled;
+        if (typeof msg.useExternalNeural === 'boolean') {
+          this.useExternalNeural = msg.useExternalNeural;
+          if (!this.useExternalNeural) {
+            this.neuralOutRead = this.neuralOutWrite;
+            this.neuralOutCount = 0;
+            this.neuralActiveNow = false;
+          }
+        }
         if (typeof msg.bypassAll === 'boolean') this.bypassAll = msg.bypassAll;
         if (typeof msg.autoLevelOn === 'boolean') {
           this.autoLevelOn = msg.autoLevelOn;
@@ -256,6 +278,21 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
             this.speakerTargetGain = this.tseStrictness === 'balanced' ? SPEAKER_BALANCED_FLOOR : SPEAKER_STRICT_FLOOR;
           }
         }
+      } else if (msg.type === 'neural_enhanced' && msg.samples && msg.samples.length === FRAME_SIZE) {
+        const src = msg.samples;
+        // Keep queue bounded so latency never grows unbounded on slow CPUs
+        if (this.neuralOutCount > BUF_SIZE - FRAME_SIZE) {
+          this.neuralOutRead = (this.neuralOutRead + FRAME_SIZE) & BUF_MASK;
+          this.neuralOutCount -= FRAME_SIZE;
+        }
+        let nw = this.neuralOutWrite;
+        for (let i = 0; i < FRAME_SIZE; i += 1) {
+          const s = src[i];
+          this.neuralOutRing[nw] = Number.isFinite(s) ? s : 0;
+          nw = (nw + 1) & BUF_MASK;
+        }
+        this.neuralOutWrite = nw;
+        this.neuralOutCount += FRAME_SIZE;
       } else if (msg.type === 'reset_stats') {
         this.underruns = 0;
         this.overruns = 0;
@@ -295,6 +332,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.prevFinalOut = 0;
     this.speakerGain = 1.0;
     this.speakerTargetGain = 1.0;
+    this.neuralOutRead = this.neuralOutWrite;
+    this.neuralOutCount = 0;
+    this.neuralActiveNow = false;
   }
 
   _applyProfile(key) {
@@ -415,8 +455,39 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.inRead = rd;
     this.inCount -= FRAME_SIZE;
 
+    // Optional external DPDFNet2 48 kHz ONNX neural denoiser path (comb-filter-free, zero allocs)
+    // Seamless instant fallback to bundled RNNoise WASM whenever worker queue runs dry.
+    let useNeuralWet = false;
+    let vad = 0;
+    if (this.useExternalNeural) {
+      const slot = this.neuralHopSlots[this.neuralHopSlotIdx];
+      this.neuralHopSlotIdx = (this.neuralHopSlotIdx + 1) & 3;
+      slot.set(dryFrame);
+      this.port.postMessage({ type: 'neural_hop', samples: slot });
+      if (this.neuralOutCount >= FRAME_SIZE) {
+        let nr = this.neuralOutRead;
+        const nRing = this.neuralOutRing;
+        const nOut = this.neuralFrameScratch;
+        let sqN = 0;
+        for (let i = 0; i < FRAME_SIZE; i += 1) {
+          const ns = nRing[nr];
+          nOut[i] = ns;
+          sqN += ns * ns;
+          nr = (nr + 1) & BUF_MASK;
+        }
+        this.neuralOutRead = nr;
+        this.neuralOutCount -= FRAME_SIZE;
+        const nRms = Math.sqrt(sqN / FRAME_SIZE);
+        vad = nRms >= 0.01 ? 0.85 : (nRms >= 0.003 ? 0.48 : 0.1);
+        useNeuralWet = true;
+      }
+    }
+    this.neuralActiveNow = useNeuralWet;
+
     // RNNoise STFT overlap-add outputs denoised frame N-1 (480 samples delayed vs dryFrame N)
-    const vad = this.wasmExports.j(this.state, this.outPtr, this.inPtr);
+    if (!useNeuralWet) {
+      vad = this.wasmExports.j(this.state, this.outPtr, this.inPtr);
+    }
     this.lastVad = vad;
 
     // 180 ms VAD hangtime hysteresis prevents snapping shut mid-word or causing breathing tails
@@ -521,11 +592,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     let wr = this.outWrite;
     let peak = this.peakOut;
 
+    const neuralScratch = this.neuralFrameScratch;
     for (let i = 0; i < FRAME_SIZE; i += 1) {
-      // Exact 480-sample delay match: dryAligned belongs to the same frame as RNNoise wetS
+      // Exact 480-sample delay match for RNNoise; pure enhanced output when DPDFNet2 worker is active (zero comb filter)
       const dryAligned = hasPrev ? prevDryFrame[i] : 0;
-      const wetS = f32[outIdx + i] * SCALE_FROM_INT16;
-      let blended = wetS * curMix + dryAligned * (1.0 - curMix);
+      const wetS = useNeuralWet ? neuralScratch[i] : (f32[outIdx + i] * SCALE_FROM_INT16);
+      let blended = useNeuralWet ? wetS : (wetS * curMix + dryAligned * (1.0 - curMix));
 
       // 1. Dynamic De-Esser: split-band high (>5.5 kHz) detector — ducks ONLY harsh S/T spikes
       deLp += DEESS_LPF_ALPHA * (blended - deLp);
@@ -867,7 +939,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         deReverbCutDb: this.lastDeReverbCutDb,
         speakerGateDb,
         toneMatchPct: this.lastToneScore,
-        activeMixPct: Math.round(this.smoothedMix * 100),
+        activeMixPct: this.neuralActiveNow ? 100 : Math.round(this.smoothedMix * 100),
+        neuralActive: this.neuralActiveNow,
         peakDbfs,
         levelerDb,
         latencyProfile: this.profileKey

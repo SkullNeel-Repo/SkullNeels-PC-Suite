@@ -142,6 +142,14 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [modelDownloadingId, setModelDownloadingId] = useState('');
   const [modelDownloadPct, setModelDownloadPct] = useState(0);
   const [modelError, setModelError] = useState('');
+  const [neuralStatus, setNeuralStatus] = useState({
+    dpdfnetReady: false,
+    dpdfnetActive: false,
+    dpdfnetInferMsAvg: 0,
+    campplusReady: false,
+    campplusActive: false,
+    neuralError: ''
+  });
   const [recalledMicLabel, setRecalledMicLabel] = useState('');
   const [resourceUsage, setResourceUsage] = useState(null);
   const [lastExportPath, setLastExportPath] = useState('');
@@ -375,6 +383,9 @@ export function VoiceStudioProvider({ children, onLog }) {
         setStatusNote(`Verified model pack "${res.fileName}" downloaded (SHA-256 matched).`);
       }
       await refreshVoiceModels();
+      if (res?.ok && useDedicatedHost && isActive) {
+        window.electronAPI?.sendAudioHostCommand?.({ type: 'reload_models' })?.catch?.(() => {});
+      }
       return res;
     } catch (err) {
       setModelError(err?.message || 'Model download failed.');
@@ -383,7 +394,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setModelDownloadingId('');
       setModelDownloadPct(0);
     }
-  }, [modelDownloadingId, refreshVoiceModels]);
+  }, [modelDownloadingId, refreshVoiceModels, useDedicatedHost, isActive]);
 
   const deleteVoiceModel = useCallback(async (modelId) => {
     if (!window.electronAPI?.deleteVoiceModel) return null;
@@ -391,13 +402,18 @@ export function VoiceStudioProvider({ children, onLog }) {
     try {
       const res = await window.electronAPI.deleteVoiceModel(modelId);
       await refreshVoiceModels();
-      if (res?.ok) setStatusNote('Removed local voice model pack.');
+      if (res?.ok) {
+        setStatusNote('Removed local voice model pack.');
+        if (useDedicatedHost && isActive) {
+          window.electronAPI?.sendAudioHostCommand?.({ type: 'reload_models' })?.catch?.(() => {});
+        }
+      }
       return res;
     } catch (err) {
       setModelError(err?.message || 'Could not delete model pack.');
       return null;
     }
-  }, [refreshVoiceModels]);
+  }, [refreshVoiceModels, useDedicatedHost, isActive]);
 
   useEffect(() => {
     saveCustomPresets(customPresets);
@@ -560,8 +576,26 @@ export function VoiceStudioProvider({ children, onLog }) {
         setOutputDb(-90);
         setGateOpen(false);
         setWorkletStats(null);
+        setNeuralStatus({
+          dpdfnetReady: false,
+          dpdfnetActive: false,
+          dpdfnetInferMsAvg: 0,
+          campplusReady: false,
+          campplusActive: false,
+          neuralError: ''
+        });
       } else if (ev.type === 'rnnoise_ready') {
         setRnnoiseReady(Boolean(ev.ok));
+      } else if (ev.type === 'neural_status') {
+        setNeuralStatus({
+          dpdfnetReady: Boolean(ev.dpdfnetReady),
+          dpdfnetActive: Boolean(ev.dpdfnetActive),
+          dpdfnetInferMsAvg: Number(ev.dpdfnetInferMsAvg) || 0,
+          campplusReady: Boolean(ev.campplusReady),
+          campplusActive: Boolean(ev.campplusActive),
+          neuralError: ev.neuralError || ''
+        });
+        if (ev.neuralError) setModelError(String(ev.neuralError));
       } else if (ev.type === 'bridge_status') {
         setBridgeStatus(ev.bridgeStatus || 'idle');
         setBridgeNote(ev.bridgeNote || '');
@@ -615,6 +649,10 @@ export function VoiceStudioProvider({ children, onLog }) {
         if (!fp.ok) {
           setErrorNote(fp.error);
         } else {
+          const hasNeural = Array.isArray(ev.neuralVector) && ev.neuralVector.length >= 32;
+          const enrichedFp = hasNeural
+            ? { ...fp, neuralVector: ev.neuralVector, neuralDim: ev.neuralDim || ev.neuralVector.length, matcherKind: 'campplus_onnx' }
+            : fp;
           const curP = liveSettingsRef.current.prefs;
           const key = buildPerMicKey(curP.selectedDeviceId, curP.selectedDeviceLabel);
           setMicProfiles((prev) => savePerMicProfileEntry(prev, {
@@ -630,9 +668,13 @@ export function VoiceStudioProvider({ children, onLog }) {
             plosiveGuardOn: curP.plosiveGuardOn,
             deReverbStrength: curP.deReverbStrength,
             tseStrictness: curP.tseStrictness,
-            voiceprint: fp
+            voiceprint: enrichedFp
           }));
-          setStatusNote(`Local voiceprint enrolled (${fp.quality} quality · ${fp.pitchMedianHz} Hz median pitch). Raw audio discarded.`);
+          setStatusNote(
+            hasNeural
+              ? `CAM++ neural voiceprint enrolled (${enrichedFp.neuralDim}-dim + local fallback · ${fp.pitchMedianHz} Hz median pitch). Raw audio discarded.`
+              : `Local voiceprint enrolled (${fp.quality} quality · ${fp.pitchMedianHz} Hz median pitch). Raw audio discarded.`
+          );
         }
       } else if (ev.type === 'capture_ab_done' && ev.rawPcm && ev.cleanPcm) {
         const rawPcm = new Float32Array(ev.rawPcm);
@@ -911,6 +953,13 @@ export function VoiceStudioProvider({ children, onLog }) {
     && (prefs.engineMode === 'rnnoise_wasm' || (!engine.gpuOffloadActive && prefs.rnnoiseOn))
   );
 
+  const dpdfnetEffectivelyActive = Boolean(
+    isActive
+    && !bypassAll
+    && neuralStatus.dpdfnetActive
+    && (prefs.engineMode === 'auto' || prefs.engineMode === 'dpdfnet2')
+  );
+
   const autoVoiceRoute = useMemo(() => {
     const guidance = audioStatus?.guidance || {};
     return resolveAutoVoiceRoute({
@@ -925,9 +974,10 @@ export function VoiceStudioProvider({ children, onLog }) {
         && prefs.engineMode !== 'gpu_driver'
         && Boolean(prefs.rnnoiseOn)
       ),
+      dpdfnetActive: dpdfnetEffectivelyActive,
       installedOptions: Array.isArray(guidance?.options) ? guidance.options : []
     });
-  }, [audioStatus, inputDevices, outputDevices, windowsEndpoints, prefs.selectedDeviceId, prefs.manualMicOverride, prefs.engineMode, prefs.rnnoiseOn, rnnoiseEffectivelyActive]);
+  }, [audioStatus, inputDevices, outputDevices, windowsEndpoints, prefs.selectedDeviceId, prefs.manualMicOverride, prefs.engineMode, prefs.rnnoiseOn, rnnoiseEffectivelyActive, dpdfnetEffectivelyActive]);
 
   // Honest output voice-leak protection mode ('aec' built-in in Chromium/preview; OS loopback ready on Windows)
   const leakCancelMode = useMemo(() => (prefs.echoCancel ? 'aec' : 'off'), [prefs.echoCancel]);
@@ -1079,10 +1129,12 @@ export function VoiceStudioProvider({ children, onLog }) {
     bypassAll,
     route: autoVoiceRoute,
     rnnoiseActive: rnnoiseEffectivelyActive,
+    dpdfnetActive: dpdfnetEffectivelyActive,
+    dpdfnetInferMsAvg: neuralStatus.dpdfnetInferMsAvg || null,
     workletBudgetPct: workletStats?.budgetPct ?? null,
     workletAvgUs: workletStats?.processUsAvg ?? null,
     systemGpuUsage
-  }), [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, workletStats?.budgetPct, workletStats?.processUsAvg, systemGpuUsage]);
+  }), [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, dpdfnetEffectivelyActive, neuralStatus.dpdfnetInferMsAvg, workletStats?.budgetPct, workletStats?.processUsAvg, systemGpuUsage]);
 
   const voicemeeterRunning = audioStatus?.voicemeeterRunning;
 
@@ -1319,7 +1371,8 @@ export function VoiceStudioProvider({ children, onLog }) {
           listenMode,
           rnnoiseEnabled: effectiveWorkletDenoise,
           tseStrictness: voiceprintInfo ? (prefs.tseStrictness || 'strict') : 'off',
-          voiceprintVector: voiceprintInfo?.vector || null
+          voiceprintVector: voiceprintInfo?.vector || null,
+          voiceprintNeuralVector: voiceprintInfo?.neuralVector || null
         }
       })?.catch?.(() => {});
     }
@@ -1514,7 +1567,8 @@ export function VoiceStudioProvider({ children, onLog }) {
           listenMode: curListen,
           rnnoiseEnabled: effectiveWorkletDenoise,
           tseStrictness: activeVoiceprintRef.current ? (curPrefs.tseStrictness || 'strict') : 'off',
-          voiceprintVector: activeVoiceprintRef.current?.vector || null
+          voiceprintVector: activeVoiceprintRef.current?.vector || null,
+          voiceprintNeuralVector: activeVoiceprintRef.current?.neuralVector || null
         }
       });
       if (!res?.ok) {
@@ -2465,7 +2519,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     if (useDedicatedHost && isActive) {
       window.electronAPI?.sendAudioHostCommand?.({
         type: 'config',
-        config: { tseStrictness: 'off', voiceprintVector: null }
+        config: { tseStrictness: 'off', voiceprintVector: null, voiceprintNeuralVector: null }
       })?.catch?.(() => {});
     }
     setStatusNote('Deleted local voiceprint embedding.');
@@ -2937,6 +2991,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     modelDownloadingId,
     modelDownloadPct,
     modelError,
+    neuralStatus,
     recalledMicLabel,
     recordSideBySideSample,
     stopSampleRecording,
@@ -3062,6 +3117,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     modelDownloadingId,
     modelDownloadPct,
     modelError,
+    neuralStatus,
     recalledMicLabel,
     recordSideBySideSample,
     stopSampleRecording,

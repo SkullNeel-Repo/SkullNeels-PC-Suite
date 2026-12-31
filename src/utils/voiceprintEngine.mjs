@@ -263,14 +263,22 @@ export function sanitizePerMicProfile(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim().slice(0, 110) : '';
   if (!key) return null;
+  const hasNeuralVec = raw.voiceprint
+    && Array.isArray(raw.voiceprint.neuralVector)
+    && raw.voiceprint.neuralVector.length >= 32
+    && raw.voiceprint.neuralVector.length <= 512;
   const vp = raw.voiceprint && Array.isArray(raw.voiceprint.vector) && raw.voiceprint.vector.length === VOICEPRINT_DIM
     ? {
         vector: raw.voiceprint.vector.map((v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10000) / 10000 : 0)),
+        neuralVector: hasNeuralVec
+          ? raw.voiceprint.neuralVector.map((v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100000) / 100000 : 0))
+          : null,
+        neuralDim: hasNeuralVec ? raw.voiceprint.neuralVector.length : 0,
         pitchMedianHz: Number(raw.voiceprint.pitchMedianHz) || 0,
         voicedFrames: Number(raw.voiceprint.voicedFrames) || 0,
         durationSec: Number(raw.voiceprint.durationSec) || 0,
         quality: ['good', 'fair', 'low'].includes(raw.voiceprint.quality) ? raw.voiceprint.quality : 'fair',
-        matcherKind: 'acoustic_local',
+        matcherKind: hasNeuralVec && raw.voiceprint.matcherKind === 'campplus_onnx' ? 'campplus_onnx' : 'acoustic_local',
         enrolledAt: Number(raw.voiceprint.enrolledAt) || Date.now()
       }
     : null;

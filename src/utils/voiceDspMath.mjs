@@ -106,7 +106,7 @@ export const VOICE_FOCUS_MODES = Object.freeze([
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
 const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
-const VALID_ENGINE_MODES = new Set(['auto', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
+const VALID_ENGINE_MODES = new Set(['auto', 'dpdfnet2', 'rnnoise_wasm', 'gpu_driver', 'transparent']);
 const VALID_TSE_STRICTNESS = new Set(['off', 'balanced', 'strict']);
 const VALID_LATENCY_PROFILES = new Set(RING_BUFFER_PROFILES.map((p) => p.id));
 
