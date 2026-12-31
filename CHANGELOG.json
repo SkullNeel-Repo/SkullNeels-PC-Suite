@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.8.12",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.8.12 — Maintenance & Feature Release",
+      "changes": [
+        "Voice Studio v2.8.12: Live Split Raw/Clean Spectrogram promoted into Step 1 (ref-backed ~15 Hz feed, 0% in tray), dedicated Headphones Monitor Output with hard Feedback-Loop Guard blocking virtual cables/aliases (fixes Discord mic leak & Hear Raw/Cleaned), universal 8-192 kHz streaming resampling into 48 kHz RNNoise/DPDFNet2, stronger natural default cleanup (80 Hz HPF, soft -52 dB gate, ~15% max raw bleed), deduped Raw vs Cleaned UI, and Windows model-download .part cleanup fix."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.8.11",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.11 — Maintenance & Feature Release",
