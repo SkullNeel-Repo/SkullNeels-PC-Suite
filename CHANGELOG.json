@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.0",
+      "date": "2026-12-31",
+      "title": "SkullNeel's PC Suite v2.9.0 — Maintenance & Feature Release",
+      "changes": [
+        "Voice Studio v2.9.0: Added true 100% user-mode Windows WASAPI Loopback Reference AEC (sn_telemetry.exe --audio-loopback -> zero-alloc 16 kHz delay-aligned NLMS + ERLE/correlation double-talk detector + residual echo suppressor in rnnoise-worklet.js) cancelling Discord voices, browser YouTube playback, and any Windows output device",
+        "blocked Stereo Mix / What U Hear / Wave Out Mix / WASAPI Loopback / Desktop Audio with digital leak audit UI",
+        "added Echo Shield (Off/Balanced/Max) & Reference Output picker",
+        "removed Only My Voice (Speaker Lock), CAM++, DPDFNet2, and public/ort/ (~15 MB slimmer) so Voice Studio runs ultra-lean <= 1% CPU / ~0% GPU."
+      ],
+      "fixes": []
+    },
+    {
       "version": "2.8.13",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.8.13 — Maintenance & Feature Release",
