@@ -125,13 +125,15 @@
     };
     const found = [];
     const energies = {};
+    const ratios = {};
     for (const hz of HUM_FREQS) {
       const e = goertzel(hz);
       energies[hz] = e;
       const nLo = goertzel(hz - 8);
       const nHi = goertzel(hz + 8);
       const floor = Math.max(1e-6, (nLo + nHi) * 0.5);
-      if (e > 0.0003 && e / floor >= 3.2) found.push(hz);
+      ratios[hz] = e / floor;
+      if (e > 0.0003 && ratios[hz] >= 3.2) found.push(hz);
     }
     // Avoid adjacent 50/60 Hz mains spectral bleed triggering both fundamentals
     if (found.includes(50) && found.includes(60)) {
@@ -139,6 +141,19 @@
       const idx = found.indexOf(dropHz);
       if (idx !== -1) found.splice(idx, 1);
     }
+    // Harmonic follow-through for sawtooth/ground-loop wiring buzz: once the 50 or 60 Hz
+    // fundamental is locked, catch its weaker harmonics sitting inside broadband jack hiss.
+    if (found.includes(50)) {
+      for (const h of [100, 150]) {
+        if (!found.includes(h) && energies[h] > 0.00025 && ratios[h] >= 2.2) found.push(h);
+      }
+    }
+    if (found.includes(60)) {
+      for (const h of [120, 180, 240]) {
+        if (!found.includes(h) && energies[h] > 0.00025 && ratios[h] >= 2.2) found.push(h);
+      }
+    }
+    found.sort((a, b) => a - b);
     return found;
   }
 
@@ -216,14 +231,16 @@
     const bypass = Boolean(currentCfg.bypassAll);
     const hasWorklet = Boolean(rnnoiseNode);
 
+    const manualHum = !bypass && Boolean(currentCfg.humFilterOn);
+    const autoHum = !bypass && Boolean(currentCfg.humAutoDetect);
     if (hpNode) hpNode.frequency.setTargetAtTime(!bypass && currentCfg.highPassOn ? (currentCfg.highPassHz || 80) : 20, t, 0.025);
-    setHumFilterState(hum50, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(50))), t, 10);
-    setHumFilterState(hum60, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(60))), t, 10);
-    setHumFilterState(hum100, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(100)), t, 14);
-    setHumFilterState(hum120, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(120))), t, 10);
-    setHumFilterState(hum150, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(150)), t, 14);
-    setHumFilterState(hum180, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(180)), t, 14);
-    setHumFilterState(hum240, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(240)), t, 14);
+    setHumFilterState(hum50, manualHum || (autoHum && activeHumHz.includes(50)), t, 10);
+    setHumFilterState(hum60, manualHum || (autoHum && activeHumHz.includes(60)), t, 10);
+    setHumFilterState(hum100, manualHum || (autoHum && activeHumHz.includes(100)), t, 14);
+    setHumFilterState(hum120, manualHum || (autoHum && activeHumHz.includes(120)), t, 10);
+    setHumFilterState(hum150, manualHum || (autoHum && activeHumHz.includes(150)), t, 14);
+    setHumFilterState(hum180, manualHum || (autoHum && activeHumHz.includes(180)), t, 14);
+    setHumFilterState(hum240, manualHum || (autoHum && activeHumHz.includes(240)), t, 14);
     if (mudCut) mudCut.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? -1.5 : 0, t, 0.025);
     if (eqLow) eqLow.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqLowDb || 0) : 0, t, 0.025);
     if (eqMid) eqMid.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqMidDb || 0) : 0, t, 0.025);

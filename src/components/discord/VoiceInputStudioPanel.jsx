@@ -1530,7 +1530,7 @@ export default function VoiceInputStudioPanel() {
                 <div className="font-semibold">Engine, Hum Guard &amp; Drift Health</div>
                 <div className="text-[11.5px] space-y-1" style={{ color: 'var(--text-muted)' }}>
                   <div>Live Engine: <strong>{autoVoiceRoute.label}</strong></div>
-                  <div>Auto Hum Guard: <strong>{prefs.humFilterOn ? 'Manual 50/60/120 Hz ON' : humDetectedHz.length > 0 ? `Engaged (${humDetectedHz.join('/')} Hz)` : 'Flat (no hum detected)'}</strong></div>
+                  <div>Auto Hum Guard: <strong>{prefs.humFilterOn ? 'Manual 50–240 Hz ON' : humDetectedHz.length > 0 ? `Engaged (${humDetectedHz.join('/')} Hz)` : 'Flat (no hum detected)'}</strong></div>
                   <div>Clock Drift / Buffer: <strong>{workletStats ? `${(workletStats.driftPpm || 0) > 0 ? '+' : ''}${workletStats.driftPpm || 0} ppm · ${(workletStats.bufferFillMs ?? workletStats.queueDelayMs ?? 0).toFixed(1)} ms fill · ${glitchCount} glitches` : 'Standing by'}</strong></div>
                   {workletStats && (
                     <div>Quality Telemetry: <strong>Floor {workletStats.noiseFloorDb ?? -90} dB · SNR {workletStats.snrDb ?? 0} dB · Clips {workletStats.clipCount ?? 0}</strong></div>

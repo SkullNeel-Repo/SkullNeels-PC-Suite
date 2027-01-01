@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.6",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.6 — Auto-Tune Fix & Full Harmonic Hum/Buzz Notches",
+      "changes": [
+        "Upgraded auto-hum detection in voice-audio-host.js with harmonic follow-through: once a 50 or 60 Hz mains fundamental is locked, harmonics (100/150 or 120/180/240 Hz) engage at >= 2.2x ratio over adjacent broadband jack hiss.",
+        "Updated manual Force Hum Notches (humFilterOn) labels in ProModeToneDrawer and Diagnostics to accurately reflect 50–240 Hz mains & harmonics coverage."
+      ],
+      "fixes": [
+        "Fixed Auto-Tune not running at all in both AutoTuneWizardModal and VoiceSetupWizardModal — because both sibling modals stayed mounted and shared calibStep, the closed modal's cleanup effect immediately called cancelCalibration() and killed the active measurement. Both modals now cancel only on an actual open-to-closed transition.",
+        "Fixed manual Force Hum Notches (humFilterOn) leaving 100/150/180/240 Hz harmonic notches flat at 0 dB while disabling auto-detection; enabling Force Hum Notches now engages all 7 narrow Q=10/14 notches (50/60/100/120/150/180/240 Hz) while staying exact 0.0 dB flat when off."
+      ]
+    },
+    {
       "version": "2.9.5",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.5 — Bridge Mode Chooser, Unavailable GPU Toggle & Stage 2 Support Bundle",

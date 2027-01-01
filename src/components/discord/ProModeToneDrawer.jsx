@@ -190,7 +190,7 @@ export default function ProModeToneDrawer() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             {[
               { key: 'autoLevelOn', label: 'Speech Auto-Level', desc: 'Smooth ±3 dB leveling' },
-              { key: 'humFilterOn', label: 'Force Hum Notches', desc: '50/60/120 Hz always on' },
+              { key: 'humFilterOn', label: 'Force Hum Notches', desc: '50–240 Hz mains & harmonics' },
               { key: 'noiseGateOn', label: 'Audio-Thread Gate', desc: `Threshold ${prefs.gateThresholdDb} dB` },
               { key: 'perMicAutoRecall', label: 'Per-Mic Auto-Recall', desc: 'Save settings per mic' }
             ].map((item) => (

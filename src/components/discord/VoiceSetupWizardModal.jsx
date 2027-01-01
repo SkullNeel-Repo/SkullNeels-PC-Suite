@@ -82,6 +82,9 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const [copiedMic, setCopiedMic] = useState(false);
   const pendingAutoTuneRef = useRef(false);
   const startTimerRef = useRef(0);
+  const wasOpenRef = useRef(false);
+  const calibStepRef = useRef(calibStep);
+  calibStepRef.current = calibStep;
 
   const clearStartTimer = () => {
     if (startTimerRef.current) {
@@ -128,16 +131,18 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
     }
   }, [isOpen, errorNote]);
 
-  // Cancel measurement and pending start timer if wizard closes
+  // Cancel measurement only when THIS modal transitions from open -> closed
+  // (never while already closed, otherwise this sibling modal kills AutoTuneWizardModal's measurement).
   useEffect(() => {
-    if (!isOpen) {
+    if (wasOpenRef.current && !isOpen) {
       pendingAutoTuneRef.current = false;
       clearStartTimer();
-      if (calibStep === 'quiet' || calibStep === 'speech') {
+      if (calibStepRef.current === 'quiet' || calibStepRef.current === 'speech') {
         cancelCalibration();
       }
     }
-  }, [isOpen, calibStep, cancelCalibration]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, cancelCalibration]);
 
   useEffect(() => () => clearStartTimer(), []);
 

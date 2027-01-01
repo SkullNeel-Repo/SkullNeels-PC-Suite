@@ -335,3 +335,49 @@ test('192 kHz capture cap, monitor sink reset/reuse, dynamic kHz copy, and host 
   assert.match(winSrc, /readyTimer = setTimeout\(\(\) => \{\s*readyTimer = null;\s*resolve\(false\);\s*\}, 2500\);/);
   assert.match(winSrc, /const win = await ensureHostWindow\(\);\s*if \(!win\) \{/);
 });
+
+test('manual humFilterOn engages all 7 mains/harmonic notches and detectHum follows harmonics in wiring buzz', () => {
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'public', 'voice-audio-host.js'), 'utf8');
+
+  // Manual humFilterOn drives hum50/60/100/120/150/180/240 (not just 50/60/120)
+  assert.match(hostSrc, /const manualHum = !bypass && Boolean\(currentCfg\.humFilterOn\);/);
+  for (const hz of [50, 60, 100, 120, 150, 180, 240]) {
+    assert.match(
+      hostSrc,
+      new RegExp(`setHumFilterState\\(hum${hz}, manualHum \\|\\| \\(autoHum && activeHumHz\\.includes\\(${hz}\\)\\)`),
+      `hum${hz} must engage under manual humFilterOn`
+    );
+  }
+
+  // Extract and execute real detectHum() with 50 Hz fundamental + weaker 100/150 Hz harmonics + deterministic hiss
+  const detMatch = hostSrc.match(/function detectHum\(samples, sr\) \{[\s\S]*?\n  \}/);
+  assert.ok(detMatch, 'Could not find detectHum in voice-audio-host.js');
+  const detectHum = vm.runInNewContext(`(${detMatch[0]})`, {
+    HUM_FREQS: [50, 60, 100, 120, 150, 180, 240],
+    Math
+  });
+
+  const sr = 48000;
+  const n = 8192;
+  let seed = 0x12345678;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed / 0xffffffff) * 2 - 1;
+  };
+  const buzz = new Float32Array(n);
+  const pureHiss = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const hiss = nextRand() * 0.012;
+    pureHiss[i] = hiss;
+    const t = i / sr;
+    buzz[i] = hiss
+      + 0.015 * Math.sin(2 * Math.PI * 50 * t)
+      + 0.002 * Math.sin(2 * Math.PI * 100 * t)
+      + 0.0018 * Math.sin(2 * Math.PI * 150 * t);
+  }
+  const detectedBuzz = Array.from(detectHum(buzz, sr));
+  assert.ok(detectedBuzz.includes(50), `expected 50 Hz detected, got [${detectedBuzz}]`);
+  assert.ok(detectedBuzz.includes(100), `expected 100 Hz harmonic detected, got [${detectedBuzz}]`);
+  assert.ok(detectedBuzz.includes(150), `expected 150 Hz harmonic detected, got [${detectedBuzz}]`);
+  assert.deepEqual(Array.from(detectHum(pureHiss, sr)), [], 'pure broadband hiss without fundamental must not trigger notches');
+});
