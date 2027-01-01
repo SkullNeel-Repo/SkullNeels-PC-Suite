@@ -185,6 +185,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [recordSecondsLeft, setRecordSecondsLeft] = useState(0);
   const [rawSampleUrl, setRawSampleUrl] = useState('');
   const [cleanSampleUrl, setCleanSampleUrl] = useState('');
+  const [hasClearedSampleUndo, setHasClearedSampleUndo] = useState(false);
 
   // Persistent refs for real-time audio graph (zero React re-renders inside audio callback)
   const ctxRef = useRef(null);
@@ -227,6 +228,16 @@ export function VoiceStudioProvider({ children, onLog }) {
   const cleanSampleUrlRef = useRef('');
   const rawWavBufRef = useRef(null);
   const cleanWavBufRef = useRef(null);
+  const clearedSampleUndoRef = useRef(null);
+  const revokeClearedSampleUndo = useCallback(() => {
+    const held = clearedSampleUndoRef.current;
+    if (held) {
+      if (held.rawSampleUrl) URL.revokeObjectURL(held.rawSampleUrl);
+      if (held.cleanSampleUrl) URL.revokeObjectURL(held.cleanSampleUrl);
+      clearedSampleUndoRef.current = null;
+    }
+    setHasClearedSampleUndo(false);
+  }, []);
   const hostSpectrogramRef = useRef({ rawBins: null, cleanBins: null, rawFloatBins: null, cleanFloatBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 });
   const useDedicatedHost = typeof navigator !== 'undefined'
     && /Electron/i.test(navigator.userAgent || '')
@@ -615,6 +626,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         const cleanWav = encodeMonoWavPcm16(cleanPcm, sr, 1.0);
         rawWavBufRef.current = rawWav;
         cleanWavBufRef.current = cleanWav;
+        revokeClearedSampleUndo();
         if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
         if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
         setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
@@ -632,7 +644,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       }
     });
     return typeof unsub === 'function' ? unsub : undefined;
-  }, [useDedicatedHost]);
+  }, [useDedicatedHost, revokeClearedSampleUndo]);
 
   const [isScanningDevices, setIsScanningDevices] = useState(false);
   const [micProbeState, setMicProbeState] = useState('idle'); // 'idle' | 'probing' | 'done'
@@ -1515,9 +1527,10 @@ export function VoiceStudioProvider({ children, onLog }) {
   useEffect(() => () => {
     manualStopRef.current = true;
     teardownAudioGraph(false);
+    revokeClearedSampleUndo();
     if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
     if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
-  }, [teardownAudioGraph]);
+  }, [teardownAudioGraph, revokeClearedSampleUndo]);
 
   const applyFallbackMonitor = useCallback(async (mode, chosenMon, activeBridgeId) => {
     const audioEl = monitorAudioRef.current;
@@ -2022,6 +2035,7 @@ export function VoiceStudioProvider({ children, onLog }) {
                   const cleanWav = encodeMonoWavPcm16(cleanPcm, sr, 1.0);
                   rawWavBufRef.current = rawWav;
                   cleanWavBufRef.current = cleanWav;
+                  revokeClearedSampleUndo();
                   if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
                   if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
                   setRawSampleUrl(URL.createObjectURL(new Blob([rawWav], { type: 'audio/wav' })));
@@ -2193,7 +2207,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       );
       stopSession();
     }
-  }, [isActive, refreshDevices, applyBridgeSink, applyFallbackMonitor, stopSession, teardownAudioGraph, updatePrefs, outputDevices, monitorDevices, useDedicatedHost]);
+  }, [isActive, refreshDevices, applyBridgeSink, applyFallbackMonitor, stopSession, teardownAudioGraph, updatePrefs, outputDevices, monitorDevices, useDedicatedHost, revokeClearedSampleUndo]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => !prev);
@@ -2367,8 +2381,22 @@ export function VoiceStudioProvider({ children, onLog }) {
   }, []);
 
   const clearComparisonSamples = useCallback(() => {
-    if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
-    if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
+    const prevRawUrl = rawSampleUrlRef.current;
+    const prevCleanUrl = cleanSampleUrlRef.current;
+    if (prevRawUrl || prevCleanUrl) {
+      revokeClearedSampleUndo();
+      clearedSampleUndoRef.current = {
+        rawSampleUrl: prevRawUrl,
+        cleanSampleUrl: prevCleanUrl,
+        rawWavBuf: rawWavBufRef.current,
+        cleanWavBuf: cleanWavBufRef.current,
+        loudnessMatch,
+        captureInfo,
+        sampleFormat,
+        lastExportPath
+      };
+      setHasClearedSampleUndo(true);
+    }
     rawWavBufRef.current = null;
     cleanWavBufRef.current = null;
     setLastExportPath('');
@@ -2377,8 +2405,28 @@ export function VoiceStudioProvider({ children, onLog }) {
     setLoudnessMatch(null);
     setCaptureInfo(null);
     setSampleFormat('none');
-    setStatusNote('Cleared comparison samples.');
+    setStatusNote('Cleared comparison samples — click Undo Clear to restore.');
+  }, [revokeClearedSampleUndo, loudnessMatch, captureInfo, sampleFormat, lastExportPath]);
+
+  const undoClearComparisonSamples = useCallback(() => {
+    const held = clearedSampleUndoRef.current;
+    if (!held) return;
+    clearedSampleUndoRef.current = null;
+    setHasClearedSampleUndo(false);
+    rawWavBufRef.current = held.rawWavBuf || null;
+    cleanWavBufRef.current = held.cleanWavBuf || null;
+    setRawSampleUrl(held.rawSampleUrl || '');
+    setCleanSampleUrl(held.cleanSampleUrl || '');
+    setLoudnessMatch(held.loudnessMatch || null);
+    setCaptureInfo(held.captureInfo || null);
+    setSampleFormat(held.sampleFormat || 'none');
+    setLastExportPath(held.lastExportPath || '');
+    setStatusNote('Restored your previous 5-second comparison take.');
   }, []);
+
+  const dismissClearedSampleUndo = useCallback(() => {
+    revokeClearedSampleUndo();
+  }, [revokeClearedSampleUndo]);
 
   const arrayBufferToBase64 = useCallback((buf) => {
     const bytes = new Uint8Array(buf);
@@ -2615,6 +2663,7 @@ export function VoiceStudioProvider({ children, onLog }) {
           recCountdownRef.current = 0;
         }
         setRecordSecondsLeft(0);
+        revokeClearedSampleUndo();
         if (rawSampleUrlRef.current) URL.revokeObjectURL(rawSampleUrlRef.current);
         if (cleanSampleUrlRef.current) URL.revokeObjectURL(cleanSampleUrlRef.current);
         setRawSampleUrl(URL.createObjectURL(new Blob(rawChunks, { type: mrRaw.mimeType || 'audio/webm' })));
@@ -2653,7 +2702,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setRecording(false);
       setErrorNote('Side-by-side recording is unavailable in this browser.');
     }
-  }, [recording, isActive, useDedicatedHost]);
+  }, [recording, isActive, useDedicatedHost, revokeClearedSampleUndo]);
 
   useEffect(() => {
     startSessionRef.current = startSession;
@@ -3033,6 +3082,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     recordSideBySideSample,
     stopSampleRecording,
     clearComparisonSamples,
+    hasClearedSampleUndo,
+    undoClearComparisonSamples,
+    dismissClearedSampleUndo,
     startSession,
     stopSession,
     openMicPrivacy,
@@ -3158,6 +3210,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     recordSideBySideSample,
     stopSampleRecording,
     clearComparisonSamples,
+    hasClearedSampleUndo,
+    undoClearComparisonSamples,
+    dismissClearedSampleUndo,
     startSession,
     stopSession,
     openMicPrivacy,

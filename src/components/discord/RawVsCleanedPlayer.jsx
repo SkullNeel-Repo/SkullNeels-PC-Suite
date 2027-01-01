@@ -10,10 +10,19 @@ import {
   AudioWaveform,
   Download,
   FileJson,
-  FolderOpen
+  FolderOpen,
+  RotateCcw,
+  Repeat,
+  X
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import {
+  resolveFlipTarget,
+  computeSyncFlipPosition,
+  computeRecordProgressScale,
+  formatTakeSummary
+} from '../../utils/rawCleanTestLoop.mjs';
 
 /**
  * Live side-by-side Raw vs Cleaned audio comparison player for Voice Input Studio.
@@ -58,7 +67,10 @@ export default function RawVsCleanedPlayer() {
     exportingKind,
     recordSideBySideSample,
     stopSampleRecording,
-    clearComparisonSamples
+    clearComparisonSamples,
+    hasClearedSampleUndo,
+    undoClearComparisonSamples,
+    dismissClearedSampleUndo
   } = useVoiceStudio();
 
   const rawAudioRef = useRef(null);
@@ -66,6 +78,7 @@ export default function RawVsCleanedPlayer() {
   const pendingAutoRecordRef = useRef(false);
   const [activePlayback, setActivePlayback] = useState('none'); // 'none' | 'raw' | 'clean'
   const [matchLoudness, setMatchLoudness] = useState(true);
+  const [loopPlayback, setLoopPlayback] = useState(false);
   const [playbackError, setPlaybackError] = useState('');
   const [rawDuration, setRawDuration] = useState(0);
   const [cleanDuration, setCleanDuration] = useState(0);
@@ -107,7 +120,15 @@ export default function RawVsCleanedPlayer() {
     }
     if (!isActive) {
       pendingAutoRecordRef.current = true;
-      await startSession();
+      try {
+        await startSession();
+        window.setTimeout(() => {
+          pendingAutoRecordRef.current = false;
+        }, 2500);
+      } catch (err) {
+        pendingAutoRecordRef.current = false;
+        setPlaybackError(err?.message || 'Could not start microphone capture.');
+      }
       return;
     }
     recordSideBySideSample();
@@ -140,18 +161,23 @@ export default function RawVsCleanedPlayer() {
     const rawEl = rawAudioRef.current;
     const cleanEl = cleanAudioRef.current;
     if (!rawEl || !cleanEl) return;
-    const switchToClean = activePlayback === 'raw' || (activePlayback === 'none' && !rawEl.paused);
+    const nextTrack = resolveFlipTarget({
+      activePlayback,
+      rawPaused: rawEl.paused,
+      cleanPaused: cleanEl.paused
+    });
+    const switchToClean = nextTrack === 'clean';
     const fromEl = switchToClean ? rawEl : cleanEl;
     const toEl = switchToClean ? cleanEl : rawEl;
     try {
       setPlaybackError('');
-      const syncPos = Number.isFinite(fromEl.currentTime) ? fromEl.currentTime : 0;
+      const syncPos = computeSyncFlipPosition({
+        fromTime: fromEl.currentTime,
+        targetDuration: toEl.duration,
+        loop: loopPlayback
+      });
       fromEl.pause();
-      if (syncPos > 0 && (!Number.isFinite(toEl.duration) || syncPos < toEl.duration)) {
-        toEl.currentTime = syncPos;
-      } else {
-        toEl.currentTime = 0;
-      }
+      toEl.currentTime = syncPos;
       const playPromise = toEl.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch((err) => {
@@ -159,7 +185,7 @@ export default function RawVsCleanedPlayer() {
           setPlaybackError(err?.message || 'Could not switch playback stream.');
         });
       }
-      setActivePlayback(switchToClean ? 'clean' : 'raw');
+      setActivePlayback(nextTrack);
     } catch (err) {
       setPlaybackError(err?.message || 'Could not switch playback stream.');
     }
@@ -243,43 +269,6 @@ export default function RawVsCleanedPlayer() {
                 ? 'Record 5s Test'
                 : 'Start & Test (5s)'}
           </button>
-
-          {hasSamples && !recording && (
-            <>
-              {loudnessMatch?.matched && (
-                <label
-                  title="Matches perceived active-speech RMS so louder output never skews A/B comparisons"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${btnCls}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={matchLoudness}
-                    onChange={(e) => setMatchLoudness(e.target.checked)}
-                    className="accent-[var(--th-accent)] cursor-pointer"
-                  />
-                  Loudness Match
-                </label>
-              )}
-              <button
-                type="button"
-                onClick={handleInstantFlip}
-                title="Switch between Raw and Cleaned at the exact same timestamp"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-semibold whitespace-nowrap cursor-pointer ${btnCls}`}
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
-                Flip {activePlayback === 'raw' ? '→ Cleaned' : '→ Raw'}
-              </button>
-              <button
-                type="button"
-                onClick={handleClear}
-                aria-label="Clear recorded comparison samples"
-                title="Clear recorded samples"
-                className={`p-1.5 rounded-lg border cursor-pointer ${btnCls}`}
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </>
-          )}
           <button
             type="button"
             disabled={exportingKind === 'report'}
@@ -314,11 +303,99 @@ export default function RawVsCleanedPlayer() {
           </span>
           <div className={`flex-1 h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
             <div
-              className="h-full bg-red-500 transition-all duration-300"
-              style={{ width: `${Math.max(8, Math.min(100, ((5 - (recordSecondsLeft || 0)) / 5) * 100))}%` }}
+              className="h-full bg-red-500 transition-transform duration-300 origin-left"
+              style={{ transform: `scaleX(${computeRecordProgressScale(recordSecondsLeft, 5)})` }}
             />
           </div>
           <span className="font-mono tabular-nums shrink-0">{recordSecondsLeft || 5}s left</span>
+        </div>
+      )}
+
+      {/* Inline Undo Clear Status Bar (stays visible until restored, dismissed, or new take) */}
+      {hasClearedSampleUndo && !hasSamples && !recording && (
+        <div
+          role="status"
+          className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'border-amber-400/35 bg-amber-500/10 text-amber-200'}`}
+        >
+          <span>Cleared your last 5-second comparison take.</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="raw-clean-undo-clear-btn"
+              onClick={() => undoClearComparisonSamples?.()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-400/50 text-[11px] font-semibold cursor-pointer hover:opacity-85"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              Undo Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => dismissClearedSampleUndo?.()}
+              aria-label="Dismiss undo notice"
+              className="p-1 rounded-md hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated Take Control Strip (keeps header uncluttered during rapid A/B loops) */}
+      {hasSamples && !recording && (
+        <div className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${wellCls}`}>
+          <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            {formatTakeSummary({ captureInfo, loudnessMatch, rawDuration, cleanDuration })}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              title="Continuously loop the 5-second take while flipping Raw ↔ Cleaned"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${btnCls}`}
+            >
+              <input
+                type="checkbox"
+                checked={loopPlayback}
+                onChange={(e) => setLoopPlayback(e.target.checked)}
+                className="accent-[var(--th-accent)] cursor-pointer"
+              />
+              <Repeat className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+              A/B Loop
+            </label>
+            {loudnessMatch?.matched && (
+              <label
+                title="Matches perceived active-speech RMS so louder output never skews A/B comparisons"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${btnCls}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={matchLoudness}
+                  onChange={(e) => setMatchLoudness(e.target.checked)}
+                  className="accent-[var(--th-accent)] cursor-pointer"
+                />
+                Loudness Match
+              </label>
+            )}
+            <button
+              type="button"
+              id="raw-clean-flip-btn"
+              onClick={handleInstantFlip}
+              title="Switch between Raw and Cleaned at the exact same timestamp"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${btnCls}`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+              Flip {resolveFlipTarget({ activePlayback }) === 'clean' ? '→ Cleaned' : '→ Raw'}
+            </button>
+            <button
+              type="button"
+              id="raw-clean-clear-btn"
+              onClick={handleClear}
+              aria-label="Clear recorded comparison samples"
+              title="Clear recorded samples (one-click Undo available)"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${btnCls}`}
+            >
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
+              Clear
+            </button>
+          </div>
         </div>
       )}
 
@@ -422,6 +499,7 @@ export default function RawVsCleanedPlayer() {
             <audio
               ref={rawAudioRef}
               controls
+              loop={loopPlayback}
               preload="metadata"
               src={rawSampleUrl}
               onLoadedMetadata={(e) => setRawDuration(Number(e.currentTarget?.duration) || 0)}
@@ -490,6 +568,7 @@ export default function RawVsCleanedPlayer() {
             <audio
               ref={cleanAudioRef}
               controls
+              loop={loopPlayback}
               preload="metadata"
               src={cleanSampleUrl}
               onLoadedMetadata={(e) => setCleanDuration(Number(e.currentTarget?.duration) || 0)}

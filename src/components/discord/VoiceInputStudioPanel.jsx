@@ -19,7 +19,8 @@ import {
   Play,
   Copy,
   CheckCircle2,
-  ShieldCheck
+  ShieldCheck,
+  Leaf
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -50,6 +51,12 @@ import VoiceStudioWalkthrough from './VoiceStudioWalkthrough';
 import ProModeToneDrawer from './ProModeToneDrawer';
 import LeakFinderModal from './LeakFinderModal';
 import AutoTuneWizardModal from './AutoTuneWizardModal';
+import SmartPresetModal from './SmartPresetModal';
+import EcoOptimizerCard from './EcoOptimizerCard';
+import {
+  computeEcoOptimizationPlan,
+  formatEcoBadgeLabel
+} from '../../utils/ecoOptimizer.mjs';
 
 function getRouteBadgeClass(tone, isLight) {
   if (tone === 'emerald') return 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300';
@@ -166,8 +173,18 @@ export default function VoiceInputStudioPanel() {
   const [step2Open, setStep2Open] = useState(false);
   const [leakFinderOpen, setLeakFinderOpen] = useState(false);
   const [autoTuneOpen, setAutoTuneOpen] = useState(false);
+  const [smartPresetOpen, setSmartPresetOpen] = useState(false);
+  const [ecoOpen, setEcoOpen] = useState(false);
   const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
+
+  const selectedInputObj = prioritizedInputDevices.find((d) => d.deviceId === prefs.selectedDeviceId);
+  const activeMicLabel = stripChromiumDevicePrefix(selectedInputObj?.label || prefs.selectedDeviceLabel || '');
+
+  const ecoPlan = computeEcoOptimizationPlan(prefs, {
+    humDetectedHz: Number(humDetectedHz) || 0,
+    gpuOffloadActive: Boolean(engine?.gpuOffloadActive)
+  });
 
   const autoTuneHint = computeAutoTuneHint({
     isActive,
@@ -210,6 +227,11 @@ export default function VoiceInputStudioPanel() {
       <AutoTuneWizardModal
         isOpen={autoTuneOpen}
         onClose={() => setAutoTuneOpen(false)}
+      />
+      <SmartPresetModal
+        isOpen={smartPresetOpen}
+        onClose={() => setSmartPresetOpen(false)}
+        activeMicLabel={activeMicLabel}
       />
 
       {/* NVIDIA Broadcast-style 4-Step Guided Walkthrough */}
@@ -260,6 +282,22 @@ export default function VoiceInputStudioPanel() {
                 {resourceUsage.totalCpuPct}% CPU · {resourceUsage.audioHostRamMb} MB RAM · 0 VRAM
               </span>
             )}
+            <button
+              type="button"
+              id="voice-eco-optimizer-btn"
+              aria-expanded={ecoOpen}
+              aria-controls="voice-eco-optimizer-card"
+              onClick={() => setEcoOpen((v) => !v)}
+              title="Preview optional UI and DSP tweaks to reduce CPU/RAM usage while keeping Zero-Leak Shield and noise suppression at full strength"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                ecoPlan.optimizationCount === 0
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-400'
+                  : (ecoOpen ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300' : btnCls)
+              }`}
+            >
+              <Leaf className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
+              {formatEcoBadgeLabel(ecoPlan.optimizationCount)}
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -318,6 +356,8 @@ export default function VoiceInputStudioPanel() {
             </button>
           </div>
         </div>
+
+        <EcoOptimizerCard isOpen={ecoOpen} onClose={() => setEcoOpen(false)} />
 
         {/* Priority Mic Selector (Real Physical & GPU Mics ONLY — never Voicemeeter/CABLE outputs) */}
         {(() => {
@@ -612,7 +652,17 @@ export default function VoiceInputStudioPanel() {
                   <SlidersHorizontal className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
                   Auto-Tune
                 </button>
-                <span className="text-[11px] truncate hidden md:inline" style={{ color: 'var(--text-muted)' }}>
+                <button
+                  type="button"
+                  id="voice-smart-preset-btn"
+                  onClick={() => setSmartPresetOpen(true)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)] ${btnCls} hover:border-[var(--th-accent)]/60 hover:text-[var(--th-accent)]`}
+                  title="Pick a mic-type preset (IEM/Headset, USB Desk Mic, Mechanical Keyboard, Loud Room, Quiet Studio) and preview every setting change before applying"
+                >
+                  <Sparkles className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+                  Smart Preset
+                </button>
+                <span className="text-[11px] truncate hidden lg:inline" style={{ color: 'var(--text-muted)' }}>
                   Cuts ambient room sounds below threshold
                 </span>
               </div>
