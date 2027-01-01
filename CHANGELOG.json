@@ -2,6 +2,23 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.1",
+      "date": "2027-01-01",
+      "title": "SkullNeel's PC Suite v2.9.1 — Loopback PBFDAF AEC, Dual-Endpoint Capture & Spectrogram Accuracy",
+      "changes": [
+        "Upgraded WASAPI Loopback AEC to a zero-allocation 8-partition 80 ms Partitioned-Block FDAF with 4th-order Butterworth 6.8 kHz anti-aliasing LPF, zero-mean Pearson bidirectional lag alignment (-80 ms to +250 ms), divergence safety guard, 160 ms burst-jitter hold, and coherence-based residual echo suppression.",
+        "Added dual eConsole + eCommunications loopback capture (captures both YouTube/games and Discord voice even on separate devices) with 20 ms event-driven buffering and honest SNLB_STATUS stderr reporting.",
+        "Added configurable Noise Gate Depth presets (Soft -16 dB / Tight -30 dB / Deep -48 dB) inside Pro Mode, live AEC Ref/Delay/Cut/DT telemetry + silent-reference warning in Step 1, and (Default)/(Comm / Discord) tags in Step 2.",
+        "Upgraded Live Spectrogram Test Bench to true Float32Array dBFS measurements with peak-hold decay and separate Echo Cut, Noise Cut, and Active Delta readouts."
+      ],
+      "fixes": [
+        "Fixed loopbackDeviceId staying stuck when switching back to Auto-Track Windows Default Output (\"\").",
+        "Fixed Browser AEC, WebRTC NS, and Auto-Gain checkboxes doing nothing while Studio is live by applying track.applyConstraints() live with seamless host restart fallback.",
+        "Fixed fake ok:true/active:true loopback status emitted before Core Audio actually opened an endpoint.",
+        "Fixed overallSuppressionDb ignoring Vocal Core echo cuts and legacy byte-scale distortion in the spectrogram readout."
+      ]
+    },
+    {
       "version": "2.9.0",
       "date": "2026-12-31",
       "title": "SkullNeel's PC Suite v2.9.0 — Maintenance & Feature Release",
