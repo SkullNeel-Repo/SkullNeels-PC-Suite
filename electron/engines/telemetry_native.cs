@@ -4094,6 +4094,7 @@ public static class SkullNeelTelemetry {
     short[] outFrame = new short[FRAME_SAMPLES];
     byte[] rawPacket = new byte[8 + FRAME_SAMPLES * 2];
     bool autoTrackDefault = string.IsNullOrEmpty(requestedDeviceId);
+    string pinnedDeviceId = requestedDeviceId;
     long lastDefaultCheckMs = 0;
     long lastEmitMs = MonotonicMs();
     string lastErr = "";
@@ -4117,9 +4118,25 @@ public static class SkullNeelTelemetry {
         if (autoTrackDefault) {
           hr = enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out dev);
         } else {
-          hr = enumerator.GetDevice(requestedDeviceId, out dev);
+          try {
+            hr = enumerator.GetDevice(requestedDeviceId, out dev);
+          } catch (COMException cex) {
+            hr = cex.ErrorCode;
+            dev = null;
+          } catch {
+            hr = unchecked((int)0x80070490);
+            dev = null;
+          }
         }
         if (hr != 0 || dev == null) {
+          if (!autoTrackDefault) {
+            string fbMsg = "Pinned reference endpoint unavailable — falling back to Auto-Track (eConsole + eCommunications).";
+            lastErr = fbMsg;
+            EmitLoopbackStatus(false, false, pinnedDeviceId, "", "", 0, false, false, fbMsg);
+            autoTrackDefault = true;
+            requestedDeviceId = "";
+            continue;
+          }
           string errMsg = FormatAudioHResult("No active render endpoint", hr);
           if (errMsg != lastErr) {
             lastErr = errMsg;
@@ -4131,6 +4148,14 @@ public static class SkullNeelTelemetry {
         }
         string openErr;
         if (!primary.Open(dev, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, out openErr)) {
+          if (!autoTrackDefault) {
+            string fbMsg = "Pinned reference endpoint failed to open — falling back to Auto-Track (eConsole + eCommunications).";
+            lastErr = fbMsg;
+            EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, fbMsg);
+            autoTrackDefault = true;
+            requestedDeviceId = "";
+            continue;
+          }
           if (openErr != lastErr) {
             lastErr = openErr;
             EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, openErr);

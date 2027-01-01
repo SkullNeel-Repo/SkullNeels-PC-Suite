@@ -1712,11 +1712,14 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const farActiveFloor = isZeroLeak ? 0.0006 : (isAggressive ? 0.0010 : 0.0018);
     const farActive = farDelRms >= farActiveFloor || farRms >= farActiveFloor;
     const dtRatio = isZeroLeak ? 0.58 : (isAggressive ? 0.55 : 0.48);
+    const filterConverged = yRms >= nearRms * 0.12 || erle >= 0.18;
+    const clearNearDominance = nearRms > Math.max(farDelRms, farRms) * (isZeroLeak ? 1.8 : 1.5);
     const isGenuineDoubleTalk = nearRms >= 0.004
       && nearRms > Math.max(farDelRms, farRms) * dtRatio
       && corrNearErr > (isZeroLeak ? 0.68 : 0.66)
       && corrErrFar < (isZeroLeak ? 0.32 : 0.35)
-      && (erle < 0.45 || errRms > yRms * 1.15);
+      && (erle < 0.45 || errRms > yRms * 1.15)
+      && (filterConverged || clearNearDominance || (this.aecLagLocked && farNearCorr < 0.25));
 
     const echoLikely = farActive && !isGenuineDoubleTalk && (
       erle >= 0.28

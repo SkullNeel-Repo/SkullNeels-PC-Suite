@@ -26,6 +26,10 @@
   let hum150 = null;
   let hum180 = null;
   let hum240 = null;
+  const HUM_UPPER_50 = [300, 350, 400, 450, 500, 600];
+  const HUM_UPPER_60 = [300, 360, 420, 480, 540, 600];
+  const HUM_UPPER_ALL = [300, 350, 360, 400, 420, 450, 480, 500, 540, 600];
+  let humUpperNotches = {};
   let mudCut = null;
   let eqLow = null;
   let eqMid = null;
@@ -233,14 +237,25 @@
 
     const manualHum = !bypass && Boolean(currentCfg.humFilterOn);
     const autoHum = !bypass && Boolean(currentCfg.humAutoDetect);
+    const has50 = activeHumHz.includes(50);
+    const has60 = activeHumHz.includes(60);
     if (hpNode) hpNode.frequency.setTargetAtTime(!bypass && currentCfg.highPassOn ? (currentCfg.highPassHz || 80) : 20, t, 0.025);
-    setHumFilterState(hum50, manualHum || (autoHum && activeHumHz.includes(50)), t, 10);
-    setHumFilterState(hum60, manualHum || (autoHum && activeHumHz.includes(60)), t, 10);
+    setHumFilterState(hum50, manualHum || (autoHum && has50), t, 10);
+    setHumFilterState(hum60, manualHum || (autoHum && has60), t, 10);
     setHumFilterState(hum100, manualHum || (autoHum && activeHumHz.includes(100)), t, 14);
     setHumFilterState(hum120, manualHum || (autoHum && activeHumHz.includes(120)), t, 10);
     setHumFilterState(hum150, manualHum || (autoHum && activeHumHz.includes(150)), t, 14);
     setHumFilterState(hum180, manualHum || (autoHum && activeHumHz.includes(180)), t, 14);
     setHumFilterState(hum240, manualHum || (autoHum && activeHumHz.includes(240)), t, 14);
+    // Narrow Q=16 sawtooth wiring-buzz harmonics (300-600 Hz) strictly for the matched mains family
+    const useUpper50 = !bypass && (autoHum || manualHum) && has50;
+    const useUpper60 = !bypass && (autoHum || manualHum) && has60;
+    for (const hz of HUM_UPPER_ALL) {
+      const node = humUpperNotches[hz];
+      if (!node) continue;
+      const on = (useUpper50 && HUM_UPPER_50.includes(hz)) || (useUpper60 && HUM_UPPER_60.includes(hz));
+      setHumFilterState(node, on, t, 16);
+    }
     if (mudCut) mudCut.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? -1.5 : 0, t, 0.025);
     if (eqLow) eqLow.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqLowDb || 0) : 0, t, 0.025);
     if (eqMid) eqMid.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqMidDb || 0) : 0, t, 0.025);
@@ -442,7 +457,7 @@
     const cleanBuf = new Float32Array(cleanAnalyser.fftSize);
     meterTimer = setInterval(() => {
       if (!ctx || !rawAnalyser || !cleanAnalyser) return;
-      const needHum = Boolean(currentCfg && currentCfg.humAutoDetect && !currentCfg.humFilterOn && !currentCfg.bypassAll);
+      const needHum = Boolean(currentCfg && (currentCfg.humAutoDetect || currentCfg.humFilterOn) && !currentCfg.bypassAll);
       if (rawHumAnalyser && sourceNode) {
         if (needHum && !humAnalyserConnected) {
           try { sourceNode.connect(rawHumAnalyser); humAnalyserConnected = true; } catch {}
@@ -635,6 +650,7 @@
       humActive[hz] = false;
     });
     activeHumHz = [];
+    humUpperNotches = {};
     if (emitStopped) send({ type: 'stopped' });
   }
 
@@ -732,6 +748,10 @@
       hum150 = mkNotch(150);
       hum180 = mkNotch(180);
       hum240 = mkNotch(240);
+      humUpperNotches = {};
+      for (const hz of HUM_UPPER_ALL) {
+        humUpperNotches[hz] = mkNotch(hz);
+      }
 
       mudCut = ctx.createBiquadFilter();
       mudCut.type = 'peaking';
@@ -824,11 +844,19 @@
       hum120.connect(hum150);
       hum150.connect(hum180);
       hum180.connect(hum240);
+      let chainTail = hum240;
+      for (const hz of HUM_UPPER_ALL) {
+        const uNode = humUpperNotches[hz];
+        if (uNode) {
+          chainTail.connect(uNode);
+          chainTail = uNode;
+        }
+      }
       if (rnnoiseNode) {
-        hum240.connect(rnnoiseNode);
+        chainTail.connect(rnnoiseNode);
         rnnoiseNode.connect(mudCut);
       } else {
-        hum240.connect(mudCut);
+        chainTail.connect(mudCut);
       }
       mudCut.connect(eqLow);
       eqLow.connect(eqMid);
@@ -941,7 +969,7 @@
         send({ type: 'capture_failed', purpose: activeCapture.purpose, message: 'Interrupted by a new capture.' });
         activeCapture = null;
       }
-      const maxSamples = (ctx.sampleRate || 48000) * Math.max(1, Math.min(10, Number(cmd.seconds) || 5));
+      const maxSamples = (ctx.sampleRate || 48000) * Math.max(1, Math.min(30, Number(cmd.seconds) || 30));
       ensureLazyCaptureNodes(purpose).then((ok) => {
         if (!ok || !rawCap || !cleanCap) {
           send({ type: 'capture_failed', purpose, message: 'Could not attach temporary PCM capture worklet.' });

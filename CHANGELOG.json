@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.8",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.8 — Unconverged Leak Guard, Stale Reference Fallback & 300–600 Hz Buzz Notches",
+      "changes": [
+        "Extended sawtooth/ground-loop wiring-buzz harmonic filtering in voice-audio-host.js with 10 narrow Q=16 notches spanning 300–600 Hz strictly for the matched 50 Hz (300/350/400/450/500/600 Hz) or 60 Hz (300/360/420/480/540/600 Hz) mains family, staying exact 0.0 dB flat (peaking, gain=0, Q=1) when inactive.",
+        "Added live amber Echo & Leak Shield status warnings in VoiceInputStudioPanel.jsx when Studio is active: surfaces AEC errors, inactive echo reference, and silent reference levels (<= -80 dB) with a quick hint to play audio or switch Reference Output.",
+        "Extended Raw vs Cleaned comparison recording from 5 seconds to 30 seconds (up to 192 kHz in pcm-capture-worklet.js) for longer side-by-side playback and WAV exports."
+      ],
+      "fixes": [
+        "Fixed unconverged double-talk leak trap in rnnoise-worklet.js where loud playback bleed with near-zero yHat could trip isGenuineDoubleTalk and snap residual echo suppression open (0 dB cut). Now requires filter convergence, clear near-end dominance, or low locked far-near correlation.",
+        "Fixed stale or missing pinned loopbackDeviceId getting stuck retrying forever in telemetry_native.cs (including catching COMException HRESULT 0x80070490 from IMMDeviceEnumerator.GetDevice without [PreserveSig]): emits a clear status warning and automatically falls back to Auto-Track dual capture (eConsole + eCommunications).",
+        "Added regression coverage in tests/voice-v298-leak-buzz-fixes.test.js and updated stale regex assertions in tests/voice-hum-filter-flat.test.js and tests/voice-playback-leak-buzz-fix.test.js."
+      ]
+    },
+    {
       "version": "2.9.7",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.7 — Calm NVIDIA Broadcast-Style Studio UI, AEC Start-Race Fix & Auto-Pick",

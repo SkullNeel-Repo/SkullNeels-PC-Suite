@@ -570,7 +570,22 @@ export default function VoiceInputStudioPanel() {
                   );
                 })}
               </div>
-              {isActive && aecStatus?.active && workletStats && (
+              {isActive && aecStatus?.error && (
+                <span className="text-[11px] font-medium text-amber-300" role="alert">
+                  AEC warning: {aecStatus.error}
+                </span>
+              )}
+              {isActive && !aecStatus?.error && !aecStatus?.active && !aecStatus?.starting && (
+                <span className="text-[11px] font-medium text-amber-300" role="alert">
+                  Echo reference inactive — check Advanced → Reference Output.
+                </span>
+              )}
+              {isActive && !aecStatus?.error && aecStatus?.active && workletStats && (workletStats.aecRefDb ?? -90) <= -80 && (
+                <span className="text-[11px] font-mono tabular-nums text-amber-300" role="status">
+                  Ref silent ({Math.round(workletStats.aecRefDb ?? -90)} dB) — play audio or switch Reference Output
+                </span>
+              )}
+              {isActive && !aecStatus?.error && aecStatus?.active && workletStats && (workletStats.aecRefDb ?? -90) > -80 && (
                 <span className="text-[11px] font-mono tabular-nums text-emerald-300">
                   {aecStatus.dualCapture ? 'Dual Capture · ' : ''}Ref {Math.round(workletStats.aecRefDb ?? -90)} dB · Cut {Math.round(workletStats.aecEchoCutDb ?? 0)} dB
                 </span>
@@ -648,7 +663,7 @@ export default function VoiceInputStudioPanel() {
         )}
       </section>
 
-      {/* 5. Collapsible Test Microphone (Record 5s + Play Raw/Cleaned + Save WAV) */}
+      {/* 5. Collapsible Test Microphone (Record 30s + Play Raw/Cleaned + Save WAV) */}
       <section className={`rounded-2xl border overflow-hidden ${cardCls}`}>
         <button
           type="button"
@@ -660,7 +675,7 @@ export default function VoiceInputStudioPanel() {
             <AudioWaveform className="w-4 h-4 text-[var(--th-accent)] shrink-0" aria-hidden="true" />
             <span className="text-[13.5px] font-semibold">Test microphone</span>
             <span className="text-[11.5px] hidden sm:inline truncate" style={mutedStyle}>
-              Record 5s to compare Raw vs Cleaned &amp; export WAV
+              Record 30s to compare Raw vs Cleaned &amp; export WAV
             </span>
           </div>
           {testOpen ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}

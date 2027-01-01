@@ -58,7 +58,7 @@ test('formatTakeSummary formats peak, silent takes, and loudness match cleanly',
     formatTakeSummary({ rawDuration: 5.0, cleanDuration: 5.0 }),
     '5.0s take'
   );
-  assert.equal(formatTakeSummary({}), '5-second comparison ready');
+  assert.equal(formatTakeSummary({}), '30-second comparison ready');
 });
 
 test('Raw vs Cleaned Undo Clear, A/B Loop, GPU scaleX, and leak-free revocation wiring', () => {

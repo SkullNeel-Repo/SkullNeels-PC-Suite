@@ -56,5 +56,5 @@ export function formatTakeSummary({
     parts.push(absDelta >= 0.3 ? `Level matched (${absDelta.toFixed(1)} dB)` : 'Level matched');
   }
 
-  return parts.length > 0 ? parts.join(' · ') : '5-second comparison ready';
+  return parts.length > 0 ? parts.join(' · ') : '30-second comparison ready';
 }

@@ -2619,7 +2619,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     setCaptureInfo(held.captureInfo || null);
     setSampleFormat(held.sampleFormat || 'none');
     setLastExportPath(held.lastExportPath || '');
-    setStatusNote('Restored your previous 5-second comparison take.');
+    setStatusNote('Restored your previous 30-second comparison take.');
   }, []);
 
   const dismissClearedSampleUndo = useCallback(() => {
@@ -2669,7 +2669,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         document.body.removeChild(a);
         setStatusNote(`Downloaded ${filename}.`);
       } else {
-        setErrorNote('Record a 5-second sample first before exporting WAV.');
+        setErrorNote('Record a 30-second sample first before exporting WAV.');
       }
       return { ok: false };
     } catch (err) {
@@ -2803,15 +2803,15 @@ export function VoiceStudioProvider({ children, onLog }) {
     window.electronAPI?.showItemInFolder?.(lastExportPath)?.catch?.(() => {});
   }, [lastExportPath]);
 
-  // Dual synchronized 5-second Raw vs Enhanced capture (lossless PCM16 WAV preferred)
+  // Dual synchronized 30-second Raw vs Enhanced capture (lossless PCM16 WAV preferred)
   const recordSideBySideSample = useCallback(() => {
     if (recording) return;
     if (useDedicatedHost && isActive) {
       setRecording(true);
-      setRecordSecondsLeft(5);
-      setStatusNote('Recording lossless 5s Raw & Enhanced WAV samples — speak normally...');
-      window.electronAPI?.sendAudioHostCommand?.({ type: 'start_capture', purpose: 'ab', seconds: 5 })?.catch?.(() => {});
-      let left = 5;
+      setRecordSecondsLeft(30);
+      setStatusNote('Recording lossless 30s Raw & Enhanced WAV samples — speak normally...');
+      window.electronAPI?.sendAudioHostCommand?.({ type: 'start_capture', purpose: 'ab', seconds: 30 })?.catch?.(() => {});
+      let left = 30;
       recCountdownRef.current = window.setInterval(() => {
         left -= 1;
         setRecordSecondsLeft(Math.max(0, left));
@@ -2825,7 +2825,7 @@ export function VoiceStudioProvider({ children, onLog }) {
           setRecording(false);
           setRecordSecondsLeft(0);
         }, 2500);
-      }, 5250);
+      }, 30250);
       return;
     }
     const rawCap = rawCaptureNodeRef.current;
@@ -2833,14 +2833,14 @@ export function VoiceStudioProvider({ children, onLog }) {
     const ctx = ctxRef.current;
     if (rawCap && cleanCap && ctx) {
       const sr = ctx.sampleRate || 48000;
-      const maxSamples = sr * 5;
+      const maxSamples = sr * 30;
       captureChunksRef.current = { purpose: 'ab', raw: [], clean: [], doneCount: 0, sampleRate: sr, active: true };
       setRecording(true);
-      setRecordSecondsLeft(5);
-      setStatusNote('Recording lossless 5s Raw & Enhanced WAV samples — speak normally...');
+      setRecordSecondsLeft(30);
+      setStatusNote('Recording lossless 30s Raw & Enhanced WAV samples — speak normally...');
       rawCap.port.postMessage({ type: 'start', maxSamples });
       cleanCap.port.postMessage({ type: 'start', maxSamples });
-      let left = 5;
+      let left = 30;
       recCountdownRef.current = window.setInterval(() => {
         left -= 1;
         setRecordSecondsLeft(Math.max(0, left));
@@ -2848,7 +2848,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       recTimerRef.current = window.setTimeout(() => {
         try { rawCap.port.postMessage({ type: 'stop' }); } catch {}
         try { cleanCap.port.postMessage({ type: 'stop' }); } catch {}
-      }, 5250);
+      }, 30250);
       return;
     }
 
@@ -2880,7 +2880,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         setLoudnessMatch(null);
         setSampleFormat('webm');
         setRecording(false);
-        setStatusNote('Raw vs Cleaned 5-second side-by-side samples are ready to play.');
+        setStatusNote('Raw vs Cleaned 30-second side-by-side samples are ready to play.');
       };
 
       mrRaw.ondataavailable = (e) => { if (e.data.size > 0) rawChunks.push(e.data); };
@@ -2889,11 +2889,11 @@ export function VoiceStudioProvider({ children, onLog }) {
       mrClean.onstop = finishCheck;
 
       setRecording(true);
-      setRecordSecondsLeft(5);
-      setStatusNote('Recording simultaneous 5s Raw & Cleaned samples — speak normally...');
+      setRecordSecondsLeft(30);
+      setStatusNote('Recording simultaneous 30s Raw & Cleaned samples — speak normally...');
       mrRaw.start();
       mrClean.start();
-      let left = 5;
+      let left = 30;
       recCountdownRef.current = window.setInterval(() => {
         left -= 1;
         setRecordSecondsLeft(Math.max(0, left));
@@ -2901,7 +2901,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       recTimerRef.current = window.setTimeout(() => {
         if (mrRaw.state !== 'inactive') mrRaw.stop();
         if (mrClean.state !== 'inactive') mrClean.stop();
-      }, 5000);
+      }, 30000);
     } catch {
       if (recCountdownRef.current) {
         clearInterval(recCountdownRef.current);

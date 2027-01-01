@@ -35,7 +35,8 @@ test('voice-audio-host detects Hann-windowed 50/60/100/120/150/180/240 Hz electr
   assert.match(hostSrc, /hum150 = mkNotch\(150\);/);
   assert.match(hostSrc, /hum180 = mkNotch\(180\);/);
   assert.match(hostSrc, /hum240 = mkNotch\(240\);/);
-  assert.match(hostSrc, /hum240\.connect\(rnnoiseNode\);/);
+  assert.match(hostSrc, /let chainTail = hum240;/);
+  assert.match(hostSrc, /chainTail\.connect\(rnnoiseNode\);/);
 
   // Extract detectHum and prove it catches low-level 60 Hz + 120 Hz + 180 Hz electric buzz
   const fnMatch = hostSrc.match(/function detectHum\(samples, sr\) \{[\s\S]*?\n  \}/);

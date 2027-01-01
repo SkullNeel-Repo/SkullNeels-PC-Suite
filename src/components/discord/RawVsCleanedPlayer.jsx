@@ -28,7 +28,7 @@ import {
  * Live side-by-side Raw vs Cleaned audio comparison player for Voice Input Studio.
  * Lets users:
  *  - Flip live headphone monitoring instantly between Off / Raw / Cleaned
- *  - Capture a synchronized 5-second Raw & Cleaned take (auto-starting live mic if needed)
+ *  - Capture a synchronized 30-second Raw & Cleaned take (auto-starting live mic if needed)
  *  - Play either track side-by-side or instant A/B flip at the exact same timestamp
  */
 export default function RawVsCleanedPlayer() {
@@ -104,7 +104,7 @@ export default function RawVsCleanedPlayer() {
     }
   }, [matchLoudness, loudnessMatch, rawSampleUrl, cleanSampleUrl]);
 
-  // Once user clicks "Start & Test (5s)" and stream becomes active, trigger capture cleanly
+  // Once user clicks "Start & Test (30s)" and stream becomes active, trigger capture cleanly
   useEffect(() => {
     if (isActive && pendingAutoRecordRef.current && !recording) {
       pendingAutoRecordRef.current = false;
@@ -229,7 +229,7 @@ export default function RawVsCleanedPlayer() {
             Live Raw vs Cleaned Comparison Player
           </h3>
           <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-            Capture a lossless {khzText} WAV 5-second take to compare your untouched mic against enhanced output at equal perceived loudness.
+            Capture a lossless {khzText} WAV 30-second take to compare your untouched mic against enhanced output at equal perceived loudness.
           </p>
         </div>
 
@@ -274,10 +274,10 @@ export default function RawVsCleanedPlayer() {
           >
             {recording ? <Square className="w-3 h-3 fill-current" aria-hidden="true" /> : <Mic className="w-3.5 h-3.5" aria-hidden="true" />}
             {recording
-              ? `Stop (${recordSecondsLeft || 5}s)`
+              ? `Stop (${recordSecondsLeft || 30}s)`
               : isActive
-                ? 'Record 5s Test'
-                : 'Start & Test (5s)'}
+                ? 'Record 30s Test'
+                : 'Start & Test (30s)'}
           </button>
           <button
             type="button"
@@ -314,10 +314,10 @@ export default function RawVsCleanedPlayer() {
           <div className={`flex-1 h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
             <div
               className="h-full bg-red-500 transition-transform duration-300 origin-left"
-              style={{ transform: `scaleX(${computeRecordProgressScale(recordSecondsLeft, 5)})` }}
+              style={{ transform: `scaleX(${computeRecordProgressScale(recordSecondsLeft, 30)})` }}
             />
           </div>
-          <span className="font-mono tabular-nums shrink-0">{recordSecondsLeft || 5}s left</span>
+          <span className="font-mono tabular-nums shrink-0">{recordSecondsLeft || 30}s left</span>
         </div>
       )}
 
@@ -327,7 +327,7 @@ export default function RawVsCleanedPlayer() {
           role="status"
           className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'border-amber-400/35 bg-amber-500/10 text-amber-200'}`}
         >
-          <span>Cleared your last 5-second comparison take.</span>
+          <span>Cleared your last 30-second comparison take.</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -358,7 +358,7 @@ export default function RawVsCleanedPlayer() {
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <label
-              title="Continuously loop the 5-second take while flipping Raw ↔ Cleaned"
+              title="Continuously loop the 30-second take while flipping Raw ↔ Cleaned"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${btnCls}`}
             >
               <input
@@ -513,17 +513,17 @@ export default function RawVsCleanedPlayer() {
               preload="metadata"
               src={rawSampleUrl}
               onLoadedMetadata={(e) => setRawDuration(Number(e.currentTarget?.duration) || 0)}
-              onError={() => setPlaybackError('Could not load raw audio sample for playback. Try recording a new 5-second take.')}
+              onError={() => setPlaybackError('Could not load raw audio sample for playback. Try recording a new 30-second take.')}
               onPlay={() => { setPlaybackError(''); setActivePlayback('raw'); }}
               onEnded={() => setActivePlayback((cur) => (cur === 'raw' ? 'none' : cur))}
               className="w-full h-8"
-              aria-label="Raw microphone 5 second recording"
+              aria-label="Raw microphone 30 second recording"
             />
           ) : (
             <div className={`h-8 rounded-lg border border-dashed flex items-center justify-center text-[11px] ${
               isLight ? 'border-slate-300 text-slate-500' : 'border-white/12 text-slate-400'
             }`}>
-              Press Record 5s Test to capture raw voice
+              Press Record 30s Test to capture raw voice
             </div>
           )}
         </div>
@@ -582,11 +582,11 @@ export default function RawVsCleanedPlayer() {
               preload="metadata"
               src={cleanSampleUrl}
               onLoadedMetadata={(e) => setCleanDuration(Number(e.currentTarget?.duration) || 0)}
-              onError={() => setPlaybackError('Could not load enhanced audio sample for playback. Try recording a new 5-second take.')}
+              onError={() => setPlaybackError('Could not load enhanced audio sample for playback. Try recording a new 30-second take.')}
               onPlay={() => { setPlaybackError(''); setActivePlayback('clean'); }}
               onEnded={() => setActivePlayback((cur) => (cur === 'clean' ? 'none' : cur))}
               className="w-full h-8"
-              aria-label="Cleaned studio output 5 second recording"
+              aria-label="Cleaned studio output 30 second recording"
             />
           ) : (
             <div className={`h-8 rounded-lg border border-dashed flex items-center justify-center text-[11px] ${

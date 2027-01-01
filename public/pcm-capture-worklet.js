@@ -8,7 +8,7 @@ class PcmCaptureWorkletProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.capturing = false;
-    this.maxSamples = 48000 * 6;
+    this.maxSamples = 48000 * 30;
     this.written = 0;
     this.chunkBuf = new Float32Array(2048);
     this.chunkPos = 0;
@@ -21,7 +21,7 @@ class PcmCaptureWorkletProcessor extends AudioWorkletProcessor {
         const curSr = typeof sampleRate === 'number' && Number.isFinite(sampleRate) && sampleRate >= 8000
           ? Math.min(192000, Math.round(sampleRate))
           : 48000;
-        this.maxSamples = Math.max(4800, Math.min(192000 * 15, Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : curSr * 5));
+        this.maxSamples = Math.max(4800, Math.min(192000 * 30, Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : curSr * 30));
         this.written = 0;
         this.chunkPos = 0;
         this.capturing = true;

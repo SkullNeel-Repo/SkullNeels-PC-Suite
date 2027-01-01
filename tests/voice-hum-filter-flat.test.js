@@ -314,12 +314,12 @@ test('192 kHz capture cap, monitor sink reset/reuse, dynamic kHz copy, and host 
   const cap = new RegisteredCap();
   cap.port.onmessage({ data: { type: 'start', maxSamples: 192000 * 5 } });
   assert.equal(cap.maxSamples, 960000);
-  // Default omitted maxSamples also scales to current sampleRate * 5
+  // Default omitted maxSamples also scales to current sampleRate * 30
   cap.port.onmessage({ data: { type: 'start' } });
-  assert.equal(cap.maxSamples, 960000);
-  // Confirm cap allows up to 192000 * 15 (2,880,000)
-  cap.port.onmessage({ data: { type: 'start', maxSamples: 192000 * 20 } });
-  assert.equal(cap.maxSamples, 192000 * 15);
+  assert.equal(cap.maxSamples, 192000 * 30);
+  // Confirm cap allows up to 192000 * 30 (5,760,000)
+  cap.port.onmessage({ data: { type: 'start', maxSamples: 192000 * 40 } });
+  assert.equal(cap.maxSamples, 192000 * 30);
   assert.equal(doneEvents.length, 0);
 
   // 2. Host stopSession clears activeMonitorSinkId & activeMonitorLabel, and applyMonitorOutput skips redundant setSinkId/play
@@ -342,9 +342,10 @@ test('manual humFilterOn engages all 7 mains/harmonic notches and detectHum foll
   // Manual humFilterOn drives hum50/60/100/120/150/180/240 (not just 50/60/120)
   assert.match(hostSrc, /const manualHum = !bypass && Boolean\(currentCfg\.humFilterOn\);/);
   for (const hz of [50, 60, 100, 120, 150, 180, 240]) {
+    const cond = hz === 50 ? 'has50' : (hz === 60 ? 'has60' : `activeHumHz\\.includes\\(${hz}\\)`);
     assert.match(
       hostSrc,
-      new RegExp(`setHumFilterState\\(hum${hz}, manualHum \\|\\| \\(autoHum && activeHumHz\\.includes\\(${hz}\\)\\)`),
+      new RegExp(`setHumFilterState\\(hum${hz}, manualHum \\|\\| \\(autoHum && ${cond}\\)`),
       `hum${hz} must engage under manual humFilterOn`
     );
   }
