@@ -29,7 +29,8 @@ import {
   LEAK_SHIELD_PRESETS,
   DEFAULT_VOICE_PREFS,
   MIN_GATE_THRESHOLD_DB,
-  MAX_GATE_THRESHOLD_DB
+  MAX_GATE_THRESHOLD_DB,
+  computeAutoTuneHint
 } from '../../utils/voiceDspMath.mjs';
 import {
   MIN_GAIN_DB,
@@ -48,6 +49,7 @@ import SpectrogramTestBench from './SpectrogramTestBench';
 import VoiceStudioWalkthrough from './VoiceStudioWalkthrough';
 import ProModeToneDrawer from './ProModeToneDrawer';
 import LeakFinderModal from './LeakFinderModal';
+import AutoTuneWizardModal from './AutoTuneWizardModal';
 
 function getRouteBadgeClass(tone, isLight) {
   if (tone === 'emerald') return 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300';
@@ -151,6 +153,7 @@ export default function VoiceInputStudioPanel() {
     setErrorNote,
     micPermissionDenied,
     setMicPermissionDenied,
+    recalibrateHint,
     wizardOpen,
     setWizardOpen,
     startSession,
@@ -162,8 +165,19 @@ export default function VoiceInputStudioPanel() {
   const [diagOpen, setDiagOpen] = useState(false);
   const [step2Open, setStep2Open] = useState(false);
   const [leakFinderOpen, setLeakFinderOpen] = useState(false);
+  const [autoTuneOpen, setAutoTuneOpen] = useState(false);
   const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
+
+  const autoTuneHint = computeAutoTuneHint({
+    isActive,
+    muted,
+    bypassAll,
+    inputDb,
+    gateThresholdDb: prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb,
+    noiseGateOn: Boolean(prefs.noiseGateOn),
+    recalibrateHint
+  });
 
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
   const selectedOutObj = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
@@ -192,6 +206,10 @@ export default function VoiceInputStudioPanel() {
           setStep2Open(true);
           window.setTimeout(() => scrollToSection(readinessSectionRef), 60);
         }}
+      />
+      <AutoTuneWizardModal
+        isOpen={autoTuneOpen}
+        onClose={() => setAutoTuneOpen(false)}
       />
 
       {/* NVIDIA Broadcast-style 4-Step Guided Walkthrough */}
@@ -584,7 +602,17 @@ export default function VoiceInputStudioPanel() {
                   />
                   Noise Gate
                 </label>
-                <span className="text-[11px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                <button
+                  type="button"
+                  id="voice-auto-tune-btn"
+                  onClick={() => setAutoTuneOpen(true)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)] ${btnCls} hover:border-[var(--th-accent)]/60 hover:text-[var(--th-accent)]`}
+                  title="Measure 3s of room noise and 3s of speech, then preview recommended gate & gain settings"
+                >
+                  <SlidersHorizontal className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+                  Auto-Tune
+                </button>
+                <span className="text-[11px] truncate hidden md:inline" style={{ color: 'var(--text-muted)' }}>
                   Cuts ambient room sounds below threshold
                 </span>
               </div>
@@ -632,6 +660,21 @@ export default function VoiceInputStudioPanel() {
               </span>
               <span>{MAX_GATE_THRESHOLD_DB} dB (Strict)</span>
             </div>
+            {autoTuneHint && (
+              <div className={`pt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px] ${autoTuneHint.tone === 'amber' ? 'text-amber-300' : 'text-[var(--th-accent)]'}`}>
+                <span className="min-w-0">
+                  <strong className="font-semibold">{autoTuneHint.label}:</strong>{' '}
+                  <span className={isLight ? 'text-slate-600' : 'text-slate-300'}>{autoTuneHint.reason}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAutoTuneOpen(true)}
+                  className="font-semibold underline underline-offset-2 cursor-pointer shrink-0 hover:opacity-80"
+                >
+                  Run Auto-Tune
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Engine Mode Selector + Transparent / Broadcast Polish preset + Voice Focus */}

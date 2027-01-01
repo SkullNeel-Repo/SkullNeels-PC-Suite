@@ -2313,14 +2313,31 @@ export function VoiceStudioProvider({ children, onLog }) {
     }, 1000);
   }, [isActive, calibStep, cancelCalibration]);
 
-  const applyCalibration = useCallback(() => {
+  const applyCalibration = useCallback((overrides = null) => {
     if (!calibration) return;
-    updatePrefs({
-      noiseGateOn: true,
-      gateThresholdDb: calibration.recommendedGateDb,
-      inputGainDb: calibration.recommendedGainDb
-    });
-    setStatusNote(`Applied calibrated gate (${calibration.recommendedGateDb} dB) and input gain (${calibration.recommendedGainDb >= 0 ? '+' : ''}${calibration.recommendedGainDb} dB).`);
+    const applyGain = overrides?.applyGain !== false;
+    const applyGate = overrides?.applyGate !== false;
+    const applyDepth = overrides?.applyDepth !== false;
+    const patch = {};
+    const appliedParts = [];
+    if (applyGate) {
+      patch.noiseGateOn = true;
+      patch.gateThresholdDb = calibration.recommendedGateDb;
+      appliedParts.push(`gate ${calibration.recommendedGateDb} dB`);
+    }
+    if (applyDepth && Number.isFinite(calibration.recommendedGateFloorDb)) {
+      patch.noiseGateOn = true;
+      patch.gateFloorDb = calibration.recommendedGateFloorDb;
+      appliedParts.push(`depth ${calibration.recommendedGateFloorDb} dB`);
+    }
+    if (applyGain) {
+      patch.inputGainDb = calibration.recommendedGainDb;
+      appliedParts.push(`gain ${calibration.recommendedGainDb >= 0 ? '+' : ''}${calibration.recommendedGainDb} dB`);
+    }
+    if (Object.keys(patch).length === 0) return;
+    updatePrefs(patch);
+    setRecalibrateHint(false);
+    setStatusNote(`Applied Auto-Tune: ${appliedParts.join(' · ')}.`);
   }, [calibration, updatePrefs]);
 
   const stopSampleRecording = useCallback(() => {

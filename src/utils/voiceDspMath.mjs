@@ -533,38 +533,110 @@ export function computeTwoStepCalibration(quietSamplesDb = [], speechSamplesDb =
   const qSorted = quietSamplesDb.filter(Number.isFinite).sort((a, b) => a - b);
   const sSorted = speechSamplesDb.filter(Number.isFinite).sort((a, b) => a - b);
 
-  const rawFloor = qSorted.length > 0 ? qSorted[Math.floor(qSorted.length * 0.75)] : -62;
-  const rawPeak = sSorted.length > 0 ? sSorted[Math.floor(sSorted.length * 0.9)] : -18;
+  const hasQuiet = qSorted.length > 0;
+  const hasSpeech = sSorted.length > 0;
+
+  const rawFloor = hasQuiet ? qSorted[Math.floor(qSorted.length * 0.75)] : -62;
+  const rawPeak = hasSpeech ? sSorted[Math.floor(sSorted.length * 0.9)] : -18;
 
   const noiseFloorDb = Math.max(-90, Math.min(-25, Math.round(rawFloor)));
   const speechPeakDb = Math.max(noiseFloorDb + 6, Math.min(0, Math.round(rawPeak)));
   const snrDb = Math.max(0, speechPeakDb - noiseFloorDb);
 
   const gateMargin = Math.max(6, Math.min(12, Math.round(snrDb * 0.28)));
-  const gateDb = Math.max(-75, Math.min(-18, noiseFloorDb + gateMargin));
+  const gateDb = Math.max(MIN_GATE_THRESHOLD_DB, Math.min(MAX_GATE_THRESHOLD_DB, noiseFloorDb + gateMargin));
 
   // Target -12 dBFS speech peak for clean broadcast headroom without clipping
   const rawGainTrim = -12 - speechPeakDb;
   const recommendedGainDb = Math.max(-6, Math.min(12, Math.round(rawGainTrim * 2) / 2));
 
   let rating = 'Quiet room';
-  if (noiseFloorDb >= -42) rating = 'Loud room (fan / AC / keyboard)';
-  else if (noiseFloorDb >= -55) rating = 'Moderate ambient noise';
+  let recommendedGateFloorDb = -16;
+  let recommendedGateFloorLabel = 'Soft';
+  if (noiseFloorDb >= -42) {
+    rating = 'Loud room (fan / AC / keyboard)';
+    recommendedGateFloorDb = -48;
+    recommendedGateFloorLabel = 'Deep';
+  } else if (noiseFloorDb >= -55) {
+    rating = 'Moderate ambient noise';
+    recommendedGateFloorDb = -30;
+    recommendedGateFloorLabel = 'Tight';
+  }
 
   let voiceLevelRating = 'Balanced level';
   if (speechPeakDb < -28) voiceLevelRating = 'Too quiet — adding gain trim';
   else if (speechPeakDb > -6) voiceLevelRating = 'Hot signal — trimming gain down';
+
+  let quality = 'ok';
+  let warning = '';
+  if (!hasQuiet && !hasSpeech) {
+    quality = 'empty';
+    warning = 'No microphone samples were captured. Start Voice Studio and run the 6-second test again.';
+  } else if (hasSpeech && rawPeak <= -78) {
+    quality = 'low_signal';
+    warning = 'No speech detected — check that your mic is unmuted and the right Input Mic is selected.';
+  } else if (hasQuiet && hasSpeech && rawPeak - rawFloor < 8) {
+    quality = 'low_snr';
+    warning = 'Room noise is close to your voice volume. Speak closer to the mic and re-test for a cleaner gate.';
+  }
 
   return {
     noiseFloorDb,
     speechPeakDb,
     snrDb,
     recommendedGateDb: gateDb,
+    recommendedGateFloorDb,
+    recommendedGateFloorLabel,
     recommendedGainDb,
     discordSensitivityDb: gateDb,
     rating,
-    voiceLevelRating
+    voiceLevelRating,
+    quality,
+    warning,
+    quietSampleCount: qSorted.length,
+    speechSampleCount: sSorted.length
   };
+}
+
+/**
+ * Lightweight inline nudge for the Noise Gate & Gain Auto-Tune button.
+ * Returns null when idle, muted, bypassed, or when no issue needs attention.
+ */
+export function computeAutoTuneHint({
+  isActive = false,
+  muted = false,
+  bypassAll = false,
+  inputDb = -90,
+  gateThresholdDb = DEFAULT_VOICE_PREFS.gateThresholdDb,
+  noiseGateOn = true,
+  recalibrateHint = false
+} = {}) {
+  if (recalibrateHint) {
+    return {
+      id: 'mic_changed',
+      tone: 'accent',
+      label: 'Mic changed — re-tune',
+      reason: 'Your active microphone changed since the last Auto-Tune measurement.'
+    };
+  }
+  if (!isActive || muted || bypassAll) return null;
+  if (Number.isFinite(inputDb) && inputDb >= -5) {
+    return {
+      id: 'clipping_hot',
+      tone: 'amber',
+      label: 'Hot signal — Auto-Tune',
+      reason: 'Input is peaking near clipping. Run Auto-Tune to trim gain cleanly to −12 dBFS.'
+    };
+  }
+  if (noiseGateOn && Number.isFinite(inputDb) && inputDb > -85 && inputDb < gateThresholdDb + 2 && inputDb >= -44) {
+    return {
+      id: 'noisy_floor',
+      tone: 'amber',
+      label: 'High room noise?',
+      reason: 'Background level is close to your Noise Gate threshold. Run Auto-Tune to lock in the margin.'
+    };
+  }
+  return null;
 }
 
 export function sanitizePresetName(name, fallback = 'My Preset') {
