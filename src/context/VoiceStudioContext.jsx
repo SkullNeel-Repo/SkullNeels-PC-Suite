@@ -38,6 +38,7 @@ import {
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix,
   sortInputDevicesByPriority,
+  classifyInputMicVendor,
   resolveAutoPickVendorMic,
   computeAutoStudioStages,
   validateDiscordVoiceReadiness,
@@ -876,21 +877,13 @@ export function VoiceStudioProvider({ children, onLog }) {
         manualMicOverride: Boolean(curPrefsSnap.manualMicOverride),
         selectedDeviceId: curPrefsSnap.selectedDeviceId || ''
       });
-      const autoSwitchedVendor = autoPick.pick;
+      const detectedVendorMic = autoPick.pick;
       seenVendorMicIdsRef.current = autoPick.currentVendorIds;
       setPrefs((prev) => {
         let next = prev;
-        // Priority auto-pick: NVIDIA Broadcast -> AMD Noise Suppression.
-        // Auto-selects whenever not manually overridden OR whenever a GPU mic newly appears
-        // (startup before in-session override, or Broadcast/Adrenalin opened mid-session).
-        if (autoSwitchedVendor && (prev.selectedDeviceId !== autoSwitchedVendor.deviceId || prev.manualMicOverride)) {
-          next = {
-            ...next,
-            selectedDeviceId: autoSwitchedVendor.deviceId,
-            selectedDeviceLabel: autoSwitchedVendor.label || '',
-            manualMicOverride: false
-          };
-        }
+        // Do NOT hijack selectedDeviceId to NVIDIA Broadcast / AMD virtual mics:
+        // those are already processed outputs meant for Discord directly. Keep the user's
+        // physical mic (or System Default) selected in Voice Studio to avoid double-capture / echo.
         // Auto-pick the right virtual audio bridge output (CABLE Input / Voicemeeter Input, never Headphones/monitors/In 1..5)
         const prevSelectedOutId = next.selectedOutputId;
         const selectedOut = outs.find((o) => o.deviceId === next.selectedOutputId);
@@ -905,7 +898,7 @@ export function VoiceStudioProvider({ children, onLog }) {
             next = { ...next, selectedOutputId: cable.deviceId };
           }
         }
-        // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge or default alias!)
+        // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge, Broadcast/AMD, or default alias!)
         const prevSelectedMonId = next.monitorOutputId;
         const cleanMons = getCleanMonitorOutputs(outs);
         const selectedMon = cleanMons.find((o) => o.deviceId === next.monitorOutputId);
@@ -926,18 +919,10 @@ export function VoiceStudioProvider({ children, onLog }) {
         return next;
       });
 
-      if (autoSwitchedVendor) {
-        const cleanVendorName = stripChromiumDevicePrefix(autoSwitchedVendor.label || '')
-          || (autoSwitchedVendor.vendorPriority === 'nvidia_broadcast' ? 'NVIDIA Broadcast' : 'AMD Noise Suppression');
-        setStatusNote(`Detected ${cleanVendorName} — auto-selected as your active mic.`);
-        if (liveIsActiveRef.current && startSessionRef.current && teardownAudioGraphRef.current) {
-          teardownAudioGraphRef.current(true);
-          startSessionRef.current({
-            isReconnect: true,
-            overrideDeviceId: autoSwitchedVendor.deviceId,
-            overrideDeviceLabel: autoSwitchedVendor.label || ''
-          });
-        }
+      if (detectedVendorMic && autoPick.newlyAppeared) {
+        const cleanVendorName = stripChromiumDevicePrefix(detectedVendorMic.label || '')
+          || (detectedVendorMic.vendorPriority === 'nvidia_broadcast' ? 'NVIDIA Broadcast' : 'AMD Noise Suppression');
+        setStatusNote(`Detected ${cleanVendorName} — select "${cleanVendorName}" in Discord directly. Voice Studio bridge output stays off to prevent echo/feedback.`);
       }
 
       const target = reconnectTargetRef.current;
@@ -1091,25 +1076,21 @@ export function VoiceStudioProvider({ children, onLog }) {
       : mode;
     if (!target || !target.id) return false;
     if (target.kind === 'gpu_vendor') {
+      // Passthrough mode: let Discord use NVIDIA Broadcast / AMD directly.
+      // Never capture the GPU virtual mic as Suite input or re-output audio through a bridge.
       updatePrefs({
-        selectedDeviceId: target.deviceId || '',
-        selectedDeviceLabel: target.deviceLabel || target.label || '',
-        manualMicOverride: false,
-        engineMode: 'auto'
+        engineMode: 'gpu_driver',
+        bridgeAutoOn: false
       });
-      if (isActive && startSessionRef.current && teardownAudioGraphRef.current && target.deviceId) {
-        teardownAudioGraphRef.current(true);
-        startSessionRef.current({
-          isReconnect: true,
-          overrideDeviceId: target.deviceId,
-          overrideDeviceLabel: target.deviceLabel || target.label || ''
-        });
+      if (isActive && useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
+        window.electronAPI.sendAudioHostCommand({ type: 'bridge', enabled: false, outputId: '', outputLabel: '' }).catch(() => {});
       }
-      setStatusNote(`Switched bridge mode to ${target.label}.`);
+      setBridgeStatus('idle');
+      setStatusNote(`Using ${target.label} directly — select it in Discord → Voice & Video. Bridge output paused to prevent echo/feedback.`);
       return true;
     }
     if (target.kind === 'virtual_bridge') {
-      const nextEngine = prefs.engineMode === 'gpu_driver' ? 'auto' : prefs.engineMode;
+      const nextEngine = (prefs.engineMode === 'gpu_driver' || prefs.engineMode === 'auto') ? 'rnnoise_wasm' : prefs.engineMode;
       updatePrefs({
         selectedOutputId: target.deviceId || '',
         bridgeAutoOn: true,
@@ -1119,7 +1100,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       return true;
     }
     return false;
-  }, [autoVoiceRoute, prefs.engineMode, updatePrefs, isActive]);
+  }, [autoVoiceRoute, prefs.engineMode, updatePrefs, isActive, useDedicatedHost]);
 
   // Honest output voice-leak protection mode: WASAPI Loopback AEC on desktop, browser AEC on fallback
   const leakCancelMode = useMemo(() => {
@@ -1150,7 +1131,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     updatePrefs({
       selectedDeviceId: deviceId,
       selectedDeviceLabel: found?.label || '',
-      manualMicOverride: deviceId ? Boolean(manual) : false
+      manualMicOverride: Boolean(manual)
     });
     if (isActive && startSessionRef.current && teardownAudioGraphRef.current) {
       const nextLabel = stripChromiumDevicePrefix(found?.label || '') || 'System Default Mic';
@@ -1322,25 +1303,30 @@ export function VoiceStudioProvider({ children, onLog }) {
     liveSettingsRef.current = { prefs, listenMode, muted, bypassAll, engine };
   }, [prefs, listenMode, muted, bypassAll, engine]);
 
-  // Apply Virtual Bridge output routing (CABLE Input / Voicemeeter Input -> Discord)
+  // Apply Virtual Bridge output routing (strictly CABLE Input / Voicemeeter Input -> Discord; never speakers or NVIDIA Broadcast / AMD!)
   const applyBridgeSink = useCallback(async (enabled, targetSinkId) => {
     const targetOutObj = outputDevices.find((o) => o.deviceId === targetSinkId);
     const hasRealBridge = outputDevices.some((o) => isValidVirtualBridgeOutputLabel(o.label));
     const effectiveTarget = (targetOutObj && isValidVirtualBridgeOutputLabel(targetOutObj.label))
       ? targetOutObj
-      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : targetOutObj);
-    const effectiveSinkId = effectiveTarget?.deviceId || targetSinkId;
+      : (hasRealBridge ? pickPreferredBridgeOutput(outputDevices) : null);
+    const effectiveSinkId = effectiveTarget?.deviceId || '';
+    const selectedVendor = classifyInputMicVendor(prefs.selectedDeviceLabel || '');
+    const selectedIsVendorMic = selectedVendor === 'nvidia_broadcast' || selectedVendor === 'amd_noise_suppression';
+    const vendorPassthrough = autoVoiceRoute?.activeEngine === 'gpu_vendor' || selectedIsVendorMic;
 
     if (useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
-      if (!enabled || !effectiveSinkId || (hasRealBridge && (!effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label)))) {
+      if (!enabled || vendorPassthrough || !effectiveSinkId || !effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label)) {
         window.electronAPI.sendAudioHostCommand({ type: 'bridge', enabled: false, outputId: '', outputLabel: '' }).catch(() => {});
         setBridgeStatus('idle');
         setBridgeNote(
           !enabled
             ? ''
-            : (!effectiveSinkId
-                ? 'Install or select Voicemeeter Input / CABLE Input to send your cleaned mic to Discord.'
-                : 'Select Voicemeeter Input or CABLE Input (not headphones/speakers) to avoid feedback.')
+            : vendorPassthrough
+              ? 'GPU vendor mic passthrough active — bridge output paused so Discord uses Broadcast/AMD directly without echo or feedback.'
+              : (!effectiveSinkId
+                  ? 'No virtual cable detected — audio is not sent to speakers to prevent feedback. Install VB-CABLE or Voicemeeter to route to Discord.'
+                  : 'Select Voicemeeter Input or CABLE Input (not headphones/speakers) to avoid feedback.')
         );
         return;
       }
@@ -1355,7 +1341,7 @@ export function VoiceStudioProvider({ children, onLog }) {
 
     const audioEl = bridgeAudioRef.current;
     const dest = bridgeDestRef.current;
-    if (!enabled || !dest || !audioEl) {
+    if (!enabled || vendorPassthrough || !dest || !audioEl) {
       if (audioEl) {
         try {
           audioEl.pause();
@@ -1363,23 +1349,21 @@ export function VoiceStudioProvider({ children, onLog }) {
         } catch {}
       }
       setBridgeStatus('idle');
-      setBridgeNote('');
+      setBridgeNote(
+        vendorPassthrough
+          ? 'GPU vendor mic passthrough active — bridge output paused so Discord uses Broadcast/AMD directly without echo or feedback.'
+          : ''
+      );
       return;
     }
 
-    if (!effectiveSinkId) {
+    if (!effectiveSinkId || !effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label)) {
       setBridgeStatus('idle');
-      setBridgeNote('Install or select Voicemeeter Input / CABLE Input to send your cleaned mic to Discord.');
+      setBridgeNote('No virtual cable detected — audio is not sent to speakers to prevent feedback. Install VB-CABLE or Voicemeeter to route to Discord.');
       try {
         audioEl.pause();
         audioEl.srcObject = null;
       } catch {}
-      return;
-    }
-    // Never silently stream cleaned mic into physical speakers/headphones when a virtual bridge exists
-    if (hasRealBridge && (!effectiveTarget || !isValidVirtualBridgeOutputLabel(effectiveTarget.label))) {
-      setBridgeStatus('idle');
-      setBridgeNote('Select Voicemeeter Input or CABLE Input (not headphones/speakers) to avoid feedback.');
       return;
     }
     if (typeof audioEl.setSinkId !== 'function') {
@@ -1405,7 +1389,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setBridgeStatus('error');
       setBridgeNote(err?.message || 'Could not route audio to the selected output device.');
     }
-  }, [outputDevices, useDedicatedHost]);
+  }, [outputDevices, useDedicatedHost, autoVoiceRoute?.activeEngine, prefs.selectedDeviceLabel]);
 
   useEffect(() => {
     if (isActive) {
@@ -1793,12 +1777,18 @@ export function VoiceStudioProvider({ children, onLog }) {
     // Electron Desktop Mode: run real-time audio inside the isolated bare hidden audio-only window
     // so mainWindow keeps backgroundThrottling: true and hibernates completely in tray (~0% GPU).
     if (useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
-      const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && Boolean(curPrefs.rnnoiseOn);
+      const targetMicObj = inputDevices.find((d) => d.deviceId === targetDeviceId);
+      const targetVendor = classifyInputMicVendor(targetMicObj?.label || curPrefs.selectedDeviceLabel || '');
+      const targetIsVendorMic = targetVendor === 'nvidia_broadcast' || targetVendor === 'amd_noise_suppression';
+      const vendorPassthrough = autoVoiceRoute?.activeEngine === 'gpu_vendor' || targetIsVendorMic;
+      const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && !targetIsVendorMic && Boolean(curPrefs.rnnoiseOn);
       const effectiveWorkletDenoise = curPrefs.engineMode === 'rnnoise_wasm'
         ? !liveSettingsRef.current.bypassAll
         : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
       const outObj = outputDevices.find((o) => o.deviceId === curPrefs.selectedOutputId);
-      const validOut = outObj && isValidVirtualBridgeOutputLabel(outObj.label) ? outObj : pickPreferredBridgeOutput(outputDevices);
+      const validOut = vendorPassthrough
+        ? null
+        : (outObj && isValidVirtualBridgeOutputLabel(outObj.label) ? outObj : pickPreferredBridgeOutput(outputDevices));
       const candidateMon = monitorDevices.find((o) => o.deviceId === curPrefs.monitorOutputId) || monitorDevices[0] || null;
       const validMon = candidateMon && (!validOut?.deviceId || candidateMon.deviceId !== validOut.deviceId) ? candidateMon : null;
       const res = await window.electronAPI.sendAudioHostCommand({
@@ -1810,6 +1800,7 @@ export function VoiceStudioProvider({ children, onLog }) {
           outputLabel: stripChromiumDevicePrefix(validOut?.label || ''),
           monitorOutputId: validMon?.deviceId || '',
           monitorOutputLabel: stripChromiumDevicePrefix(validMon?.label || ''),
+          bridgeAutoOn: Boolean(curPrefs.bridgeAutoOn && validOut && !vendorPassthrough),
           muted: false,
           bypassAll: Boolean(liveSettingsRef.current.bypassAll),
           listenMode: opts?.overrideListenMode || curListen,
@@ -2401,7 +2392,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       );
       stopSession();
     }
-  }, [isActive, refreshDevices, applyBridgeSink, applyFallbackMonitor, stopSession, teardownAudioGraph, updatePrefs, outputDevices, monitorDevices, useDedicatedHost, revokeClearedSampleUndo]);
+  }, [isActive, refreshDevices, applyBridgeSink, applyFallbackMonitor, stopSession, teardownAudioGraph, updatePrefs, inputDevices, outputDevices, monitorDevices, useDedicatedHost, revokeClearedSampleUndo, autoVoiceRoute?.activeEngine]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => !prev);

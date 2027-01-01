@@ -175,9 +175,6 @@ export default function VoiceInputStudioPanel() {
 
   const selectedInputObj = prioritizedInputDevices.find((d) => d.deviceId === prefs.selectedDeviceId);
   const activeMicLabel = stripChromiumDevicePrefix(selectedInputObj?.label || prefs.selectedDeviceLabel || '');
-  const hasVendorGpuMic = prioritizedInputDevices.some(
-    (d) => d.vendorPriority === 'nvidia_broadcast' || d.vendorPriority === 'amd_noise_suppression'
-  );
   const gpuDenoiseActive = Boolean(autoVoiceRoute?.gpuComputeActive);
   const cleanBridgeOutputs = getCleanVirtualBridgeOutputs(outputDevices);
   const noiseRemovalOn = Boolean(prefs.rnnoiseOn && prefs.engineMode !== 'transparent');
@@ -303,12 +300,11 @@ export default function VoiceInputStudioPanel() {
             aria-label="Active microphone"
             value={prefs.selectedDeviceId || ''}
             onChange={(e) => {
-              const val = e.target.value;
-              selectMicrophone(val, Boolean(val));
+              selectMicrophone(e.target.value, true);
             }}
             className={`flex-1 min-w-0 rounded-xl border px-3 py-2 text-[12.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)] ${wellCls}`}
           >
-            <option value="">Auto-Select Best GPU / Default Mic</option>
+            <option value="">System Default Microphone</option>
             {displayMicList.map((d) => {
               const clean = stripChromiumDevicePrefix(d.label) || 'Microphone';
               return (
@@ -331,19 +327,6 @@ export default function VoiceInputStudioPanel() {
           >
             <RefreshCw className={`w-4 h-4 ${isScanningDevices ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
-          {prefs.manualMicOverride && hasVendorGpuMic && (
-            <button
-              type="button"
-              onClick={() => {
-                updatePrefs({ manualMicOverride: false });
-                refreshDevices?.({ unlockLabels: true });
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[var(--th-accent)]/40 text-[11.5px] font-semibold text-[var(--th-accent)] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              Use GPU Mic
-            </button>
-          )}
         </div>
 
         {/* 2. Smart Auto-Route Strip (1 clean line) */}
@@ -353,7 +336,7 @@ export default function VoiceInputStudioPanel() {
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
                 <span className="font-semibold text-emerald-300">
-                  Active: {autoVoiceRoute.vendor === 'nvidia' ? 'NVIDIA Broadcast' : 'AMD Noise Suppression'}
+                  Active: {autoVoiceRoute.vendor === 'nvidia' ? 'NVIDIA Broadcast' : 'AMD Noise Suppression'} (passthrough · bridge off)
                 </span>
                 <span style={mutedStyle}>→ set Discord Input to</span>
                 <code className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-400/25 font-mono text-[11px] text-emerald-300 truncate">

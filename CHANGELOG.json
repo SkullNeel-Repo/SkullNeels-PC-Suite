@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.9",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.9 — NVIDIA Broadcast / AMD Passthrough & Feedback-Loop Fix",
+      "changes": [
+        "Updated Voice Studio to treat NVIDIA Broadcast and AMD Noise Suppression strictly as passthrough endpoints (Discord selects the GPU virtual mic directly while Voice Studio keeps bridge output off and never re-captures the GPU mic as input).",
+        "Added vendor_output_as_input warning in detectDigitalLeakRisks() if a user manually selects a processed GPU virtual mic as Suite input, and updated the Microphone dropdown label to System Default Microphone plus (passthrough · bridge off) status."
+      ],
+      "fixes": [
+        "Fixed self-voice repeat and runaway whistling feedback by removing the unsafe hasRealBridge === false fallback to targetOutObj (physical speakers or Speakers (NVIDIA Broadcast)) in applyBridgeSink(). Bridge output now strictly requires a real virtual cable (CABLE Input / Voicemeeter Input).",
+        "Added VENDOR_VIRTUAL_AUDIO_RE blocking NVIDIA Broadcast, RTX Voice, AMD Noise Suppression, and AMD Streaming Audio in both applyBridgeOutput() and applyMonitorOutput() inside voice-audio-host.js, as well as isValidVirtualBridgeOutputLabel() and getCleanMonitorOutputs() in webGpuVoiceEngine.mjs.",
+        "Fixed choosing System Default Microphone getting hijacked back to NVIDIA Broadcast: selectMicrophone() and VoiceInputStudioPanel.jsx now always honor manualMicOverride: true, and refreshDevices() no longer overwrites selectedDeviceId with a GPU virtual mic.",
+        "Fixed selectBridgeMode() when explicitly choosing VB-CABLE or Voicemeeter alongside an installed GPU mic driver (now switches engineMode to rnnoise_wasm so routing runs cleanly through the chosen virtual cable)."
+      ]
+    },
+    {
       "version": "2.9.8",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.8 — Unconverged Leak Guard, Stale Reference Fallback & 300–600 Hz Buzz Notches",

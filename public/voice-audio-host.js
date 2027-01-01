@@ -102,6 +102,7 @@
   const bridgeAudio = document.getElementById('bridgeOut');
   const monitorAudio = document.getElementById('monitorOut');
   const VIRTUAL_BRIDGE_RE = /\b(cable input|vb-audio|vb cable|voicemeeter|virtual audio|aux input|hi-fi cable)\b/i;
+  const VENDOR_VIRTUAL_AUDIO_RE = /\b(nvidia broadcast|rtx voice|amd noise suppression|amd streaming audio)\b/i;
 
   function send(payload) {
     try { api.sendEvent(payload); } catch {}
@@ -320,6 +321,17 @@
       send({ type: 'bridge_status', bridgeStatus, bridgeNote });
       return;
     }
+    // Hard Feedback-Loop Guard: bridge output may ONLY stream to a real virtual cable (never speakers or NVIDIA Broadcast / AMD Streaming Audio).
+    if (!VIRTUAL_BRIDGE_RE.test(sinkLabel || '') || VENDOR_VIRTUAL_AUDIO_RE.test(sinkLabel || '')) {
+      if (bridgeAudio) {
+        try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
+      }
+      activeBridgeSinkId = '';
+      bridgeStatus = 'blocked';
+      bridgeNote = 'Blocked bridge output to non-cable device (speakers or NVIDIA Broadcast / AMD) to prevent echo and feedback.';
+      send({ type: 'bridge_status', bridgeStatus, bridgeNote });
+      return;
+    }
     try {
       if (typeof bridgeAudio.setSinkId === 'function') {
         await bridgeAudio.setSinkId(sinkId);
@@ -357,8 +369,8 @@
       send({ type: 'monitor_status', monitorStatus, monitorNote });
       return;
     }
-    // Hard Feedback-Loop Guard: NEVER route Hear Raw / Hear Cleaned into a virtual cable or bridge sink!
-    if (!nextSink || (activeBridgeSinkId && nextSink === activeBridgeSinkId) || VIRTUAL_BRIDGE_RE.test(nextLabel || '')) {
+    // Hard Feedback-Loop Guard: NEVER route Hear Raw / Hear Cleaned into a virtual cable, bridge sink, or vendor virtual audio device!
+    if (!nextSink || (activeBridgeSinkId && nextSink === activeBridgeSinkId) || VIRTUAL_BRIDGE_RE.test(nextLabel || '') || VENDOR_VIRTUAL_AUDIO_RE.test(nextLabel || '')) {
       if (rawMonitorGain && ctx) rawMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
       if (cleanMonitorGain && ctx) cleanMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
       if (monitorAudio) {

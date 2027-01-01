@@ -159,6 +159,13 @@ export function detectDigitalLeakRisks({ selectedMicLabel = '', inputDevices = [
       title: 'Virtual loopback selected as mic',
       detail: `"${mic}" can carry desktop/Discord audio digitally. Pick your physical microphone directly in Voice Studio.`
     });
+  } else if (mic && (NVIDIA_MIC_RE.test(mic) || AMD_MIC_RE.test(mic))) {
+    risks.push({
+      id: 'vendor_output_as_input',
+      severity: 'warning',
+      title: 'GPU virtual mic selected as input',
+      detail: `"${mic}" is already processed output. Select it in Discord directly and keep Voice Studio on your physical mic to avoid double processing or echo.`
+    });
   }
   const hasStereoMix = (Array.isArray(inputDevices) ? inputDevices : []).some((d) =>
     /\b(stereo\s+mix|what\s+u\s+hear|wave\s+out\s+mix)\b/i.test(String(d?.label || ''))
@@ -185,6 +192,8 @@ export function detectDigitalLeakRisks({ selectedMicLabel = '', inputDevices = [
 export function isValidVirtualBridgeOutputLabel(label) {
   const s = stripChromiumDevicePrefix(label).toLowerCase();
   if (!s) return false;
+  // Never treat NVIDIA Broadcast / AMD Streaming Audio endpoints as virtual bridge outputs.
+  if (NVIDIA_MIC_RE.test(s) || AMD_MIC_RE.test(s)) return false;
   // Exclude Voicemeeter hardware strip channels (In 1..5) — those are NOT the main VAIO bridge bus.
   if (/\bvoicemeeter\s+in\s+\d+\b/.test(s)) return false;
   return /\b(cable\s+input|voicemeeter\s+(?:aux\s+|vaio3\s+)?input|hi-fi\s+cable\s+input)\b/.test(s);
@@ -274,7 +283,13 @@ export function getCleanMonitorOutputs(outputDevices = []) {
     const clean = stripChromiumDevicePrefix(d.label);
     if (!clean) continue;
     const lower = clean.toLowerCase();
-    if (isValidVirtualBridgeOutputLabel(clean) || isVirtualCableLabel(clean) || /\bvoicemeeter\b/i.test(lower)) {
+    if (
+      isValidVirtualBridgeOutputLabel(clean)
+      || isVirtualCableLabel(clean)
+      || /\bvoicemeeter\b/i.test(lower)
+      || NVIDIA_MIC_RE.test(clean)
+      || AMD_MIC_RE.test(clean)
+    ) {
       continue;
     }
     const item = {

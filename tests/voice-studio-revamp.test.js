@@ -561,12 +561,12 @@ test('VoiceStudioWalkthrough stays clean and VoiceInputStudioPanel uses calm NVI
   assert.equal(/https?:\/\//.test(walkthroughSrc), false, 'walkthrough must not embed external URLs');
 });
 
-test('Input mic auto-select clears manualMicOverride and Discord bridge prefers real input device label', async () => {
+test('Input mic respects System Default manual choice and Discord bridge prefers real input device label', async () => {
   const { resolveAutoVoiceRoute } = await import('../src/utils/webGpuVoiceEngine.mjs');
   const ctxSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'context', 'VoiceStudioContext.jsx'), 'utf8');
   const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
-  assert.match(ctxSrc, /manualMicOverride: deviceId \? Boolean\(manual\) : false/);
-  assert.match(panelSrc, /selectMicrophone\((?:val|e\.target\.value), Boolean\((?:val|e\.target\.value)\)\)/);
+  assert.match(ctxSrc, /manualMicOverride: Boolean\(manual\)/);
+  assert.match(panelSrc, /selectMicrophone\(e\.target\.value, true\)/);
 
   // Real virtual input device label must take priority over "Speakers (...)" output label
   const route = resolveAutoVoiceRoute({
