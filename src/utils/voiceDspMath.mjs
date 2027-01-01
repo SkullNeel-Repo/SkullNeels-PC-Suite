@@ -226,6 +226,49 @@ export function normalizeHumDetectedHz(val) {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
+export const STUDIO_VOICE_PROFILES = Object.freeze([
+  { id: 'default', label: 'Default', eqLowDb: 0, eqMidDb: 0, eqHighDb: 0, deEsserOn: false, deEsserDb: 0, autoLevelOn: false },
+  { id: 'bright', label: 'Bright', eqLowDb: -1.0, eqMidDb: 2.0, eqHighDb: 2.5, deEsserOn: true, deEsserDb: -4.0, autoLevelOn: true },
+  { id: 'full', label: 'Full', eqLowDb: 2.0, eqMidDb: 1.5, eqHighDb: 0.5, deEsserOn: false, deEsserDb: 0, autoLevelOn: true },
+  { id: 'warm', label: 'Warm', eqLowDb: 2.5, eqMidDb: -0.5, eqHighDb: -1.5, deEsserOn: true, deEsserDb: -3.0, autoLevelOn: false }
+]);
+
+const VALID_STUDIO_VOICE_PROFILES = new Set(STUDIO_VOICE_PROFILES.map((p) => p.id));
+
+/**
+ * Pure DSP patch generator for the NVIDIA Broadcast-style "Studio Voice" toggle + profile dropdown.
+ * Turning Studio Voice off leaves EQ flat and de-esser / auto-level bypassed (bit-transparent).
+ */
+export function getStudioVoicePatch(enabled, profileId = 'default') {
+  const safeId = VALID_STUDIO_VOICE_PROFILES.has(profileId) ? profileId : 'default';
+  const prof = STUDIO_VOICE_PROFILES.find((p) => p.id === safeId) || STUDIO_VOICE_PROFILES[0];
+  if (!enabled) {
+    return {
+      studioVoiceOn: false,
+      studioVoiceProfile: safeId,
+      eqOn: false,
+      eqLowDb: 0,
+      eqMidDb: 0,
+      eqHighDb: 0,
+      deEsserOn: false,
+      deEsserDb: 0,
+      autoLevelOn: false
+    };
+  }
+  const eqActive = prof.eqLowDb !== 0 || prof.eqMidDb !== 0 || prof.eqHighDb !== 0;
+  return {
+    studioVoiceOn: true,
+    studioVoiceProfile: safeId,
+    eqOn: eqActive,
+    eqLowDb: prof.eqLowDb,
+    eqMidDb: prof.eqMidDb,
+    eqHighDb: prof.eqHighDb,
+    deEsserOn: prof.deEsserOn,
+    deEsserDb: prof.deEsserDb,
+    autoLevelOn: prof.autoLevelOn
+  };
+}
+
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'original',
   voiceFocusMode: 'strong', // 'gentle' | 'balanced' | 'strong'
@@ -264,7 +307,9 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   transientSuppressOn: true, // Impulsive mechanical keyboard click suppressor during pauses
   tonalCleanerOn: true, // Narrowband stationary USB coil-whine / buzz bin cleaner
   comfortNoiseOn: true, // Subtle -68 dBFS pink-tilted comfort noise during deep cuts
-  uiSpectrogramOpen: true, // Collapse to freeze analysers & cut UI overhead to near zero
+  studioVoiceOn: false, // Calm Studio Voice toggle (EQ + de-esser + auto-level profile)
+  studioVoiceProfile: 'default', // 'default' | 'bright' | 'full' | 'warm'
+  uiSpectrogramOpen: false, // Collapsed inside Advanced to keep idle GPU process CPU near 0%
   loopbackDeviceId: '', // '' = auto-track Windows Default Output
   perMicAutoRecall: true, // Automatically saves/restores settings per physical mic
   noiseGateOn: true, // Soft silence gate (-52 dB threshold, configurable floor) cleans room hiss between words without chopping speech
@@ -340,6 +385,8 @@ export function sanitizeVoicePrefs(raw) {
     transientSuppressOn: typeof raw.transientSuppressOn === 'boolean' ? raw.transientSuppressOn : DEFAULT_VOICE_PREFS.transientSuppressOn,
     tonalCleanerOn: typeof raw.tonalCleanerOn === 'boolean' ? raw.tonalCleanerOn : DEFAULT_VOICE_PREFS.tonalCleanerOn,
     comfortNoiseOn: typeof raw.comfortNoiseOn === 'boolean' ? raw.comfortNoiseOn : DEFAULT_VOICE_PREFS.comfortNoiseOn,
+    studioVoiceOn: typeof raw.studioVoiceOn === 'boolean' ? raw.studioVoiceOn : DEFAULT_VOICE_PREFS.studioVoiceOn,
+    studioVoiceProfile: VALID_STUDIO_VOICE_PROFILES.has(raw.studioVoiceProfile) ? raw.studioVoiceProfile : DEFAULT_VOICE_PREFS.studioVoiceProfile,
     uiSpectrogramOpen: typeof raw.uiSpectrogramOpen === 'boolean' ? raw.uiSpectrogramOpen : DEFAULT_VOICE_PREFS.uiSpectrogramOpen,
     loopbackDeviceId: typeof raw.loopbackDeviceId === 'string' ? raw.loopbackDeviceId.slice(0, 260) : '',
     perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,

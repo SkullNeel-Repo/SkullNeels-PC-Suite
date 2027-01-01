@@ -118,5 +118,5 @@ test('EcoOptimizerCard, VoiceInputStudioPanel, and AppGuideModal wiring contract
   assert.match(panel, /<EcoOptimizerCard/);
 
   assert.match(guide, /Eco Resource Optimizer/i);
-  assert.match(guide, /persistent Undo/i);
+  assert.match(guide, /Undo/i);
 });

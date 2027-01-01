@@ -582,7 +582,7 @@
     return true;
   }
 
-  async function stopSession() {
+  async function stopSession(emitStopped = true) {
     stopMeters();
     stopSpectrogramFeed();
     activeCapture = null;
@@ -635,11 +635,11 @@
       humActive[hz] = false;
     });
     activeHumHz = [];
-    send({ type: 'stopped' });
+    if (emitStopped) send({ type: 'stopped' });
   }
 
   async function startSession(cfg) {
-    await stopSession();
+    await stopSession(false);
     currentCfg = { ...(cfg || {}) };
     try {
       const constraints = {

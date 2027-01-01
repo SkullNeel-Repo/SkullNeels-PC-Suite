@@ -38,6 +38,7 @@ import {
   isVirtualLoopbackMicLabel,
   stripChromiumDevicePrefix,
   sortInputDevicesByPriority,
+  resolveAutoPickVendorMic,
   computeAutoStudioStages,
   validateDiscordVoiceReadiness,
   computeGpuComputeTelemetry,
@@ -263,6 +264,10 @@ export function VoiceStudioProvider({ children, onLog }) {
   const teardownAudioGraphRef = useRef(null);
   const autoStartedRef = useRef(false);
   const lastCalibMicRef = useRef('');
+  const seenVendorMicIdsRef = useRef(new Set());
+  const liveIsActiveRef = useRef(false);
+  const deviceSettleTimerRef = useRef(0);
+  liveIsActiveRef.current = isActive;
 
   useEffect(() => {
     onLogRef.current = onLog;
@@ -548,6 +553,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     const unsub = window.electronAPI.onAudioHostEvent((ev) => {
       if (!ev || typeof ev !== 'object') return;
       if (ev.type === 'started') {
+        reconnectTargetRef.current = { active: false, deviceId: '', deviceLabel: '' };
+        setReconnectState('idle');
         setIsActive(true);
         setMuted(false);
         setLiveRateHz(ev.liveRateHz || 48000);
@@ -862,20 +869,27 @@ export function VoiceStudioProvider({ children, onLog }) {
       const prioritized = sortInputDevicesByPriority(mics);
       setInputDevices(mics);
       setOutputDevices(outs);
+      const curPrefsSnap = liveSettingsRef.current?.prefs || {};
+      const autoPick = resolveAutoPickVendorMic({
+        prioritizedMics: prioritized,
+        seenVendorMicIds: seenVendorMicIdsRef.current,
+        manualMicOverride: Boolean(curPrefsSnap.manualMicOverride),
+        selectedDeviceId: curPrefsSnap.selectedDeviceId || ''
+      });
+      const autoSwitchedVendor = autoPick.pick;
+      seenVendorMicIdsRef.current = autoPick.currentVendorIds;
       setPrefs((prev) => {
         let next = prev;
-        // Priority auto-pick: NVIDIA Broadcast -> AMD Noise Suppression unless manually overridden
-        if (!prev.manualMicOverride) {
-          const bestVendorMic = prioritized.find(
-            (d) => d.vendorPriority === 'nvidia_broadcast' || d.vendorPriority === 'amd_noise_suppression'
-          );
-          if (bestVendorMic && prev.selectedDeviceId !== bestVendorMic.deviceId) {
-            next = {
-              ...next,
-              selectedDeviceId: bestVendorMic.deviceId,
-              selectedDeviceLabel: bestVendorMic.label || ''
-            };
-          }
+        // Priority auto-pick: NVIDIA Broadcast -> AMD Noise Suppression.
+        // Auto-selects whenever not manually overridden OR whenever a GPU mic newly appears
+        // (startup before in-session override, or Broadcast/Adrenalin opened mid-session).
+        if (autoSwitchedVendor && (prev.selectedDeviceId !== autoSwitchedVendor.deviceId || prev.manualMicOverride)) {
+          next = {
+            ...next,
+            selectedDeviceId: autoSwitchedVendor.deviceId,
+            selectedDeviceLabel: autoSwitchedVendor.label || '',
+            manualMicOverride: false
+          };
         }
         // Auto-pick the right virtual audio bridge output (CABLE Input / Voicemeeter Input, never Headphones/monitors/In 1..5)
         const prevSelectedOutId = next.selectedOutputId;
@@ -911,6 +925,20 @@ export function VoiceStudioProvider({ children, onLog }) {
         );
         return next;
       });
+
+      if (autoSwitchedVendor) {
+        const cleanVendorName = stripChromiumDevicePrefix(autoSwitchedVendor.label || '')
+          || (autoSwitchedVendor.vendorPriority === 'nvidia_broadcast' ? 'NVIDIA Broadcast' : 'AMD Noise Suppression');
+        setStatusNote(`Detected ${cleanVendorName} — auto-selected as your active mic.`);
+        if (liveIsActiveRef.current && startSessionRef.current && teardownAudioGraphRef.current) {
+          teardownAudioGraphRef.current(true);
+          startSessionRef.current({
+            isReconnect: true,
+            overrideDeviceId: autoSwitchedVendor.deviceId,
+            overrideDeviceLabel: autoSwitchedVendor.label || ''
+          });
+        }
+      }
 
       const target = reconnectTargetRef.current;
       if (target.active && !reconnectingRef.current && startSessionRef.current) {
@@ -950,9 +978,31 @@ export function VoiceStudioProvider({ children, onLog }) {
     const onDeviceChange = () => {
       refreshDevices();
       refreshRenderDevices();
+      // Short settle re-scan: Windows sometimes exposes NVIDIA Broadcast / AMD virtual mic labels ~1s after devicechange
+      if (deviceSettleTimerRef.current) clearTimeout(deviceSettleTimerRef.current);
+      deviceSettleTimerRef.current = window.setTimeout(() => {
+        deviceSettleTimerRef.current = 0;
+        refreshDevices();
+        refreshRenderDevices();
+      }, 1500);
+    };
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshDevices();
+      }
     };
     md.addEventListener('devicechange', onDeviceChange);
-    return () => md.removeEventListener('devicechange', onDeviceChange);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      if (deviceSettleTimerRef.current) {
+        clearTimeout(deviceSettleTimerRef.current);
+        deviceSettleTimerRef.current = 0;
+      }
+      md.removeEventListener('devicechange', onDeviceChange);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [refreshDevices, refreshRenderDevices]);
 
   const windowsEndpoints = useMemo(
@@ -1044,9 +1094,17 @@ export function VoiceStudioProvider({ children, onLog }) {
       updatePrefs({
         selectedDeviceId: target.deviceId || '',
         selectedDeviceLabel: target.deviceLabel || target.label || '',
-        manualMicOverride: true,
+        manualMicOverride: false,
         engineMode: 'auto'
       });
+      if (isActive && startSessionRef.current && teardownAudioGraphRef.current && target.deviceId) {
+        teardownAudioGraphRef.current(true);
+        startSessionRef.current({
+          isReconnect: true,
+          overrideDeviceId: target.deviceId,
+          overrideDeviceLabel: target.deviceLabel || target.label || ''
+        });
+      }
       setStatusNote(`Switched bridge mode to ${target.label}.`);
       return true;
     }
@@ -1061,7 +1119,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       return true;
     }
     return false;
-  }, [autoVoiceRoute, prefs.engineMode, updatePrefs]);
+  }, [autoVoiceRoute, prefs.engineMode, updatePrefs, isActive]);
 
   // Honest output voice-leak protection mode: WASAPI Loopback AEC on desktop, browser AEC on fallback
   const leakCancelMode = useMemo(() => {
@@ -2645,6 +2703,8 @@ export function VoiceStudioProvider({ children, onLog }) {
         trackRateHz,
         liveLatencyMs,
         humDetectedHz,
+        inputDb,
+        outputDb,
         aecStatus,
         loudnessMatch,
         workletStats,
@@ -2677,6 +2737,13 @@ export function VoiceStudioProvider({ children, onLog }) {
           echoCancel: prefs.echoCancel,
           webrtcNs: prefs.webrtcNs,
           noiseGateOn: prefs.noiseGateOn,
+          gateThresholdDb: prefs.gateThresholdDb,
+          gateFloorDb: prefs.gateFloorDb,
+          zeroLeakMode: prefs.zeroLeakMode,
+          studioNsOn: prefs.studioNsOn,
+          transientSuppressOn: prefs.transientSuppressOn,
+          tonalCleanerOn: prefs.tonalCleanerOn,
+          comfortNoiseOn: prefs.comfortNoiseOn,
           latencyProfile: prefs.latencyProfile
         }
       };
@@ -2720,6 +2787,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     trackRateHz,
     liveLatencyMs,
     humDetectedHz,
+    inputDb,
+    outputDb,
     aecStatus,
     loudnessMatch,
     workletStats,

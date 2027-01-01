@@ -16,7 +16,16 @@ export default function ProModeToneDrawer() {
   const wellCls = isLight ? 'bg-slate-50 border-slate-200' : 'chrono-well border-white/[0.08]';
   const borderCls = isLight ? 'border-slate-200' : 'border-white/[0.08]';
 
-  const { prefs, updatePrefs, recalledMicLabel, hasModifiedDspDefaults, resetPrefsToDefaults } = useVoiceStudio();
+  const {
+    prefs,
+    updatePrefs,
+    renderDevices,
+    refreshRenderDevices,
+    aecStatus,
+    recalledMicLabel,
+    hasModifiedDspDefaults,
+    resetPrefsToDefaults
+  } = useVoiceStudio();
   const open = Boolean(prefs.proMode);
 
   return (
@@ -364,6 +373,35 @@ export default function ProModeToneDrawer() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="aec-loopback-device" className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+              Echo Reference Output (WASAPI Loopback)
+            </label>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <select
+                id="aec-loopback-device"
+                value={prefs.loopbackDeviceId || ''}
+                onChange={(e) => updatePrefs({ loopbackDeviceId: e.target.value })}
+                className={`rounded-lg border px-2.5 py-1 text-[11.5px] max-w-[300px] cursor-pointer ${wellCls}`}
+              >
+                <option value="">Auto-Track Windows Default (eConsole + eComm)</option>
+                {(Array.isArray(renderDevices) ? renderDevices : []).map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => refreshRenderDevices?.()}
+                className={`px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${wellCls}`}
+              >
+                Refresh
+              </button>
+              {aecStatus?.active && aecStatus?.dualCapture && (
+                <span className="text-[10.5px] font-mono text-emerald-300">Dual Capture</span>
+              )}
             </div>
           </div>
 

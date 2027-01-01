@@ -507,7 +507,7 @@ test('validateDiscordVoiceReadiness and computeGpuComputeTelemetry produce hones
   const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
   assert.match(panelSrc, /<DiscordReadinessValidatorCard\s*\/>/);
   assert.match(panelSrc, /role="meter"/);
-  assert.match(panelSrc, /gpuComputeTelemetry\.engineLabel/);
+  assert.match(panelSrc, /audioHostCpuPct/);
 });
 
 test('VirtualBridgeInstallerCard separates Voicemeeter vs VB-CABLE detection, handles reboot/rescan, and uses GPU scaleX', () => {
@@ -536,13 +536,14 @@ test('Electron main registers audio-only permission handlers and VoiceStudioCont
   assert.match(ctxSrc, /probeStream\.getTracks\(\)\.forEach/);
 });
 
-test('VoiceStudioWalkthrough implements 4-step NVIDIA Broadcast-style guided flow with GPU scaleX progress', () => {
+test('VoiceStudioWalkthrough stays clean and VoiceInputStudioPanel uses calm NVIDIA Broadcast-style layout', () => {
   const walkthroughSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceStudioWalkthrough.jsx'), 'utf8');
   const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
 
-  assert.match(panelSrc, /<VoiceStudioWalkthrough/);
-  assert.match(panelSrc, /onJumpToBridge=/);
-  assert.match(panelSrc, /onJumpToReadiness=/);
+  assert.equal(/<VoiceStudioWalkthrough/.test(panelSrc), false, 'duplicate walkthrough bar removed in calm v2.9.7 UI');
+  assert.match(panelSrc, /Noise removal/);
+  assert.match(panelSrc, /Echo &amp; leak shield/);
+  assert.match(panelSrc, /Studio voice/);
   assert.match(walkthroughSrc, /Choose Mic/);
   assert.match(walkthroughSrc, /Voice Bridge/);
   assert.match(walkthroughSrc, /Noise Removal/);
@@ -552,7 +553,6 @@ test('VoiceStudioWalkthrough implements 4-step NVIDIA Broadcast-style guided flo
   assert.match(walkthroughSrc, /Start Auto Studio/);
   assert.equal(/setListenMode/.test(walkthroughSrc), false, 'Duplicate monitor toggle must stay out of VoiceStudioWalkthrough');
   assert.match(playerSrc, /setListenMode/);
-  assert.match(panelSrc, /toggleBypassAll/);
   assert.equal(/toggleBypassAll/.test(walkthroughSrc), false, 'Duplicate bypass toggle must stay out of VoiceStudioWalkthrough');
   assert.match(walkthroughSrc, /validateDiscordVoice/);
   assert.match(walkthroughSrc, /scaleX\(/);
@@ -682,10 +682,10 @@ test('Input Mic excludes Voicemeeter/CABLE virtual outputs and populates Windows
   assert.match(ctxSrc, /getUserMedia\(\{ audio: true \}\)[\s\S]{0,220}enumerateDevices\(\)[\s\S]{0,300}finally/);
   assert.match(ctxSrc, /const isLoopbackTrack = isVirtualLoopbackMicLabel\(rawTrackLabel\);/);
 
-  // Panel must separate Output Mic (Discord Input) from Input Mic and list Windows-detected physical mics inside dropdown
-  assert.match(panelSrc, /Output Mic \(Discord Input\):/);
-  assert.match(panelSrc, /winFallbackMics\.map\(\(name\) =>/);
-  assert.match(panelSrc, /const activePhysicalClean = activeCleanRaw && !isVirtualLoopbackMicLabel\(activeCleanRaw\)/);
+  // Panel excludes virtual loopback mics from dropdown and shows Discord route cleanly
+  assert.match(panelSrc, /set Discord Input to/);
+  assert.match(panelSrc, /!isVirtualLoopbackMicLabel\(d\.label\)/);
+  assert.match(panelSrc, /!isVirtualLoopbackMicLabel\(n\)/);
 
   // Walkthrough Step 1 must never show Voicemeeter Out / CABLE Output as the chosen physical mic
   assert.match(walkthroughSrc, /const safePrefLabel = prefs\?\.selectedDeviceLabel && !isLoopback\(prefs\.selectedDeviceLabel\)/);
@@ -804,8 +804,8 @@ test('VoiceStudio eliminates bass pumping, enables RNNoise only when GPU driver 
   assert.match(ctxSrc, /if \(isActive && startSessionRef\.current && teardownAudioGraphRef\.current\)/);
   assert.match(ctxSrc, /autoLevelOn: Boolean\(prefs\.autoLevelOn && Math\.abs\(prefs\.inputGainDb\) < 0\.5\)/);
 
-  // UI must report honest No Signal status instead of silent flatline
-  assert.match(panelSrc, /No Signal \(−90 dB\)/);
+  // UI shows honest Idle / live dB level readout instead of silent flatline
+  assert.match(panelSrc, /isActive \? `\$\{Math\.round\(outputDb\)\} dB` : 'Idle'/);
 
   // DiscordBridgeWizardModal must also use getCleanVirtualBridgeOutputs and unlockLabels on Re-scan
   const wizardSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'discord', 'DiscordBridgeWizardModal.jsx'), 'utf8');
@@ -876,9 +876,10 @@ test('Verify Voice Pipeline: Voice Focus modes, linear Gain flatness, Auto-Find 
   assert.match(ctxSrc, /const autoFindLiveMic = useCallback/);
   assert.match(ctxSrc, /const setVoiceFocusMode = useCallback/);
   assert.match(ctxSrc, /audioEl\.muted = false;/);
-  assert.match(panelSrc, /Auto-Find Live Mic/);
-  assert.match(panelSrc, /Test My Mic \(3s\)/);
-  assert.match(panelSrc, /VOICE_FOCUS_MODES\.map/);
+  assert.match(panelSrc, /refreshDevices\(\{ unlockLabels: true \}\)/);
+  assert.match(panelSrc, /autoVoiceRoute/);
+  assert.match(panelSrc, /Test microphone/);
+  assert.match(panelSrc, /STUDIO_VOICE_PROFILES\.map/);
 });
 
 test('Pillar 1: Voicemeeter user-mode detection, safe Program Files-only launch, IPC parity, and VB-CABLE primary recommendation', async () => {
@@ -1006,13 +1007,13 @@ test('Pillar 3: verifyBridgeLoopback sends tone to bridge output, reads exact pa
   assert.match(ctxSrc, /const ok = peakDb > -52;/);
   assert.match(ctxSrc, /finally \{[\s\S]*osc\.stop\(\)[\s\S]*captureStream\.getTracks\(\)\.forEach[\s\S]*tempCtx\.close\(\)/);
 
-  for (const src of [panelSrc, validatorSrc]) {
-    assert.match(src, /Verify Bridge Loopback/);
-    assert.match(src, /verifyBridgeLoopback\?\.\(\)/);
-    assert.match(src, /FAIL — check Voicemeeter B1 or use VB-CABLE/);
-    assert.match(src, /Voicemeeter Not Running — B1 won&apos;t send audio/);
-    assert.match(src, /Open Voicemeeter/);
-  }
+  assert.match(panelSrc, /Verify Loopback/);
+  assert.match(panelSrc, /verifyBridgeLoopback\?\.\(\)/);
+  assert.match(validatorSrc, /Verify Bridge Loopback/);
+  assert.match(validatorSrc, /verifyBridgeLoopback\?\.\(\)/);
+  assert.match(validatorSrc, /FAIL — check Voicemeeter B1 or use VB-CABLE/);
+  assert.match(validatorSrc, /Voicemeeter Not Running — B1 won&apos;t send audio/);
+  assert.match(validatorSrc, /Open Voicemeeter/);
 });
 
 test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural vowel band, 180 ms VAD hangtime, zero allocs', async () => {
@@ -1093,7 +1094,7 @@ test('Zero-dropout underrun crossfade & headset-safe echoCancel default prevent 
   assert.ok(processMatch && !/\bnew\s+/.test(processMatch[0]), 'process() must stay allocation-free');
 
   const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
-  assert.match(panelSrc, /Echo Shield/);
+  assert.match(panelSrc, /Echo &amp; leak shield/);
 });
 
 

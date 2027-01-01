@@ -83,7 +83,7 @@ export function evaluateRingBufferHealth({
   let grade = 'optimal';
   if (glitches >= 4 || (Number(budgetPct) || 0) >= 65) {
     grade = 'critical';
-  } else if (glitches > 0 || (Number(budgetPct) || 0) >= 35 || peakOverBudget || jitterMs >= 15) {
+  } else if (glitches > 0 || (Number(budgetPct) || 0) >= 35 || peakOverBudget || jitterMs >= 25) {
     grade = 'warn';
   }
 

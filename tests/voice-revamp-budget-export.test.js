@@ -35,15 +35,12 @@ test('Revamp: hidden audio host, native WAV/Report export, strict budget IPCs, a
   const panelOnlySrc = fs.readFileSync(path.join(root, 'src/components/discord/VoiceInputStudioPanel.jsx'), 'utf8');
   assert.equal(/requestAnimationFrame\(/.test(panelOnlySrc), false, 'Duplicate waveform rAF loop must be removed from VoiceInputStudioPanel.jsx');
 
-  // 4. 2-Step layout preserves VoiceStudioWalkthrough, promotes SpectrogramTestBench to Step 1, and collapses Step 2
+  // 4. Calm NVIDIA Broadcast-style layout keeps SpectrogramTestBench lazy inside collapsed Advanced drawer
   const panelSrc = panelOnlySrc;
-  assert.match(panelSrc, /<VoiceStudioWalkthrough/);
-  assert.match(panelSrc, /Step 1/);
-  assert.match(panelSrc, /Step 2/);
-  assert.match(panelSrc, /const \[step2Open, setStep2Open\] = useState\(false\);/);
-  const specIdx = panelSrc.indexOf('<SpectrogramTestBench />');
-  const step2Idx = panelSrc.indexOf('{step2Open && (');
-  assert.ok(specIdx > 0 && step2Idx > 0 && specIdx < step2Idx, 'SpectrogramTestBench must be promoted into Step 1 before Step 2');
+  assert.equal(/<VoiceStudioWalkthrough/.test(panelSrc), false, 'duplicate walkthrough bar removed in calm v2.9.7 UI');
+  assert.match(panelSrc, /const \[advancedOpen, setAdvancedOpen\] = useState\(false\);/);
+  assert.match(panelSrc, /const \[spectrogramOpen, setSpectrogramOpen\] = useState\(false\);/);
+  assert.match(panelSrc, /\{spectrogramOpen && \([\s\S]*?<SpectrogramTestBench \/>/);
 
   // 5. Native Save dialog Export WAV, Export Report, and Open Folder wired cleanly
   const playerSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');

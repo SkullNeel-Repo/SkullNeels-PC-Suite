@@ -71,9 +71,8 @@ test('Bridge Mode Chooser and unavailable GPU Driver toggle are wired in Step 1,
   const studio = readText('src/components/discord/VoiceInputStudioPanel.jsx');
   assert.match(studio, /aria-label="Detected bridge modes"/);
   assert.match(studio, /selectBridgeMode\?\.\(m\)/);
-  assert.match(studio, /const gpuUnavailable = isGpuOpt && !autoVoiceRoute\?\.hasVendorGpuDriver;/);
-  assert.match(studio, /disabled=\{gpuUnavailable\}/);
-  assert.match(studio, /\(N\/A\)/);
+  assert.match(studio, /opt\.id !== 'gpu_driver' \|\| autoVoiceRoute\?\.hasVendorGpuDriver/);
+  assert.equal(/\(N\/A\)/.test(studio), false, 'dead GPU Driver (N/A) toggle must stay hidden in calm UI');
 
   const wizard = readText('src/components/discord/DiscordBridgeWizardModal.jsx');
   assert.match(wizard, /aria-label="Detected bridge modes"/);

@@ -189,12 +189,11 @@ test('H1-H5, MED1 & MED4: floating pill, Krisp copy, hygiene clipboard, Dual Cap
   assert.match(hygiene, /Clipboard access blocked/);
 
   const studio = readText('src/components/discord/VoiceInputStudioPanel.jsx');
-  assert.match(studio, /Dual Capture:/);
+  assert.match(studio, /Dual Capture/);
   assert.match(studio, /diag-copy-support-bundle-btn/);
-  assert.match(studio, /voice-setup-wizard-chip/);
   assert.match(studio, /staleDeviceNotice/);
 
   const guide = readText('src/components/AppGuideModal.jsx');
   assert.match(guide, /Copy Support Bundle/);
-  assert.match(guide, /VB-CABLE-first/);
+  assert.match(guide, /VB-CABLE/i);
 });

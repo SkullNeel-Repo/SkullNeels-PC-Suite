@@ -323,7 +323,7 @@ test('192 kHz capture cap, monitor sink reset/reuse, dynamic kHz copy, and host 
   assert.equal(doneEvents.length, 0);
 
   // 2. Host stopSession clears activeMonitorSinkId & activeMonitorLabel, and applyMonitorOutput skips redundant setSinkId/play
-  assert.match(hostSrc, /async function stopSession\(\) \{[\s\S]*activeMonitorSinkId = '';[\s\S]*activeMonitorLabel = '';/);
+  assert.match(hostSrc, /async function stopSession\(emitStopped = true\) \{[\s\S]*activeMonitorSinkId = '';[\s\S]*activeMonitorLabel = '';/);
   assert.match(hostSrc, /const sameActiveSink = monitorStatus === 'active'[\s\S]*if \(!sameActiveSink\) \{[\s\S]*await monitorAudio\.setSinkId\(nextSink\);/);
 
   // 3. Context capture-done status messages report live sample rate instead of hardcoded 48 kHz

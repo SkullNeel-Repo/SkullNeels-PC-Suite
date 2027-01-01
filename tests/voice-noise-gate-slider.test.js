@@ -119,8 +119,6 @@ test('Voice Input Studio main panel and Pro drawer expose synchronized noise gat
   assert.match(panelSrc, /aria-label="Noise gate threshold in decibels"/);
   assert.match(panelSrc, /MIN_GATE_THRESHOLD_DB/);
   assert.match(panelSrc, /MAX_GATE_THRESHOLD_DB/);
-  assert.match(panelSrc, /title=\{`Noise Gate Threshold:/);
-  assert.match(panelSrc, /meterPct\(prefs\.gateThresholdDb/);
 
   assert.match(proSrc, /id="pro-gate-threshold-slider"/);
   assert.match(proSrc, /aria-label="Pro Mode noise gate threshold in decibels"/);

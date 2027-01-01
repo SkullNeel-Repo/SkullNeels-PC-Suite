@@ -23,6 +23,7 @@ function createVoiceAudioWindowController({
   let loopbackHandle = null;
   let loopbackDeviceId = '';
   let lastAecEndpointKey = '';
+  let awaitingStart = false;
 
   function stopLoopbackAec() {
     if (loopbackHandle) {
@@ -99,7 +100,11 @@ function createVoiceAudioWindowController({
         resolveReady = null;
         done(true);
       }
-      if (payload && payload.type === 'stopped') {
+      if (payload && (payload.type === 'started' || payload.type === 'error')) {
+        awaitingStart = false;
+      }
+      if (payload && payload.type === 'stopped' && (!awaitingStart || payload.crashed)) {
+        awaitingStart = false;
         stopLoopbackAec();
       }
       if (typeof onHostEvent === 'function' && payload && typeof payload === 'object') {
@@ -213,6 +218,11 @@ function createVoiceAudioWindowController({
       return { ok: false, error: lastError || 'Hidden audio host is not running.' };
     }
     try {
+      if (command.type === 'start') {
+        awaitingStart = true;
+      } else if (command.type === 'stop') {
+        awaitingStart = false;
+      }
       hostWin.webContents.send('voice-host:command', command);
       if (command.type === 'start') {
         const cfg = command.config || {};

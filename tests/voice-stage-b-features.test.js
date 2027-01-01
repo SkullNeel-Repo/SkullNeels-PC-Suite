@@ -111,8 +111,8 @@ test('Stage B (lean v2.9.0): UI wires Echo Leak Shield & ProModeToneDrawer witho
   const panelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
   const proDrawer = fs.readFileSync(path.join(root, 'src', 'components', 'discord', 'ProModeToneDrawer.jsx'), 'utf8');
   assert.equal(/VoiceprintCard/.test(panelSrc), false);
-  assert.match(panelSrc, /Echo Shield/);
-  assert.match(panelSrc, /id="aec-loopback-device"/);
+  assert.match(panelSrc, /Echo &amp; leak shield/);
+  assert.match(proDrawer, /id="aec-loopback-device"/);
   assert.match(panelSrc, /<ProModeToneDrawer\s*\/>/);
   assert.match(proDrawer, /Dynamic De-Esser/);
   assert.match(proDrawer, /Adaptive Plosive Guard/);

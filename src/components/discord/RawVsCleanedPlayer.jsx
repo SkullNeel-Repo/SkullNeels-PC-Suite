@@ -52,6 +52,7 @@ export default function RawVsCleanedPlayer() {
     setMonitorOutput,
     inputDb,
     outputDb,
+    liveRateHz,
     recording,
     recordSecondsLeft,
     rawSampleUrl,
@@ -207,6 +208,9 @@ export default function RawVsCleanedPlayer() {
     clearComparisonSamples?.();
   };
 
+  const khzText = liveRateHz
+    ? `${(liveRateHz / 1000).toFixed(liveRateHz % 1000 === 0 ? 0 : 1)} kHz`
+    : '48 kHz';
   const hasSamples = Boolean(rawSampleUrl && cleanSampleUrl);
   const canExport = hasSamples && (!captureInfo || captureInfo.sampleCount >= 480);
   const meterPct = (db) => Math.max(0, Math.min(100, Math.round(((db + 90) / 90) * 100)));
@@ -225,7 +229,7 @@ export default function RawVsCleanedPlayer() {
             Live Raw vs Cleaned Comparison Player
           </h3>
           <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-            Capture a lossless 48 kHz WAV 5-second take to compare your untouched mic against enhanced output at equal perceived loudness.
+            Capture a lossless {khzText} WAV 5-second take to compare your untouched mic against enhanced output at equal perceived loudness.
           </p>
         </div>
 

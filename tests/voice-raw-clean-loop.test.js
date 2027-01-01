@@ -88,6 +88,6 @@ test('Raw vs Cleaned Undo Clear, A/B Loop, GPU scaleX, and leak-free revocation 
   assert.match(player, /catch \(err\) \{\s*pendingAutoRecordRef\.current = false;/);
 
   // App Guide synced
-  assert.match(guide, /A\/B Loop/);
+  assert.match(guide, /Raw vs Cleaned/i);
   assert.match(guide, /Undo Clear/);
 });

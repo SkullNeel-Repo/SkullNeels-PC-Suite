@@ -214,7 +214,7 @@ test('v2.8.12: hidden audio host accepts native rates, gates 15 Hz spectrogram f
   // Spectrogram feed gated strictly by wantMeters && wantSpectrogram and stopped in stopSession()
   assert.match(hostJs, /if \(!wantMeters \|\| !wantSpectrogram \|\| !ctx \|\| !rawAnalyser \|\| !cleanAnalyser\)/);
   assert.match(hostJs, /type:\s*'spectrogram'/);
-  assert.match(hostJs, /async function stopSession\(\) \{[\s\S]*stopSpectrogramFeed\(\);[\s\S]*monitorAudio\.pause\(\);/);
+  assert.match(hostJs, /async function stopSession\(emitStopped = true\) \{[\s\S]*stopSpectrogramFeed\(\);[\s\S]*monitorAudio\.pause\(\);/);
 
   // Main disables spectrogram immediately during tray/visual sleep
   assert.match(mainSrc, /type:\s*'want_spectrogram',\s*enabled:\s*false/);
@@ -227,17 +227,15 @@ test('v2.8.12: Step 1 promotes live SpectrogramTestBench and eliminates duplicat
   const wtSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'VoiceStudioWalkthrough.jsx'), 'utf8');
   const guideSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AppGuideModal.jsx'), 'utf8');
 
-  // Spectrogram promoted into Step 1 and consumes hostSpectrogramRef with zero stale placeholder text
-  const specIdx = panelSrc.indexOf('<SpectrogramTestBench />');
-  const step2Idx = panelSrc.indexOf('{step2Open && (');
-  assert.ok(specIdx > 0 && step2Idx > 0 && specIdx < step2Idx);
+  // Spectrogram lazy-mounted strictly inside collapsed Advanced drawer in calm v2.9.7 UI
+  assert.match(panelSrc, /\{spectrogramOpen && \([\s\S]*?<SpectrogramTestBench \/>/);
   assert.match(specSrc, /hostSpectrogramRef/);
   assert.equal(specSrc.includes('Hidden audio host active for low CPU/GPU'), false);
 
-  // Duplicate tiny canvas, rAF, and Test My Mic removed; Step 1 keeps a slim quick-action monitor strip wired to the single context state
+  // Duplicate tiny canvas, rAF, and Test My Mic removed
   assert.equal(/requestAnimationFrame\(/.test(panelSrc), false);
   assert.equal(/Test My Mic \(5s\)/.test(panelSrc), false);
-  assert.match(panelSrc, /id="step1-quick-record-btn"/);
+  assert.match(panelSrc, /<RawVsCleanedPlayer \/>/);
   assert.equal(/setListenMode/.test(wtSrc), false);
   assert.equal(/Test Sound/.test(wtSrc), false);
 
@@ -246,7 +244,7 @@ test('v2.8.12: Step 1 promotes live SpectrogramTestBench and eliminates duplicat
   assert.match(playerSrc, /monitorStatus === 'blocked'/);
   assert.match(playerSrc, /setListenMode/);
 
-  // AppGuideModal synced to Step 1 Live Split Spectrogram & Headphones Monitor Output
+  // AppGuideModal synced to Live Spectrogram & Reference Output
   assert.match(guideSrc, /Spectrogram/i);
-  assert.match(guideSrc, /Feedback-Loop Guard|Headphones/i);
+  assert.match(guideSrc, /Reference Output|Headphones/i);
 });

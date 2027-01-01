@@ -82,6 +82,44 @@ export function sortInputDevicesByPriority(inputDevices = []) {
 }
 
 /**
+ * Decides whether a detected vendor GPU mic (NVIDIA Broadcast -> AMD Noise Suppression)
+ * should be auto-selected on this scan.
+ * - Always picks NVIDIA Broadcast first, then AMD Noise Suppression when not manually overridden.
+ * - When a vendor GPU mic newly appears (e.g. startup before session override, or user launches
+ *   Broadcast / Adrenalin mid-session), auto-selects it and clears manualMicOverride.
+ * - Respects an explicit in-session manual switch to a hardware mic while the same vendor mic
+ *   was already present and seen in `seenVendorMicIds`.
+ */
+export function resolveAutoPickVendorMic({
+  prioritizedMics = [],
+  seenVendorMicIds = new Set(),
+  manualMicOverride = false,
+  selectedDeviceId = ''
+} = {}) {
+  const list = Array.isArray(prioritizedMics) ? prioritizedMics : [];
+  const seen = seenVendorMicIds instanceof Set ? seenVendorMicIds : new Set();
+  const bestVendorMic = list.find(
+    (d) => d && (d.vendorPriority === 'nvidia_broadcast' || d.vendorPriority === 'amd_noise_suppression')
+  ) || null;
+  const currentVendorIds = new Set(
+    list
+      .filter((d) => d && d.deviceId && (d.vendorPriority === 'nvidia_broadcast' || d.vendorPriority === 'amd_noise_suppression'))
+      .map((d) => d.deviceId)
+  );
+  if (!bestVendorMic || !bestVendorMic.deviceId) {
+    return { pick: null, clearOverride: false, newlyAppeared: false, currentVendorIds };
+  }
+  const newlyAppeared = !seen.has(bestVendorMic.deviceId);
+  const shouldPick = (!manualMicOverride || newlyAppeared) && selectedDeviceId !== bestVendorMic.deviceId;
+  return {
+    pick: shouldPick ? bestVendorMic : null,
+    clearOverride: shouldPick && manualMicOverride,
+    newlyAppeared,
+    currentVendorIds
+  };
+}
+
+/**
  * Resolves the active Auto Voice Studio route using strict vendor-first priority:
  *  1. NVIDIA Broadcast / RTX Voice
  *  2. AMD Noise Suppression / AMD Streaming Audio

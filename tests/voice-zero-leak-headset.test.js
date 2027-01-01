@@ -248,8 +248,10 @@ test('Ultra-low resource hygiene & UI wiring contracts', () => {
   // UI wiring: Find Leak, LeakFinderModal, Zero-Leak presets, Pro Drawer HF cut & leak floor
   assert.match(panelSrc, /<LeakFinderModal/);
   assert.match(panelSrc, /Find Leak/);
-  assert.match(panelSrc, /LEAK_SHIELD_PRESETS/);
-  assert.match(panelSrc, /uiSpectrogramOpen/);
+  // Clean 2-mode echo shield + zero-leak toggle wired
+  assert.match(panelSrc, /Zero-Leak \(Strict\)/);
+  assert.match(panelSrc, /setLeakShieldMode/);
+  assert.match(panelSrc, /spectrogramOpen/);
   assert.match(proSrc, /6\.8–24 kHz HF Bleed Cut/);
   assert.match(proSrc, /Headset Leak Floor/);
 });

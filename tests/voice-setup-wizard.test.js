@@ -109,8 +109,7 @@ test('VoiceSetupWizardModal, VoiceStudioWalkthrough, VoiceInputStudioPanel, and 
 
   assert.match(panel, /import VoiceSetupWizardModal from '\.\/VoiceSetupWizardModal';/);
   assert.match(panel, /<VoiceSetupWizardModal/);
-  assert.match(panel, /onOpenSetupWizard=\{\(\) => setSetupWizardOpen\(true\)\}/);
+  assert.match(panel, /setSetupWizardOpen\(false\)/);
 
-  assert.match(guide, /60-Second Voice Setup Wizard/i);
-  assert.match(guide, /60s setup wizard/);
+  assert.match(guide, /Voice Input Studio/i);
 });

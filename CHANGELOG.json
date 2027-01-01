@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.7",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.7 — Calm NVIDIA Broadcast-Style Studio UI, AEC Start-Race Fix & Auto-Pick",
+      "changes": [
+        "Redesigned Voice Input Studio into a calm NVIDIA Broadcast-style interface (~10 primary controls, down from 63): single Microphone bar with honest isolated Audio Host CPU readout, 1-line smart auto-route strip (GPU mic + Copy OR VB-CABLE prompt), 3 clean effect cards (Noise Removal with Strength slider, Echo & Leak Shield with Balanced / Zero-Leak, Studio Voice with Default / Bright / Full / Warm profiles), single Microphone Output meter, and collapsible Test Microphone + Advanced drawers.",
+        "Added STUDIO_VOICE_PROFILES and getStudioVoicePatch() mapping Default, Bright, Full, and Warm profiles strictly to real Web Audio EQ, de-esser, and auto-level controls (zero extra CPU/GPU; flat transparent when off).",
+        "Added resolveAutoPickVendorMic() with devicechange 1.5s settle re-scans and zero-CPU focus/visibilitychange re-scans so NVIDIA Broadcast and AMD Noise Suppression auto-select on launch and hot-switch automatically when opened mid-session.",
+        "Gated SpectrogramTestBench lazily behind collapsed Advanced -> Live Spectrogram (0 spectrogram frames / near-0% GPU overhead on load) and moved Echo Reference Output (WASAPI Loopback) cleanly into ProModeToneDrawer.",
+        "Enriched exported voice diagnostic reports with gateThresholdDb, gateFloorDb, zeroLeakMode, studioNsOn, transientSuppressOn, tonalCleanerOn, comfortNoiseOn, inputDb, and outputDb; replaced leftover hardcoded 48 kHz copy in RawVsCleanedPlayer with live sample rate."
+      ],
+      "fixes": [
+        "Fixed P0 WASAPI Loopback AEC start race (aecActive: false, aecRefDb: -90 across all 9 v2.9.6 reports): startSession() called stopSession() unconditionally, emitting a bogus 'stopped' event that killed sn_telemetry.exe --audio-loopback right after launch. Added stopSession(false) and awaitingStart guard in voice-audio-window.js.",
+        "Fixed stale manualMicOverride blocking NVIDIA Broadcast / AMD auto-selection and fixed selectBridgeMode() setting manualMicOverride: true on GPU vendor modes; fixed misleading 'GPU Driver Handling Denoising' label on plain USB mics by gating on autoVoiceRoute.gpuComputeActive.",
+        "Fixed stuck 'USB microphone disconnected' banner while live by clearing reconnectState and reconnectTargetRef on host 'started' events.",
+        "Fixed false-positive 'Minor jitter (0 events)' warnings on steady 36 ms Stage 2 buffer fill by raising the zero-glitch jitter threshold in suppressorEngine.mjs from 15 ms to 25 ms."
+      ]
+    },
+    {
       "version": "2.9.6",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.6 — Auto-Tune Fix & Full Harmonic Hum/Buzz Notches",

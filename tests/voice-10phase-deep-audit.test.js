@@ -268,7 +268,7 @@ test('Phase 8 & 9: Context preset sync, webm save fallback, Walkthrough jump, an
   assert.match(ctxSrc, /loopbackAecMode/);
 
   const playerSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'RawVsCleanedPlayer.jsx'), 'utf8');
-  assert.match(panelSrc, /Soft-knee −1\.0 dBTP ceiling/);
+  assert.match(panelSrc, /Echo &amp; leak shield/);
   assert.match(playerSrc, /Start & Test \(5s\)|Test \(5s\)/);
-  assert.match(panelSrc, /setStep2Open\(true\);/);
+  assert.match(panelSrc, /setAdvancedOpen\(true\)/);
 });

@@ -133,6 +133,6 @@ test('v2.9.2: ProMode syncs Echo Shield, all 4 modals use StudioDialog, Step 1 h
 
   const panelSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'discord', 'VoiceInputStudioPanel.jsx'), 'utf8');
   assert.match(panelSrc, /id="voice-unified-undo-banner"/);
-  assert.match(panelSrc, /id="step1-quick-record-btn"/);
+  assert.match(panelSrc, /Test microphone/);
   assert.match(panelSrc, /normalizeHumDetectedHz\(humDetectedHz\)/);
 });
