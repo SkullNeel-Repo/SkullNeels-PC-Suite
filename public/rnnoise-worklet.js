@@ -56,8 +56,11 @@ const AEC_ENV_LEN = 256; // 256 * 2.5 ms = 640 ms shared timeline envelope windo
 const AEC_ENV_MASK = AEC_ENV_LEN - 1;
 const AEC_MISS_HOLD_FRAMES = 16; // 160 ms hold before fading out on missing loopback packet
 const AEC_RES_HOLD_FRAMES = 14; // 140 ms hold on residual suppressor so unconverged echo never snaps open
+const AEC_TAIL_HOLD_FRAMES = 25; // 250 ms post-playback tail hold in Zero-Leak Headset mode (stops brief-pause bleed)
 const AEC_RES_FLOOR_BALANCED = 0.0251; // -32 dB residual echo cut
 const AEC_RES_FLOOR_AGGRESSIVE = 0.01; // -40 dB residual echo cut
+const AEC_RES_FLOOR_ZERO_LEAK = 0.001; // -60 dB effective digital silence floor for IEM/headset crosstalk
+const AEC_HF_SPLIT_ALPHA = 1 - Math.exp((-2 * Math.PI * 6800) / INTERNAL_SR); // 48 kHz 6.8 kHz split for HF bleed cut
 const AEC_PWR_EPS = 0.0005;
 const AEC_LEAK = 0.9994;
 
@@ -239,6 +242,18 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecActiveNow = false;
     this.aecLastFrameAt = -10;
     this.aecEverReceived = false;
+    // Full-band 6.8-24 kHz HF bleed suppressor & Zero-Leak Headset state (zero heap allocs)
+    this.zeroLeakMode = false;
+    this.zeroLeakFloorDb = -60;
+    this.zeroLeakFloorLin = AEC_RES_FLOOR_ZERO_LEAK;
+    this.hfLeakSuppress = true;
+    this.aecTailHoldFrames = 0;
+    this.aecHfLp = 0;
+    this.aecHfGain = 1.0;
+    this.lastHfLeakCutDb = 0;
+    this.aecRefDropped = false;
+    this.leakGateState = 'open'; // 'open' | 'hold' | 'sealed'
+    this.aecSuppressingNow = false;
 
     // Live quality telemetry accumulators
     this.clipCount = 0;
@@ -339,6 +354,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     if (procOpts.loopbackAecMode === 'off' || procOpts.loopbackAecMode === 'balanced' || procOpts.loopbackAecMode === 'aggressive') {
       this.loopbackAecMode = procOpts.loopbackAecMode;
     }
+    if (typeof procOpts.zeroLeakMode === 'boolean') this.zeroLeakMode = procOpts.zeroLeakMode;
+    if (Number.isFinite(procOpts.zeroLeakFloorDb)) {
+      this.zeroLeakFloorDb = Math.max(-60, Math.min(-16, procOpts.zeroLeakFloorDb));
+      this.zeroLeakFloorLin = Math.pow(10, this.zeroLeakFloorDb / 20);
+    }
+    if (typeof procOpts.hfLeakSuppress === 'boolean') this.hfLeakSuppress = procOpts.hfLeakSuppress;
     if (Number.isFinite(procOpts.strength)) {
       this.strength = Math.max(0, Math.min(1, procOpts.strength));
       this.smoothedMix = this.strength;
@@ -363,21 +384,33 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         const len = src.length | 0;
         if (len > 0) {
           // Keep queue bounded so WASAPI 20-50 ms burst jitter never drops frames (~300 ms max)
-          if (this.aecRefCount > 4800) {
-            const drop = this.aecRefCount - 2400;
-            this.aecRefRead = (this.aecRefRead + drop) & AEC_REF_MASK;
-            this.aecRefCount -= drop;
+          let startOffset = 0;
+          if (this.aecRefCount + len > 4800) {
+            if (len >= 4800) {
+              // Single oversized burst: discard older queued ref and keep only latest 2400 samples
+              this.aecRefRead = this.aecRefWrite;
+              this.aecRefCount = 0;
+              startOffset = len - 2400;
+            } else {
+              const targetBefore = Math.max(0, 2400 - len);
+              const drop = this.aecRefCount - targetBefore;
+              if (drop > 0) {
+                this.aecRefRead = (this.aecRefRead + drop) & AEC_REF_MASK;
+                this.aecRefCount -= drop;
+              }
+            }
+            this.aecRefDropped = true; // flag timeline slip so shield holds closed during recovery
           }
           let aw = this.aecRefWrite;
           const ring = this.aecRefRing;
           const inv = 1.0 / 32768.0;
-          for (let i = 0; i < len; i += 1) {
+          for (let i = startOffset; i < len; i += 1) {
             const s = isInt16 ? src[i] * inv : (Number.isFinite(src[i]) ? src[i] : 0);
             ring[aw] = s;
             aw = (aw + 1) & AEC_REF_MASK;
           }
           this.aecRefWrite = aw;
-          this.aecRefCount += len;
+          this.aecRefCount += (len - startOffset);
           if (this.aecRefCount > AEC_REF_SIZE - 1) this.aecRefCount = AEC_REF_SIZE - 1;
           this.aecLastFrameAt = currentTime;
           this.aecEverReceived = true;
@@ -391,6 +424,15 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         if (msg.loopbackAecMode === 'off' || msg.loopbackAecMode === 'balanced' || msg.loopbackAecMode === 'aggressive') {
           this.loopbackAecMode = msg.loopbackAecMode;
           if (this.loopbackAecMode === 'off') this._resetAec();
+        }
+        if (typeof msg.zeroLeakMode === 'boolean') this.zeroLeakMode = msg.zeroLeakMode;
+        if (Number.isFinite(msg.zeroLeakFloorDb)) {
+          this.zeroLeakFloorDb = Math.max(-60, Math.min(-16, msg.zeroLeakFloorDb));
+          this.zeroLeakFloorLin = Math.pow(10, this.zeroLeakFloorDb / 20);
+        }
+        if (typeof msg.hfLeakSuppress === 'boolean') {
+          this.hfLeakSuppress = msg.hfLeakSuppress;
+          if (!this.hfLeakSuppress) this.aecHfGain = 1.0;
         }
         if (typeof msg.bypassAll === 'boolean') this.bypassAll = msg.bypassAll;
         if (typeof msg.autoLevelOn === 'boolean') {
@@ -487,6 +529,13 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.lastAecCutDb = 0;
     this.aecActiveNow = false;
     this.aecEverReceived = false;
+    this.aecTailHoldFrames = 0;
+    this.aecHfLp = 0;
+    this.aecHfGain = 1.0;
+    this.lastHfLeakCutDb = 0;
+    this.aecRefDropped = false;
+    this.leakGateState = 'open';
+    this.aecSuppressingNow = false;
   }
 
   _resetQueues() {
@@ -656,8 +705,13 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.aecDoubleTalk = false;
       this.aecMissFrames = 0;
       this.aecResHoldFrames = 0;
+      this.aecTailHoldFrames = 0;
       this.aecResGain += (1.0 - this.aecResGain) * 0.15;
+      this.aecHfGain += (1.0 - this.aecHfGain) * 0.15;
       this.lastAecCutDb = 0;
+      this.lastHfLeakCutDb = 0;
+      this.aecSuppressingNow = false;
+      this.leakGateState = 'open';
     }
 
     // Run RNNoise WASM STFT overlap-add denoiser on AEC-cleaned 48 kHz frame
@@ -673,9 +727,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const isSpeechActive = vad >= 0.45 || this.vadHangRemaining > 0;
 
     // VAD-guided adaptive wet/dry mix (phase-aligned to prevDryFrame — ZERO comb filtering!)
-    // Tighter speech retention (max ~15% raw bleed at default tonePreserve=0.35) gives clear, natural cleanup.
+    // CRITICAL: When AEC/Leak Shield is actively suppressing far-end playback bleed, NEVER re-inject
+    // raw playback-contaminated audio via tonePreserve dry-blending!
     let targetMix = this.strength;
-    if (this.toneGuardOn && this.tonePreserve > 0.001) {
+    if (this.aecSuppressingNow) {
+      targetMix = 1.0;
+    } else if (this.toneGuardOn && this.tonePreserve > 0.001) {
       const speechFactor = isSpeechActive ? Math.max(0.55, Math.min(1, (vad - 0.15) / 0.45)) : 0;
       const maxRetain = this.tonePreserve * 0.35;
       targetMix = this.strength * (1.0 - maxRetain * speechFactor);
@@ -752,8 +809,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const clarityAmt = this.clarityRestore;
     let clLp = this.clarityLp;
     let clAmt = this.clarityGain;
-    // Gate clarity strictly on active speech VAD so silence/hiss is NEVER lifted (+0 dB in pauses!)
-    const targetClarityAmt = (clarityAmt > 0.001 && vad >= 0.45) ? clarityAmt * 0.48 : 0;
+    // Gate clarity strictly on active speech VAD AND never lift >3.5 kHz while suppressing playback bleed!
+    const targetClarityAmt = (!this.aecSuppressingNow && clarityAmt > 0.001 && vad >= 0.45) ? clarityAmt * 0.48 : 0;
     let prevOut = this.prevFinalOut;
     let minDeEss = 1.0;
     let minPlosive = 1.0;
@@ -1113,10 +1170,25 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       return;
     }
 
-    if (farRms < 0.0008 && this.aecResHoldFrames <= 0) {
+    // If the loopback ring overflowed and dropped samples, force immediate lag re-lock while holding shield closed
+    if (this.aecRefDropped) {
+      this.aecRefDropped = false;
+      this.aecLagLocked = false;
+      this.aecEnvFrames = 20;
+      this.aecResHoldFrames = Math.max(this.aecResHoldFrames, AEC_RES_HOLD_FRAMES);
+      if (this.zeroLeakMode) {
+        this.aecTailHoldFrames = Math.max(this.aecTailHoldFrames, AEC_TAIL_HOLD_FRAMES);
+      }
+    }
+
+    if (farRms < 0.0008 && this.aecResHoldFrames <= 0 && this.aecTailHoldFrames <= 0) {
       this.aecDoubleTalk = false;
+      this.aecSuppressingNow = false;
+      this.leakGateState = 'open';
       this.aecResGain += (1.0 - this.aecResGain) * 0.20;
+      this.aecHfGain += (1.0 - this.aecHfGain) * 0.20;
       this.lastAecCutDb = 0;
+      this.lastHfLeakCutDb = 0;
       for (let i = 0; i < FRAME_SIZE; i += 1) {
         dryFrame[i] = alignedDry[i];
         f32[inIdx + i] = alignedDry[i] * SCALE_TO_INT16;
@@ -1125,8 +1197,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     }
 
     const isAggressive = this.loopbackAecMode === 'aggressive';
-    const resFloor = isAggressive ? AEC_RES_FLOOR_AGGRESSIVE : AEC_RES_FLOOR_BALANCED;
-    const muBase = isAggressive ? 0.34 : 0.24;
+    const isZeroLeak = this.zeroLeakMode && isAggressive;
+    const resFloor = isZeroLeak
+      ? this.zeroLeakFloorLin
+      : (isAggressive ? AEC_RES_FLOOR_AGGRESSIVE : AEC_RES_FLOOR_BALANCED);
+    const muBase = isAggressive ? 0.36 : 0.24;
 
     // 5. Read delay-aligned far-end frame and run PBFDAF (N=512, M=160, P=8 -> 80 ms adaptive tail!)
     const histReadBase = (hw - AEC_FRAME_16K - this.aecDelaySamples + AEC_REF_SIZE) & AEC_REF_MASK;
@@ -1240,35 +1315,50 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const corrNearErr = dotNearErr / Math.sqrt(Math.max(1e-10, nearSq * errSq));
     const corrErrFar = Math.abs(dotErrFar) / Math.sqrt(Math.max(1e-10, errSq * farDelSq));
     const farActive = farDelRms >= 0.002 || farRms >= 0.002;
+    const dtRatio = isZeroLeak ? 0.72 : (isAggressive ? 0.65 : 0.50);
     const isGenuineDoubleTalk = nearRms >= 0.004
-      && nearRms > Math.max(farDelRms, farRms) * (isAggressive ? 0.65 : 0.50)
-      && corrNearErr > 0.68
-      && corrErrFar < 0.35
+      && nearRms > Math.max(farDelRms, farRms) * dtRatio
+      && corrNearErr > (isZeroLeak ? 0.70 : 0.68)
+      && corrErrFar < (isZeroLeak ? 0.30 : 0.35)
       && (erle < 0.45 || errRms > yRms * 1.15);
 
     const echoLikely = farActive && !isGenuineDoubleTalk && (
-      erle >= 0.30
-      || farNearCorr >= 0.30
-      || corrErrFar >= 0.30
-      || this.aecBestLagCorr >= 0.40
-      || nearRms <= Math.max(farDelRms, farRms) * (isAggressive ? 1.15 : 0.85)
+      erle >= 0.28
+      || farNearCorr >= 0.28
+      || corrErrFar >= 0.28
+      || this.aecBestLagCorr >= 0.38
+      || nearRms <= Math.max(farDelRms, farRms) * (isZeroLeak ? 1.35 : (isAggressive ? 1.15 : 0.85))
     );
 
     if (echoLikely) {
       this.aecResHoldFrames = AEC_RES_HOLD_FRAMES;
-    } else if (this.aecResHoldFrames > 0) {
-      this.aecResHoldFrames = isGenuineDoubleTalk ? 0 : this.aecResHoldFrames - 1;
+      if (isZeroLeak) this.aecTailHoldFrames = AEC_TAIL_HOLD_FRAMES;
+    } else if (isGenuineDoubleTalk) {
+      this.aecResHoldFrames = 0;
+      this.aecTailHoldFrames = 0;
+    } else {
+      if (this.aecResHoldFrames > 0) this.aecResHoldFrames -= 1;
+      if (this.aecTailHoldFrames > 0) this.aecTailHoldFrames -= 1;
     }
 
     this.aecDoubleTalk = isGenuineDoubleTalk;
     let resTarget = 1.0;
     if (isGenuineDoubleTalk) {
       resTarget = 1.0;
-    } else if (echoLikely || this.aecResHoldFrames > 0) {
-      // Scale smoothly toward deep floor based on echo dominance & convergence
+      this.aecSuppressingNow = false;
+      this.leakGateState = 'open';
+    } else if (echoLikely || this.aecResHoldFrames > 0 || (isZeroLeak && this.aecTailHoldFrames > 0)) {
+      // Scale to deep floor (-60 dB in Zero-Leak Headset mode) so IEM/headset crosstalk is silenced completely
       resTarget = resFloor;
+      this.aecSuppressingNow = true;
+      this.leakGateState = echoLikely ? 'sealed' : 'hold';
     } else if (farActive && yRms > 0.0005 && erle > 0.15) {
       resTarget = Math.max(resFloor, 1.0 - erle * 1.4);
+      this.aecSuppressingNow = resTarget < 0.6;
+      this.leakGateState = resTarget < 0.2 ? 'sealed' : (resTarget < 0.7 ? 'hold' : 'open');
+    } else {
+      this.aecSuppressingNow = false;
+      this.leakGateState = 'open';
     }
 
     // 8. Per-bin power-normalized PBFDAF weight update + round-robin gradient constraint
@@ -1349,10 +1439,25 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecResGain += (resTarget - this.aecResGain) * resCoeff;
     const resStep = (this.aecResGain - resStart) / FRAME_SIZE;
 
-    // Upsample echo estimate to 48 kHz and subtract from aligned full-bandwidth dryFrame
+    // Full-band 6.8–24 kHz HF bleed suppressor (cuts cymbals, gunfire cracks & headset sibilance crosstalk)
+    const hfTarget = (!this.hfLeakSuppress || isGenuineDoubleTalk)
+      ? 1.0
+      : (this.aecSuppressingNow
+        ? (isZeroLeak ? this.zeroLeakFloorLin : 0.0316) // -60 dB Zero-Leak / -30 dB Balanced
+        : 1.0);
+    const hfStart = this.aecHfGain;
+    const hfCoeff = hfTarget < this.aecHfGain ? 0.48 : (isGenuineDoubleTalk ? 0.76 : 0.22);
+    this.aecHfGain += (hfTarget - this.aecHfGain) * hfCoeff;
+    const hfStep = (this.aecHfGain - hfStart) / FRAME_SIZE;
+
+    // Upsample echo estimate to 48 kHz, subtract from full-band dryFrame, and apply HF bleed cut
     let curRes = resStart;
+    let curHf = hfStart;
+    let hfLp = this.aecHfLp;
     let prevY = this.aecPrevYHat;
     let outSq = 0;
+    let hfInSq = 0;
+    let hfOutSq = 0;
     for (let k = 0; k < AEC_FRAME_16K; k += 1) {
       const yCur = yHat16[k];
       const dY = (yCur - prevY) * (1.0 / 3.0);
@@ -1360,21 +1465,36 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       for (let s = 0; s < 3; s += 1) {
         const idx = base + s;
         const y48 = prevY + dY * (s + 1);
-        let cleaned = (alignedDry[idx] - y48) * curRes;
+        const sub = alignedDry[idx] - y48;
+        hfLp += AEC_HF_SPLIT_ALPHA * (sub - hfLp);
+        const hfBand = sub - hfLp;
+        const hfScaled = hfBand * curHf;
+        hfInSq += hfBand * hfBand;
+        hfOutSq += hfScaled * hfScaled;
+        let cleaned = (hfLp + hfScaled) * curRes;
         if (!Number.isFinite(cleaned)) cleaned = 0;
         dryFrame[idx] = cleaned;
         f32[inIdx + idx] = cleaned * SCALE_TO_INT16;
         outSq += cleaned * cleaned;
         curRes += resStep;
+        curHf += hfStep;
       }
       prevY = yCur;
     }
+    this.aecHfLp = hfLp;
     this.aecPrevYHat = prevY;
     const outRms = Math.sqrt(outSq / FRAME_SIZE);
     if (nearRms > 0.0005) {
-      this.lastAecCutDb = Math.round(Math.max(-45, Math.min(0, 20 * Math.log10(Math.max(0.00001, outRms) / nearRms))) * 10) / 10;
+      this.lastAecCutDb = Math.round(Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(0.000001, outRms) / nearRms))) * 10) / 10;
     } else {
       this.lastAecCutDb = 0;
+    }
+    const hfInRms = Math.sqrt(hfInSq / FRAME_SIZE);
+    if (hfInRms > 0.0001 && this.aecHfGain < 0.98) {
+      const hfOutRms = Math.sqrt(hfOutSq / FRAME_SIZE) * this.aecResGain;
+      this.lastHfLeakCutDb = Math.round(Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(0.000001, hfOutRms) / hfInRms))) * 10) / 10;
+    } else {
+      this.lastHfLeakCutDb = 0;
     }
   }
 
@@ -1621,6 +1741,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         aecActive: this.aecActiveNow,
         aecRefDb,
         aecEchoCutDb: this.lastAecCutDb,
+        hfLeakCutDb: this.lastHfLeakCutDb,
+        leakGateState: this.leakGateState,
         aecDelayMs: this.aecSignedLagMs || Math.round((this.aecDelaySamples / 16) * 10) / 10,
         aecDoubleTalk: this.aecDoubleTalk,
         aecLagLocked: this.aecLagLocked,

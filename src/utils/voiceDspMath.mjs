@@ -109,6 +109,39 @@ export const GATE_DEPTH_PRESETS = Object.freeze([
   { id: 'deep', label: 'Deep', floorDb: -48, desc: '−48 dB · near-silent pauses' }
 ]);
 
+export const LEAK_SHIELD_PRESETS = Object.freeze([
+  {
+    id: 'off',
+    label: 'Off',
+    loopbackAecOn: false,
+    loopbackAecMode: 'off',
+    zeroLeakMode: false,
+    zeroLeakFloorDb: -32,
+    hfLeakSuppress: false,
+    desc: 'Playback leak shield disabled'
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    loopbackAecOn: true,
+    loopbackAecMode: 'balanced',
+    zeroLeakMode: false,
+    zeroLeakFloorDb: -32,
+    hfLeakSuppress: true,
+    desc: 'Natural double-talk with −32 dB residual cut'
+  },
+  {
+    id: 'zero_leak',
+    label: 'Zero-Leak',
+    loopbackAecOn: true,
+    loopbackAecMode: 'aggressive',
+    zeroLeakMode: true,
+    zeroLeakFloorDb: -60,
+    hfLeakSuppress: true,
+    desc: 'Headset / IEM shield · full-band NLP + −60 dB silent floor'
+  }
+]);
+
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
 const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
@@ -174,6 +207,9 @@ export function computeBiquadMagnitudeDb(type, freqHz, q, gainDb, sampleRate, te
   return 20 * Math.log10(Math.max(1e-9, mag));
 }
 
+export const MIN_GATE_THRESHOLD_DB = -75;
+export const MAX_GATE_THRESHOLD_DB = -18;
+
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'original',
   voiceFocusMode: 'strong', // 'gentle' | 'balanced' | 'strong'
@@ -204,7 +240,11 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   deReverbStrength: 0, // Room de-reverb / hollow-echo tightener (0..1)
   clarityRestore: 0, // Speech-VAD-gated anti-hiss >3.5 kHz air recovery (0..1; 0 dB in silence)
   loopbackAecOn: true, // True Windows WASAPI Loopback Reference AEC (cancels Discord + YouTube + any output device)
-  loopbackAecMode: 'balanced', // 'off' | 'balanced' (-32 dB RES) | 'aggressive' (-40 dB RES)
+  loopbackAecMode: 'aggressive', // 'off' | 'balanced' (-32 dB RES) | 'aggressive' (-40/-60 dB RES)
+  zeroLeakMode: true, // Headset/IEM Zero-Leak NLP + -60 dB floor + RNNoise dry-blend clamp
+  zeroLeakFloorDb: -60, // -60 dB (Zero-Leak) | -40 dB (Tight) | -32 dB (Natural)
+  hfLeakSuppress: true, // Full-band 6.8–24 kHz HF crosstalk suppressor
+  uiSpectrogramOpen: true, // Collapse to freeze analysers & cut UI overhead to near zero
   loopbackDeviceId: '', // '' = auto-track Windows Default Output
   perMicAutoRecall: true, // Automatically saves/restores settings per physical mic
   noiseGateOn: true, // Soft silence gate (-52 dB threshold, configurable floor) cleans room hiss between words without chopping speech
@@ -273,10 +313,14 @@ export function sanitizeVoicePrefs(raw) {
     clarityRestore: clampFloat(raw.clarityRestore, 0, 1, DEFAULT_VOICE_PREFS.clarityRestore),
     loopbackAecOn: typeof raw.loopbackAecOn === 'boolean' ? raw.loopbackAecOn : DEFAULT_VOICE_PREFS.loopbackAecOn,
     loopbackAecMode: VALID_AEC_MODES.has(raw.loopbackAecMode) ? raw.loopbackAecMode : DEFAULT_VOICE_PREFS.loopbackAecMode,
+    zeroLeakMode: typeof raw.zeroLeakMode === 'boolean' ? raw.zeroLeakMode : DEFAULT_VOICE_PREFS.zeroLeakMode,
+    zeroLeakFloorDb: clampInt(raw.zeroLeakFloorDb, -60, -16, DEFAULT_VOICE_PREFS.zeroLeakFloorDb),
+    hfLeakSuppress: typeof raw.hfLeakSuppress === 'boolean' ? raw.hfLeakSuppress : DEFAULT_VOICE_PREFS.hfLeakSuppress,
+    uiSpectrogramOpen: typeof raw.uiSpectrogramOpen === 'boolean' ? raw.uiSpectrogramOpen : DEFAULT_VOICE_PREFS.uiSpectrogramOpen,
     loopbackDeviceId: typeof raw.loopbackDeviceId === 'string' ? raw.loopbackDeviceId.slice(0, 260) : '',
     perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,
     noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
-    gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
+    gateThresholdDb: clampInt(raw.gateThresholdDb, MIN_GATE_THRESHOLD_DB, MAX_GATE_THRESHOLD_DB, DEFAULT_VOICE_PREFS.gateThresholdDb),
     gateFloorDb: clampInt(raw.gateFloorDb, -60, -6, DEFAULT_VOICE_PREFS.gateFloorDb),
     webrtcNs: typeof raw.webrtcNs === 'boolean' ? raw.webrtcNs : false,
     echoCancel: typeof raw.echoCancel === 'boolean' ? raw.echoCancel : DEFAULT_VOICE_PREFS.echoCancel,

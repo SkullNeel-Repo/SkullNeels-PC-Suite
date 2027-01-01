@@ -6,6 +6,7 @@ import {
   VOICE_FOCUS_MODES,
   PODCAST_MASTERING_PROFILE,
   RING_BUFFER_PROFILES,
+  LEAK_SHIELD_PRESETS,
   DEFAULT_VOICE_PREFS,
   sanitizeVoicePrefs,
   sanitizeCustomPresets,
@@ -1307,7 +1308,10 @@ export function VoiceStudioProvider({ children, onLog }) {
           deReverbStrength: prefs.deReverbStrength,
           clarityRestore: prefs.clarityRestore || 0,
           loopbackAecOn: prefs.loopbackAecOn !== false,
-          loopbackAecMode: prefs.loopbackAecMode || 'balanced',
+          loopbackAecMode: prefs.loopbackAecMode || 'aggressive',
+          zeroLeakMode: Boolean(prefs.zeroLeakMode),
+          zeroLeakFloorDb: prefs.zeroLeakFloorDb ?? -60,
+          hfLeakSuppress: prefs.hfLeakSuppress !== false,
           strength: effectiveWorkletDenoise ? prefs.rnnoiseStrength : 0,
           toneGuardOn: prefs.toneGuardOn,
           tonePreserve: prefs.tonePreserve,
@@ -1801,7 +1805,10 @@ export function VoiceStudioProvider({ children, onLog }) {
                   deReverbStrength: curPrefs.deReverbStrength,
                   clarityRestore: curPrefs.clarityRestore || 0,
                   loopbackAecOn: curPrefs.loopbackAecOn !== false,
-                  loopbackAecMode: curPrefs.loopbackAecMode || 'balanced',
+                  loopbackAecMode: curPrefs.loopbackAecMode || 'aggressive',
+                  zeroLeakMode: Boolean(curPrefs.zeroLeakMode),
+                  zeroLeakFloorDb: curPrefs.zeroLeakFloorDb ?? -60,
+                  hfLeakSuppress: curPrefs.hfLeakSuppress !== false,
                   strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                   toneGuardOn: curPrefs.toneGuardOn,
                   tonePreserve: curPrefs.tonePreserve,
@@ -1837,6 +1844,8 @@ export function VoiceStudioProvider({ children, onLog }) {
                       aecActive: Boolean(msg.aecActive),
                       aecRefDb: msg.aecRefDb ?? -90,
                       aecEchoCutDb: msg.aecEchoCutDb ?? 0,
+                      hfLeakCutDb: msg.hfLeakCutDb ?? 0,
+                      leakGateState: msg.leakGateState || 'open',
                       aecDelayMs: msg.aecDelayMs ?? 0,
                       aecDoubleTalk: Boolean(msg.aecDoubleTalk),
                       toneMatchPct: msg.toneMatchPct ?? 100,
@@ -1869,7 +1878,10 @@ export function VoiceStudioProvider({ children, onLog }) {
                 deReverbStrength: curPrefs.deReverbStrength,
                 clarityRestore: curPrefs.clarityRestore || 0,
                 loopbackAecOn: curPrefs.loopbackAecOn !== false,
-                loopbackAecMode: curPrefs.loopbackAecMode || 'balanced',
+                loopbackAecMode: curPrefs.loopbackAecMode || 'aggressive',
+                zeroLeakMode: Boolean(curPrefs.zeroLeakMode),
+                zeroLeakFloorDb: curPrefs.zeroLeakFloorDb ?? -60,
+                hfLeakSuppress: curPrefs.hfLeakSuppress !== false,
                 strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                 toneGuardOn: curPrefs.toneGuardOn,
                 tonePreserve: curPrefs.tonePreserve,
@@ -2864,6 +2876,22 @@ export function VoiceStudioProvider({ children, onLog }) {
     window.electronAPI?.openWindowsSettings?.('ms-settings:sound').catch(() => {});
   }, []);
 
+  const leakShieldId = (prefs.loopbackAecOn === false || prefs.loopbackAecMode === 'off')
+    ? 'off'
+    : (prefs.loopbackAecMode === 'aggressive' && prefs.zeroLeakMode !== false ? 'zero_leak' : 'balanced');
+
+  const setLeakShieldMode = useCallback((modeId) => {
+    const preset = LEAK_SHIELD_PRESETS.find((p) => p.id === modeId) || LEAK_SHIELD_PRESETS[2];
+    updatePrefs({
+      loopbackAecOn: preset.loopbackAecOn,
+      loopbackAecMode: preset.loopbackAecMode,
+      zeroLeakMode: preset.zeroLeakMode,
+      zeroLeakFloorDb: preset.zeroLeakFloorDb,
+      hfLeakSuppress: preset.hfLeakSuppress,
+      echoCancel: preset.loopbackAecOn ? false : prefs.echoCancel
+    });
+  }, [prefs.echoCancel, updatePrefs]);
+
   const value = useMemo(() => ({
     prefs,
     updatePrefs,
@@ -2895,6 +2923,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeDiagnostics,
     humDetectedHz,
     leakCancelMode,
+    leakShieldId,
+    setLeakShieldMode,
     bridgeInstallState,
     bridgeInstallPct,
     bridgeInstallNote,
@@ -3023,6 +3053,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeDiagnostics,
     humDetectedHz,
     leakCancelMode,
+    leakShieldId,
+    setLeakShieldMode,
     bridgeInstallState,
     bridgeInstallPct,
     bridgeInstallNote,

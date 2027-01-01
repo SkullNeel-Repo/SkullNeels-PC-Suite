@@ -1070,7 +1070,6 @@ class NativeTelemetryService extends EventEmitter {
       windowsHide: true
     });
     let stopped = false;
-    let carry = Buffer.alloc(0);
     let errCarry = '';
     let receivedRealStatus = false;
 
@@ -1115,34 +1114,49 @@ class NativeTelemetryService extends EventEmitter {
       }
     });
 
+    let carrySlab = Buffer.allocUnsafe(65536);
+    let carryLen = 0;
+    let pcmPool = new Int16Array(2048);
+
     child.stdout?.on('data', (chunk) => {
       if (stopped || !chunk || chunk.length === 0) return;
-      carry = carry.length > 0 ? Buffer.concat([carry, chunk]) : Buffer.from(chunk);
+      if (carryLen + chunk.length > carrySlab.length) {
+        if (chunk.length >= carrySlab.length) {
+          carryLen = 0;
+          return;
+        }
+        carryLen = 0; // overflow safety guard
+      }
+      chunk.copy(carrySlab, carryLen);
+      carryLen += chunk.length;
       let pos = 0;
-      while (pos + 8 <= carry.length) {
+      while (pos + 8 <= carryLen) {
         if (
-          carry[pos] !== 0x53 || carry[pos + 1] !== 0x4E
-          || carry[pos + 2] !== 0x4C || carry[pos + 3] !== 0x42
+          carrySlab[pos] !== 0x53 || carrySlab[pos + 1] !== 0x4E
+          || carrySlab[pos + 2] !== 0x4C || carrySlab[pos + 3] !== 0x42
         ) {
           pos += 1;
           continue;
         }
-        const count = carry.readUInt16LE(pos + 4);
+        const count = carrySlab.readUInt16LE(pos + 4);
         if (count === 0 || count > 2048) {
           pos += 4;
           continue;
         }
         const frameEnd = pos + 8 + count * 2;
-        if (frameEnd > carry.length) break;
-        const pcm = new Int16Array(count);
+        if (frameEnd > carryLen) break;
+        const pcm = pcmPool.subarray(0, count);
         for (let i = 0; i < count; i += 1) {
-          pcm[i] = carry.readInt16LE(pos + 8 + i * 2);
+          pcm[i] = carrySlab.readInt16LE(pos + 8 + i * 2);
         }
         pos = frameEnd;
         try { onFrame?.(pcm); } catch {}
       }
-      carry = pos > 0 ? carry.subarray(pos) : carry;
-      if (carry.length > 65536) carry = Buffer.alloc(0);
+      if (pos > 0) {
+        const rem = carryLen - pos;
+        if (rem > 0) carrySlab.copy(carrySlab, 0, pos, carryLen);
+        carryLen = rem;
+      }
     });
 
     child.on('error', (err) => {

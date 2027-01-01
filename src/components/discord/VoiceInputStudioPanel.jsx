@@ -23,7 +23,14 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { isVirtualCableLabel, VOICE_FOCUS_MODES } from '../../utils/voiceDspMath.mjs';
+import {
+  isVirtualCableLabel,
+  VOICE_FOCUS_MODES,
+  LEAK_SHIELD_PRESETS,
+  DEFAULT_VOICE_PREFS,
+  MIN_GATE_THRESHOLD_DB,
+  MAX_GATE_THRESHOLD_DB
+} from '../../utils/voiceDspMath.mjs';
 import {
   MIN_GAIN_DB,
   MAX_GAIN_DB,
@@ -40,6 +47,7 @@ import DiscordReadinessValidatorCard from './DiscordReadinessValidatorCard';
 import SpectrogramTestBench from './SpectrogramTestBench';
 import VoiceStudioWalkthrough from './VoiceStudioWalkthrough';
 import ProModeToneDrawer from './ProModeToneDrawer';
+import LeakFinderModal from './LeakFinderModal';
 
 function getRouteBadgeClass(tone, isLight) {
   if (tone === 'emerald') return 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300';
@@ -105,6 +113,8 @@ export default function VoiceInputStudioPanel() {
     humDetectedHz,
     gpuComputeTelemetry,
     leakCancelMode,
+    leakShieldId,
+    setLeakShieldMode,
     renderDevices,
     refreshRenderDevices,
     digitalLeakRisks,
@@ -151,6 +161,7 @@ export default function VoiceInputStudioPanel() {
 
   const [diagOpen, setDiagOpen] = useState(false);
   const [step2Open, setStep2Open] = useState(false);
+  const [leakFinderOpen, setLeakFinderOpen] = useState(false);
   const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
 
@@ -174,6 +185,14 @@ export default function VoiceInputStudioPanel() {
   return (
     <div className="space-y-3">
       <DiscordBridgeWizardModal isOpen={wizardOpen} onClose={() => setWizardOpen(false)} />
+      <LeakFinderModal
+        isOpen={leakFinderOpen}
+        onClose={() => setLeakFinderOpen(false)}
+        onOpenDiscordCheck={() => {
+          setStep2Open(true);
+          window.setTimeout(() => scrollToSection(readinessSectionRef), 60);
+        }}
+      />
 
       {/* NVIDIA Broadcast-style 4-Step Guided Walkthrough */}
       <VoiceStudioWalkthrough
@@ -213,19 +232,29 @@ export default function VoiceInputStudioPanel() {
             </span>
             {resourceUsage && (
               <span
-                title={`Total CPU ${resourceUsage.totalCpuPct}% · Audio Host ${resourceUsage.audioHostCpuPct}% / ${resourceUsage.audioHostRamMb} MB · UI ${resourceUsage.uiCpuPct}% / ${resourceUsage.uiRamMb} MB · Tray target <= 3% CPU / <= 1% GPU`}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-mono tabular-nums whitespace-nowrap ${
+                title={`Total CPU ${resourceUsage.totalCpuPct}% · Audio Host ${resourceUsage.audioHostCpuPct}% / ${resourceUsage.audioHostRamMb} MB · UI ${resourceUsage.uiCpuPct}% / ${resourceUsage.uiRamMb} MB · Hidden host uses software compositing (0 dedicated VRAM)`}
+                className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${
                   resourceUsage.totalCpuPct <= (resourceUsage.inTray ? 3 : 8)
-                    ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-300'
-                    : 'bg-amber-500/12 border-amber-400/35 text-amber-300'
+                    ? 'text-emerald-400'
+                    : 'text-amber-400'
                 }`}
               >
-                CPU {resourceUsage.totalCpuPct}% · Audio {resourceUsage.audioHostRamMb} MB
+                {resourceUsage.totalCpuPct}% CPU · {resourceUsage.audioHostRamMb} MB RAM · 0 VRAM
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLeakFinderOpen(true)}
+              title="Run instant audit and 3-second dual-band probe to find earphone/headset playback leak"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${btnCls}`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+              Find Leak
+            </button>
+
             <button
               type="button"
               onClick={toggleBypassAll}
@@ -542,6 +571,69 @@ export default function VoiceInputStudioPanel() {
             <span>+18 dB</span>
           </div>
 
+          {/* Adjustable Noise Gate Threshold Slider */}
+          <div className={`pt-2.5 border-t space-y-1.5 ${isLight ? 'border-slate-200/80' : 'border-white/[0.06]'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <label className="inline-flex items-center gap-1.5 text-[12px] font-semibold cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(prefs.noiseGateOn)}
+                    onChange={(e) => updatePrefs({ noiseGateOn: e.target.checked })}
+                    className="accent-[var(--th-accent)] cursor-pointer"
+                  />
+                  Noise Gate
+                </label>
+                <span className="text-[11px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                  Cuts ambient room sounds below threshold
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono tabular-nums text-[12px]">
+                {isActive && prefs.noiseGateOn && !muted && !bypassAll && (
+                  <span className={`text-[10.5px] font-sans font-semibold ${gateOpen ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {gateOpen ? 'Open' : 'Gated'}
+                  </span>
+                )}
+                <span className={`font-bold ${prefs.noiseGateOn ? 'text-[var(--th-accent)]' : 'opacity-50'}`}>
+                  {prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb} dB
+                </span>
+                {(prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb) !== DEFAULT_VOICE_PREFS.gateThresholdDb && (
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs({ gateThresholdDb: DEFAULT_VOICE_PREFS.gateThresholdDb })}
+                    className={`px-2 py-0.5 rounded-md border text-[10.5px] font-sans font-medium cursor-pointer ${btnCls}`}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              id="noise-gate-threshold-slider"
+              type="range"
+              min={MIN_GATE_THRESHOLD_DB}
+              max={MAX_GATE_THRESHOLD_DB}
+              step={1}
+              value={prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb}
+              disabled={!prefs.noiseGateOn}
+              onChange={(e) => updatePrefs({ gateThresholdDb: Number(e.target.value) })}
+              aria-label="Noise gate threshold in decibels"
+              className="w-full h-1.5 accent-[var(--th-accent)] cursor-pointer disabled:opacity-40"
+            />
+            <div className="relative flex justify-between text-[10px] font-mono tabular-nums -mt-1" style={{ color: 'var(--text-muted)' }}>
+              <span>{MIN_GATE_THRESHOLD_DB} dB (Quiet room)</span>
+              <span
+                className="absolute top-0 -translate-x-1/2"
+                style={{
+                  left: `${((DEFAULT_VOICE_PREFS.gateThresholdDb - MIN_GATE_THRESHOLD_DB) / (MAX_GATE_THRESHOLD_DB - MIN_GATE_THRESHOLD_DB)) * 100}%`
+                }}
+              >
+                {DEFAULT_VOICE_PREFS.gateThresholdDb} dB
+              </span>
+              <span>{MAX_GATE_THRESHOLD_DB} dB (Strict)</span>
+            </div>
+          </div>
+
           {/* Engine Mode Selector + Transparent / Broadcast Polish preset + Voice Focus */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Live voice engine mode">
@@ -636,22 +728,16 @@ export default function VoiceInputStudioPanel() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px]" style={{ borderColor: 'rgba(255,255,255,0.12)' }} role="group" aria-label="Echo Leak Shield mode">
                 <span className="font-semibold px-1" style={{ color: 'var(--text-muted)' }}>Echo Shield</span>
-                {[
-                  { id: 'off', label: 'Off' },
-                  { id: 'balanced', label: 'Balanced' },
-                  { id: 'aggressive', label: 'Max' }
-                ].map((opt) => {
-                  const active = (prefs.loopbackAecOn === false ? 'off' : (prefs.loopbackAecMode || 'balanced')) === opt.id;
+                {LEAK_SHIELD_PRESETS.map((opt) => {
+                  const active = (leakShieldId || 'zero_leak') === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      title={opt.desc}
                       aria-pressed={active}
-                      onClick={() => updatePrefs({
-                        loopbackAecOn: opt.id !== 'off',
-                        loopbackAecMode: opt.id === 'off' ? 'balanced' : opt.id
-                      })}
-                      className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                      onClick={() => setLeakShieldMode?.(opt.id)}
+                      className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-emerald-500/20 text-emerald-300'
                           : 'hover:bg-white/[0.06]'
@@ -669,11 +755,11 @@ export default function VoiceInputStudioPanel() {
                           ? 'bg-amber-500/15 text-amber-300'
                           : 'bg-emerald-500/15 text-emerald-300'
                       }`}
-                      title={`Ref: ${workletStats.aecRefDb ?? -90} dB · Delay: ${workletStats.aecDelayMs ?? 0} ms · Cut: ${workletStats.aecEchoCutDb ?? 0} dB${aecStatus?.deviceName ? ` · ${aecStatus.deviceName}` : ''}${aecStatus?.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}`}
+                      title={`Ref: ${workletStats.aecRefDb ?? -90} dB · Delay: ${workletStats.aecDelayMs ?? 0} ms · Cut: ${workletStats.aecEchoCutDb ?? 0} dB · HF Cut: ${workletStats.hfLeakCutDb ?? 0} dB · Gate: ${workletStats.leakGateState || 'open'}${aecStatus?.deviceName ? ` · ${aecStatus.deviceName}` : ''}${aecStatus?.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}`}
                     >
                       {(workletStats.aecRefDb ?? -90) <= -72
                         ? 'Ref Silent — wrong output?'
-                        : `Ref ${Math.round(workletStats.aecRefDb)} dB · ${workletStats.aecDelayMs ?? 0} ms · Cut ${workletStats.aecEchoCutDb < -0.5 ? workletStats.aecEchoCutDb.toFixed(0) : '0'} dB${workletStats.aecDoubleTalk ? ' · DT' : ''}`}
+                        : `Ref ${Math.round(workletStats.aecRefDb)} dB · ${workletStats.aecDelayMs ?? 0} ms · Cut ${workletStats.aecEchoCutDb < -0.5 ? workletStats.aecEchoCutDb.toFixed(0) : '0'} dB${workletStats.hfLeakCutDb < -1 ? ` · HF ${workletStats.hfLeakCutDb.toFixed(0)} dB` : ''}${workletStats.leakGateState === 'sealed' ? ' · Sealed' : (workletStats.aecDoubleTalk ? ' · DT' : '')}`}
                     </span>
                   ) : aecStatus?.error ? (
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]" title={aecStatus.error}>
@@ -802,11 +888,21 @@ export default function VoiceInputStudioPanel() {
                 <span style={{ color: 'var(--text-muted)' }}>Raw Input</span>
                 <span>{Math.round(inputDb)} dB</span>
               </div>
-              <div className={`h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
-                <div
-                  className="h-full bg-slate-400 transition-transform duration-75 origin-left"
-                  style={{ transform: `scaleX(${meterPct(inputDb) / 100})` }}
-                />
+              <div className={`relative h-1.5 rounded-full overflow-visible ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}>
+                <div className="h-full w-full rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-slate-400 transition-transform duration-75 origin-left"
+                    style={{ transform: `scaleX(${meterPct(inputDb) / 100})` }}
+                  />
+                </div>
+                {prefs.noiseGateOn && (
+                  <div
+                    aria-hidden="true"
+                    title={`Noise Gate Threshold: ${prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb} dB`}
+                    className="absolute -top-0.5 bottom-0 w-0.5 h-2.5 rounded-full bg-[var(--th-accent)] -translate-x-1/2 pointer-events-none"
+                    style={{ left: `${meterPct(prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb)}%` }}
+                  />
+                )}
               </div>
             </div>
             <div>
@@ -839,11 +935,22 @@ export default function VoiceInputStudioPanel() {
         </div>
       </section>
 
-      {/* Promoted Step 1 Live Split Raw/Clean Spectrogram (primary clarity waterfall) */}
-      <SpectrogramTestBench />
-
-      {/* Single Canonical Raw vs Cleaned Monitor, 5s A/B Player & Export Bar */}
-      <RawVsCleanedPlayer />
+      {/* Promoted Step 1 Live Split Raw/Clean Spectrogram (collapsible to drop UI cost to ~0%) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => updatePrefs({ uiSpectrogramOpen: prefs.uiSpectrogramOpen === false })}
+            className="text-[11px] font-medium hover:underline cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {prefs.uiSpectrogramOpen === false ? 'Show live waterfall' : 'Hide waterfall (ultra-low CPU)'}
+          </button>
+        </div>
+        {prefs.uiSpectrogramOpen !== false && (
+          <SpectrogramTestBench />
+        )}
+      </div>
 
       {/* 1-Click VB-CABLE / Voicemeeter Virtual Bridge Installer Helper Card (fallback section when bridge missing) */}
       {autoVoiceRoute.needsVirtualBridge && (
@@ -852,7 +959,7 @@ export default function VoiceInputStudioPanel() {
         </div>
       )}
 
-      {/* Step 2 — Advanced Tweaks (collapsed by default so Step 1 stays uncluttered & Spectrogram stays unmounted) */}
+      {/* Step 2 — Pro Drawer & Studio Tools (collapsed by default so main view stays calm & lean) */}
       <section
         role="region"
         aria-label="Step 2 Advanced Tweaks"
@@ -866,23 +973,26 @@ export default function VoiceInputStudioPanel() {
         >
           <div className="flex items-center gap-2 min-w-0">
             {step2Open ? <ChevronDown className="w-4 h-4 shrink-0 text-[var(--th-accent)]" /> : <ChevronRight className="w-4 h-4 shrink-0 opacity-70" />}
-            <span className="px-2 py-0.5 rounded-full border border-[var(--th-accent)]/45 text-[var(--th-accent)] text-[10.5px] font-bold uppercase tracking-wide whitespace-nowrap">
+            <span className="text-[11px] font-semibold text-[var(--th-accent)] whitespace-nowrap">
               Step 2
             </span>
-            <span className="text-[13.5px] font-bold">Advanced Tweaks</span>
+            <span className="text-[13.5px] font-bold">Pro Drawer &amp; Tools</span>
             {!step2Open && (
               <span className="text-[11.5px] truncate hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-                Loopback Reference Output · Leak Audit · De-Esser · Plosive · De-Reverb · Clarity · EQ · Discord Check
+                A/B Player · Reference Output · Leak Audit · Discord Check · Diagnostics
               </span>
             )}
           </div>
           <span className="text-[11px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
-            {step2Open ? 'Hide' : 'Optional'}
+            {step2Open ? 'Hide' : 'Open'}
           </span>
         </button>
 
         {step2Open && (
           <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${borderCls}`}>
+            {/* Single Canonical Raw vs Cleaned Monitor, 5s A/B Player & Export Bar */}
+            <RawVsCleanedPlayer />
+
             {/* WASAPI Loopback Reference Output Device & Digital Leak Guard */}
             <div className={`rounded-xl border p-3.5 space-y-2.5 ${wellCls}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">

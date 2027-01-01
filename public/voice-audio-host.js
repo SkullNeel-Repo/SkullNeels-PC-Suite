@@ -62,6 +62,14 @@
   const humHits = { 50: 0, 60: 0, 120: 0 };
   const humMisses = { 50: 0, 60: 0, 120: 0 };
   const humActive = { 50: false, 60: false, 120: false };
+  let sourceNode = null;
+  let silentSink = null;
+  let captureModuleLoaded = false;
+  let humAnalyserConnected = false;
+  let specBufA = null;
+  let specBufB = null;
+  let specPing = false;
+  let aecRefScratch = new Int16Array(2048);
   let activeHumHz = [];
 
   const bridgeAudio = document.getElementById('bridgeOut');
@@ -213,6 +221,9 @@
           clarityRestore: currentCfg.clarityRestore ?? 0,
           loopbackAecOn: currentCfg.loopbackAecOn !== false,
           loopbackAecMode: currentCfg.loopbackAecMode || 'balanced',
+          zeroLeakMode: Boolean(currentCfg.zeroLeakMode),
+          zeroLeakFloorDb: currentCfg.zeroLeakFloorDb ?? -60,
+          hfLeakSuppress: currentCfg.hfLeakSuppress !== false,
           strength: currentCfg.rnnoiseStrength ?? 0.9,
           toneGuardOn: currentCfg.toneGuardOn !== false,
           tonePreserve: currentCfg.tonePreserve ?? 0.35,
@@ -333,21 +344,25 @@
     }
     if (specTimer) return;
     const binCount = rawAnalyser.frequencyBinCount; // Full 1024 bins @ 2048 FFT (~23.4 Hz resolution @ 48 kHz)
-    const rawFloatBins = new Float32Array(binCount);
-    const cleanFloatBins = new Float32Array(binCount);
+    if (!specBufA || specBufA.raw.length !== binCount) {
+      specBufA = { raw: new Float32Array(binCount), clean: new Float32Array(binCount) };
+      specBufB = { raw: new Float32Array(binCount), clean: new Float32Array(binCount) };
+    }
     specTimer = setInterval(() => {
       if (!wantMeters || !wantSpectrogram || !ctx || !rawAnalyser || !cleanAnalyser) {
         stopSpectrogramFeed();
         return;
       }
-      rawAnalyser.getFloatFrequencyData(rawFloatBins);
-      cleanAnalyser.getFloatFrequencyData(cleanFloatBins);
+      const pair = specPing ? specBufA : specBufB;
+      specPing = !specPing;
+      rawAnalyser.getFloatFrequencyData(pair.raw);
+      cleanAnalyser.getFloatFrequencyData(pair.clean);
       send({
         type: 'spectrogram',
         sampleRate: ctx.sampleRate,
         bypassAll: Boolean(currentCfg?.bypassAll),
-        rawFloatBins: rawFloatBins.slice(0),
-        cleanFloatBins: cleanFloatBins.slice(0)
+        rawFloatBins: pair.raw,
+        cleanFloatBins: pair.clean
       });
     }, 66); // ~15 Hz strictly while tab is visible & open (0% in tray!)
   }
@@ -368,14 +383,21 @@
     meterTimer = setInterval(() => {
       if (!ctx || !rawAnalyser || !cleanAnalyser) return;
       const needHum = Boolean(currentCfg && currentCfg.humAutoDetect && !currentCfg.humFilterOn && !currentCfg.bypassAll);
+      if (rawHumAnalyser && sourceNode) {
+        if (needHum && !humAnalyserConnected) {
+          try { sourceNode.connect(rawHumAnalyser); humAnalyserConnected = true; } catch {}
+        } else if (!needHum && humAnalyserConnected) {
+          try { sourceNode.disconnect(rawHumAnalyser); humAnalyserConnected = false; } catch {}
+        }
+      }
       if (!wantMeters && !needHum) return;
 
       humTicks += 1;
       if (needHum && humTicks >= 8) {
         humTicks = 0;
-        if (rawHumAnalyser) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
+        if (rawHumAnalyser && humAnalyserConnected) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
         else rawAnalyser.getFloatTimeDomainData(rawBuf);
-        const det = detectHum(rawHumAnalyser ? rawHumBuf : rawBuf, ctx.sampleRate);
+        const det = detectHum(rawHumAnalyser && humAnalyserConnected ? rawHumBuf : rawBuf, ctx.sampleRate);
         let changed = false;
         [50, 60, 120].forEach((hz) => {
           if (det.includes(hz)) {
@@ -425,25 +447,95 @@
     }, 100);
   }
 
+  function teardownCaptureNodes() {
+    [rawCap, cleanCap].forEach((n) => {
+      if (n) {
+        try { n.port.postMessage({ type: 'stop' }); } catch {}
+        try { sourceNode?.disconnect(n); } catch {}
+        try { cleanAnalyser?.disconnect(n); } catch {}
+        try { n.disconnect(); } catch {}
+      }
+    });
+    rawCap = null;
+    cleanCap = null;
+    if (silentSink) {
+      try { silentSink.disconnect(); } catch {}
+      silentSink = null;
+    }
+  }
+
+  async function ensureLazyCaptureNodes(purpose = 'ab') {
+    if (!ctx || !sourceNode || !cleanAnalyser) return false;
+    teardownCaptureNodes();
+    if (!captureModuleLoaded) {
+      await ctx.audioWorklet.addModule('./pcm-capture-worklet.js');
+      captureModuleLoaded = true;
+    }
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    silent.connect(ctx.destination);
+    silentSink = silent;
+    const mkCap = (slot) => {
+      const n = new AudioWorkletNode(ctx, 'pcm-capture-worklet', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+      n.port.onmessage = (ev) => {
+        const m = ev?.data;
+        if (!m || !activeCapture) return;
+        if (m.type === 'chunk' && m.data) {
+          activeCapture[slot].push(m.data);
+        } else if (m.type === 'done') {
+          activeCapture.done += 1;
+          if (activeCapture.done >= 2) {
+            const cap = activeCapture;
+            activeCapture = null;
+            const rawPcm = concatChunks(cap.raw);
+            const cleanPcm = concatChunks(cap.clean);
+            teardownCaptureNodes(); // immediately prune idle worklets after take!
+            let rawPeak = 0;
+            for (let i = 0; i < rawPcm.length; i += 1) {
+              const a = Math.abs(rawPcm[i]);
+              if (a > rawPeak) rawPeak = a;
+            }
+            const rawPeakDb = SCALE_TO_DB(rawPeak);
+            const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
+            const cleanBufAligned = cleanPcm.buffer.slice(cleanPcm.byteOffset, cleanPcm.byteOffset + cleanPcm.byteLength);
+            send({
+              type: cap.purpose === 'leak_probe' ? 'leak_probe_pcm' : 'capture_ab_done',
+              sampleRate: ctx ? ctx.sampleRate : 48000,
+              rawPcm: rawBufAligned,
+              cleanPcm: cleanBufAligned,
+              rawSampleCount: rawPcm.length,
+              cleanSampleCount: cleanPcm.length,
+              rawPeakDb
+            });
+          }
+        }
+      };
+      n.connect(silent);
+      return n;
+    };
+    rawCap = mkCap('raw');
+    cleanCap = mkCap('clean');
+    sourceNode.connect(rawCap);
+    cleanAnalyser.connect(cleanCap);
+    return true;
+  }
+
   async function stopSession() {
     stopMeters();
     stopSpectrogramFeed();
     activeCapture = null;
+    teardownCaptureNodes();
     if (bridgeAudio) {
       try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
     }
     if (monitorAudio) {
       try { monitorAudio.pause(); monitorAudio.srcObject = null; } catch {}
     }
-    [rnnoiseNode, rawCap, cleanCap].forEach((n) => {
-      if (n) {
-        try { n.port.postMessage({ type: n === rnnoiseNode ? 'dispose' : 'stop' }); } catch {}
-        try { n.disconnect(); } catch {}
-      }
-    });
-    rnnoiseNode = null;
-    rawCap = null;
-    cleanCap = null;
+    if (rnnoiseNode) {
+      try { rnnoiseNode.port.postMessage({ type: 'dispose' }); } catch {}
+      try { rnnoiseNode.disconnect(); } catch {}
+      rnnoiseNode = null;
+    }
     if (stream) {
       stream.getTracks().forEach((t) => { try { t.onended = null; t.stop(); } catch {} });
       stream = null;
@@ -452,13 +544,18 @@
       try { await ctx.close(); } catch {}
       ctx = null;
     }
+    sourceNode = null;
     rawAnalyser = null;
     rawHumAnalyser = null;
+    humAnalyserConnected = false;
+    captureModuleLoaded = false;
     cleanAnalyser = null;
     rawMonitorGain = null;
     cleanMonitorGain = null;
     bridgeDest = null;
     monitorDest = null;
+    specBufA = null;
+    specBufB = null;
     rnnoiseReady = false;
     bridgeStatus = 'idle';
     bridgeNote = '';
@@ -530,13 +627,20 @@
       }
 
       const source = ctx.createMediaStreamSource(stream);
+      sourceNode = source;
       rawAnalyser = ctx.createAnalyser();
       rawAnalyser.fftSize = 2048;
       rawAnalyser.smoothingTimeConstant = 0.62;
       rawHumAnalyser = ctx.createAnalyser();
       rawHumAnalyser.fftSize = 8192;
       source.connect(rawAnalyser);
-      source.connect(rawHumAnalyser);
+      // Connect heavy 8192-pt hum analyser lazily ONLY when humAutoDetect is active
+      if (currentCfg.humAutoDetect && !currentCfg.humFilterOn && !currentCfg.bypassAll) {
+        source.connect(rawHumAnalyser);
+        humAnalyserConnected = true;
+      } else {
+        humAnalyserConnected = false;
+      }
 
       monitorDest = ctx.createMediaStreamDestination();
       rawMonitorGain = ctx.createGain();
@@ -612,7 +716,10 @@
             outputChannelCount: [2],
             processorOptions: {
               loopbackAecOn: currentCfg.loopbackAecOn !== false,
-              loopbackAecMode: currentCfg.loopbackAecMode || 'balanced'
+              loopbackAecMode: currentCfg.loopbackAecMode || 'aggressive',
+              zeroLeakMode: Boolean(currentCfg.zeroLeakMode),
+              zeroLeakFloorDb: currentCfg.zeroLeakFloorDb ?? -60,
+              hfLeakSuppress: currentCfg.hfLeakSuppress !== false
             }
           });
           rnnoiseNode.port.onmessage = (ev) => {
@@ -661,61 +768,8 @@
       cleanAnalyser.connect(cleanMonitorGain);
       cleanMonitorGain.connect(monitorDest);
       cleanAnalyser.connect(bridgeDest);
-
-      try {
-        await ctx.audioWorklet.addModule('./pcm-capture-worklet.js');
-        const silent = ctx.createGain();
-        silent.gain.value = 0;
-        silent.connect(ctx.destination);
-        const mkCap = (slot) => {
-          const n = new AudioWorkletNode(ctx, 'pcm-capture-worklet', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-          n.port.onmessage = (ev) => {
-            const m = ev?.data;
-            if (!m || !activeCapture) return;
-            if (m.type === 'chunk' && m.data) {
-              activeCapture[slot].push(m.data);
-            } else if (m.type === 'done') {
-              activeCapture.done += 1;
-              if (activeCapture.done >= 2) {
-                const rawPcm = concatChunks(activeCapture.raw);
-                const cleanPcm = concatChunks(activeCapture.clean);
-                activeCapture = null;
-                let rawPeak = 0;
-                for (let i = 0; i < rawPcm.length; i += 1) {
-                  const a = Math.abs(rawPcm[i]);
-                  if (a > rawPeak) rawPeak = a;
-                }
-                const rawPeakDb = SCALE_TO_DB(rawPeak);
-                const rawBufAligned = rawPcm.buffer.slice(rawPcm.byteOffset, rawPcm.byteOffset + rawPcm.byteLength);
-                const cleanBufAligned = cleanPcm.buffer.slice(cleanPcm.byteOffset, cleanPcm.byteOffset + cleanPcm.byteLength);
-                send({
-                  type: 'capture_ab_done',
-                  sampleRate: ctx.sampleRate,
-                  rawPcm: rawBufAligned,
-                  cleanPcm: cleanBufAligned,
-                  rawSampleCount: rawPcm.length,
-                  cleanSampleCount: cleanPcm.length,
-                  rawPeakDb
-                });
-              }
-            }
-          };
-          n.connect(silent);
-          return n;
-        };
-        rawCap = mkCap('raw');
-        cleanCap = mkCap('clean');
-        source.connect(rawCap);
-        cleanAnalyser.connect(cleanCap);
-      } catch (capErr) {
-        rawCap = null;
-        cleanCap = null;
-        send({
-          type: 'capture_failed',
-          purpose: 'ab',
-          message: capErr?.message || 'Lossless PCM capture worklet failed to load.'
-        });
-      }
+      // Note: A/B PCM capture worklets are now LAZY (connected only during an active take or leak probe)
+      // to keep steady-state CPU/RAM strictly minimal during gaming and Discord calls.
 
       applyConfig(currentCfg);
       if (currentCfg.bridgeAutoOn && currentCfg.outputId) {
@@ -744,13 +798,19 @@
     }
   }
 
-  // Forward 16 kHz WASAPI loopback far-end PCM directly into RNNoise/AEC worklet (zero UI bounce!)
+  // Forward 16 kHz WASAPI loopback far-end PCM directly into RNNoise/AEC worklet (zero UI bounce, minimal copy)
   if (typeof api.onAecRef === 'function') {
     api.onAecRef((pcm) => {
       if (!rnnoiseNode || !pcm || !pcm.length) return;
       try {
-        const samples = pcm instanceof Int16Array ? pcm.slice(0) : new Int16Array(pcm);
-        rnnoiseNode.port.postMessage({ type: 'aec_ref', samples }, [samples.buffer]);
+        if (pcm instanceof Int16Array && pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength) {
+          rnnoiseNode.port.postMessage({ type: 'aec_ref', samples: pcm }, [pcm.buffer]);
+        } else {
+          const len = pcm.length;
+          if (aecRefScratch.length < len) aecRefScratch = new Int16Array(len);
+          aecRefScratch.set(pcm, 0);
+          rnnoiseNode.port.postMessage({ type: 'aec_ref', samples: aecRefScratch.subarray(0, len) });
+        }
       } catch {}
     });
   }
@@ -786,17 +846,25 @@
       wantSpectrogram = Boolean(cmd.enabled);
       syncSpectrogramFeed();
     } else if (cmd.type === 'start_capture') {
-      if (!rawCap || !cleanCap || !ctx) {
-        send({ type: 'capture_failed', purpose: 'ab', message: 'Lossless PCM capture worklet is unavailable in this session.' });
+      if (!ctx || !sourceNode || !cleanAnalyser) {
+        send({ type: 'capture_failed', purpose: cmd.purpose || 'ab', message: 'Start Voice Studio before capturing audio.' });
         return;
       }
+      const purpose = cmd.purpose === 'leak_probe' ? 'leak_probe' : 'ab';
       const maxSamples = (ctx.sampleRate || 48000) * Math.max(1, Math.min(10, Number(cmd.seconds) || 5));
-      activeCapture = { purpose: 'ab', raw: [], clean: [], done: 0 };
-      rawCap.port.postMessage({ type: 'start', maxSamples });
-      cleanCap.port.postMessage({ type: 'start', maxSamples });
+      ensureLazyCaptureNodes(purpose).then((ok) => {
+        if (!ok || !rawCap || !cleanCap) {
+          send({ type: 'capture_failed', purpose, message: 'Could not attach temporary PCM capture worklet.' });
+          return;
+        }
+        activeCapture = { purpose, raw: [], clean: [], done: 0 };
+        rawCap.port.postMessage({ type: 'start', maxSamples });
+        cleanCap.port.postMessage({ type: 'start', maxSamples });
+      }).catch((err) => {
+        send({ type: 'capture_failed', purpose, message: err?.message || 'Lossless PCM capture worklet failed to load.' });
+      });
     } else if (cmd.type === 'stop_capture') {
-      try { rawCap?.port?.postMessage({ type: 'stop' }); } catch {}
-      try { cleanCap?.port?.postMessage({ type: 'stop' }); } catch {}
+      teardownCaptureNodes();
     }
   });
 

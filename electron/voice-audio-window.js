@@ -118,12 +118,15 @@ function createVoiceAudioWindowController({
       frame: false,
       skipTaskbar: true,
       focusable: false,
+      paintWhenInitiallyHidden: false,
       backgroundColor: '#000000',
       webPreferences: {
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        spellcheck: false,
+        webgl: false,
         backgroundThrottling: false // ONLY this bare audio-only window stays unthrottled
       }
     });

@@ -1,7 +1,13 @@
 import { Sliders, ChevronDown, ChevronRight } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { RING_BUFFER_PROFILES, GATE_DEPTH_PRESETS } from '../../utils/voiceDspMath.mjs';
+import {
+  RING_BUFFER_PROFILES,
+  GATE_DEPTH_PRESETS,
+  DEFAULT_VOICE_PREFS,
+  MIN_GATE_THRESHOLD_DB,
+  MAX_GATE_THRESHOLD_DB
+} from '../../utils/voiceDspMath.mjs';
 
 export default function ProModeToneDrawer() {
   const { theme } = useTheme();
@@ -203,29 +209,94 @@ export default function ProModeToneDrawer() {
             ))}
           </div>
 
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                Noise Gate Depth
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Noise gate depth">
+                {GATE_DEPTH_PRESETS.map((g) => {
+                  const curFloor = prefs.gateFloorDb ?? -16;
+                  const active = Math.abs(curFloor - g.floorDb) <= 3;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      disabled={!prefs.noiseGateOn}
+                      title={g.desc}
+                      aria-pressed={active}
+                      onClick={() => updatePrefs({ gateFloorDb: g.floorDb })}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+                        active
+                          ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
+                          : wellCls
+                      }`}
+                    >
+                      {g.label} ({g.floorDb} dB)
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label htmlFor="pro-gate-threshold-slider" className="text-[11.5px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                Noise Gate Threshold
+              </label>
+              <div className="flex items-center gap-2.5 flex-1 min-w-[180px] max-w-md">
+                <input
+                  id="pro-gate-threshold-slider"
+                  type="range"
+                  min={MIN_GATE_THRESHOLD_DB}
+                  max={MAX_GATE_THRESHOLD_DB}
+                  step={1}
+                  disabled={!prefs.noiseGateOn}
+                  value={prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb}
+                  onChange={(e) => updatePrefs({ gateThresholdDb: Number(e.target.value) })}
+                  aria-label="Pro Mode noise gate threshold in decibels"
+                  className="w-full h-1.5 accent-[var(--th-accent)] cursor-pointer disabled:opacity-40"
+                />
+                <span className="font-mono tabular-nums text-[11.5px] font-semibold w-14 text-right whitespace-nowrap shrink-0 text-[var(--th-accent)]">
+                  {prefs.gateThresholdDb ?? DEFAULT_VOICE_PREFS.gateThresholdDb} dB
+                </span>
+              </div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-              Noise Gate Depth
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Noise gate depth">
-              {GATE_DEPTH_PRESETS.map((g) => {
-                const curFloor = prefs.gateFloorDb ?? -16;
-                const active = Math.abs(curFloor - g.floorDb) <= 3;
+            <div className="flex items-center gap-3">
+              <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                Headset Leak Floor
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prefs.hfLeakSuppress !== false}
+                  onChange={(e) => updatePrefs({ hfLeakSuppress: e.target.checked })}
+                  className="accent-[var(--th-accent)] cursor-pointer"
+                />
+                6.8–24 kHz HF Bleed Cut
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Headset zero-leak floor">
+              {[
+                { label: 'Natural', db: -32 },
+                { label: 'Tight', db: -40 },
+                { label: 'Zero-Leak', db: -60 }
+              ].map((opt) => {
+                const active = Math.abs((prefs.zeroLeakFloorDb ?? -60) - opt.db) <= 3;
                 return (
                   <button
-                    key={g.id}
+                    key={opt.db}
                     type="button"
-                    disabled={!prefs.noiseGateOn}
-                    title={g.desc}
                     aria-pressed={active}
-                    onClick={() => updatePrefs({ gateFloorDb: g.floorDb })}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+                    onClick={() => updatePrefs({ zeroLeakFloorDb: opt.db, zeroLeakMode: opt.db <= -40 })}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                       active
                         ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
                         : wellCls
                     }`}
                   >
-                    {g.label} ({g.floorDb} dB)
+                    {opt.label} ({opt.db} dB)
                   </button>
                 );
               })}
