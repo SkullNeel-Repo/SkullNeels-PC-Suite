@@ -22,10 +22,12 @@ function createVoiceAudioWindowController({
   let lastError = '';
   let loopbackHandle = null;
   let loopbackDeviceId = '';
+  let loopbackGen = 0;
   let lastAecEndpointKey = '';
   let awaitingStart = false;
 
   function stopLoopbackAec() {
+    loopbackGen += 1;
     if (loopbackHandle) {
       try { loopbackHandle.stop?.(); } catch {}
       loopbackHandle = null;
@@ -41,17 +43,19 @@ function createVoiceAudioWindowController({
     }
     if (loopbackHandle && loopbackDeviceId === cleanId) return;
     stopLoopbackAec();
+    const myGen = loopbackGen;
     try {
       const res = await telemetryService.createAudioLoopbackStreamer({
         deviceId: cleanId,
         onFrame: (pcm) => {
-          if (!hostWin || hostWin.isDestroyed()) {
-            stopLoopbackAec();
+          if (myGen !== loopbackGen || !hostWin || hostWin.isDestroyed()) {
+            if (myGen === loopbackGen) stopLoopbackAec();
             return;
           }
           try { hostWin.webContents.send('voice-host:aecRef', pcm); } catch {}
         },
         onStatus: (st) => {
+          if (myGen !== loopbackGen) return;
           const nextKey = st?.ok && st?.active
             ? `${st.deviceName || ''}|${st.commDeviceName || ''}`
             : '';
@@ -64,11 +68,16 @@ function createVoiceAudioWindowController({
           }
         },
         onExit: () => {
+          if (myGen !== loopbackGen) return;
           loopbackHandle = null;
           loopbackDeviceId = '';
           lastAecEndpointKey = '';
         }
       });
+      if (myGen !== loopbackGen || !hostWin || hostWin.isDestroyed()) {
+        try { res?.stop?.(); } catch {}
+        return;
+      }
       if (res?.ok) {
         loopbackHandle = res;
         loopbackDeviceId = cleanId;
@@ -76,6 +85,7 @@ function createVoiceAudioWindowController({
         onHostEvent({ type: 'aec_status', ok: false, active: false, error: res?.error || 'WASAPI loopback unavailable.' });
       }
     } catch (err) {
+      if (myGen !== loopbackGen) return;
       if (typeof onHostEvent === 'function') {
         onHostEvent({ type: 'aec_status', ok: false, active: false, error: err?.message || 'WASAPI loopback failed.' });
       }

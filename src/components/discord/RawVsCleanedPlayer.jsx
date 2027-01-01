@@ -77,6 +77,15 @@ export default function RawVsCleanedPlayer() {
   const rawAudioRef = useRef(null);
   const cleanAudioRef = useRef(null);
   const pendingAutoRecordRef = useRef(false);
+  const recordingRef = useRef(recording);
+  const stopSampleRecordingRef = useRef(stopSampleRecording);
+  useEffect(() => {
+    recordingRef.current = recording;
+    stopSampleRecordingRef.current = stopSampleRecording;
+  }, [recording, stopSampleRecording]);
+  useEffect(() => () => {
+    if (recordingRef.current) stopSampleRecordingRef.current?.();
+  }, []);
   const [activePlayback, setActivePlayback] = useState('none'); // 'none' | 'raw' | 'clean'
   const [matchLoudness, setMatchLoudness] = useState(true);
   const [loopPlayback, setLoopPlayback] = useState(false);

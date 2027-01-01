@@ -171,6 +171,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [vadScore, setVadScore] = useState(0);
   const [liveRateHz, setLiveRateHz] = useState(null);
   const [trackRateHz, setTrackRateHz] = useState(null);
+  const [liveTrackLabel, setLiveTrackLabel] = useState('');
   const [liveLatencyMs, setLiveLatencyMs] = useState(null);
 
   // User feedback & modals
@@ -557,9 +558,9 @@ export function VoiceStudioProvider({ children, onLog }) {
         reconnectTargetRef.current = { active: false, deviceId: '', deviceLabel: '' };
         setReconnectState('idle');
         setIsActive(true);
-        setMuted(false);
         setLiveRateHz(ev.liveRateHz || 48000);
         setTrackRateHz(ev.trackRateHz || null);
+        setLiveTrackLabel(String(ev.trackLabel || ''));
         setLiveLatencyMs(ev.liveLatencyMs ?? null);
         setRnnoiseReady(Boolean(ev.rnnoiseReady));
         if (document.visibilityState === 'visible') {
@@ -569,6 +570,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       } else if (ev.type === 'stopped') {
         setIsActive(false);
         setMuted(false);
+        setLiveTrackLabel('');
         setBridgeStatus('idle');
         setMonitorStatus('idle');
         setMonitorNote('');
@@ -1062,12 +1064,15 @@ export function VoiceStudioProvider({ children, onLog }) {
   const voicemeeterRunning = Boolean(audioStatus?.voicemeeterRunning);
 
   const digitalLeakRisks = useMemo(
-    () => detectDigitalLeakRisks({
-      selectedMicLabel: prefs.selectedDeviceLabel,
-      inputDevices,
-      voicemeeterRunning
-    }),
-    [prefs.selectedDeviceLabel, inputDevices, voicemeeterRunning]
+    () => {
+      const defaultMicLabel = inputDevices.find((d) => d.deviceId === 'default')?.label || '';
+      return detectDigitalLeakRisks({
+        selectedMicLabel: prefs.selectedDeviceLabel || liveTrackLabel || defaultMicLabel,
+        inputDevices,
+        voicemeeterRunning
+      });
+    },
+    [prefs.selectedDeviceLabel, liveTrackLabel, inputDevices, voicemeeterRunning]
   );
 
   const selectBridgeMode = useCallback((mode) => {
@@ -1125,25 +1130,64 @@ export function VoiceStudioProvider({ children, onLog }) {
     [isActive, bypassAll, autoVoiceRoute, rnnoiseEffectivelyActive, prefs.humFilterOn, humDetectedHz, leakCancelMode, prefs.autoLevelOn, prefs.toneGuardOn, bridgeStatus, liveRateHz]
   );
 
-  // Explicit microphone selection (respects manual override vs automatic vendor GPU priority)
+  // Explicit microphone selection (respects manual override & recalls saved per-mic profile synchronously before live restart)
   const selectMicrophone = useCallback((deviceId, manual = true) => {
     const found = inputDevices.find((d) => d.deviceId === deviceId);
-    updatePrefs({
+    const nextLabel = found?.label || '';
+    const nextKey = buildPerMicKey(deviceId, nextLabel);
+    const saved = prefs.perMicAutoRecall && nextKey && nextKey !== 'default' ? micProfiles[nextKey] : null;
+    const basePatch = {
       selectedDeviceId: deviceId,
-      selectedDeviceLabel: found?.label || '',
+      selectedDeviceLabel: nextLabel,
       manualMicOverride: Boolean(manual)
-    });
+    };
+    const recalledPatch = saved ? {
+      inputGainDb: saved.inputGainDb,
+      engineMode: saved.engineMode,
+      voiceFocusMode: saved.voiceFocusMode,
+      gateThresholdDb: saved.gateThresholdDb ?? prefs.gateThresholdDb,
+      gateFloorDb: saved.gateFloorDb ?? prefs.gateFloorDb,
+      highPassHz: saved.highPassHz ?? prefs.highPassHz,
+      dynamicDeEsserOn: saved.dynamicDeEsserOn,
+      dynamicDeEsserDb: saved.dynamicDeEsserDb,
+      plosiveGuardOn: saved.plosiveGuardOn,
+      deReverbStrength: saved.deReverbStrength,
+      loopbackAecOn: saved.loopbackAecOn,
+      loopbackAecMode: saved.loopbackAecMode,
+      zeroLeakMode: saved.zeroLeakMode ?? prefs.zeroLeakMode,
+      zeroLeakFloorDb: saved.zeroLeakFloorDb ?? prefs.zeroLeakFloorDb,
+      hfLeakSuppress: saved.hfLeakSuppress ?? prefs.hfLeakSuppress,
+      studioNsOn: saved.studioNsOn ?? prefs.studioNsOn,
+      transientSuppressOn: saved.transientSuppressOn ?? prefs.transientSuppressOn,
+      tonalCleanerOn: saved.tonalCleanerOn ?? prefs.tonalCleanerOn,
+      comfortNoiseOn: saved.comfortNoiseOn ?? prefs.comfortNoiseOn,
+      echoCancel: saved.echoCancel ?? prefs.echoCancel
+    } : null;
+    if (saved) {
+      recallingMicRef.current = true;
+      lastRecalledMicRef.current = nextKey;
+      setRecalledMicLabel(saved.label || nextLabel || '');
+      window.setTimeout(() => { recallingMicRef.current = false; }, 120);
+    }
+    const mergedPatch = recalledPatch ? { ...basePatch, ...recalledPatch } : basePatch;
+    updatePrefs(mergedPatch);
+    if (liveSettingsRef.current?.prefs) {
+      liveSettingsRef.current = {
+        ...liveSettingsRef.current,
+        prefs: sanitizeVoicePrefs({ ...liveSettingsRef.current.prefs, ...mergedPatch })
+      };
+    }
     if (isActive && startSessionRef.current && teardownAudioGraphRef.current) {
-      const nextLabel = stripChromiumDevicePrefix(found?.label || '') || 'System Default Mic';
-      setStatusNote(`Switching live input to "${nextLabel}"...`);
+      const cleanLabel = stripChromiumDevicePrefix(nextLabel) || 'System Default Mic';
+      setStatusNote(`Switching live input to "${cleanLabel}"...`);
       teardownAudioGraphRef.current(true);
       startSessionRef.current({
         isReconnect: true,
         overrideDeviceId: deviceId,
-        overrideDeviceLabel: found?.label || ''
+        overrideDeviceLabel: nextLabel
       });
     }
-  }, [inputDevices, updatePrefs, isActive]);
+  }, [inputDevices, updatePrefs, isActive, prefs.perMicAutoRecall, prefs.gateThresholdDb, prefs.gateFloorDb, prefs.highPassHz, prefs.zeroLeakMode, prefs.zeroLeakFloorDb, prefs.hfLeakSuppress, prefs.studioNsOn, prefs.transientSuppressOn, prefs.tonalCleanerOn, prefs.comfortNoiseOn, prefs.echoCancel, micProfiles]);
 
   // Safe 1-click official Winget install for VB-Audio Voicemeeter (WHQL-signed, anti-cheat safe)
   const installVoicemeeterBridge = useCallback(async () => {
@@ -1501,14 +1545,19 @@ export function VoiceStudioProvider({ children, onLog }) {
       } catch {}
     }
     if (useDedicatedHost && isActive) {
-      const useWorkletDenoise = !activeBypass && !engine.gpuOffloadActive && Boolean(prefs.rnnoiseOn);
+      const activeVendor = classifyInputMicVendor(prefs.selectedDeviceLabel || liveTrackLabel || '');
+      const selectedIsVendorMic = activeVendor === 'nvidia_broadcast' || activeVendor === 'amd_noise_suppression';
+      const useWorkletDenoise = !activeBypass && !engine.gpuOffloadActive && !selectedIsVendorMic && Boolean(prefs.rnnoiseOn);
       const effectiveWorkletDenoise = prefs.engineMode === 'rnnoise_wasm'
-        ? !activeBypass
+        ? !activeBypass && !selectedIsVendorMic
         : (prefs.engineMode === 'transparent' || prefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
+      const safeSyncPrefs = { ...prefs };
+      delete safeSyncPrefs.bridgeAutoOn;
+      delete safeSyncPrefs.selectedOutputId;
       window.electronAPI?.sendAudioHostCommand?.({
         type: 'config',
         config: {
-          ...prefs,
+          ...safeSyncPrefs,
           muted,
           bypassAll: activeBypass,
           listenMode,
@@ -1516,7 +1565,7 @@ export function VoiceStudioProvider({ children, onLog }) {
         }
       })?.catch?.(() => {});
     }
-  }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive, humDetectedHz, useDedicatedHost, isActive]);
+  }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive, humDetectedHz, useDedicatedHost, isActive, liveTrackLabel]);
 
   // Live-apply Browser AEC / WebRTC NS / Auto-Gain constraints on non-Electron fallback path
   const fallbackConstraintKeyRef = useRef('');
@@ -1659,7 +1708,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     setWorkletStats(null);
     setRnnoiseReady(false);
     setIsActive(false);
-    setMuted(false);
+    if (!preserveReconnect) setMuted(false);
+    setLiveTrackLabel('');
     setBypassAll(false);
     setBridgeStatus('idle');
     setMonitorStatus('idle');
@@ -1783,7 +1833,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       const vendorPassthrough = autoVoiceRoute?.activeEngine === 'gpu_vendor' || targetIsVendorMic;
       const useWorkletDenoise = !liveSettingsRef.current.bypassAll && !curEngine.gpuOffloadActive && !targetIsVendorMic && Boolean(curPrefs.rnnoiseOn);
       const effectiveWorkletDenoise = curPrefs.engineMode === 'rnnoise_wasm'
-        ? !liveSettingsRef.current.bypassAll
+        ? !liveSettingsRef.current.bypassAll && !targetIsVendorMic
         : (curPrefs.engineMode === 'transparent' || curPrefs.engineMode === 'gpu_driver' ? false : useWorkletDenoise);
       const outObj = outputDevices.find((o) => o.deviceId === curPrefs.selectedOutputId);
       const validOut = vendorPassthrough
@@ -1801,7 +1851,7 @@ export function VoiceStudioProvider({ children, onLog }) {
           monitorOutputId: validMon?.deviceId || '',
           monitorOutputLabel: stripChromiumDevicePrefix(validMon?.label || ''),
           bridgeAutoOn: Boolean(curPrefs.bridgeAutoOn && validOut && !vendorPassthrough),
-          muted: false,
+          muted: Boolean(opts?.isReconnect ? liveSettingsRef.current.muted : false),
           bypassAll: Boolean(liveSettingsRef.current.bypassAll),
           listenMode: opts?.overrideListenMode || curListen,
           rnnoiseEnabled: effectiveWorkletDenoise

@@ -343,14 +343,26 @@ export default function VoiceInputStudioPanel() {
                   {autoVoiceRoute.discordInputDevice}
                 </code>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyDiscordName}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer shrink-0 ${btnCls}`}
-              >
-                {copiedDiscordName ? <CheckCircle2 className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
-                {copiedDiscordName ? 'Copied' : 'Copy'}
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {Array.isArray(autoVoiceRoute?.availableBridgeModes) && autoVoiceRoute.availableBridgeModes.filter((m) => m.kind === 'virtual_bridge').map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => selectBridgeMode?.(m)}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer ${btnCls}`}
+                  >
+                    Use {m.shortLabel || m.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleCopyDiscordName}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer shrink-0 ${btnCls}`}
+                >
+                  {copiedDiscordName ? <CheckCircle2 className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
+                  {copiedDiscordName ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </>
           ) : (
             <>

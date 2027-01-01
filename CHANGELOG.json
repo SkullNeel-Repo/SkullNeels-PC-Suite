@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.10",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.10 — Deep Voice Studio Audit Fixes",
+      "changes": [
+        "Added a 1-click Use VB-CABLE / Use Voicemeeter switch right inside the GPU passthrough strip in VoiceInputStudioPanel.jsx so users with both NVIDIA Broadcast/AMD and a virtual cable are never trapped in passthrough mode.",
+        "Added a zero-gain graph pull node (graphPullSink) in voice-audio-host.js so AudioWorklet stats and live AEC warnings stay active even before a virtual bridge or monitor output is playing.",
+        "Added clean unmount cancellation for active 30-second recordings in RawVsCleanedPlayer.jsx so collapsing the Test microphone drawer releases PCM capture buffers immediately."
+      ],
+      "fixes": [
+        "Hardened VIRTUAL_BRIDGE_RE in voice-audio-host.js to match isValidVirtualBridgeOutputLabel() (blocks Voicemeeter In 1..5 hardware strips, requires real bridge input names, and blocks all Voicemeeter endpoints from monitor routing).",
+        "Serialized syncLoopbackAec() with a monotonic generation guard (loopbackGen) in voice-audio-window.js to prevent orphaned sn_telemetry.exe --audio-loopback processes during rapid config changes.",
+        "Fixed silent unmute on mic reconnect/switch in VoiceStudioContext.jsx by preserving muted state across preserveReconnect restarts and passing live muted state into startSession().",
+        "Fixed live config sync double-processing NVIDIA Broadcast / AMD mics with RNNoise (even in rnnoise_wasm mode), omitted stale bridgeAutoOn/selectedOutputId from config sync, and passed liveTrackLabel / default device label into detectDigitalLeakRisks() so System Default pointing to Stereo Mix or a loopback mic is flagged.",
+        "Fixed per-mic auto-recall lag by applying saved per-mic profiles synchronously inside selectMicrophone() before restarting the live session.",
+        "Fixed stale activeHumHz persisting after humAutoDetect is turned off, and made manual Force Hum Notches (humFilterOn) cover 300–600 Hz wiring-buzz harmonics even before a 50/60 Hz fundamental locks."
+      ]
+    },
+    {
       "version": "2.9.9",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.9 — NVIDIA Broadcast / AMD Passthrough & Feedback-Loop Fix",

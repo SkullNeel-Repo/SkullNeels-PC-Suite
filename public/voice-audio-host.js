@@ -91,6 +91,7 @@
   const humActive = { 50: false, 60: false, 100: false, 120: false, 150: false, 180: false, 240: false };
   let sourceNode = null;
   let silentSink = null;
+  let graphPullSink = null;
   let captureModuleLoaded = false;
   let humAnalyserConnected = false;
   let specBufA = null;
@@ -101,7 +102,9 @@
 
   const bridgeAudio = document.getElementById('bridgeOut');
   const monitorAudio = document.getElementById('monitorOut');
-  const VIRTUAL_BRIDGE_RE = /\b(cable input|vb-audio|vb cable|voicemeeter|virtual audio|aux input|hi-fi cable)\b/i;
+  const VIRTUAL_BRIDGE_RE = /\b(cable\s+input|voicemeeter\s+(?:aux\s+|vaio3\s+)?input|hi-fi\s+cable\s+input)\b/i;
+  const VOICEMEETER_ANY_RE = /\bvoicemeeter\b/i;
+  const VOICEMEETER_HW_STRIP_RE = /\bvoicemeeter\s+in\s+\d+\b/i;
   const VENDOR_VIRTUAL_AUDIO_RE = /\b(nvidia broadcast|rtx voice|amd noise suppression|amd streaming audio)\b/i;
 
   function send(payload) {
@@ -248,9 +251,10 @@
     setHumFilterState(hum150, manualHum || (autoHum && activeHumHz.includes(150)), t, 14);
     setHumFilterState(hum180, manualHum || (autoHum && activeHumHz.includes(180)), t, 14);
     setHumFilterState(hum240, manualHum || (autoHum && activeHumHz.includes(240)), t, 14);
-    // Narrow Q=16 sawtooth wiring-buzz harmonics (300-600 Hz) strictly for the matched mains family
-    const useUpper50 = !bypass && (autoHum || manualHum) && has50;
-    const useUpper60 = !bypass && (autoHum || manualHum) && has60;
+    // Narrow Q=16 sawtooth wiring-buzz harmonics (300-600 Hz):
+    // Auto mode follows the locked 50/60 Hz fundamental; manual mode guards both families until one locks.
+    const useUpper50 = !bypass && ((autoHum && has50) || (manualHum && (has50 || !has60)));
+    const useUpper60 = !bypass && ((autoHum && has60) || (manualHum && (has60 || !has50)));
     for (const hz of HUM_UPPER_ALL) {
       const node = humUpperNotches[hz];
       if (!node) continue;
@@ -321,7 +325,17 @@
       send({ type: 'bridge_status', bridgeStatus, bridgeNote });
       return;
     }
-    // Hard Feedback-Loop Guard: bridge output may ONLY stream to a real virtual cable (never speakers or NVIDIA Broadcast / AMD Streaming Audio).
+    // Hard Feedback-Loop Guard: bridge output may ONLY stream to a real virtual cable (never speakers, Voicemeeter In 1..5, or NVIDIA Broadcast / AMD Streaming Audio).
+    if (VOICEMEETER_HW_STRIP_RE.test(sinkLabel || '')) {
+      if (bridgeAudio) {
+        try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
+      }
+      activeBridgeSinkId = '';
+      bridgeStatus = 'blocked';
+      bridgeNote = 'Blocked bridge output to Voicemeeter hardware strip (In 1..5) — select Voicemeeter Input or CABLE Input instead.';
+      send({ type: 'bridge_status', bridgeStatus, bridgeNote });
+      return;
+    }
     if (!VIRTUAL_BRIDGE_RE.test(sinkLabel || '') || VENDOR_VIRTUAL_AUDIO_RE.test(sinkLabel || '')) {
       if (bridgeAudio) {
         try { bridgeAudio.pause(); bridgeAudio.srcObject = null; } catch {}
@@ -369,8 +383,8 @@
       send({ type: 'monitor_status', monitorStatus, monitorNote });
       return;
     }
-    // Hard Feedback-Loop Guard: NEVER route Hear Raw / Hear Cleaned into a virtual cable, bridge sink, or vendor virtual audio device!
-    if (!nextSink || (activeBridgeSinkId && nextSink === activeBridgeSinkId) || VIRTUAL_BRIDGE_RE.test(nextLabel || '') || VENDOR_VIRTUAL_AUDIO_RE.test(nextLabel || '')) {
+    // Hard Feedback-Loop Guard: NEVER route Hear Raw / Hear Cleaned into a virtual cable, bridge sink, Voicemeeter endpoint, or vendor virtual audio device!
+    if (!nextSink || (activeBridgeSinkId && nextSink === activeBridgeSinkId) || VIRTUAL_BRIDGE_RE.test(nextLabel || '') || VOICEMEETER_ANY_RE.test(nextLabel || '') || VENDOR_VIRTUAL_AUDIO_RE.test(nextLabel || '')) {
       if (rawMonitorGain && ctx) rawMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
       if (cleanMonitorGain && ctx) cleanMonitorGain.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
       if (monitorAudio) {
@@ -475,6 +489,21 @@
           try { sourceNode.connect(rawHumAnalyser); humAnalyserConnected = true; } catch {}
         } else if (!needHum && humAnalyserConnected) {
           try { sourceNode.disconnect(rawHumAnalyser); humAnalyserConnected = false; } catch {}
+        }
+      }
+      if (!needHum) {
+        if (activeHumHz.length > 0 || humTicks > 0) {
+          humTicks = 0;
+          HUM_FREQS.forEach((hz) => {
+            humHits[hz] = 0;
+            humMisses[hz] = 0;
+            humActive[hz] = false;
+          });
+          if (activeHumHz.length > 0) {
+            activeHumHz = [];
+            applyConfig({});
+            send({ type: 'hum_detected', hz: [] });
+          }
         }
       }
       if (!wantMeters && !needHum) return;
@@ -628,6 +657,11 @@
     if (stream) {
       stream.getTracks().forEach((t) => { try { t.onended = null; t.stop(); } catch {} });
       stream = null;
+    }
+    if (graphPullSink) {
+      try { cleanAnalyser?.disconnect(graphPullSink); } catch {}
+      try { graphPullSink.disconnect(); } catch {}
+      graphPullSink = null;
     }
     if (ctx) {
       try { await ctx.close(); } catch {}
@@ -883,6 +917,12 @@
       cleanAnalyser.connect(cleanMonitorGain);
       cleanMonitorGain.connect(monitorDest);
       cleanAnalyser.connect(bridgeDest);
+      // Zero-gain graph pull keeps AudioWorklet stats/AEC telemetry alive even when no virtual bridge or monitor is playing.
+      const pull = ctx.createGain();
+      pull.gain.value = 0;
+      cleanAnalyser.connect(pull);
+      pull.connect(ctx.destination);
+      graphPullSink = pull;
       // Note: A/B PCM capture worklets are now LAZY (connected only during an active take or leak probe)
       // to keep steady-state CPU/RAM strictly minimal during gaming and Discord calls.
 
@@ -949,7 +989,12 @@
       if (rnnoiseNode) {
         try { rnnoiseNode.port.postMessage({ type: 'aec_reset_lag' }); } catch {}
       }
-      if (ctx) {
+      if (graphPullSink) {
+      try { cleanAnalyser?.disconnect(graphPullSink); } catch {}
+      try { graphPullSink.disconnect(); } catch {}
+      graphPullSink = null;
+    }
+    if (ctx) {
         send({
           type: 'sample_rates',
           liveRateHz: ctx.sampleRate,
