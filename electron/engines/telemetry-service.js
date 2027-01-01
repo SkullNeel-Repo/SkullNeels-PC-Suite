@@ -1032,7 +1032,8 @@ class NativeTelemetryService extends EventEmitter {
             .map((d) => ({
               id: String(d.id).slice(0, 260),
               name: String(d.name || d.id).slice(0, 200),
-              isDefault: Boolean(d.isDefault)
+              isDefault: Boolean(d.isDefault),
+              isDefaultComm: Boolean(d.isDefaultComm)
             }))
         };
       }
@@ -1042,7 +1043,8 @@ class NativeTelemetryService extends EventEmitter {
 
   /**
    * Starts a verified user-mode WASAPI loopback capture stream (`sn_telemetry.exe --audio-loopback`).
-   * Emits 16 kHz mono Int16Array frames (`160` samples = 10 ms) parsed from 8-byte 'SNLB' headers.
+   * Emits 16 kHz mono Int16Array frames (`160` samples = 10 ms) parsed from 8-byte 'SNLB' headers
+   * and forwards real endpoint open/error status events parsed from `stderr` (`SNLB_STATUS:...`).
    * @param {{ deviceId?: string, onFrame?: (pcm: Int16Array) => void, onStatus?: (st: object) => void, onExit?: (code: number | null) => void }} [params]
    * @param {object} [options]
    */
@@ -1064,11 +1066,13 @@ class NativeTelemetryService extends EventEmitter {
     }
 
     const child = spawn(verifiedExe, args, {
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
     let stopped = false;
     let carry = Buffer.alloc(0);
+    let errCarry = '';
+    let receivedRealStatus = false;
 
     const stop = () => {
       if (stopped) return;
@@ -1079,6 +1083,37 @@ class NativeTelemetryService extends EventEmitter {
       }, 250);
       if (typeof timer.unref === 'function') timer.unref();
     };
+
+    child.stderr?.on('data', (chunk) => {
+      if (stopped || !chunk) return;
+      errCarry += chunk.toString('utf8');
+      if (errCarry.length > 16384) errCarry = errCarry.slice(-4096);
+      let nl = errCarry.indexOf('\n');
+      while (nl >= 0) {
+        const line = errCarry.slice(0, nl).trim();
+        errCarry = errCarry.slice(nl + 1);
+        if (line.startsWith('SNLB_STATUS:')) {
+          try {
+            const parsed = JSON.parse(line.slice(12));
+            if (parsed && typeof parsed === 'object') {
+              receivedRealStatus = true;
+              onStatus?.({
+                ok: Boolean(parsed.ok),
+                active: Boolean(parsed.active),
+                deviceId: String(parsed.deviceId || cleanId || '').slice(0, 260),
+                deviceName: String(parsed.deviceName || '').slice(0, 200),
+                commDeviceName: String(parsed.commDeviceName || '').slice(0, 200),
+                sampleRate: Number(parsed.sampleRate) || 0,
+                dualCapture: Boolean(parsed.dualCapture),
+                eventDriven: Boolean(parsed.eventDriven),
+                error: String(parsed.error || '').slice(0, 240)
+              });
+            }
+          } catch {}
+        }
+        nl = errCarry.indexOf('\n');
+      }
+    });
 
     child.stdout?.on('data', (chunk) => {
       if (stopped || !chunk || chunk.length === 0) return;
@@ -1111,16 +1146,20 @@ class NativeTelemetryService extends EventEmitter {
     });
 
     child.on('error', (err) => {
-      if (!stopped) onStatus?.({ ok: false, error: err?.message || 'Loopback process error.' });
+      if (!stopped) onStatus?.({ ok: false, active: false, error: err?.message || 'Loopback process error.' });
     });
     child.on('close', (code) => {
       if (!stopped) {
         stopped = true;
+        if (!receivedRealStatus || (code !== 0 && code !== null)) {
+          onStatus?.({ ok: false, active: false, error: `Loopback capture exited (${code ?? 'closed'}).` });
+        }
         onExit?.(code);
       }
     });
 
-    onStatus?.({ ok: true, active: true, deviceId: cleanId });
+    // Report honest "opening" state until sn_telemetry.exe confirms Core Audio endpoint open
+    onStatus?.({ ok: false, active: false, starting: true, deviceId: cleanId, error: '' });
     return { ok: true, stop };
   }
 

@@ -141,7 +141,17 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [hostWavePreview, setHostWavePreview] = useState(null); // { raw: number[], clean: number[] }
   const [micProfiles, setMicProfiles] = useState(() => loadPerMicProfilesMap(typeof window !== 'undefined' ? window.localStorage : null));
   const [renderDevices, setRenderDevices] = useState([]);
-  const [aecStatus, setAecStatus] = useState({ ok: false, active: false, error: '' });
+  const [aecStatus, setAecStatus] = useState({
+    ok: false,
+    active: false,
+    starting: false,
+    deviceName: '',
+    commDeviceName: '',
+    dualCapture: false,
+    sampleRate: 0,
+    eventDriven: false,
+    error: ''
+  });
   const [recalledMicLabel, setRecalledMicLabel] = useState('');
   const [resourceUsage, setResourceUsage] = useState(null);
   const [lastExportPath, setLastExportPath] = useState('');
@@ -216,7 +226,7 @@ export function VoiceStudioProvider({ children, onLog }) {
   const cleanSampleUrlRef = useRef('');
   const rawWavBufRef = useRef(null);
   const cleanWavBufRef = useRef(null);
-  const hostSpectrogramRef = useRef({ rawBins: null, cleanBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 });
+  const hostSpectrogramRef = useRef({ rawBins: null, cleanBins: null, rawFloatBins: null, cleanFloatBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 });
   const useDedicatedHost = typeof navigator !== 'undefined'
     && /Electron/i.test(navigator.userAgent || '')
     && typeof window !== 'undefined'
@@ -500,19 +510,35 @@ export function VoiceStudioProvider({ children, onLog }) {
         setBridgeStatus('idle');
         setMonitorStatus('idle');
         setMonitorNote('');
-        hostSpectrogramRef.current = { rawBins: null, cleanBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 };
+        hostSpectrogramRef.current = { rawBins: null, cleanBins: null, rawFloatBins: null, cleanFloatBins: null, sampleRate: 48000, bypassAll: false, updatedAt: 0 };
         setInputDb(-90);
         setOutputDb(-90);
         setGateOpen(false);
         setWorkletStats(null);
         setHostWavePreview(null);
-        setAecStatus({ ok: false, active: false, error: '' });
+        setAecStatus({
+          ok: false,
+          active: false,
+          starting: false,
+          deviceName: '',
+          commDeviceName: '',
+          dualCapture: false,
+          sampleRate: 0,
+          eventDriven: false,
+          error: ''
+        });
       } else if (ev.type === 'rnnoise_ready') {
         setRnnoiseReady(Boolean(ev.ok));
       } else if (ev.type === 'aec_status') {
         setAecStatus({
           ok: Boolean(ev.ok),
           active: Boolean(ev.active),
+          starting: Boolean(ev.starting),
+          deviceName: String(ev.deviceName || ''),
+          commDeviceName: String(ev.commDeviceName || ''),
+          dualCapture: Boolean(ev.dualCapture),
+          sampleRate: Number(ev.sampleRate) || 0,
+          eventDriven: Boolean(ev.eventDriven),
           error: ev.error || ''
         });
       } else if (ev.type === 'bridge_status') {
@@ -521,10 +547,12 @@ export function VoiceStudioProvider({ children, onLog }) {
       } else if (ev.type === 'monitor_status') {
         setMonitorStatus(ev.monitorStatus || 'idle');
         setMonitorNote(ev.monitorNote || '');
-      } else if (ev.type === 'spectrogram' && ev.rawBins && ev.cleanBins) {
+      } else if (ev.type === 'spectrogram' && (ev.rawFloatBins && ev.cleanFloatBins || ev.rawBins && ev.cleanBins)) {
         hostSpectrogramRef.current = {
-          rawBins: ev.rawBins instanceof Uint8Array ? ev.rawBins : new Uint8Array(ev.rawBins),
-          cleanBins: ev.cleanBins instanceof Uint8Array ? ev.cleanBins : new Uint8Array(ev.cleanBins),
+          rawFloatBins: ev.rawFloatBins ? (ev.rawFloatBins instanceof Float32Array ? ev.rawFloatBins : new Float32Array(ev.rawFloatBins)) : null,
+          cleanFloatBins: ev.cleanFloatBins ? (ev.cleanFloatBins instanceof Float32Array ? ev.cleanFloatBins : new Float32Array(ev.cleanFloatBins)) : null,
+          rawBins: ev.rawBins ? (ev.rawBins instanceof Uint8Array ? ev.rawBins : new Uint8Array(ev.rawBins)) : null,
+          cleanBins: ev.cleanBins ? (ev.cleanBins instanceof Uint8Array ? ev.cleanBins : new Uint8Array(ev.cleanBins)) : null,
           sampleRate: Number(ev.sampleRate) || 48000,
           bypassAll: Boolean(ev.bypassAll),
           updatedAt: Date.now()
@@ -1272,6 +1300,7 @@ export function VoiceStudioProvider({ children, onLog }) {
           autoLevelOn: Boolean(prefs.autoLevelOn && Math.abs(prefs.inputGainDb) < 0.5),
           noiseGateOn: Boolean(prefs.noiseGateOn),
           gateThresholdDb: prefs.gateThresholdDb,
+          gateFloorDb: prefs.gateFloorDb ?? -16,
           dynamicDeEsserOn: Boolean(prefs.dynamicDeEsserOn),
           dynamicDeEsserDb: prefs.dynamicDeEsserDb,
           plosiveGuardOn: Boolean(prefs.plosiveGuardOn),
@@ -1304,6 +1333,30 @@ export function VoiceStudioProvider({ children, onLog }) {
       })?.catch?.(() => {});
     }
   }, [prefs, muted, bypassAll, listenMode, engine.gpuOffloadActive, humDetectedHz, useDedicatedHost, isActive]);
+
+  // Live-apply Browser AEC / WebRTC NS / Auto-Gain constraints on non-Electron fallback path
+  const fallbackConstraintKeyRef = useRef('');
+  useEffect(() => {
+    if (useDedicatedHost || !isActive || !streamRef.current) {
+      fallbackConstraintKeyRef.current = '';
+      return;
+    }
+    const nextKey = `${prefs.webrtcNs ? 1 : 0}:${prefs.echoCancel ? 1 : 0}:${prefs.autoGain ? 1 : 0}`;
+    if (!fallbackConstraintKeyRef.current) {
+      fallbackConstraintKeyRef.current = nextKey;
+      return;
+    }
+    if (fallbackConstraintKeyRef.current === nextKey) return;
+    fallbackConstraintKeyRef.current = nextKey;
+    const track = streamRef.current.getAudioTracks?.()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      track.applyConstraints({
+        noiseSuppression: Boolean(prefs.webrtcNs),
+        echoCancellation: Boolean(prefs.echoCancel),
+        autoGainControl: Boolean(prefs.autoGain)
+      }).catch(() => {});
+    }
+  }, [useDedicatedHost, isActive, prefs.webrtcNs, prefs.echoCancel, prefs.autoGain]);
 
   // Keep Electron tray alive & unthrottled only while studio is live
   useEffect(() => {
@@ -1741,6 +1794,7 @@ export function VoiceStudioProvider({ children, onLog }) {
                   autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
                   noiseGateOn: Boolean(curPrefs.noiseGateOn),
                   gateThresholdDb: curPrefs.gateThresholdDb,
+                  gateFloorDb: curPrefs.gateFloorDb ?? -16,
                   dynamicDeEsserOn: Boolean(curPrefs.dynamicDeEsserOn),
                   dynamicDeEsserDb: curPrefs.dynamicDeEsserDb,
                   plosiveGuardOn: Boolean(curPrefs.plosiveGuardOn),
@@ -1808,6 +1862,7 @@ export function VoiceStudioProvider({ children, onLog }) {
                 autoLevelOn: Boolean(curPrefs.autoLevelOn && Math.abs(curPrefs.inputGainDb) < 0.5),
                 noiseGateOn: Boolean(curPrefs.noiseGateOn),
                 gateThresholdDb: curPrefs.gateThresholdDb,
+                gateFloorDb: curPrefs.gateFloorDb ?? -16,
                 dynamicDeEsserOn: Boolean(curPrefs.dynamicDeEsserOn),
                 dynamicDeEsserDb: curPrefs.dynamicDeEsserDb,
                 plosiveGuardOn: Boolean(curPrefs.plosiveGuardOn),

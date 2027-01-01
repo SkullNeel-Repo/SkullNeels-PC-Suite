@@ -22,6 +22,7 @@ import {
   formatFrequency,
   mapEnergyToRgba,
   rowToFrequency,
+  sampleFloatSpectrumAtFrequency,
   sampleSpectrumAtFrequency
 } from '../../utils/spectrogramMath.mjs';
 
@@ -84,7 +85,8 @@ export default function SpectrogramTestBench() {
     setSpectrogramVisible,
     rawAnalyserRef,
     cleanAnalyserRef,
-    gpuComputeTelemetry
+    gpuComputeTelemetry,
+    workletStats
   } = useVoiceStudio();
 
   const [mode, setMode] = useState('split'); // 'split' | 'delta' | 'raw' | 'clean'
@@ -97,10 +99,11 @@ export default function SpectrogramTestBench() {
   const [bandMetrics, setBandMetrics] = useState(INITIAL_METRICS);
   const [hoverInfo, setHoverInfo] = useState(null);
 
-  // Canvas & offscreen waterfall scroll buffer
+  // Canvas & offscreen waterfall scroll buffer + smoothed peak-hold telemetry
   const canvasRef = useRef(null);
   const scrollCanvasRef = useRef(null);
   const clearFlagRef = useRef(true);
+  const peakHoldRef = useRef({ updatedAt: 0, overallDb: 0, noiseDb: 0, bands: {} });
 
   // Local Signal Bench Web Audio refs (completely isolated from Discord bridge)
   const benchCtxRef = useRef(null);
@@ -556,7 +559,9 @@ export default function SpectrogramTestBench() {
       const hostSpec = micLive && useDedicatedHost ? hostSpectrogramRef?.current : null;
       const rawAn = micLive && !useDedicatedHost ? rawAnalyserRef.current : (benchLive ? benchRawAnRef.current : null);
       const cleanAn = micLive && !useDedicatedHost ? cleanAnalyserRef.current : (benchLive ? benchCleanAnRef.current : null);
-      const hasHostBins = Boolean(hostSpec?.rawBins?.length && hostSpec?.cleanBins?.length);
+      const hasHostFloat = Boolean(hostSpec?.rawFloatBins?.length && hostSpec?.cleanFloatBins?.length);
+      const hasHostBytes = Boolean(hostSpec?.rawBins?.length && hostSpec?.cleanBins?.length);
+      const hasHostBins = hasHostFloat || hasHostBytes;
       const sourceType = micLive ? 'mic' : benchLive ? 'bench' : 'idle';
       const sampleRate = hasHostBins
         ? (hostSpec.sampleRate || 48000)
@@ -565,27 +570,40 @@ export default function SpectrogramTestBench() {
           : (benchCtxRef.current?.sampleRate || 48000);
 
       if ((hasHostBins || (rawAn && cleanAn)) && !isFrozen) {
-        if (hasHostBins) {
+        let isFloatMode = false;
+        if (hasHostFloat) {
+          isFloatMode = true;
+          const binCount = hostSpec.rawFloatBins.length;
+          if (!(rawBins instanceof Float32Array) || rawBins.length !== binCount) rawBins = new Float32Array(binCount);
+          if (!(cleanBins instanceof Float32Array) || cleanBins.length !== binCount) cleanBins = new Float32Array(binCount);
+          rawBins.set(hostSpec.rawFloatBins);
+          if (isBypass || hostSpec.bypassAll) cleanBins.set(rawBins);
+          else cleanBins.set(hostSpec.cleanFloatBins);
+        } else if (hasHostBytes) {
           const binCount = hostSpec.rawBins.length;
-          if (!rawBins || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
-          if (!cleanBins || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
+          if (!(rawBins instanceof Uint8Array) || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
+          if (!(cleanBins instanceof Uint8Array) || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
           rawBins.set(hostSpec.rawBins);
-          if (isBypass || hostSpec.bypassAll) {
-            cleanBins.set(rawBins);
-          } else {
-            cleanBins.set(hostSpec.cleanBins);
-          }
+          if (isBypass || hostSpec.bypassAll) cleanBins.set(rawBins);
+          else cleanBins.set(hostSpec.cleanBins);
         } else {
+          isFloatMode = typeof rawAn.getFloatFrequencyData === 'function';
           const binCount = rawAn.frequencyBinCount;
-          if (!rawBins || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
-          if (!cleanBins || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
-          rawAn.getByteFrequencyData(rawBins);
-          if (isBypass) {
-            cleanBins.set(rawBins);
+          if (isFloatMode) {
+            if (!(rawBins instanceof Float32Array) || rawBins.length !== binCount) rawBins = new Float32Array(binCount);
+            if (!(cleanBins instanceof Float32Array) || cleanBins.length !== binCount) cleanBins = new Float32Array(binCount);
+            rawAn.getFloatFrequencyData(rawBins);
+            if (isBypass) cleanBins.set(rawBins);
+            else cleanAn.getFloatFrequencyData(cleanBins);
           } else {
-            cleanAn.getByteFrequencyData(cleanBins);
+            if (!(rawBins instanceof Uint8Array) || rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
+            if (!(cleanBins instanceof Uint8Array) || cleanBins.length !== binCount) cleanBins = new Uint8Array(binCount);
+            rawAn.getByteFrequencyData(rawBins);
+            if (isBypass) cleanBins.set(rawBins);
+            else cleanAn.getByteFrequencyData(cleanBins);
           }
         }
+        const sampleBin = isFloatMode ? sampleFloatSpectrumAtFrequency : sampleSpectrumAtFrequency;
 
         const axisW = 50;
         const plotW = Math.max(100, cssW - axisW);
@@ -616,22 +634,22 @@ export default function SpectrogramTestBench() {
           for (let y = 0; y < mid; y += 1) {
             const f = rowToFrequency(y, mid, curScale, 20, nyquist);
             const muted = Boolean(activeBandObj && (f < activeBandObj.minHz || f > activeBandObj.maxHz));
-            const rawVal = sampleSpectrumAtFrequency(rawBins, f, sampleRate);
+            const rawVal = sampleBin(rawBins, f, sampleRate);
             paintPixelRow(y, rawVal, 'raw', muted);
           }
           const lowerH = cssH - mid;
           for (let dy = 0; dy < lowerH; dy += 1) {
             const f = rowToFrequency(dy, lowerH, curScale, 20, nyquist);
             const muted = Boolean(activeBandObj && (f < activeBandObj.minHz || f > activeBandObj.maxHz));
-            const cleanVal = sampleSpectrumAtFrequency(cleanBins, f, sampleRate);
+            const cleanVal = sampleBin(cleanBins, f, sampleRate);
             paintPixelRow(mid + dy, cleanVal, 'clean', muted);
           }
         } else {
           for (let y = 0; y < cssH; y += 1) {
             const f = rowToFrequency(y, cssH, curScale, 20, nyquist);
             const muted = Boolean(activeBandObj && (f < activeBandObj.minHz || f > activeBandObj.maxHz));
-            const rawVal = sampleSpectrumAtFrequency(rawBins, f, sampleRate);
-            const cleanVal = sampleSpectrumAtFrequency(cleanBins, f, sampleRate);
+            const rawVal = sampleBin(rawBins, f, sampleRate);
+            const cleanVal = sampleBin(cleanBins, f, sampleRate);
             let energy = cleanVal;
             if (curMode === 'raw') energy = rawVal;
             else if (curMode === 'delta') energy = Math.max(0, Math.min(1, (rawVal - cleanVal) * 2.1));
@@ -643,7 +661,27 @@ export default function SpectrogramTestBench() {
 
         if (now - lastMetricMs >= 160) {
           lastMetricMs = now;
-          setBandMetrics(computeBandIsolationMetrics(rawBins, cleanBins, sampleRate));
+          const next = computeBandIsolationMetrics(rawBins, cleanBins, sampleRate);
+          // Smooth peak-hold (~2.2s decay) so pausing between sentences doesn't flash 0.0 dB
+          const ph = peakHoldRef.current;
+          const decayDb = (now - ph.updatedAt > 2200) ? 1.2 : 0.35;
+          ph.updatedAt = next.overallSuppressionDb >= ph.overallDb ? now : ph.updatedAt;
+          ph.overallDb = next.overallSuppressionDb >= ph.overallDb
+            ? next.overallSuppressionDb
+            : Math.max(next.overallSuppressionDb, Math.round((ph.overallDb - decayDb) * 10) / 10);
+          ph.noiseDb = next.noiseOnlySuppressionDb >= ph.noiseDb
+            ? next.noiseOnlySuppressionDb
+            : Math.max(next.noiseOnlySuppressionDb, Math.round((ph.noiseDb - decayDb) * 10) / 10);
+          next.bands = next.bands.map((b) => {
+            const prevPeak = ph.bands[b.id] || 0;
+            const activeAtt = b.rawDb > -82 ? b.attenuationDb : 0;
+            const nextPeak = activeAtt >= prevPeak ? activeAtt : Math.max(activeAtt, Math.round((prevPeak - decayDb) * 10) / 10);
+            ph.bands[b.id] = nextPeak;
+            return { ...b, peakAttenuationDb: nextPeak };
+          });
+          next.peakOverallSuppressionDb = ph.overallDb;
+          next.peakNoiseSuppressionDb = ph.noiseDb;
+          setBandMetrics(next);
         }
       }
 
@@ -904,8 +942,28 @@ export default function SpectrogramTestBench() {
         <div className="flex flex-wrap items-center gap-3">
           <span>
             <span style={{ color: 'var(--text-muted)' }}>Noise Cut: </span>
+            <strong className={(bandMetrics.noiseOnlySuppressionDb ?? bandMetrics.overallSuppressionDb) >= 3 ? 'text-emerald-400' : ''}>
+              {(() => {
+                const v = bandMetrics.peakNoiseSuppressionDb ?? bandMetrics.noiseOnlySuppressionDb ?? bandMetrics.overallSuppressionDb;
+                return v > 0 ? `-${v.toFixed(1)} dB` : '0.0 dB';
+              })()}
+            </strong>
+          </span>
+          {activeSource === 'mic' && workletStats?.aecActive && (
+            <span>
+              <span style={{ color: 'var(--text-muted)' }}>Echo Cut: </span>
+              <strong className={workletStats.aecEchoCutDb < -1 ? 'text-emerald-400' : ''}>
+                {workletStats.aecEchoCutDb < -0.5 ? `${workletStats.aecEchoCutDb.toFixed(1)} dB` : '0.0 dB'}
+              </strong>
+            </span>
+          )}
+          <span>
+            <span style={{ color: 'var(--text-muted)' }}>Active Δ: </span>
             <strong className={bandMetrics.overallSuppressionDb >= 3 ? 'text-emerald-400' : ''}>
-              {bandMetrics.overallSuppressionDb > 0 ? `-${bandMetrics.overallSuppressionDb.toFixed(1)} dB` : '0.0 dB'}
+              {(() => {
+                const v = bandMetrics.peakOverallSuppressionDb ?? bandMetrics.overallSuppressionDb;
+                return v > 0 ? `-${v.toFixed(1)} dB` : '0.0 dB';
+              })()}
             </strong>
           </span>
           <span>
@@ -1008,8 +1066,11 @@ export default function SpectrogramTestBench() {
               <div className="space-y-1 text-[10.5px] font-mono tabular-nums">
                 <div className="flex justify-between">
                   <span style={{ color: 'var(--text-muted)' }}>Raw {formatDbReadout(band.rawDb)}</span>
-                  <span className={band.attenuationDb >= 3 && band.role === 'suppress' ? 'text-emerald-400 font-semibold' : ''}>
+                  <span className={(band.peakAttenuationDb ?? band.attenuationDb) >= 3 && band.role === 'suppress' ? 'text-emerald-400 font-semibold' : ''}>
                     Δ {formatDbReadout(band.deltaDb, true)}
+                    {(band.peakAttenuationDb || 0) >= 2 && (
+                      <span style={{ color: 'var(--text-muted)' }}> · pk -{band.peakAttenuationDb.toFixed(0)}</span>
+                    )}
                   </span>
                 </div>
                 <div className="space-y-0.5">

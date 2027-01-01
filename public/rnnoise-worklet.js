@@ -30,26 +30,111 @@ const LOW_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 240) / INTERNAL_SR);
 const LEVELER_TARGET_RMS = 0.1585; // -16 dBFS target vocal level
 const LEVELER_MIN_GAIN = 0.75; // -2.5 dB max cut (prevents bass pumping)
 const LEVELER_MAX_GAIN = 1.45; // +3.2 dB max boost (keeps natural dynamics)
-const VAD_HANG_FRAMES = 18; // 180 ms hold @ 10 ms/frame — eliminates mid-word chop & breathing tails
+const VAD_HANG_FRAMES = 20; // 200 ms hold @ 10 ms/frame — eliminates mid-word chop & breathing tails
 const MAX_ACTIVE_VOWEL_MIX = 0.88; // Stronger natural cleanup while phase alignment keeps timbre intact
 const GAIN_SMOOTH_ALPHA = 0.015; // ~1.4 ms sample-accurate gain glide (zero slider zipper noise)
 const DRIFT_DEADBAND_SAMPLES = 240; // ±5 ms fill deadband before engaging micro rate nudging
 const DRIFT_MAX_RATE_DELTA = 0.002; // ±2000 ppm (< 0.035 semitones, inaudible pitch shift)
 const DRIFT_KP = 0.0000018; // Proportional gain (samples -> rate delta)
-const GATE_CLOSED_FLOOR = 0.15; // -16 dB soft floor when user explicitly enables Noise Gate
+const DEFAULT_GATE_FLOOR_DB = -16; // Default Soft floor; configurable -60..-6 dB (Soft -16 / Tight -30 / Deep -48)
 const DEESS_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 5500) / INTERNAL_SR);
 const PLOSIVE_LPF_ALPHA = 1 - Math.exp((-2 * Math.PI * 135) / INTERNAL_SR);
+
+// 16 kHz Partitioned-Block Frequency-Domain Adaptive Filter (PBFDAF) constants
 const AEC_FRAME_16K = 160; // 10.0 ms @ 16 kHz (exact 3:1 decimation from 48 kHz)
-const AEC_TAPS = 256; // 16 ms adaptive FIR echo tail @ 16 kHz (~0.1% CPU)
-const AEC_REF_SIZE = 16384; // Power-of-2 ring buffer (~1.0s @ 16 kHz)
+const AEC_FFT_N = 512; // Overlap-save FFT size
+const AEC_BINS = 257; // Unique non-negative frequency bins (0..N/2)
+const AEC_OS_OFF = AEC_FFT_N - AEC_FRAME_16K; // 352
+const AEC_PARTS = 8; // 8 × 160 = 1280 taps = 80 ms adaptive echo tail (room reverb + jitter safe!)
+const AEC_REF_SIZE = 16384; // Power-of-2 ring buffer (~1.02s @ 16 kHz)
 const AEC_REF_MASK = AEC_REF_SIZE - 1;
-const AEC_ENV_LEN = 128; // 128 * 40 samples = 320 ms envelope lag search window
+const AEC_NEAR_DELAY_SIZE = 8192; // 48 kHz power-of-2 ring (~170 ms max bidirectional align lookahead)
+const AEC_NEAR_DELAY_MASK = AEC_NEAR_DELAY_SIZE - 1;
+const AEC_MAX_NEG_LAG_BINS = 32; // -80 ms (reference arrives late after mic!)
+const AEC_MAX_POS_LAG_BINS = 100; // +250 ms (wireless / Voicemeeter / room acoustic delay)
+const AEC_ENV_LEN = 256; // 256 * 2.5 ms = 640 ms shared timeline envelope window
 const AEC_ENV_MASK = AEC_ENV_LEN - 1;
-const AEC_MAX_DELAY_BINS = 64; // 64 * 2.5 ms = 160 ms max bulk delay tracking
-const AEC_LEAK = 0.99992;
-const AEC_NORM_EPS = 0.004;
+const AEC_MISS_HOLD_FRAMES = 16; // 160 ms hold before fading out on missing loopback packet
+const AEC_RES_HOLD_FRAMES = 14; // 140 ms hold on residual suppressor so unconverged echo never snaps open
 const AEC_RES_FLOOR_BALANCED = 0.0251; // -32 dB residual echo cut
 const AEC_RES_FLOOR_AGGRESSIVE = 0.01; // -40 dB residual echo cut
+const AEC_PWR_EPS = 0.0005;
+const AEC_LEAK = 0.9994;
+
+// Precomputed 512-pt radix-2 FFT tables (zero heap allocations inside process())
+const AEC_FFT_BITS = 9;
+const AEC_BITREV = new Int16Array(AEC_FFT_N);
+for (let i = 0; i < AEC_FFT_N; i += 1) {
+  let x = i;
+  let r = 0;
+  for (let b = 0; b < AEC_FFT_BITS; b += 1) {
+    r = (r << 1) | (x & 1);
+    x >>= 1;
+  }
+  AEC_BITREV[i] = r;
+}
+const AEC_COS = new Float32Array(AEC_FFT_N >> 1);
+const AEC_SIN = new Float32Array(AEC_FFT_N >> 1);
+for (let i = 0; i < (AEC_FFT_N >> 1); i += 1) {
+  const ang = (-2.0 * Math.PI * i) / AEC_FFT_N;
+  AEC_COS[i] = Math.cos(ang);
+  AEC_SIN[i] = Math.sin(ang);
+}
+
+// 4th-order Butterworth anti-aliasing LPF @ 6.8 kHz (fs = 48 kHz) before 3:1 decimation to 16 kHz
+function makeBiquadLpf(sr, fc, q) {
+  const w0 = (2.0 * Math.PI * fc) / sr;
+  const cosw0 = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2.0 * q);
+  const a0 = 1.0 + alpha;
+  return {
+    b0: ((1.0 - cosw0) * 0.5) / a0,
+    b1: (1.0 - cosw0) / a0,
+    b2: ((1.0 - cosw0) * 0.5) / a0,
+    a1: (-2.0 * cosw0) / a0,
+    a2: (1.0 - alpha) / a0
+  };
+}
+const AA_LPF1 = makeBiquadLpf(INTERNAL_SR, 6800, 0.5411961);
+const AA_LPF2 = makeBiquadLpf(INTERNAL_SR, 6800, 1.3065630);
+
+function aecFft512(re, im, inverse) {
+  // Bit-reversal permutation
+  for (let i = 0; i < AEC_FFT_N; i += 1) {
+    const j = AEC_BITREV[i];
+    if (j > i) {
+      let tr = re[i]; re[i] = re[j]; re[j] = tr;
+      let ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  const sign = inverse ? -1 : 1;
+  for (let size = 2; size <= AEC_FFT_N; size <<= 1) {
+    const half = size >> 1;
+    const step = AEC_FFT_N / size;
+    for (let i = 0; i < AEC_FFT_N; i += size) {
+      for (let j = 0; j < half; j += 1) {
+        const tw = j * step;
+        const wr = AEC_COS[tw];
+        const wi = sign * AEC_SIN[tw];
+        const idx1 = i + j;
+        const idx2 = idx1 + half;
+        const tr = wr * re[idx2] - wi * im[idx2];
+        const ti = wr * im[idx2] + wi * re[idx2];
+        re[idx2] = re[idx1] - tr;
+        im[idx2] = im[idx1] - ti;
+        re[idx1] += tr;
+        im[idx1] += ti;
+      }
+    }
+  }
+  if (inverse) {
+    const invN = 1.0 / AEC_FFT_N;
+    for (let i = 0; i < AEC_FFT_N; i += 1) {
+      re[i] *= invN;
+      im[i] *= invN;
+    }
+  }
+}
 
 const LATENCY_PROFILES = {
   ultra_low: { prefillSamples: FRAME_SIZE * 2, maxQueuedSamples: FRAME_SIZE * 4, label: 'Ultra-Low (20 ms)' },
@@ -75,6 +160,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.noiseGateOn = false;
     this.gateThresholdDb = -60;
     this.gateThresholdLin = Math.pow(10, -60 / 20);
+    this.gateFloorDb = DEFAULT_GATE_FLOOR_DB;
+    this.gateFloorLin = Math.pow(10, DEFAULT_GATE_FLOOR_DB / 20);
     this.gateGain = 1.0;
     this.prevGateGain = 1.0;
     this.gateHangRemaining = 0;
@@ -97,7 +184,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.revSlowEnv = 0;
     this.revGain = 1.0;
 
-    // Zero-allocation 16 kHz WASAPI Loopback Reference AEC (cancels Discord, YouTube, and any Windows output)
+    // Zero-allocation 16 kHz Partitioned-Block FDAF (80 ms tail, bidirectional -80..+250 ms lag, AA LPF, divergence guard)
     this.loopbackAecOn = true;
     this.loopbackAecMode = 'balanced'; // 'off' | 'balanced' | 'aggressive'
     this.aecRefRing = new Float32Array(AEC_REF_SIZE);
@@ -106,24 +193,52 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecRefCount = 0;
     this.aecHist = new Float32Array(AEC_REF_SIZE);
     this.aecHistWrite = 0;
-    this.aecW = new Float32Array(AEC_TAPS);
-    this.aecX = new Float32Array(AEC_TAPS);
-    this.aecXWrite = 0;
-    this.aecFar16 = new Float32Array(AEC_FRAME_16K);
-    this.aecNear16 = new Float32Array(AEC_FRAME_16K);
-    this.aecYHat16 = new Float32Array(AEC_FRAME_16K);
-    this.aecPrevYHat = 0;
+    this.aecNearDelay48 = new Float32Array(AEC_NEAR_DELAY_SIZE);
+    this.aecNearDelayWrite = 0;
+    this.aecNearAlign48 = 0; // Dynamically engaged only if reference arrives late (negative lag)
+    this.aecTargetNearAlign48 = 0;
+    this.aecDelaySamples = 0;
+    this.aecSignedLagMs = 0;
+    this.aecBestLagCorr = 0;
     this.aecFarEnv = new Float32Array(AEC_ENV_LEN);
     this.aecNearEnv = new Float32Array(AEC_ENV_LEN);
     this.aecEnvWrite = 0;
     this.aecEnvFrames = 0;
-    this.aecDelaySamples = 0;
+    this.aecLagLocked = false;
+    this.aecFrameIdx = 0;
+    this.aecMissFrames = 0;
+    this.aecResHoldFrames = 0;
+    this.aecDivCount = 0;
+    // 4th-order Butterworth anti-aliasing LPF state @ 48 kHz
+    this.aaZ1a = 0; this.aaZ2a = 0;
+    this.aaZ1b = 0; this.aaZ2b = 0;
+    // Pre-allocated PBFDAF FFT buffers & circular partitions (zero GC in process())
+    this.aecFarBlock = new Float32Array(AEC_FFT_N);
+    this.aecFftRe = new Float32Array(AEC_FFT_N);
+    this.aecFftIm = new Float32Array(AEC_FFT_N);
+    this.aecYRe = new Float32Array(AEC_FFT_N);
+    this.aecYIm = new Float32Array(AEC_FFT_N);
+    this.aecERe = new Float32Array(AEC_FFT_N);
+    this.aecEIm = new Float32Array(AEC_FFT_N);
+    this.aecXRe = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecXIm = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecWRe = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecWIm = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecPow = new Float32Array(AEC_BINS);
+    this.aecPartHead = 0;
+    this.aecFar16 = new Float32Array(AEC_FRAME_16K);
+    this.aecNear16 = new Float32Array(AEC_FRAME_16K);
+    this.aecFarDel16 = new Float32Array(AEC_FRAME_16K);
+    this.aecYHat16 = new Float32Array(AEC_FRAME_16K);
+    this.aecAlignedDry48 = new Float32Array(FRAME_SIZE);
+    this.aecPrevYHat = 0;
     this.aecResGain = 1.0;
     this.aecLastRefRms = 0;
     this.aecDoubleTalk = false;
     this.lastAecCutDb = 0;
     this.aecActiveNow = false;
     this.aecLastFrameAt = -10;
+    this.aecEverReceived = false;
 
     // Live quality telemetry accumulators
     this.clipCount = 0;
@@ -208,6 +323,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.gateThresholdDb = Math.max(-75, Math.min(-18, procOpts.gateThresholdDb));
       this.gateThresholdLin = Math.pow(10, this.gateThresholdDb / 20);
     }
+    if (Number.isFinite(procOpts.gateFloorDb)) {
+      this.gateFloorDb = Math.max(-60, Math.min(-6, procOpts.gateFloorDb));
+      this.gateFloorLin = Math.pow(10, this.gateFloorDb / 20);
+    }
     if (typeof procOpts.dynamicDeEsserOn === 'boolean') this.dynamicDeEsserOn = procOpts.dynamicDeEsserOn;
     if (Number.isFinite(procOpts.dynamicDeEsserDb)) {
       this.dynamicDeEsserDb = Math.max(-12, Math.min(0, procOpts.dynamicDeEsserDb));
@@ -243,9 +362,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         const isInt16 = src instanceof Int16Array;
         const len = src.length | 0;
         if (len > 0) {
-          // Keep queue bounded so latency never grows unbounded (~120 ms max buffer)
-          if (this.aecRefCount > 1920) {
-            const drop = this.aecRefCount - 640;
+          // Keep queue bounded so WASAPI 20-50 ms burst jitter never drops frames (~300 ms max)
+          if (this.aecRefCount > 4800) {
+            const drop = this.aecRefCount - 2400;
             this.aecRefRead = (this.aecRefRead + drop) & AEC_REF_MASK;
             this.aecRefCount -= drop;
           }
@@ -261,6 +380,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
           this.aecRefCount += len;
           if (this.aecRefCount > AEC_REF_SIZE - 1) this.aecRefCount = AEC_REF_SIZE - 1;
           this.aecLastFrameAt = currentTime;
+          this.aecEverReceived = true;
         }
       } else if (msg.type === 'config') {
         if (typeof msg.enabled === 'boolean') this.enabled = msg.enabled;
@@ -289,6 +409,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         if (Number.isFinite(msg.gateThresholdDb)) {
           this.gateThresholdDb = Math.max(-75, Math.min(-18, msg.gateThresholdDb));
           this.gateThresholdLin = Math.pow(10, this.gateThresholdDb / 20);
+        }
+        if (Number.isFinite(msg.gateFloorDb)) {
+          this.gateFloorDb = Math.max(-60, Math.min(-6, msg.gateFloorDb));
+          this.gateFloorLin = Math.pow(10, this.gateFloorDb / 20);
         }
         if (typeof msg.dynamicDeEsserOn === 'boolean') {
           this.dynamicDeEsserOn = msg.dynamicDeEsserOn;
@@ -331,20 +455,38 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecRefCount = 0;
     this.aecHist.fill(0);
     this.aecHistWrite = 0;
-    this.aecW.fill(0);
-    this.aecX.fill(0);
-    this.aecXWrite = 0;
+    this.aecNearDelay48.fill(0);
+    this.aecNearDelayWrite = 0;
+    this.aecNearAlign48 = 0;
+    this.aecTargetNearAlign48 = 0;
+    this.aecFarBlock.fill(0);
+    this.aecXRe.fill(0);
+    this.aecXIm.fill(0);
+    this.aecWRe.fill(0);
+    this.aecWIm.fill(0);
+    this.aecPow.fill(AEC_PWR_EPS);
+    this.aecPartHead = 0;
     this.aecFarEnv.fill(0);
     this.aecNearEnv.fill(0);
     this.aecEnvWrite = 0;
     this.aecEnvFrames = 0;
     this.aecDelaySamples = 0;
+    this.aecSignedLagMs = 0;
+    this.aecBestLagCorr = 0;
+    this.aecLagLocked = false;
+    this.aecFrameIdx = 0;
+    this.aecMissFrames = 0;
+    this.aecResHoldFrames = 0;
+    this.aecDivCount = 0;
+    this.aaZ1a = 0; this.aaZ2a = 0;
+    this.aaZ1b = 0; this.aaZ2b = 0;
     this.aecResGain = 1.0;
     this.aecPrevYHat = 0;
     this.aecLastRefRms = 0;
     this.aecDoubleTalk = false;
     this.lastAecCutDb = 0;
     this.aecActiveNow = false;
+    this.aecEverReceived = false;
   }
 
   _resetQueues() {
@@ -505,17 +647,16 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.inRead = rd;
     this.inCount -= FRAME_SIZE;
 
-    // Stage 0: Zero-allocation 16 kHz WASAPI Loopback Reference AEC (cancels Discord, YouTube & any output device)
-    const aecFeedFresh = this.loopbackAecOn
-      && this.loopbackAecMode !== 'off'
-      && this.aecRefCount >= AEC_FRAME_16K;
-    if (aecFeedFresh) {
+    // Stage 0: Zero-allocation 16 kHz Partitioned-Block FDAF Loopback AEC (cancels Discord, YouTube & any output)
+    const aecEnabled = this.loopbackAecOn && this.loopbackAecMode !== 'off';
+    if (aecEnabled && (this.aecRefCount >= AEC_FRAME_16K || this.aecEverReceived)) {
       this._runLoopbackAec(dryFrame, f32, inIdx);
-      this.aecActiveNow = true;
     } else {
       this.aecActiveNow = false;
       this.aecDoubleTalk = false;
-      this.aecResGain += (1.0 - this.aecResGain) * 0.25;
+      this.aecMissFrames = 0;
+      this.aecResHoldFrames = 0;
+      this.aecResGain += (1.0 - this.aecResGain) * 0.15;
       this.lastAecCutDb = 0;
     }
 
@@ -568,8 +709,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       } else if (this.gateHangRemaining > 0) {
         this.gateHangRemaining -= 1;
       }
-      const gateTarget = (openNow || this.gateHangRemaining > 0) ? 1.0 : GATE_CLOSED_FLOOR;
-      const gateCoeff = gateTarget > this.gateGain ? 0.85 : 0.08; // fast open, gentle release
+      const gateTarget = (openNow || this.gateHangRemaining > 0) ? 1.0 : this.gateFloorLin;
+      const relCoeff = this.gateFloorDb <= -40 ? 0.05 : (this.gateFloorDb <= -26 ? 0.065 : 0.085);
+      const gateCoeff = gateTarget > this.gateGain ? 0.90 : relCoeff; // fast open, smooth release
       this.gateGain += (gateTarget - this.gateGain) * gateCoeff;
     } else {
       this.gateGain = 1.0;
@@ -757,79 +899,158 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
   }
 
   /**
-   * Zero-allocation 16 kHz delay-aligned NLMS Echo Canceller + Double-Talk Detector +
-   * Far-End-Gated Residual Echo Suppressor. Subtracts Discord, YouTube, and game bleed
-   * from `dryFrame` and updates `f32[inIdx..inIdx+479]` BEFORE RNNoise WASM executes.
+   * Zero-allocation 16 kHz Partitioned-Block Frequency-Domain Adaptive Filter (PBFDAF, 80 ms tail)
+   * with 4th-order Butterworth anti-aliasing LPF, bidirectional delay search (-80..+250 ms),
+   * coherence-based residual echo suppression, divergence safety guard, and 160 ms burst-jitter hold.
    */
   _runLoopbackAec(dryFrame, f32, inIdx) {
     const far16 = this.aecFar16;
     const near16 = this.aecNear16;
+    const farDel16 = this.aecFarDel16;
     const yHat16 = this.aecYHat16;
     const refRing = this.aecRefRing;
     const hist = this.aecHist;
-    const w = this.aecW;
-    const x = this.aecX;
+    const ndBuf = this.aecNearDelay48;
+    const alignedDry = this.aecAlignedDry48;
 
-    let rr = this.aecRefRead;
-    let hw = this.aecHistWrite;
+    // 1. Always push live 48 kHz dry frame into the shared-timeline alignment ring
+    let ndw = this.aecNearDelayWrite;
+    for (let i = 0; i < FRAME_SIZE; i += 1) {
+      ndBuf[ndw] = dryFrame[i];
+      ndw = (ndw + 1) & AEC_NEAR_DELAY_MASK;
+    }
+    this.aecNearDelayWrite = ndw;
+
+    // Read current causal mic frame (0 ms normally; <= 80 ms only when negative lag detected)
+    const align48 = this.aecNearAlign48;
+    const ndReadStart = (ndw - FRAME_SIZE - align48 + AEC_NEAR_DELAY_SIZE) & AEC_NEAR_DELAY_MASK;
+    for (let i = 0; i < FRAME_SIZE; i += 1) {
+      alignedDry[i] = ndBuf[(ndReadStart + i) & AEC_NEAR_DELAY_MASK];
+    }
+
+    // 2. Pull 16 kHz loopback reference frame (hold cleanly without dropping active state on burst jitter!)
+    const hasRef = this.aecRefCount >= AEC_FRAME_16K;
     let farSq = 0;
+    let hw = this.aecHistWrite;
+    if (hasRef) {
+      this.aecMissFrames = 0;
+      this.aecActiveNow = true;
+      let rr = this.aecRefRead;
+      for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+        const fS = refRing[rr];
+        rr = (rr + 1) & AEC_REF_MASK;
+        far16[k] = fS;
+        hist[hw] = fS;
+        hw = (hw + 1) & AEC_REF_MASK;
+        farSq += fS * fS;
+      }
+      this.aecRefRead = rr;
+      this.aecRefCount -= AEC_FRAME_16K;
+      this.aecHistWrite = hw;
+    } else {
+      this.aecMissFrames += 1;
+      for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+        far16[k] = 0;
+        hist[hw] = 0;
+        hw = (hw + 1) & AEC_REF_MASK;
+      }
+      this.aecHistWrite = hw;
+      if (this.aecMissFrames > AEC_MISS_HOLD_FRAMES) {
+        this.aecActiveNow = false;
+        this.aecDoubleTalk = false;
+        this.aecResGain += (1.0 - this.aecResGain) * 0.12;
+        this.lastAecCutDb = 0;
+        for (let i = 0; i < FRAME_SIZE; i += 1) {
+          dryFrame[i] = alignedDry[i];
+          f32[inIdx + i] = alignedDry[i] * SCALE_TO_INT16;
+        }
+        return;
+      }
+    }
+
+    // 3. 4th-order Butterworth anti-aliasing LPF @ 6.8 kHz on 48 kHz mic before 3:1 decimation to 16 kHz
+    let z1a = this.aaZ1a; let z2a = this.aaZ2a;
+    let z1b = this.aaZ1b; let z2b = this.aaZ2b;
     let nearSq = 0;
     for (let k = 0; k < AEC_FRAME_16K; k += 1) {
-      const fS = refRing[rr];
-      rr = (rr + 1) & AEC_REF_MASK;
-      far16[k] = fS;
-      hist[hw] = fS;
-      hw = (hw + 1) & AEC_REF_MASK;
       const b = k * 3;
-      const nS = (dryFrame[b] + dryFrame[b + 1] + dryFrame[b + 2]) * (1.0 / 3.0);
+      let acc = 0;
+      for (let s = 0; s < 3; s += 1) {
+        const x0 = alignedDry[b + s];
+        const y1 = AA_LPF1.b0 * x0 + z1a;
+        z1a = AA_LPF1.b1 * x0 - AA_LPF1.a1 * y1 + z2a;
+        z2a = AA_LPF1.b2 * x0 - AA_LPF1.a2 * y1;
+        const y2 = AA_LPF2.b0 * y1 + z1b;
+        z1b = AA_LPF2.b1 * y1 - AA_LPF2.a1 * y2 + z2b;
+        z2b = AA_LPF2.b2 * y1 - AA_LPF2.a2 * y2;
+        acc += y2;
+      }
+      const nS = acc * (1.0 / 3.0);
       near16[k] = nS;
-      farSq += fS * fS;
       nearSq += nS * nS;
     }
-    this.aecRefRead = rr;
-    this.aecRefCount -= AEC_FRAME_16K;
-    this.aecHistWrite = hw;
+    this.aaZ1a = z1a; this.aaZ2a = z2a;
+    this.aaZ1b = z1b; this.aaZ2b = z2b;
 
     const farRms = Math.sqrt(farSq / AEC_FRAME_16K);
     const nearRms = Math.sqrt(nearSq / AEC_FRAME_16K);
-    this.aecLastRefRms = farRms;
+    if (hasRef) this.aecLastRefRms = farRms;
 
-    // Record 4 coarse envelope bins (2.5 ms each) per 10 ms frame for bulk delay tracking
-    const fEnv = this.aecFarEnv;
-    const nEnv = this.aecNearEnv;
-    let ew = this.aecEnvWrite;
-    for (let seg = 0; seg < 4; seg += 1) {
-      let fe = 0;
-      let ne = 0;
-      const base = seg * 40;
-      for (let j = 0; j < 40; j += 1) {
-        const fv = far16[base + j];
-        const nv = near16[base + j];
-        fe += fv < 0 ? -fv : fv;
-        ne += nv < 0 ? -nv : nv;
+    // 4. Shared-timeline envelope tracker (4 bins * 2.5 ms per 10 ms frame) + bidirectional lag search (-80..+250 ms)
+    // Only record & search when reference frame is present so WASAPI 50 ms burst gaps never poison lag correlation!
+    if (hasRef) {
+      const fEnv = this.aecFarEnv;
+      const nEnv = this.aecNearEnv;
+      let ew = this.aecEnvWrite;
+      for (let seg = 0; seg < 4; seg += 1) {
+        let fe = 0;
+        let ne = 0;
+        const base = seg * 40;
+        for (let j = 0; j < 40; j += 1) {
+          const fv = far16[base + j];
+          const nv = near16[base + j];
+          fe += fv < 0 ? -fv : fv;
+          ne += nv < 0 ? -nv : nv;
+        }
+        fEnv[ew] = fe * 0.025;
+        nEnv[ew] = ne * 0.025;
+        ew = (ew + 1) & AEC_ENV_MASK;
       }
-      fEnv[ew] = fe * 0.025;
-      nEnv[ew] = ne * 0.025;
-      ew = (ew + 1) & AEC_ENV_MASK;
+      this.aecEnvWrite = ew;
+      this.aecEnvFrames += 1;
     }
-    this.aecEnvWrite = ew;
-    this.aecEnvFrames += 1;
 
-    // Estimate bulk acoustic/USB delay (0..160 ms) every ~200 ms strictly while far-end is active
-    if (farRms >= 0.004 && this.aecEnvFrames >= 20) {
+    const needFastLock = !this.aecLagLocked && this.aecEnvFrames >= 10;
+    if (hasRef && farRms >= 0.0025 && (needFastLock || this.aecEnvFrames >= 20)) {
       this.aecEnvFrames = 0;
       let bestLag = 0;
       let bestCorr = 0;
-      const win = 48; // 120 ms correlation window
-      for (let lag = 0; lag <= AEC_MAX_DELAY_BINS; lag += 1) {
+      const win = 56; // 140 ms envelope window (true zero-mean Pearson correlation — immune to steady hum/tones!)
+      const ewCur = this.aecEnvWrite;
+      for (let lag = -AEC_MAX_NEG_LAG_BINS; lag <= AEC_MAX_POS_LAG_BINS; lag += 1) {
+        let sumF = 0;
+        let sumN = 0;
+        let cnt = 0;
+        for (let m = 0; m < win; m += 1) {
+          if (lag < 0 && m < -lag) continue;
+          const nIdx = (ewCur - 1 - m + AEC_ENV_LEN) & AEC_ENV_MASK;
+          const fIdx = (nIdx - lag + AEC_ENV_LEN) & AEC_ENV_MASK;
+          sumF += this.aecFarEnv[fIdx];
+          sumN += this.aecNearEnv[nIdx];
+          cnt += 1;
+        }
+        if (cnt < 20) continue;
+        const meanF = sumF / cnt;
+        const meanN = sumN / cnt;
         let dot = 0;
         let ef = 0;
         let en = 0;
         for (let m = 0; m < win; m += 1) {
-          const nIdx = (ew - 1 - m + AEC_ENV_LEN) & AEC_ENV_MASK;
+          if (lag < 0 && m < -lag) continue;
+          const nIdx = (ewCur - 1 - m + AEC_ENV_LEN) & AEC_ENV_MASK;
           const fIdx = (nIdx - lag + AEC_ENV_LEN) & AEC_ENV_MASK;
-          const fv = fEnv[fIdx];
-          const nv = nEnv[nIdx];
+          const fv = this.aecFarEnv[fIdx] - meanF;
+          const nv = this.aecNearEnv[nIdx] - meanN;
           dot += fv * nv;
           ef += fv * fv;
           en += nv * nv;
@@ -840,85 +1061,295 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
           bestLag = lag;
         }
       }
-      if (bestCorr >= 0.35) {
-        this.aecDelaySamples = bestLag * 40;
+      this.aecBestLagCorr = bestCorr;
+      if (bestCorr >= 0.34) {
+        this.aecLagLocked = true;
+        // Total physical lag accounts for any near-end alignment currently applied
+        const curAlignBins = Math.round(this.aecNearAlign48 / 120);
+        const rawLagBins = bestLag - curAlignBins;
+        if (rawLagBins >= 0) {
+          const nextDelay = Math.min(AEC_MAX_POS_LAG_BINS * 40, rawLagBins * 40);
+          if (Math.abs(nextDelay - this.aecDelaySamples) > 80 || this.aecNearAlign48 !== 0) {
+            this.aecDelaySamples = nextDelay;
+            this.aecTargetNearAlign48 = 0;
+            this.aecNearAlign48 = 0;
+            this.aecWRe.fill(0);
+            this.aecWIm.fill(0);
+            this.aecDivCount = 0;
+          }
+          this.aecSignedLagMs = Math.round(rawLagBins * 2.5 * 10) / 10;
+        } else {
+          // Reference arrived after mic! Hold causal alignment buffer so echo aligns inside 80 ms FIR.
+          const negMs = -rawLagBins * 2.5;
+          const needAlign48 = Math.min(3840, Math.max(480, Math.round((negMs + 5) * 48)));
+          if (Math.abs(needAlign48 - this.aecNearAlign48) > 240) {
+            this.aecTargetNearAlign48 = needAlign48;
+            this.aecNearAlign48 = needAlign48;
+            this.aecDelaySamples = 0;
+            this.aecWRe.fill(0);
+            this.aecWIm.fill(0);
+            this.aecDivCount = 0;
+          }
+          this.aecSignedLagMs = Math.round(-negMs * 10) / 10;
+        }
       }
     }
 
-    // Fast idle bypass when Windows output is silent (0% wasted MACs!)
-    if (farRms < 0.0008) {
+    // Idle bypass when Windows output is silent (still honors brief residual hold!)
+    if (!hasRef && this.aecMissFrames > 0) {
+      // During brief WASAPI burst starvation, hold existing residual gain cleanly without collapsing to 1.0
+      const holdGain = this.aecResGain;
+      let outSq = 0;
+      for (let i = 0; i < FRAME_SIZE; i += 1) {
+        const cleaned = alignedDry[i] * holdGain;
+        dryFrame[i] = cleaned;
+        f32[inIdx + i] = cleaned * SCALE_TO_INT16;
+        outSq += cleaned * cleaned;
+      }
+      const outRms = Math.sqrt(outSq / FRAME_SIZE);
+      if (nearRms > 0.0005) {
+        this.lastAecCutDb = Math.round(Math.max(-45, Math.min(0, 20 * Math.log10(Math.max(0.00001, outRms) / nearRms))) * 10) / 10;
+      }
+      return;
+    }
+
+    if (farRms < 0.0008 && this.aecResHoldFrames <= 0) {
       this.aecDoubleTalk = false;
-      this.aecResGain += (1.0 - this.aecResGain) * 0.25;
+      this.aecResGain += (1.0 - this.aecResGain) * 0.20;
       this.lastAecCutDb = 0;
+      for (let i = 0; i < FRAME_SIZE; i += 1) {
+        dryFrame[i] = alignedDry[i];
+        f32[inIdx + i] = alignedDry[i] * SCALE_TO_INT16;
+      }
       return;
     }
 
     const isAggressive = this.loopbackAecMode === 'aggressive';
-    const mu = isAggressive ? 0.36 : 0.24;
     const resFloor = isAggressive ? AEC_RES_FLOOR_AGGRESSIVE : AEC_RES_FLOOR_BALANCED;
-    const histReadBase = (hw - AEC_FRAME_16K - this.aecDelaySamples + AEC_REF_SIZE) & AEC_REF_MASK;
+    const muBase = isAggressive ? 0.34 : 0.24;
 
-    // Run 256-tap circular NLMS across the 160-sample (10 ms) frame
-    let xw = this.aecXWrite;
+    // 5. Read delay-aligned far-end frame and run PBFDAF (N=512, M=160, P=8 -> 80 ms adaptive tail!)
+    const histReadBase = (hw - AEC_FRAME_16K - this.aecDelaySamples + AEC_REF_SIZE) & AEC_REF_MASK;
+    let dotFarNear = 0;
+    let farDelSq = 0;
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      const fd = hist[(histReadBase + k) & AEC_REF_MASK];
+      farDel16[k] = fd;
+      dotFarNear += fd * near16[k];
+      farDelSq += fd * fd;
+    }
+    const farDelRms = Math.sqrt(farDelSq / AEC_FRAME_16K);
+    const farNearCorr = Math.abs(dotFarNear) / Math.sqrt(Math.max(1e-10, farDelSq * nearSq));
+
+    // Slide 512-sample overlap-save far-end block left by 160 samples
+    const fBlk = this.aecFarBlock;
+    fBlk.copyWithin(0, AEC_FRAME_16K);
+    fBlk.set(farDel16, AEC_OS_OFF);
+
+    const fftRe = this.aecFftRe;
+    const fftIm = this.aecFftIm;
+    fftRe.set(fBlk);
+    fftIm.fill(0);
+    aecFft512(fftRe, fftIm, false);
+
+    // Store spectrum in current circular partition slot
+    const pHead = this.aecPartHead;
+    const xReAll = this.aecXRe;
+    const xImAll = this.aecXIm;
+    const wReAll = this.aecWRe;
+    const wImAll = this.aecWIm;
+    const headOff = pHead * AEC_BINS;
+    for (let k = 0; k < AEC_BINS; k += 1) {
+      xReAll[headOff + k] = fftRe[k];
+      xImAll[headOff + k] = fftIm[k];
+    }
+
+    // Frequency-domain filter output Y = sum_{p=0..P-1} X[pHead - p] * W[p]
+    const yRe = this.aecYRe;
+    const yIm = this.aecYIm;
+    yRe.fill(0);
+    yIm.fill(0);
+    for (let p = 0; p < AEC_PARTS; p += 1) {
+      let slot = pHead - p;
+      if (slot < 0) slot += AEC_PARTS;
+      const xOff = slot * AEC_BINS;
+      const wOff = p * AEC_BINS;
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        const xr = xReAll[xOff + k];
+        const xi = xImAll[xOff + k];
+        const wr = wReAll[wOff + k];
+        const wi = wImAll[wOff + k];
+        yRe[k] += xr * wr - xi * wi;
+        yIm[k] += xr * wi + xi * wr;
+      }
+    }
+    // Mirror conjugate symmetry for strictly real IFFT
+    for (let k = 1; k < AEC_FFT_N >> 1; k += 1) {
+      yRe[AEC_FFT_N - k] = yRe[k];
+      yIm[AEC_FFT_N - k] = -yIm[k];
+    }
+    aecFft512(yRe, yIm, true);
+
+    // Error signal e = near - yHat (exact overlap-save tail [352..511])
     let errSq = 0;
     let ySq = 0;
     let dotNearErr = 0;
-    const allowAdapt = !(nearRms > farRms * (isAggressive ? 2.8 : 2.1));
+    let dotErrFar = 0;
     for (let k = 0; k < AEC_FRAME_16K; k += 1) {
-      const fDel = hist[(histReadBase + k) & AEC_REF_MASK];
-      x[xw] = fDel;
-      let y = 0;
-      let p = AEC_NORM_EPS;
-      let xr = xw;
-      for (let t = 0; t < AEC_TAPS; t += 1) {
-        const xv = x[xr];
-        y += w[t] * xv;
-        p += xv * xv;
-        xr = xr === 0 ? AEC_TAPS - 1 : xr - 1;
-      }
-      let err = near16[k] - y;
-      if (!Number.isFinite(err) || !Number.isFinite(y)) {
-        w.fill(0);
-        y = 0;
-        err = near16[k];
-      }
+      let y = yRe[AEC_OS_OFF + k];
+      if (!Number.isFinite(y)) y = 0;
       yHat16[k] = y;
+      const err = near16[k] - y;
       ySq += y * y;
       errSq += err * err;
       dotNearErr += near16[k] * err;
-      if (allowAdapt) {
-        const step = (mu * err) / p;
-        xr = xw;
-        for (let t = 0; t < AEC_TAPS; t += 1) {
-          let wt = w[t] * AEC_LEAK + step * x[xr];
-          if (wt > 4.0) wt = 4.0;
-          else if (wt < -4.0) wt = -4.0;
-          w[t] = wt;
-          xr = xr === 0 ? AEC_TAPS - 1 : xr - 1;
+      dotErrFar += err * farDel16[k];
+    }
+
+    let errRms = Math.sqrt(errSq / AEC_FRAME_16K);
+    const yRms = Math.sqrt(ySq / AEC_FRAME_16K);
+
+    // 6. Divergence safety guard: NEVER allow AEC to amplify echo above input!
+    let diverged = false;
+    if (farDelRms >= 0.002 && errRms > nearRms * 1.15 && nearRms > 0.0005) {
+      diverged = true;
+      this.aecDivCount += 1;
+      yHat16.fill(0);
+      errRms = nearRms;
+      errSq = nearSq;
+      dotNearErr = nearSq;
+      dotErrFar = dotFarNear;
+      if (this.aecDivCount >= 2) {
+        const shrink = this.aecDivCount >= 4 ? 0 : 0.5;
+        for (let i = 0; i < wReAll.length; i += 1) {
+          wReAll[i] *= shrink;
+          wImAll[i] *= shrink;
+        }
+        if (this.aecDivCount >= 4) {
+          this.aecDivCount = 0;
+          this.aecLagLocked = false;
+          this.aecEnvFrames = 20; // re-run bidirectional lag search immediately
         }
       }
-      xw += 1;
-      if (xw >= AEC_TAPS) xw = 0;
+    } else if (this.aecDivCount > 0) {
+      this.aecDivCount -= 1;
     }
-    this.aecXWrite = xw;
 
-    const errRms = Math.sqrt(errSq / AEC_FRAME_16K);
-    const yRms = Math.sqrt(ySq / AEC_FRAME_16K);
-    // Double-talk detector using true ERLE + residual correlation (never crushes user voice even during loud YouTube/Discord!)
-    const erleRatio = errRms / (nearRms + 1e-6);
+    // 7. Coherence + ERLE double-talk detection (never snaps open to 0 dB on unconverged YouTube/Discord bleed!)
+    const erle = 1.0 - Math.min(1.0, errSq / Math.max(1e-10, nearSq));
     const corrNearErr = dotNearErr / Math.sqrt(Math.max(1e-10, nearSq * errSq));
-    const echoOnly = farRms >= 0.002 && (
-      erleRatio <= (isAggressive ? 0.62 : 0.50)
-      || (yRms <= 0.001 && nearRms <= farRms * 0.45) // initial unconverged weak bleed only
+    const corrErrFar = Math.abs(dotErrFar) / Math.sqrt(Math.max(1e-10, errSq * farDelSq));
+    const farActive = farDelRms >= 0.002 || farRms >= 0.002;
+    const isGenuineDoubleTalk = nearRms >= 0.004
+      && nearRms > Math.max(farDelRms, farRms) * (isAggressive ? 0.65 : 0.50)
+      && corrNearErr > 0.68
+      && corrErrFar < 0.35
+      && (erle < 0.45 || errRms > yRms * 1.15);
+
+    const echoLikely = farActive && !isGenuineDoubleTalk && (
+      erle >= 0.30
+      || farNearCorr >= 0.30
+      || corrErrFar >= 0.30
+      || this.aecBestLagCorr >= 0.40
+      || nearRms <= Math.max(farDelRms, farRms) * (isAggressive ? 1.15 : 0.85)
     );
-    this.aecDoubleTalk = !echoOnly && nearRms >= 0.004 && (erleRatio > 0.60 || corrNearErr > 0.65);
-    const resTarget = echoOnly ? resFloor : 1.0;
-    const resCoeff = resTarget < this.aecResGain ? 0.35 : 0.65; // fast open on double-talk so first syllable isn't clipped!
+
+    if (echoLikely) {
+      this.aecResHoldFrames = AEC_RES_HOLD_FRAMES;
+    } else if (this.aecResHoldFrames > 0) {
+      this.aecResHoldFrames = isGenuineDoubleTalk ? 0 : this.aecResHoldFrames - 1;
+    }
+
+    this.aecDoubleTalk = isGenuineDoubleTalk;
+    let resTarget = 1.0;
+    if (isGenuineDoubleTalk) {
+      resTarget = 1.0;
+    } else if (echoLikely || this.aecResHoldFrames > 0) {
+      // Scale smoothly toward deep floor based on echo dominance & convergence
+      resTarget = resFloor;
+    } else if (farActive && yRms > 0.0005 && erle > 0.15) {
+      resTarget = Math.max(resFloor, 1.0 - erle * 1.4);
+    }
+
+    // 8. Per-bin power-normalized PBFDAF weight update + round-robin gradient constraint
+    const pow = this.aecPow;
+    const allowAdapt = !diverged && farDelRms >= 0.0015 && !isGenuineDoubleTalk;
+    if (allowAdapt) {
+      const eRe = this.aecERe;
+      const eIm = this.aecEIm;
+      eRe.fill(0);
+      eIm.fill(0);
+      for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+        eRe[AEC_OS_OFF + k] = near16[k] - yHat16[k];
+      }
+      aecFft512(eRe, eIm, false);
+
+      // Update per-bin smoothed power estimate across all partitions
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        let pSum = 0;
+        for (let p = 0; p < AEC_PARTS; p += 1) {
+          const idx = p * AEC_BINS + k;
+          pSum += xReAll[idx] * xReAll[idx] + xImAll[idx] * xImAll[idx];
+        }
+        pow[k] = pow[k] * 0.85 + pSum * 0.15;
+      }
+
+      const muScale = muBase / AEC_PARTS;
+      for (let p = 0; p < AEC_PARTS; p += 1) {
+        let slot = pHead - p;
+        if (slot < 0) slot += AEC_PARTS;
+        const xOff = slot * AEC_BINS;
+        const wOff = p * AEC_BINS;
+        for (let k = 0; k < AEC_BINS; k += 1) {
+          const denom = pow[k] + AEC_PWR_EPS;
+          const step = muScale / denom;
+          const xr = xReAll[xOff + k];
+          const xi = xImAll[xOff + k];
+          const er = eRe[k];
+          const ei = eIm[k];
+          // conj(X) * E
+          const gr = xr * er + xi * ei;
+          const gi = xr * ei - xi * er;
+          let wr = wReAll[wOff + k] * AEC_LEAK + step * gr;
+          let wi = wImAll[wOff + k] * AEC_LEAK + step * gi;
+          if (wr > 8.0) wr = 8.0; else if (wr < -8.0) wr = -8.0;
+          if (wi > 8.0) wi = 8.0; else if (wi < -8.0) wi = -8.0;
+          wReAll[wOff + k] = wr;
+          wImAll[wOff + k] = wi;
+        }
+      }
+
+      // Constrain 1 partition per frame (round-robin) to keep exact 160-tap linear impulse per partition
+      const cPart = this.aecFrameIdx % AEC_PARTS;
+      const cOff = cPart * AEC_BINS;
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        fftRe[k] = wReAll[cOff + k];
+        fftIm[k] = wImAll[cOff + k];
+      }
+      for (let k = 1; k < AEC_FFT_N >> 1; k += 1) {
+        fftRe[AEC_FFT_N - k] = fftRe[k];
+        fftIm[AEC_FFT_N - k] = -fftIm[k];
+      }
+      aecFft512(fftRe, fftIm, true);
+      for (let i = AEC_FRAME_16K; i < AEC_FFT_N; i += 1) fftRe[i] = 0;
+      fftIm.fill(0);
+      aecFft512(fftRe, fftIm, false);
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        wReAll[cOff + k] = fftRe[k];
+        wImAll[cOff + k] = fftIm[k];
+      }
+    }
+
+    this.aecPartHead = (pHead + 1) % AEC_PARTS;
+    this.aecFrameIdx += 1;
+
+    // 9. Smooth residual echo gain (fast open on double-talk so first syllable is never clipped!)
+    const resCoeff = resTarget < this.aecResGain ? 0.35 : (isGenuineDoubleTalk ? 0.72 : 0.25);
     const resStart = this.aecResGain;
     this.aecResGain += (resTarget - this.aecResGain) * resCoeff;
     const resStep = (this.aecResGain - resStart) / FRAME_SIZE;
 
-    // Upsample adaptive echo estimate back to 48 kHz and subtract from full-bandwidth dryFrame
+    // Upsample echo estimate to 48 kHz and subtract from aligned full-bandwidth dryFrame
     let curRes = resStart;
     let prevY = this.aecPrevYHat;
     let outSq = 0;
@@ -929,7 +1360,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       for (let s = 0; s < 3; s += 1) {
         const idx = base + s;
         const y48 = prevY + dY * (s + 1);
-        let cleaned = (dryFrame[idx] - y48) * curRes;
+        let cleaned = (alignedDry[idx] - y48) * curRes;
         if (!Number.isFinite(cleaned)) cleaned = 0;
         dryFrame[idx] = cleaned;
         f32[inIdx + idx] = cleaned * SCALE_TO_INT16;
@@ -941,7 +1372,7 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecPrevYHat = prevY;
     const outRms = Math.sqrt(outSq / FRAME_SIZE);
     if (nearRms > 0.0005) {
-      this.lastAecCutDb = Math.round(Math.max(-45, Math.min(6, 20 * Math.log10(Math.max(0.00001, outRms) / nearRms))) * 10) / 10;
+      this.lastAecCutDb = Math.round(Math.max(-45, Math.min(0, 20 * Math.log10(Math.max(0.00001, outRms) / nearRms))) * 10) / 10;
     } else {
       this.lastAecCutDb = 0;
     }
@@ -1190,8 +1621,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         aecActive: this.aecActiveNow,
         aecRefDb,
         aecEchoCutDb: this.lastAecCutDb,
-        aecDelayMs: Math.round((this.aecDelaySamples / 16) * 10) / 10,
+        aecDelayMs: this.aecSignedLagMs || Math.round((this.aecDelaySamples / 16) * 10) / 10,
         aecDoubleTalk: this.aecDoubleTalk,
+        aecLagLocked: this.aecLagLocked,
         toneMatchPct: this.lastToneScore,
         activeMixPct: Math.round(this.smoothedMix * 100),
         peakDbfs,

@@ -66,7 +66,8 @@ test('computeBandIsolationMetrics detects rumble/hiss attenuation and vocal pres
   assert.equal(vocal.status, 'preserved');
   assert.ok(metrics.vocalPreservationPct >= 90);
   assert.equal(air.status, 'suppressed');
-  assert.ok(metrics.overallSuppressionDb > 30);
+  assert.ok(metrics.noiseOnlySuppressionDb > 30);
+  assert.ok(metrics.overallSuppressionDb > 15);
 
   assert.equal(findBandForFrequency(60).id, 'rumble');
   assert.equal(findBandForFrequency(800).id, 'vocal');

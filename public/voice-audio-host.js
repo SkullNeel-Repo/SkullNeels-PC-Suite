@@ -56,6 +56,8 @@
   let monitorNote = '';
   let activeMonitorSinkId = '';
   let activeMonitorLabel = '';
+  let lastTrackConstraintsKey = '';
+  let constraintRestartInFlight = false;
   let humTicks = 0;
   const humHits = { 50: 0, 60: 0, 120: 0 };
   const humMisses = { 50: 0, 60: 0, 120: 0 };
@@ -126,10 +128,47 @@
     }
   }
 
+  async function syncLiveTrackConstraints() {
+    if (!stream || constraintRestartInFlight) return;
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== 'live') return;
+    const wantNs = Boolean(currentCfg?.webrtcNs);
+    const wantEc = Boolean(currentCfg?.echoCancel);
+    const wantAgc = Boolean(currentCfg?.autoGain);
+    const nextKey = `${wantNs ? 1 : 0}:${wantEc ? 1 : 0}:${wantAgc ? 1 : 0}`;
+    if (!lastTrackConstraintsKey || lastTrackConstraintsKey === nextKey) {
+      lastTrackConstraintsKey = nextKey;
+      return;
+    }
+    lastTrackConstraintsKey = nextKey;
+    try {
+      if (typeof track.applyConstraints === 'function') {
+        await track.applyConstraints({
+          noiseSuppression: wantNs,
+          echoCancellation: wantEc,
+          autoGainControl: wantAgc
+        });
+        const applied = typeof track.getSettings === 'function' ? track.getSettings() : null;
+        const ecOk = !applied || typeof applied.echoCancellation !== 'boolean' || applied.echoCancellation === wantEc;
+        const nsOk = !applied || typeof applied.noiseSuppression !== 'boolean' || applied.noiseSuppression === wantNs;
+        const agcOk = !applied || typeof applied.autoGainControl !== 'boolean' || applied.autoGainControl === wantAgc;
+        if (ecOk && nsOk && agcOk) return;
+      }
+    } catch {}
+    // Fallback: driver rejected live applyConstraints — seamlessly re-open track with new constraints
+    constraintRestartInFlight = true;
+    try {
+      await startSession({ ...currentCfg });
+    } finally {
+      constraintRestartInFlight = false;
+    }
+  }
+
   function applyConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
     currentCfg = { ...(currentCfg || {}), ...cfg };
     if (!ctx) return;
+    void syncLiveTrackConstraints();
     const t = ctx.currentTime;
     const bypass = Boolean(currentCfg.bypassAll);
     const hasWorklet = Boolean(rnnoiseNode);
@@ -166,6 +205,7 @@
           autoLevelOn: Boolean(currentCfg.autoLevelOn && Math.abs(currentCfg.inputGainDb || 0) < 0.5),
           noiseGateOn: Boolean(currentCfg.noiseGateOn),
           gateThresholdDb: currentCfg.gateThresholdDb ?? -52,
+          gateFloorDb: currentCfg.gateFloorDb ?? -16,
           dynamicDeEsserOn: Boolean(currentCfg.dynamicDeEsserOn),
           dynamicDeEsserDb: currentCfg.dynamicDeEsserDb ?? -4.5,
           plosiveGuardOn: currentCfg.plosiveGuardOn !== false,
@@ -293,21 +333,21 @@
     }
     if (specTimer) return;
     const binCount = rawAnalyser.frequencyBinCount; // Full 1024 bins @ 2048 FFT (~23.4 Hz resolution @ 48 kHz)
-    const rawBins = new Uint8Array(binCount);
-    const cleanBins = new Uint8Array(binCount);
+    const rawFloatBins = new Float32Array(binCount);
+    const cleanFloatBins = new Float32Array(binCount);
     specTimer = setInterval(() => {
       if (!wantMeters || !wantSpectrogram || !ctx || !rawAnalyser || !cleanAnalyser) {
         stopSpectrogramFeed();
         return;
       }
-      rawAnalyser.getByteFrequencyData(rawBins);
-      cleanAnalyser.getByteFrequencyData(cleanBins);
+      rawAnalyser.getFloatFrequencyData(rawFloatBins);
+      cleanAnalyser.getFloatFrequencyData(cleanFloatBins);
       send({
         type: 'spectrogram',
         sampleRate: ctx.sampleRate,
         bypassAll: Boolean(currentCfg?.bypassAll),
-        rawBins: rawBins.slice(0),
-        cleanBins: cleanBins.slice(0)
+        rawFloatBins: rawFloatBins.slice(0),
+        cleanFloatBins: cleanFloatBins.slice(0)
       });
     }, 66); // ~15 Hz strictly while tab is visible & open (0% in tray!)
   }
@@ -425,6 +465,7 @@
     activeBridgeSinkId = '';
     activeMonitorSinkId = '';
     activeMonitorLabel = '';
+    lastTrackConstraintsKey = '';
     monitorStatus = 'idle';
     monitorNote = '';
     workletStats = null;
@@ -465,6 +506,7 @@
       const track = stream.getAudioTracks()[0];
       const trackRateHz = Number(track?.getSettings?.()?.sampleRate) || null;
       const trackLabel = track?.label || '';
+      lastTrackConstraintsKey = `${currentCfg.webrtcNs ? 1 : 0}:${currentCfg.echoCancel ? 1 : 0}:${currentCfg.autoGain ? 1 : 0}`;
       if (track) {
         track.onended = () => {
           send({ type: 'disconnected', label: trackLabel });

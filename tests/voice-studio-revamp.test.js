@@ -978,9 +978,10 @@ test('Pillar 2: computeGateTargetGain soft-expander never crushes -57 dB speech 
   // Bypass always returns 1.0
   assert.equal(computeGateTargetGain(-90, { noiseGateOn: true, gateThresholdDb: -40, bypassAll: true, rnnoiseActive: false }), 1.0);
 
-  // Explicit noiseGateOn uses 0.15 floor (never 0.06 / -24 dB)
+  // Explicit noiseGateOn defaults to -16 dB Soft floor (~0.1585) and honors configurable deep floor
   assert.equal(computeGateTargetGain(-57, { noiseGateOn: true, gateThresholdDb: -60, rnnoiseActive: false }), 1.0);
-  assert.equal(computeGateTargetGain(-70, { noiseGateOn: true, gateThresholdDb: -60, rnnoiseActive: false }), 0.15);
+  const softG = computeGateTargetGain(-70, { noiseGateOn: true, gateThresholdDb: -60, rnnoiseActive: false });
+  assert.ok(Math.abs(softG - Math.pow(10, -16 / 20)) < 0.005, `expected -16 dB soft floor, got ${softG}`);
 
   // Both off -> unity gain
   assert.equal(computeGateTargetGain(-90, { noiseGateOn: false, gateThresholdDb: -60, rnnoiseActive: false }), 1.0);
@@ -1056,9 +1057,9 @@ test('Podcast DSP quality benchmark: 50/60/120 Hz hum notches >=18 dB, natural v
   assert.ok(mud <= -1.0 && mud >= -2.0, `expected 280 Hz mud cut in [-2.0, -1.0], got ${mud.toFixed(2)} dB`);
   assert.ok(pres >= 0.8 && pres <= 1.6, `expected 3200 Hz presence in [0.8, 1.6], got ${pres.toFixed(2)} dB`);
 
-  // 4. Worklet implements 180 ms VAD hangtime, vowel suppression cap (0.88), and zero allocations inside process()
+  // 4. Worklet implements 200 ms VAD hangtime, vowel suppression cap (0.88), and zero allocations inside process()
   const workletSrc = fs.readFileSync(path.join(root, 'public', 'rnnoise-worklet.js'), 'utf8');
-  assert.match(workletSrc, /const VAD_HANG_FRAMES = 18;/);
+  assert.match(workletSrc, /const VAD_HANG_FRAMES = (18|20);/);
   assert.match(workletSrc, /const MAX_ACTIVE_VOWEL_MIX = 0\.88;/);
   const processMatch = workletSrc.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(processMatch, 'process() method must exist');

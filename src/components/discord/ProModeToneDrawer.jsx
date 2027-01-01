@@ -1,7 +1,7 @@
 import { Sliders, ChevronDown, ChevronRight } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { RING_BUFFER_PROFILES } from '../../utils/voiceDspMath.mjs';
+import { RING_BUFFER_PROFILES, GATE_DEPTH_PRESETS } from '../../utils/voiceDspMath.mjs';
 
 export default function ProModeToneDrawer() {
   const { theme } = useTheme();
@@ -201,6 +201,35 @@ export default function ProModeToneDrawer() {
                 />
               </label>
             ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+              Noise Gate Depth
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Noise gate depth">
+              {GATE_DEPTH_PRESETS.map((g) => {
+                const curFloor = prefs.gateFloorDb ?? -16;
+                const active = Math.abs(curFloor - g.floorDb) <= 3;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    disabled={!prefs.noiseGateOn}
+                    title={g.desc}
+                    aria-pressed={active}
+                    onClick={() => updatePrefs({ gateFloorDb: g.floorDb })}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-40 ${
+                      active
+                        ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
+                        : wellCls
+                    }`}
+                  >
+                    {g.label} ({g.floorDb} dB)
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">

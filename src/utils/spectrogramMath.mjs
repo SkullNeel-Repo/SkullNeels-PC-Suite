@@ -179,13 +179,16 @@ export function computeSpectrogramTicks(sampleRate = 48000, scale = 'log') {
 }
 
 /**
- * Computes real per-band energy & suppression delta metrics from raw vs cleaned FFT byte bins.
- * Uses mean squared linear amplitude converted to dB relative to the analyser byte scale.
+ * Computes real per-band energy & suppression delta metrics from raw vs cleaned FFT bins.
+ * Accepts either true dBFS Float32Array (`getFloatFrequencyData`, range -100..0 dB)
+ * or legacy byte Uint8Array (`getByteFrequencyData`, range 0..255).
+ * Includes ALL active bands (including Vocal Core for echo/bleed cuts) in `overallSuppressionDb`.
  */
 export function computeBandIsolationMetrics(rawBins, cleanBins, sampleRate = 48000) {
   const sr = Math.max(8000, Number(sampleRate) || 48000);
   const nyquist = sr / 2;
   const binCount = Math.max(rawBins?.length || 0, cleanBins?.length || 0);
+  const isFloatDbfs = (rawBins instanceof Float32Array) || (cleanBins instanceof Float32Array);
 
   if (binCount === 0) {
     return {
@@ -200,6 +203,7 @@ export function computeBandIsolationMetrics(rawBins, cleanBins, sampleRate = 480
         status: 'idle'
       })),
       overallSuppressionDb: 0,
+      noiseOnlySuppressionDb: 0,
       vocalPreservationPct: 100
     };
   }
@@ -209,21 +213,41 @@ export function computeBandIsolationMetrics(rawBins, cleanBins, sampleRate = 480
     const startIdx = Math.max(0, Math.floor((band.minHz / nyquist) * (binCount - 1)));
     const endIdx = Math.min(binCount - 1, Math.ceil((bMax / nyquist) * (binCount - 1)));
 
-    let rawSum = 0;
-    let cleanSum = 0;
+    let rawPwrSum = 0;
+    let cleanPwrSum = 0;
     let n = 0;
     for (let i = startIdx; i <= endIdx; i += 1) {
-      const r = clamp((Number(rawBins?.[i]) || 0) / 255, 0, 1);
-      const c = clamp((Number(cleanBins?.[i]) || 0) / 255, 0, 1);
-      rawSum += r * r;
-      cleanSum += c * c;
+      if (isFloatDbfs) {
+        const rDb = Number.isFinite(rawBins?.[i]) ? clamp(rawBins[i], -120, 0) : -120;
+        const cDb = Number.isFinite(cleanBins?.[i]) ? clamp(cleanBins[i], -120, 0) : -120;
+        rawPwrSum += Math.pow(10, rDb / 10);
+        cleanPwrSum += Math.pow(10, cDb / 10);
+      } else {
+        const r = clamp((Number(rawBins?.[i]) || 0) / 255, 0, 1);
+        const c = clamp((Number(cleanBins?.[i]) || 0) / 255, 0, 1);
+        rawPwrSum += r * r;
+        cleanPwrSum += c * c;
+      }
       n += 1;
     }
 
-    const rawNorm = n > 0 ? Math.sqrt(rawSum / n) : 0;
-    const cleanNorm = n > 0 ? Math.sqrt(cleanSum / n) : 0;
-    const rawDb = MIN_DB + rawNorm * (MAX_DB - MIN_DB);
-    const cleanDb = MIN_DB + cleanNorm * (MAX_DB - MIN_DB);
+    let rawDb;
+    let cleanDb;
+    let rawNorm;
+    let cleanNorm;
+    if (isFloatDbfs) {
+      const rAvg = n > 0 ? rawPwrSum / n : 0;
+      const cAvg = n > 0 ? cleanPwrSum / n : 0;
+      rawDb = rAvg > 1e-12 ? clamp(10 * Math.log10(rAvg), MIN_DB, MAX_DB) : MIN_DB;
+      cleanDb = cAvg > 1e-12 ? clamp(10 * Math.log10(cAvg), MIN_DB, MAX_DB) : MIN_DB;
+      rawNorm = clamp((rawDb - MIN_DB) / (MAX_DB - MIN_DB), 0, 1);
+      cleanNorm = clamp((cleanDb - MIN_DB) / (MAX_DB - MIN_DB), 0, 1);
+    } else {
+      rawNorm = n > 0 ? Math.sqrt(rawPwrSum / n) : 0;
+      cleanNorm = n > 0 ? Math.sqrt(cleanPwrSum / n) : 0;
+      rawDb = MIN_DB + rawNorm * (MAX_DB - MIN_DB);
+      cleanDb = MIN_DB + cleanNorm * (MAX_DB - MIN_DB);
+    }
     const deltaDb = Math.round((cleanDb - rawDb) * 10) / 10;
     const attenuationDb = Math.max(0, Math.round((rawDb - cleanDb) * 10) / 10);
 
@@ -250,23 +274,56 @@ export function computeBandIsolationMetrics(rawBins, cleanBins, sampleRate = 480
     };
   });
 
-  // Noise suppression summary focuses on non-vocal edge bands (rumble + air)
-  const noiseBands = bands.filter((b) => b.role === 'suppress');
-  const overallSuppressionDb = noiseBands.length > 0
-    ? Math.round((noiseBands.reduce((acc, b) => acc + b.attenuationDb, 0) / noiseBands.length) * 10) / 10
+  // Noise suppression summary averages active non-vocal edge bands (rumble + air)
+  const activeNoiseBands = bands.filter((b) => b.role === 'suppress' && b.rawDb > MIN_DB + 6);
+  const noiseOnlySuppressionDb = activeNoiseBands.length > 0
+    ? Math.round((activeNoiseBands.reduce((acc, b) => acc + b.attenuationDb, 0) / activeNoiseBands.length) * 10) / 10
     : 0;
 
-  // Vocal preservation compares cleaned vs raw RMS inside the Vocal Core band (100–3500 Hz)
+  // Overall active suppression includes ALL active bands (including Vocal Core where YouTube/Discord echo lives!)
+  const activeAllBands = bands.filter((b) => b.rawDb > MIN_DB + 6);
+  const overallSuppressionDb = activeAllBands.length > 0
+    ? Math.round((activeAllBands.reduce((acc, b) => acc + b.attenuationDb, 0) / activeAllBands.length) * 10) / 10
+    : 0;
+
+  // Vocal preservation compares cleaned vs raw linear amplitude inside the Vocal Core band (100–3500 Hz)
   const vocal = bands.find((b) => b.id === 'vocal');
-  const vocalPreservationPct = vocal && vocal.rawNorm > 0.04
-    ? Math.round(clamp((vocal.cleanNorm / vocal.rawNorm) * 100, 0, 100))
+  const vocalPreservationPct = vocal && (isFloatDbfs ? vocal.rawDb > MIN_DB + 8 : vocal.rawNorm > 0.04)
+    ? Math.round(clamp((isFloatDbfs ? Math.pow(10, (vocal.cleanDb - vocal.rawDb) / 20) : (vocal.cleanNorm / vocal.rawNorm)) * 100, 0, 100))
     : 100;
 
   return {
     bands,
     overallSuppressionDb,
+    noiseOnlySuppressionDb,
     vocalPreservationPct
   };
+}
+
+/**
+ * Converts a true dBFS value (-100..0 dB) to normalized display magnitude [0..1] for spectrogram rendering.
+ */
+export function dbfsToNorm(db) {
+  if (!Number.isFinite(db)) return 0;
+  return clamp((db - MIN_DB) / (MAX_DB - MIN_DB), 0, 1);
+}
+
+/**
+ * Linearly interpolates normalized FFT magnitude [0..1] at any exact frequency (Hz) from either
+ * true dBFS Float32Array or legacy byte Uint8Array.
+ */
+export function sampleFloatSpectrumAtFrequency(floatBins, freqHz, sampleRate = 48000) {
+  if (!floatBins || !floatBins.length) return 0;
+  const count = floatBins.length;
+  const nyquist = Math.max(100, (Number(sampleRate) || 48000) / 2);
+  const f = clamp(Number(freqHz) || 0, 0, nyquist);
+  const exactIdx = (f / nyquist) * (count - 1);
+  const idx0 = Math.floor(exactIdx);
+  const idx1 = Math.min(count - 1, idx0 + 1);
+  const frac = exactIdx - idx0;
+  const v0 = dbfsToNorm(floatBins[idx0]);
+  const v1 = dbfsToNorm(floatBins[idx1]);
+  return clamp(v0 + (v1 - v0) * frac, 0, 1);
 }
 
 /**

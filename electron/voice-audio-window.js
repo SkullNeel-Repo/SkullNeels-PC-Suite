@@ -205,16 +205,18 @@ function createVoiceAudioWindowController({
       if (command.type === 'start') {
         const cfg = command.config || {};
         const wantAec = Boolean(cfg.loopbackAecOn !== false && cfg.loopbackAecMode !== 'off' && !cfg.bypassAll);
-        syncLoopbackAec(wantAec, cfg.loopbackDeviceId || '');
+        syncLoopbackAec(wantAec, 'loopbackDeviceId' in cfg ? (cfg.loopbackDeviceId || '') : '');
       } else if (command.type === 'stop') {
         stopLoopbackAec();
       } else if (command.type === 'loopback_aec') {
-        syncLoopbackAec(Boolean(command.enabled && command.mode !== 'off'), command.deviceId || '');
+        const nextDev = 'deviceId' in command ? (command.deviceId || '') : loopbackDeviceId;
+        syncLoopbackAec(Boolean(command.enabled && command.mode !== 'off'), nextDev);
       } else if (command.type === 'config' && command.config) {
         const cfg = command.config;
         if ('loopbackAecOn' in cfg || 'loopbackAecMode' in cfg || 'loopbackDeviceId' in cfg || 'bypassAll' in cfg) {
           const wantAec = Boolean(cfg.loopbackAecOn !== false && cfg.loopbackAecMode !== 'off' && !cfg.bypassAll);
-          syncLoopbackAec(wantAec, cfg.loopbackDeviceId || loopbackDeviceId);
+          const nextDev = 'loopbackDeviceId' in cfg ? (cfg.loopbackDeviceId || '') : loopbackDeviceId;
+          syncLoopbackAec(wantAec, nextDev);
         }
       }
       return { ok: true };

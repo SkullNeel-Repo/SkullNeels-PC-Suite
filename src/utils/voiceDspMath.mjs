@@ -103,6 +103,12 @@ export const VOICE_FOCUS_MODES = Object.freeze([
   { id: 'strong', label: 'Strong', strength: 0.96, tonePreserve: 0.55, hpHz: 95, desc: 'Aggressive noise & distant chatter cut' }
 ]);
 
+export const GATE_DEPTH_PRESETS = Object.freeze([
+  { id: 'soft', label: 'Soft', floorDb: -16, desc: '−16 dB · gentle room hush' },
+  { id: 'tight', label: 'Tight', floorDb: -30, desc: '−30 dB · strong pause cut' },
+  { id: 'deep', label: 'Deep', floorDb: -48, desc: '−48 dB · near-silent pauses' }
+]);
+
 const VALID_PRESETS = new Set(VOICE_PRESETS.map((p) => p.id));
 const VALID_VOICE_FOCUS = new Set(VOICE_FOCUS_MODES.map((m) => m.id));
 const VALID_ENGINE_PREFS = new Set(['auto', 'gpu_only']);
@@ -201,8 +207,9 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   loopbackAecMode: 'balanced', // 'off' | 'balanced' (-32 dB RES) | 'aggressive' (-40 dB RES)
   loopbackDeviceId: '', // '' = auto-track Windows Default Output
   perMicAutoRecall: true, // Automatically saves/restores settings per physical mic
-  noiseGateOn: true, // Soft silence gate (-52 dB, -16 dB floor) cleans room hiss between words without chopping speech
+  noiseGateOn: true, // Soft silence gate (-52 dB threshold, configurable floor) cleans room hiss between words without chopping speech
   gateThresholdDb: -52,
+  gateFloorDb: -16, // Configurable depth: -16 dB (Soft) | -30 dB (Tight) | -48 dB (Deep)
   webrtcNs: false, // Off by default so GPU driver / RNNoise never double-suppresses
   echoCancel: false, // Off by default for headsets so Chromium AEC never ducks/eats words during game/call audio
   autoGain: false,
@@ -270,6 +277,7 @@ export function sanitizeVoicePrefs(raw) {
     perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,
     noiseGateOn: typeof raw.noiseGateOn === 'boolean' ? raw.noiseGateOn : DEFAULT_VOICE_PREFS.noiseGateOn,
     gateThresholdDb: clampInt(raw.gateThresholdDb, -75, -18, DEFAULT_VOICE_PREFS.gateThresholdDb),
+    gateFloorDb: clampInt(raw.gateFloorDb, -60, -6, DEFAULT_VOICE_PREFS.gateFloorDb),
     webrtcNs: typeof raw.webrtcNs === 'boolean' ? raw.webrtcNs : false,
     echoCancel: typeof raw.echoCancel === 'boolean' ? raw.echoCancel : DEFAULT_VOICE_PREFS.echoCancel,
     autoGain: typeof raw.autoGain === 'boolean' ? raw.autoGain : false,
@@ -315,18 +323,21 @@ export function rmsToDb(rms) {
  * Computes the smooth target linear gain for the post-denoise gate / soft expander.
  * - bypassAll: always 1.0
  * - rnnoiseActive && !noiseGateOn: gentle soft expander from 1.0 above threshold down to 0.5 (-6 dB) floor
- * - noiseGateOn (with or without RNNoise): standard gate with 0.15 (-16 dB) floor so quiet speech is never crushed
+ * - noiseGateOn (with or without RNNoise): gate with configurable floor (`gateFloorDb`, default -16 dB)
  * - !rnnoiseActive && !noiseGateOn: always 1.0
  */
 export function computeGateTargetGain(rawDb, {
   noiseGateOn = false,
   gateThresholdDb = DEFAULT_VOICE_PREFS.gateThresholdDb,
+  gateFloorDb = DEFAULT_VOICE_PREFS.gateFloorDb,
   bypassAll = false,
   rnnoiseActive = false
 } = {}) {
   if (bypassAll) return 1.0;
   const db = Number.isFinite(rawDb) ? rawDb : -90;
   const thresh = Number.isFinite(gateThresholdDb) ? gateThresholdDb : DEFAULT_VOICE_PREFS.gateThresholdDb;
+  const floorDb = Number.isFinite(gateFloorDb) ? Math.max(-60, Math.min(-6, gateFloorDb)) : -16;
+  const closedFloor = Math.pow(10, floorDb / 20);
 
   if (rnnoiseActive && !noiseGateOn) {
     if (db >= thresh) return 1.0;
@@ -336,7 +347,7 @@ export function computeGateTargetGain(rawDb, {
   }
 
   if (noiseGateOn) {
-    return db >= thresh ? 1.0 : 0.15;
+    return db >= thresh ? 1.0 : closedFloor;
   }
 
   return 1.0;

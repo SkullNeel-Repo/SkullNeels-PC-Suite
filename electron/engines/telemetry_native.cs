@@ -3718,14 +3718,22 @@ public static class SkullNeelTelemetry {
     IMMDeviceEnumerator enumerator = null;
     IMMDeviceCollection col = null;
     IMMDevice defDev = null;
+    IMMDevice commDev = null;
     try {
       Type enumType = Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator);
       enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType);
       string defaultId = "";
+      string commId = "";
       try {
         if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out defDev) == 0 && defDev != null) {
           defDev.GetId(out defaultId);
           defaultId = defaultId ?? "";
+        }
+      } catch {}
+      try {
+        if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 2 /* eCommunications */, out commDev) == 0 && commDev != null) {
+          commDev.GetId(out commId);
+          commId = commId ?? "";
         }
       } catch {}
       var sb = new StringBuilder();
@@ -3744,11 +3752,13 @@ public static class SkullNeelTelemetry {
             string name = GetDeviceFriendlyName(dev);
             if (string.IsNullOrEmpty(name)) name = id;
             bool isDef = !string.IsNullOrEmpty(defaultId) && id.Equals(defaultId, StringComparison.OrdinalIgnoreCase);
+            bool isComm = !string.IsNullOrEmpty(commId) && id.Equals(commId, StringComparison.OrdinalIgnoreCase);
             if (!first) sb.Append(',');
             first = false;
             sb.Append("{\"id\":\"").Append(EscapeJson(id))
               .Append("\",\"name\":\"").Append(EscapeJson(name))
-              .Append("\",\"isDefault\":").Append(isDef ? "true" : "false").Append('}');
+              .Append("\",\"isDefault\":").Append(isDef ? "true" : "false")
+              .Append(",\"isDefaultComm\":").Append(isComm ? "true" : "false").Append('}');
           } finally {
             if (dev != null) try { Marshal.ReleaseComObject(dev); } catch {}
           }
@@ -3761,10 +3771,269 @@ public static class SkullNeelTelemetry {
       Console.WriteLine("{\"ok\":false,\"devices\":[],\"error\":\"" + EscapeJson(ex.Message) + "\"}");
       return 1;
     } finally {
+      if (commDev != null) try { Marshal.ReleaseComObject(commDev); } catch {}
       if (defDev != null) try { Marshal.ReleaseComObject(defDev); } catch {}
       if (col != null) try { Marshal.ReleaseComObject(col); } catch {}
       if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch {}
     }
+  }
+
+  sealed class LoopbackBiquad {
+    float b0 = 1f, b1 = 0f, b2 = 0f, a1 = 0f, a2 = 0f;
+    float z1 = 0f, z2 = 0f;
+    public void SetLowpass(double sampleRate, double cutoffHz, double q) {
+      double w0 = 2.0 * Math.PI * Math.Min(sampleRate * 0.45, cutoffHz) / sampleRate;
+      double cosw0 = Math.Cos(w0);
+      double alpha = Math.Sin(w0) / (2.0 * q);
+      double a0 = 1.0 + alpha;
+      b0 = (float)(((1.0 - cosw0) * 0.5) / a0);
+      b1 = (float)((1.0 - cosw0) / a0);
+      b2 = b0;
+      a1 = (float)((-2.0 * cosw0) / a0);
+      a2 = (float)((1.0 - alpha) / a0);
+      z1 = 0f; z2 = 0f;
+    }
+    public float Process(float x) {
+      float y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      return y;
+    }
+  }
+
+  sealed class LoopbackEndpoint : IDisposable {
+    public string DeviceId = "";
+    public string DeviceName = "";
+    public int SampleRate = 0;
+    public int Channels = 0;
+    public int BytesPerSample = 0;
+    public int FrameBytes = 0;
+    public bool IsFloat = false;
+    public bool IsPcm = false;
+    public bool EventDriven = false;
+    public double InStep = 1.0;
+    public double ResampPos = 0.0;
+    public float PrevMono = 0f;
+    public bool UseLpf = false;
+    public LoopbackBiquad Lpf1 = new LoopbackBiquad();
+    public LoopbackBiquad Lpf2 = new LoopbackBiquad();
+    public IMMDevice Dev = null;
+    public IAudioClient Client = null;
+    public IAudioCaptureClient Capture = null;
+    public IntPtr FormatPtr = IntPtr.Zero;
+    public EventWaitHandle ReadyEvent = null;
+    public byte[] ManagedRaw = new byte[16384];
+    public float[] MonoBuf = new float[2048];
+    public float[] Ring16k = new float[16000]; // 1s @ 16 kHz
+    public int RingRead = 0;
+    public int RingWrite = 0;
+    public int RingCount = 0;
+
+    public bool Open(IMMDevice device, uint loopbackFlag, uint eventCallbackFlag, out string err) {
+      err = "";
+      Dev = device;
+      try {
+        Dev.GetId(out DeviceId);
+        DeviceId = DeviceId ?? "";
+        DeviceName = GetDeviceFriendlyName(Dev);
+        if (string.IsNullOrEmpty(DeviceName)) DeviceName = DeviceId;
+
+        object clientObj;
+        Guid iidClient = IID_IAudioClient;
+        int hr = Dev.Activate(ref iidClient, 23 /* CLSCTX_ALL */, IntPtr.Zero, out clientObj);
+        if (hr != 0 || clientObj == null) { err = "Activate failed (0x" + hr.ToString("X8") + ")"; return false; }
+        Client = (IAudioClient)clientObj;
+
+        hr = Client.GetMixFormat(out FormatPtr);
+        if (hr != 0 || FormatPtr == IntPtr.Zero) { err = "GetMixFormat failed (0x" + hr.ToString("X8") + ")"; return false; }
+
+        ushort wFormatTag = (ushort)Marshal.ReadInt16(FormatPtr, 0);
+        Channels = (ushort)Marshal.ReadInt16(FormatPtr, 2);
+        SampleRate = Marshal.ReadInt32(FormatPtr, 4);
+        ushort wBitsPerSample = (ushort)Marshal.ReadInt16(FormatPtr, 14);
+        ushort cbSize = (ushort)Marshal.ReadInt16(FormatPtr, 16);
+        IsFloat = (wFormatTag == 3);
+        IsPcm = (wFormatTag == 1);
+        if (wFormatTag == 0xFFFE && cbSize >= 22) {
+          byte[] guidBytes = new byte[16];
+          Marshal.Copy(IntPtr.Add(FormatPtr, 24), guidBytes, 0, 16);
+          Guid subType = new Guid(guidBytes);
+          IsFloat = (subType == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+          IsPcm = (subType == KSDATAFORMAT_SUBTYPE_PCM);
+        }
+        if (Channels == 0 || SampleRate < 8000 || (!IsFloat && !IsPcm)) {
+          err = "Unsupported render format (" + SampleRate + " Hz, " + Channels + " ch)";
+          return false;
+        }
+        BytesPerSample = Math.Max(1, wBitsPerSample / 8);
+        FrameBytes = Channels * BytesPerSample;
+        InStep = (double)SampleRate / 16000.0;
+        // 4th-order Butterworth anti-aliasing LPF @ 6.8 kHz before decimation to 16 kHz (stops >8 kHz aliasing)
+        UseLpf = SampleRate > 17000;
+        if (UseLpf) {
+          Lpf1.SetLowpass(SampleRate, 6800.0, 0.5411961);
+          Lpf2.SetLowpass(SampleRate, 6800.0, 1.3065630);
+        }
+
+        // Prefer low-jitter 20 ms event-driven loopback; fall back to 20 ms polling loopback if driver rejects event callback
+        hr = Client.Initialize(0 /* SHARED */, loopbackFlag | eventCallbackFlag, 200000, 0, FormatPtr, IntPtr.Zero);
+        if (hr == 0) {
+          ReadyEvent = new EventWaitHandle(false, EventResetMode.AutoReset);
+          int evHr = Client.SetEventHandle(ReadyEvent.SafeWaitHandle.DangerousGetHandle());
+          if (evHr == 0) {
+            EventDriven = true;
+          } else {
+            ReadyEvent.Dispose();
+            ReadyEvent = null;
+          }
+        }
+        if (!EventDriven) {
+          // Re-activate cleanly for polling fallback
+          try { Marshal.ReleaseComObject(Client); } catch {}
+          Client = null;
+          hr = Dev.Activate(ref iidClient, 23, IntPtr.Zero, out clientObj);
+          if (hr != 0 || clientObj == null) { err = "Re-activate failed (0x" + hr.ToString("X8") + ")"; return false; }
+          Client = (IAudioClient)clientObj;
+          hr = Client.Initialize(0 /* SHARED */, loopbackFlag, 200000, 0, FormatPtr, IntPtr.Zero);
+          if (hr != 0) { err = "Initialize failed (0x" + hr.ToString("X8") + ")"; return false; }
+        }
+
+        object capObj;
+        Guid iidCap = IID_IAudioCaptureClient;
+        hr = Client.GetService(ref iidCap, out capObj);
+        if (hr != 0 || capObj == null) { err = "GetService(Capture) failed (0x" + hr.ToString("X8") + ")"; return false; }
+        Capture = (IAudioCaptureClient)capObj;
+
+        hr = Client.Start();
+        if (hr != 0) { err = "Start failed (0x" + hr.ToString("X8") + ")"; return false; }
+        return true;
+      } catch (Exception ex) {
+        err = ex.Message;
+        return false;
+      }
+    }
+
+    public bool Drain(uint silentFlag) {
+      if (Capture == null) return false;
+      bool ok = true;
+      uint packetFrames = 0;
+      if (Capture.GetNextPacketSize(out packetFrames) != 0) return false;
+      while (packetFrames > 0) {
+        IntPtr pData;
+        uint numFrames;
+        uint flags;
+        ulong devPos;
+        ulong qpcPos;
+        if (Capture.GetBuffer(out pData, out numFrames, out flags, out devPos, out qpcPos) != 0) {
+          ok = false;
+          break;
+        }
+        try {
+          int n = (int)numFrames;
+          if (n > 0) {
+            if (MonoBuf.Length < n) MonoBuf = new float[n];
+            bool silent = (flags & silentFlag) != 0 || pData == IntPtr.Zero;
+            if (silent) {
+              Array.Clear(MonoBuf, 0, n);
+              if (UseLpf) {
+                for (int f = 0; f < n; f++) {
+                  float z = Lpf2.Process(Lpf1.Process(0f));
+                  MonoBuf[f] = z;
+                }
+              }
+            } else {
+              int need = n * FrameBytes;
+              if (ManagedRaw.Length < need) ManagedRaw = new byte[need];
+              Marshal.Copy(pData, ManagedRaw, 0, need);
+              float invCh = 1.0f / Channels;
+              for (int f = 0; f < n; f++) {
+                int baseOff = f * FrameBytes;
+                float sum = 0f;
+                for (int ch = 0; ch < Channels; ch++) {
+                  int o = baseOff + ch * BytesPerSample;
+                  if (IsFloat && BytesPerSample == 4) {
+                    sum += BitConverter.ToSingle(ManagedRaw, o);
+                  } else if (IsPcm && BytesPerSample == 2) {
+                    sum += BitConverter.ToInt16(ManagedRaw, o) / 32768.0f;
+                  } else if (IsPcm && BytesPerSample == 3) {
+                    int v = (ManagedRaw[o] | (ManagedRaw[o + 1] << 8) | ((sbyte)ManagedRaw[o + 2] << 16));
+                    sum += v / 8388608.0f;
+                  } else if (IsPcm && BytesPerSample == 4) {
+                    sum += BitConverter.ToInt32(ManagedRaw, o) / 2147483648.0f;
+                  }
+                }
+                float s = sum * invCh;
+                if (float.IsNaN(s) || float.IsInfinity(s)) s = 0f;
+                if (UseLpf) s = Lpf2.Process(Lpf1.Process(s));
+                MonoBuf[f] = s;
+              }
+            }
+            while (ResampPos < n) {
+              int idx = (int)ResampPos;
+              float frac = (float)(ResampPos - idx);
+              float val = idx == 0 ? (PrevMono + (MonoBuf[0] - PrevMono) * frac) : (MonoBuf[idx - 1] + (MonoBuf[idx] - MonoBuf[idx - 1]) * frac);
+              if (val > 1f) val = 1f;
+              else if (val < -1f) val = -1f;
+              // Keep max ~160 ms queued to avoid unbounded drift/latency
+              if (RingCount >= 2560) {
+                RingRead = (RingRead + 1) % Ring16k.Length;
+                RingCount--;
+              }
+              Ring16k[RingWrite] = val;
+              RingWrite = (RingWrite + 1) % Ring16k.Length;
+              RingCount++;
+              ResampPos += InStep;
+            }
+            ResampPos -= n;
+            PrevMono = MonoBuf[n - 1];
+          }
+        } finally {
+          Capture.ReleaseBuffer(numFrames);
+        }
+        if (Capture.GetNextPacketSize(out packetFrames) != 0) { ok = false; break; }
+      }
+      return ok;
+    }
+
+    public float PopSampleOrZero() {
+      if (RingCount <= 0) return 0f;
+      float v = Ring16k[RingRead];
+      RingRead = (RingRead + 1) % Ring16k.Length;
+      RingCount--;
+      return v;
+    }
+
+    public void Dispose() {
+      if (Client != null) try { Client.Stop(); } catch {}
+      if (ReadyEvent != null) try { ReadyEvent.Dispose(); } catch {}
+      ReadyEvent = null;
+      if (FormatPtr != IntPtr.Zero) try { Marshal.FreeCoTaskMem(FormatPtr); } catch {}
+      FormatPtr = IntPtr.Zero;
+      if (Capture != null) try { Marshal.ReleaseComObject(Capture); } catch {}
+      Capture = null;
+      if (Client != null) try { Marshal.ReleaseComObject(Client); } catch {}
+      Client = null;
+      if (Dev != null) try { Marshal.ReleaseComObject(Dev); } catch {}
+      Dev = null;
+    }
+  }
+
+  static void EmitLoopbackStatus(bool ok, bool active, string deviceId, string deviceName, string commDeviceName, int sampleRate, bool dualCapture, bool eventDriven, string error) {
+    try {
+      var sb = new StringBuilder();
+      sb.Append("SNLB_STATUS:{\"ok\":").Append(ok ? "true" : "false")
+        .Append(",\"active\":").Append(active ? "true" : "false")
+        .Append(",\"deviceId\":\"").Append(EscapeJson(deviceId ?? ""))
+        .Append("\",\"deviceName\":\"").Append(EscapeJson(deviceName ?? ""))
+        .Append("\",\"commDeviceName\":\"").Append(EscapeJson(commDeviceName ?? ""))
+        .Append("\",\"sampleRate\":").Append(sampleRate)
+        .Append(",\"dualCapture\":").Append(dualCapture ? "true" : "false")
+        .Append(",\"eventDriven\":").Append(eventDriven ? "true" : "false")
+        .Append(",\"error\":\"").Append(EscapeJson(error ?? ""))
+        .Append("\"}");
+      Console.Error.WriteLine(sb.ToString());
+      Console.Error.Flush();
+    } catch {}
   }
 
   static void WriteLoopbackFrame(Stream stdout, byte[] frameBuf, short[] samples, int count) {
@@ -3802,207 +4071,181 @@ public static class SkullNeelTelemetry {
 
     try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch {}
 
-    const int TARGET_SR = 16000;
     const int FRAME_SAMPLES = 160; // 10 ms @ 16 kHz
     const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
+    const uint AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
     const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
 
     Stream stdout = Console.OpenStandardOutput();
     short[] outFrame = new short[FRAME_SAMPLES];
     byte[] rawPacket = new byte[8 + FRAME_SAMPLES * 2];
-    int outPos = 0;
     bool autoTrackDefault = string.IsNullOrEmpty(requestedDeviceId);
-    string activeDevId = "";
     long lastDefaultCheckMs = 0;
     long lastEmitMs = MonotonicMs();
-    double resampPos = 0.0;
-    float prevMono = 0f;
+    string lastErr = "";
 
     IMMDeviceEnumerator enumerator = null;
     try {
       Type enumType = Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator);
       enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType);
-    } catch {
+    } catch (Exception ex) {
+      EmitLoopbackStatus(false, false, requestedDeviceId, "", "", 0, false, false, "Core Audio unavailable: " + ex.Message);
       return 1;
     }
 
     while (keepRunning) {
-      IMMDevice dev = null;
-      IAudioClient client = null;
-      IAudioCaptureClient capture = null;
-      IntPtr pFmt = IntPtr.Zero;
+      LoopbackEndpoint primary = new LoopbackEndpoint();
+      LoopbackEndpoint comm = null;
       try {
+        IMMDevice dev = null;
         int hr;
         if (autoTrackDefault) {
-          hr = enumerator.GetDefaultAudioEndpoint(0, 0, out dev);
+          hr = enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out dev);
         } else {
           hr = enumerator.GetDevice(requestedDeviceId, out dev);
         }
         if (hr != 0 || dev == null) {
-          Thread.Sleep(250);
+          string errMsg = "No active render endpoint (0x" + hr.ToString("X8") + ")";
+          if (errMsg != lastErr) {
+            lastErr = errMsg;
+            EmitLoopbackStatus(false, false, requestedDeviceId, "", "", 0, false, false, errMsg);
+          }
+          Thread.Sleep(500);
           continue;
         }
-        string curId = "";
-        dev.GetId(out curId);
-        activeDevId = curId ?? "";
-
-        object clientObj;
-        Guid iidClient = IID_IAudioClient;
-        hr = dev.Activate(ref iidClient, 23 /* CLSCTX_ALL */, IntPtr.Zero, out clientObj);
-        if (hr != 0 || clientObj == null) { Thread.Sleep(250); continue; }
-        client = (IAudioClient)clientObj;
-
-        hr = client.GetMixFormat(out pFmt);
-        if (hr != 0 || pFmt == IntPtr.Zero) { Thread.Sleep(250); continue; }
-
-        ushort wFormatTag = (ushort)Marshal.ReadInt16(pFmt, 0);
-        ushort nChannels = (ushort)Marshal.ReadInt16(pFmt, 2);
-        int nSamplesPerSec = Marshal.ReadInt32(pFmt, 4);
-        ushort wBitsPerSample = (ushort)Marshal.ReadInt16(pFmt, 14);
-        ushort cbSize = (ushort)Marshal.ReadInt16(pFmt, 16);
-        bool isFloat = (wFormatTag == 3);
-        bool isPcm = (wFormatTag == 1);
-        if (wFormatTag == 0xFFFE && cbSize >= 22) {
-          byte[] guidBytes = new byte[16];
-          Marshal.Copy(IntPtr.Add(pFmt, 24), guidBytes, 0, 16);
-          Guid subType = new Guid(guidBytes);
-          isFloat = (subType == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
-          isPcm = (subType == KSDATAFORMAT_SUBTYPE_PCM);
-        }
-        if (nChannels == 0 || nSamplesPerSec < 8000 || (!isFloat && !isPcm)) {
+        string openErr;
+        if (!primary.Open(dev, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, out openErr)) {
+          if (openErr != lastErr) {
+            lastErr = openErr;
+            EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, openErr);
+          }
           Thread.Sleep(500);
           continue;
         }
 
-        // 50 ms shared-mode loopback buffer (500,000 * 100 ns)
-        hr = client.Initialize(0 /* SHARED */, AUDCLNT_STREAMFLAGS_LOOPBACK, 500000, 0, pFmt, IntPtr.Zero);
-        if (hr != 0) { Thread.Sleep(250); continue; }
+        // In auto-track mode, ALSO capture eCommunications (Discord voice chat) if it points to a different device!
+        if (autoTrackDefault) {
+          IMMDevice commDev = null;
+          try {
+            if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 2 /* eCommunications */, out commDev) == 0 && commDev != null) {
+              string cid = "";
+              commDev.GetId(out cid);
+              if (!string.IsNullOrEmpty(cid) && !cid.Equals(primary.DeviceId, StringComparison.OrdinalIgnoreCase)) {
+                comm = new LoopbackEndpoint();
+                string commErr;
+                if (!comm.Open(commDev, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, out commErr)) {
+                  comm.Dispose();
+                  comm = null;
+                }
+              } else {
+                try { Marshal.ReleaseComObject(commDev); } catch {}
+              }
+            }
+          } catch {
+            if (comm != null) { comm.Dispose(); comm = null; }
+          }
+        }
 
-        object capObj;
-        Guid iidCap = IID_IAudioCaptureClient;
-        hr = client.GetService(ref iidCap, out capObj);
-        if (hr != 0 || capObj == null) { Thread.Sleep(250); continue; }
-        capture = (IAudioCaptureClient)capObj;
+        lastErr = "";
+        EmitLoopbackStatus(
+          true,
+          true,
+          primary.DeviceId,
+          primary.DeviceName,
+          comm != null ? comm.DeviceName : "",
+          primary.SampleRate,
+          comm != null,
+          primary.EventDriven,
+          ""
+        );
 
-        hr = client.Start();
-        if (hr != 0) { Thread.Sleep(250); continue; }
-
-        double inStep = (double)nSamplesPerSec / TARGET_SR;
-        int bytesPerSample = Math.Max(1, wBitsPerSample / 8);
-        int frameBytes = nChannels * bytesPerSample;
-        byte[] managedRaw = new byte[16384];
-        resampPos = 0.0;
-        prevMono = 0f;
         lastDefaultCheckMs = MonotonicMs();
         lastEmitMs = lastDefaultCheckMs;
+        WaitHandle[] waitHandles = comm != null && primary.ReadyEvent != null && comm.ReadyEvent != null
+          ? new WaitHandle[] { primary.ReadyEvent, comm.ReadyEvent }
+          : (primary.ReadyEvent != null ? new WaitHandle[] { primary.ReadyEvent } : null);
 
         while (keepRunning) {
-          bool gotAny = false;
-          uint packetFrames = 0;
-          if (capture.GetNextPacketSize(out packetFrames) != 0) break;
+          if (!primary.Drain(AUDCLNT_BUFFERFLAGS_SILENT)) break;
+          if (comm != null && !comm.Drain(AUDCLNT_BUFFERFLAGS_SILENT)) {
+            comm.Dispose();
+            comm = null;
+          }
 
-          while (packetFrames > 0 && keepRunning) {
-            IntPtr pData;
-            uint numFrames;
-            uint flags;
-            ulong devPos;
-            ulong qpcPos;
-            if (capture.GetBuffer(out pData, out numFrames, out flags, out devPos, out qpcPos) != 0) {
-              packetFrames = 0;
-              break;
+          bool emitted = false;
+          while (primary.RingCount >= FRAME_SAMPLES) {
+            for (int i = 0; i < FRAME_SAMPLES; i++) {
+              float s = primary.PopSampleOrZero();
+              if (comm != null && comm.RingCount > 0) s += comm.PopSampleOrZero();
+              if (s > 1f) s = 1f;
+              else if (s < -1f) s = -1f;
+              outFrame[i] = (short)(s * 32767.0f);
             }
-            gotAny = true;
-            try {
-              int n = (int)numFrames;
-              if (n > 0) {
-                bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || pData == IntPtr.Zero;
-                float[] mono = new float[n];
-                if (!silent) {
-                  int need = n * frameBytes;
-                  if (managedRaw.Length < need) managedRaw = new byte[need];
-                  Marshal.Copy(pData, managedRaw, 0, need);
-                  float invCh = 1.0f / nChannels;
-                  for (int f = 0; f < n; f++) {
-                    int baseOff = f * frameBytes;
-                    float sum = 0f;
-                    for (int ch = 0; ch < nChannels; ch++) {
-                      int o = baseOff + ch * bytesPerSample;
-                      if (isFloat && bytesPerSample == 4) {
-                        sum += BitConverter.ToSingle(managedRaw, o);
-                      } else if (isPcm && bytesPerSample == 2) {
-                        sum += BitConverter.ToInt16(managedRaw, o) / 32768.0f;
-                      } else if (isPcm && bytesPerSample == 3) {
-                        int v = (managedRaw[o] | (managedRaw[o + 1] << 8) | ((sbyte)managedRaw[o + 2] << 16));
-                        sum += v / 8388608.0f;
-                      } else if (isPcm && bytesPerSample == 4) {
-                        sum += BitConverter.ToInt32(managedRaw, o) / 2147483648.0f;
-                      }
-                    }
-                    float s = sum * invCh;
-                    if (float.IsNaN(s) || float.IsInfinity(s)) s = 0f;
-                    mono[f] = s;
-                  }
-                }
-                while (resampPos < n) {
-                  int idx = (int)resampPos;
-                  float frac = (float)(resampPos - idx);
-                  float val = idx == 0 ? (prevMono + (mono[0] - prevMono) * frac) : (mono[idx - 1] + (mono[idx] - mono[idx - 1]) * frac);
-                  if (val > 1f) val = 1f;
-                  else if (val < -1f) val = -1f;
-                  outFrame[outPos++] = (short)(val * 32767.0f);
-                  if (outPos >= FRAME_SAMPLES) {
-                    WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
-                    outPos = 0;
-                    lastEmitMs = MonotonicMs();
-                  }
-                  resampPos += inStep;
-                }
-                resampPos -= n;
-                prevMono = mono[n - 1];
-              }
-            } finally {
-              capture.ReleaseBuffer(numFrames);
-            }
-            if (capture.GetNextPacketSize(out packetFrames) != 0) break;
+            WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
+            emitted = true;
+            lastEmitMs = MonotonicMs();
           }
 
           long nowMs = MonotonicMs();
-          if (!gotAny) {
-            // Keep reference clock aligned with zero frames when Windows render device is silent
-            if (nowMs - lastEmitMs >= 10) {
-              Array.Clear(outFrame, 0, FRAME_SAMPLES);
-              WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
-              outPos = 0;
-              lastEmitMs = nowMs;
+          if (!emitted && (nowMs - lastEmitMs >= 12)) {
+            // Drain any Discord-only audio even when eConsole is idle, else emit silence keepalive
+            for (int i = 0; i < FRAME_SAMPLES; i++) {
+              float s = (comm != null && comm.RingCount > 0) ? comm.PopSampleOrZero() : 0f;
+              if (s > 1f) s = 1f;
+              else if (s < -1f) s = -1f;
+              outFrame[i] = (short)(s * 32767.0f);
             }
-            Thread.Sleep(8);
+            WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
+            lastEmitMs = nowMs;
           }
 
-          // Auto-track Windows Default Output switching every ~1.5s
+          if (primary.RingCount < FRAME_SAMPLES) {
+            if (waitHandles != null) {
+              try { WaitHandle.WaitAny(waitHandles, 8); } catch { Thread.Sleep(4); }
+            } else {
+              Thread.Sleep(5);
+            }
+          }
+
+          // Auto-track Windows Default Output (eConsole AND eCommunications) switching every ~1.5s
           if (autoTrackDefault && (nowMs - lastDefaultCheckMs >= 1500)) {
             lastDefaultCheckMs = nowMs;
+            string nextConsoleId = "";
+            string nextCommId = "";
             IMMDevice curDef = null;
+            IMMDevice curComm = null;
             try {
               if (enumerator.GetDefaultAudioEndpoint(0, 0, out curDef) == 0 && curDef != null) {
-                string nextId = "";
-                curDef.GetId(out nextId);
-                if (!string.IsNullOrEmpty(nextId) && !nextId.Equals(activeDevId, StringComparison.OrdinalIgnoreCase)) {
-                  break; // Re-open seamlessly on the new default render endpoint
-                }
+                curDef.GetId(out nextConsoleId);
               }
             } catch {} finally {
               if (curDef != null) try { Marshal.ReleaseComObject(curDef); } catch {}
             }
+            try {
+              if (enumerator.GetDefaultAudioEndpoint(0, 2, out curComm) == 0 && curComm != null) {
+                curComm.GetId(out nextCommId);
+              }
+            } catch {} finally {
+              if (curComm != null) try { Marshal.ReleaseComObject(curComm); } catch {}
+            }
+            string curCommId = comm != null ? comm.DeviceId : "";
+            bool consoleChanged = !string.IsNullOrEmpty(nextConsoleId) && !nextConsoleId.Equals(primary.DeviceId, StringComparison.OrdinalIgnoreCase);
+            bool commDiffers = !string.IsNullOrEmpty(nextCommId) && !nextCommId.Equals(nextConsoleId, StringComparison.OrdinalIgnoreCase);
+            string expectedCommId = commDiffers ? nextCommId : "";
+            if (consoleChanged || !expectedCommId.Equals(curCommId, StringComparison.OrdinalIgnoreCase)) {
+              break; // Seamlessly re-open endpoints on the new eConsole / eCommunications configuration
+            }
           }
         }
-      } catch {
-        Thread.Sleep(250);
+      } catch (Exception ex) {
+        if (ex.Message != lastErr) {
+          lastErr = ex.Message;
+          EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, ex.Message);
+        }
+        Thread.Sleep(350);
       } finally {
-        if (client != null) try { client.Stop(); } catch {}
-        if (pFmt != IntPtr.Zero) try { Marshal.FreeCoTaskMem(pFmt); } catch {}
-        if (capture != null) try { Marshal.ReleaseComObject(capture); } catch {}
-        if (client != null) try { Marshal.ReleaseComObject(client); } catch {}
-        if (dev != null) try { Marshal.ReleaseComObject(dev); } catch {}
+        if (comm != null) comm.Dispose();
+        primary.Dispose();
       }
     }
 

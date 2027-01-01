@@ -661,10 +661,29 @@ export default function VoiceInputStudioPanel() {
                     </button>
                   );
                 })}
-                {isActive && workletStats?.aecActive && (
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono tabular-nums text-[10px]">
-                    {workletStats.aecEchoCutDb < -0.5 ? `AEC ${workletStats.aecEchoCutDb.toFixed(0)} dB` : 'AEC Live'}
-                  </span>
+                {isActive && (prefs.loopbackAecOn !== false && prefs.loopbackAecMode !== 'off') && (
+                  workletStats?.aecActive ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] ${
+                        (workletStats.aecRefDb ?? -90) <= -72
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-emerald-500/15 text-emerald-300'
+                      }`}
+                      title={`Ref: ${workletStats.aecRefDb ?? -90} dB · Delay: ${workletStats.aecDelayMs ?? 0} ms · Cut: ${workletStats.aecEchoCutDb ?? 0} dB${aecStatus?.deviceName ? ` · ${aecStatus.deviceName}` : ''}${aecStatus?.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}`}
+                    >
+                      {(workletStats.aecRefDb ?? -90) <= -72
+                        ? 'Ref Silent — wrong output?'
+                        : `Ref ${Math.round(workletStats.aecRefDb)} dB · ${workletStats.aecDelayMs ?? 0} ms · Cut ${workletStats.aecEchoCutDb < -0.5 ? workletStats.aecEchoCutDb.toFixed(0) : '0'} dB${workletStats.aecDoubleTalk ? ' · DT' : ''}`}
+                    </span>
+                  ) : aecStatus?.error ? (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]" title={aecStatus.error}>
+                      Loopback Off — try Browser AEC
+                    </span>
+                  ) : aecStatus?.starting ? (
+                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Opening AEC…
+                    </span>
+                  ) : null
                 )}
               </div>
               <label
@@ -895,7 +914,7 @@ export default function VoiceInputStudioPanel() {
                   <option value="">Auto-Track Windows Default Output (Recommended)</option>
                   {(renderDevices || []).map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.name}{d.isDefault ? ' (Default)' : ''}
+                      {d.name}{d.isDefault && d.isDefaultComm ? ' (Default & Comm)' : d.isDefault ? ' (Default)' : d.isDefaultComm ? ' (Comm / Discord)' : ''}
                     </option>
                   ))}
                 </select>
