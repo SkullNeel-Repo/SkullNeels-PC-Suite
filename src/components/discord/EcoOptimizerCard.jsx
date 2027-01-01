@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Leaf,
   CheckCircle2,
-  RotateCcw,
   ShieldCheck,
   ArrowRight,
   X
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import { normalizeHumDetectedHz } from '../../utils/voiceDspMath.mjs';
 import {
   computeEcoOptimizationPlan,
   buildEcoPatch
@@ -19,7 +19,8 @@ export default function EcoOptimizerCard({ isOpen, onClose }) {
   const isLight = Boolean(theme?.isLight);
   const {
     prefs,
-    updatePrefs,
+    applyPrefsWithUndo,
+    isActive,
     resourceUsage,
     humDetectedHz,
     engine,
@@ -28,14 +29,15 @@ export default function EcoOptimizerCard({ isOpen, onClose }) {
 
   const plan = useMemo(
     () => computeEcoOptimizationPlan(prefs, {
-      humDetectedHz: Number(humDetectedHz) || 0,
-      gpuOffloadActive: Boolean(engine?.gpuOffloadActive)
+      humDetectedHz: normalizeHumDetectedHz(humDetectedHz),
+      gpuOffloadActive: Boolean(engine?.gpuOffloadActive),
+      isActive: Boolean(isActive),
+      inTray: Boolean(resourceUsage?.inTray)
     }),
-    [prefs, humDetectedHz, engine?.gpuOffloadActive]
+    [prefs, humDetectedHz, engine?.gpuOffloadActive, isActive, resourceUsage?.inTray]
   );
 
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
-  const [undoSnapshot, setUndoSnapshot] = useState(null);
   const [appliedCountNote, setAppliedCountNote] = useState(0);
 
   // Sync default selections whenever card opens
@@ -80,20 +82,10 @@ export default function EcoOptimizerCard({ isOpen, onClose }) {
   const handleApply = () => {
     const { patch, previous, appliedCount } = buildEcoPatch(prefs, activeRecs, selectedKeys);
     if (appliedCount === 0) return;
-    setUndoSnapshot({ previous, appliedCount });
-    updatePrefs(patch);
+    applyPrefsWithUndo?.('Eco Optimizer', patch, previous);
     setAppliedCountNote(appliedCount);
     setSelectedKeys(new Set());
-    setStatusNote?.(`Applied ${appliedCount} Eco optimization${appliedCount === 1 ? '' : 's'} — Zero-Leak Shield & noise suppression untouched.`);
-  };
-
-  const handleUndo = () => {
-    if (!undoSnapshot) return;
-    updatePrefs(undoSnapshot.previous);
-    const restoredCount = undoSnapshot.appliedCount;
-    setUndoSnapshot(null);
-    setAppliedCountNote(0);
-    setStatusNote?.(`Reverted ${restoredCount} Eco optimization${restoredCount === 1 ? '' : 's'}.`);
+    setStatusNote?.(`Applied ${appliedCount} Eco optimization${appliedCount === 1 ? '' : 's'} — Undo available in Voice Studio.`);
   };
 
   return (
@@ -130,27 +122,14 @@ export default function EcoOptimizerCard({ isOpen, onClose }) {
         </button>
       </div>
 
-      {/* Inline Undo banner after applying */}
-      {undoSnapshot && (
+      {/* Inline confirmation note after applying (persistent Undo lives in Step 1) */}
+      {appliedCountNote > 0 && (
         <div
           role="status"
-          className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'}`}
+          className={`rounded-lg border px-3 py-2 flex items-center gap-1.5 text-[11.5px] ${isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'}`}
         >
-          <span className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {appliedCountNote > 0
-              ? `Applied ${appliedCountNote} Eco tweak${appliedCountNote === 1 ? '' : 's'}. Audio quality unchanged.`
-              : `Last Eco apply (${undoSnapshot.appliedCount} tweak${undoSnapshot.appliedCount === 1 ? '' : 's'}) can be reverted.`}
-          </span>
-          <button
-            type="button"
-            id="voice-eco-undo-btn"
-            onClick={handleUndo}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-400/50 text-[11px] font-semibold cursor-pointer hover:opacity-85 shrink-0"
-          >
-            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-            Undo Eco
-          </button>
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Applied {appliedCountNote} Eco tweak{appliedCountNote === 1 ? '' : 's'}. Audio quality unchanged — click Undo above anytime to revert.</span>
         </div>
       )}
 

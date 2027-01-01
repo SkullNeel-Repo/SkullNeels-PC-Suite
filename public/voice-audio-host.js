@@ -851,6 +851,10 @@
         return;
       }
       const purpose = cmd.purpose === 'leak_probe' ? 'leak_probe' : 'ab';
+      if (activeCapture && activeCapture.purpose !== purpose) {
+        send({ type: 'capture_failed', purpose: activeCapture.purpose, message: 'Interrupted by a new capture.' });
+        activeCapture = null;
+      }
       const maxSamples = (ctx.sampleRate || 48000) * Math.max(1, Math.min(10, Number(cmd.seconds) || 5));
       ensureLazyCaptureNodes(purpose).then((ok) => {
         if (!ok || !rawCap || !cleanCap) {
@@ -864,6 +868,10 @@
         send({ type: 'capture_failed', purpose, message: err?.message || 'Lossless PCM capture worklet failed to load.' });
       });
     } else if (cmd.type === 'stop_capture') {
+      if (activeCapture) {
+        send({ type: 'capture_failed', purpose: activeCapture.purpose, message: 'Capture cancelled.' });
+        activeCapture = null;
+      }
       teardownCaptureNodes();
     }
   });

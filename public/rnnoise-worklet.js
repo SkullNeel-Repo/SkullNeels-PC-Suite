@@ -56,7 +56,7 @@ const AEC_ENV_LEN = 256; // 256 * 2.5 ms = 640 ms shared timeline envelope windo
 const AEC_ENV_MASK = AEC_ENV_LEN - 1;
 const AEC_MISS_HOLD_FRAMES = 16; // 160 ms hold before fading out on missing loopback packet
 const AEC_RES_HOLD_FRAMES = 14; // 140 ms hold on residual suppressor so unconverged echo never snaps open
-const AEC_TAIL_HOLD_FRAMES = 25; // 250 ms post-playback tail hold in Zero-Leak Headset mode (stops brief-pause bleed)
+const AEC_TAIL_HOLD_FRAMES = 18; // 180 ms post-playback tail hold in Zero-Leak Headset mode (smooth, zero clipping)
 const AEC_RES_FLOOR_BALANCED = 0.0251; // -32 dB residual echo cut
 const AEC_RES_FLOOR_AGGRESSIVE = 0.01; // -40 dB residual echo cut
 const AEC_RES_FLOOR_ZERO_LEAK = 0.001; // -60 dB effective digital silence floor for IEM/headset crosstalk
@@ -1315,11 +1315,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const corrNearErr = dotNearErr / Math.sqrt(Math.max(1e-10, nearSq * errSq));
     const corrErrFar = Math.abs(dotErrFar) / Math.sqrt(Math.max(1e-10, errSq * farDelSq));
     const farActive = farDelRms >= 0.002 || farRms >= 0.002;
-    const dtRatio = isZeroLeak ? 0.72 : (isAggressive ? 0.65 : 0.50);
+    const dtRatio = isZeroLeak ? 0.58 : (isAggressive ? 0.55 : 0.48);
     const isGenuineDoubleTalk = nearRms >= 0.004
       && nearRms > Math.max(farDelRms, farRms) * dtRatio
-      && corrNearErr > (isZeroLeak ? 0.70 : 0.68)
-      && corrErrFar < (isZeroLeak ? 0.30 : 0.35)
+      && corrNearErr > (isZeroLeak ? 0.68 : 0.66)
+      && corrErrFar < (isZeroLeak ? 0.32 : 0.35)
       && (erle < 0.45 || errRms > yRms * 1.15);
 
     const echoLikely = farActive && !isGenuineDoubleTalk && (
@@ -1468,10 +1468,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         const sub = alignedDry[idx] - y48;
         hfLp += AEC_HF_SPLIT_ALPHA * (sub - hfLp);
         const hfBand = sub - hfLp;
-        const hfScaled = hfBand * curHf;
+        // Independent per-band floor — never double-attenuates curHf * curRes!
+        const totalHfGain = curHf < curRes ? curHf : curRes;
+        const hfScaled = hfBand * totalHfGain;
         hfInSq += hfBand * hfBand;
         hfOutSq += hfScaled * hfScaled;
-        let cleaned = (hfLp + hfScaled) * curRes;
+        let cleaned = hfLp * curRes + hfScaled;
         if (!Number.isFinite(cleaned)) cleaned = 0;
         dryFrame[idx] = cleaned;
         f32[inIdx + idx] = cleaned * SCALE_TO_INT16;
@@ -1490,8 +1492,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.lastAecCutDb = 0;
     }
     const hfInRms = Math.sqrt(hfInSq / FRAME_SIZE);
-    if (hfInRms > 0.0001 && this.aecHfGain < 0.98) {
-      const hfOutRms = Math.sqrt(hfOutSq / FRAME_SIZE) * this.aecResGain;
+    if (hfInRms > 0.0001 && (this.aecHfGain < 0.98 || this.aecResGain < 0.98)) {
+      const hfOutRms = Math.sqrt(hfOutSq / FRAME_SIZE);
       this.lastHfLeakCutDb = Math.round(Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(0.000001, hfOutRms) / hfInRms))) * 10) / 10;
     } else {
       this.lastHfLeakCutDb = 0;

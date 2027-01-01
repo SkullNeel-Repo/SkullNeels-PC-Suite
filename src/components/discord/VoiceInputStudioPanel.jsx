@@ -20,7 +20,9 @@ import {
   Copy,
   CheckCircle2,
   ShieldCheck,
-  Leaf
+  Leaf,
+  Headphones,
+  RotateCcw
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
@@ -31,7 +33,8 @@ import {
   DEFAULT_VOICE_PREFS,
   MIN_GATE_THRESHOLD_DB,
   MAX_GATE_THRESHOLD_DB,
-  computeAutoTuneHint
+  computeAutoTuneHint,
+  normalizeHumDetectedHz
 } from '../../utils/voiceDspMath.mjs';
 import {
   MIN_GAIN_DB,
@@ -166,6 +169,13 @@ export default function VoiceInputStudioPanel() {
     setWizardOpen,
     startSession,
     stopSession,
+    listenMode,
+    setListenMode,
+    recording,
+    recordSideBySideSample,
+    lastPrefUndo,
+    undoLastPrefChange,
+    dismissLastPrefUndo,
     openMicPrivacy,
     openSoundSettings
   } = useVoiceStudio();
@@ -184,8 +194,10 @@ export default function VoiceInputStudioPanel() {
   const activeMicLabel = stripChromiumDevicePrefix(selectedInputObj?.label || prefs.selectedDeviceLabel || '');
 
   const ecoPlan = computeEcoOptimizationPlan(prefs, {
-    humDetectedHz: Number(humDetectedHz) || 0,
-    gpuOffloadActive: Boolean(engine?.gpuOffloadActive)
+    humDetectedHz: normalizeHumDetectedHz(humDetectedHz),
+    gpuOffloadActive: Boolean(engine?.gpuOffloadActive),
+    isActive: Boolean(isActive),
+    inTray: Boolean(resourceUsage?.inTray)
   });
 
   const autoTuneHint = computeAutoTuneHint({
@@ -366,6 +378,41 @@ export default function VoiceInputStudioPanel() {
         </div>
 
         <EcoOptimizerCard isOpen={ecoOpen} onClose={() => setEcoOpen(false)} />
+
+        {/* Unified persistent Undo banner (survives closing Auto-Tune, Smart Preset, Eco, or Setup Wizard) */}
+        {lastPrefUndo && (
+          <div
+            role="status"
+            id="voice-unified-undo-banner"
+            className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'}`}
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Applied <strong>{lastPrefUndo.label}</strong> ({lastPrefUndo.count} setting{lastPrefUndo.count === 1 ? '' : 's'}).
+              </span>
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                id="voice-unified-undo-btn"
+                onClick={() => undoLastPrefChange?.()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-400/50 text-[11px] font-semibold cursor-pointer hover:opacity-85"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => dismissLastPrefUndo?.()}
+                aria-label="Dismiss undo banner"
+                className="p-1 rounded-md hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Priority Mic Selector (Real Physical & GPU Mics ONLY — never Voicemeeter/CABLE outputs) */}
         {(() => {
@@ -1035,6 +1082,58 @@ export default function VoiceInputStudioPanel() {
           ))}
         </div>
       </section>
+
+      {/* Slim Step 1 Quick Monitor & A/B Strip (keeps Step 1 calm while full A/B deck sits in Step 2) */}
+      <div
+        role="region"
+        aria-label="Quick monitor and 5-second test strip"
+        className={`rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${cardCls}`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick headphone monitor">
+          <Headphones className="w-3.5 h-3.5 text-[var(--th-accent)] shrink-0 mr-0.5" aria-hidden="true" />
+          <span className="font-semibold mr-1" style={{ color: 'var(--text-muted)' }}>Monitor</span>
+          {[
+            { id: 'off', label: 'Off' },
+            { id: 'raw', label: 'Hear Raw' },
+            { id: 'clean', label: 'Hear Cleaned' }
+          ].map((m) => {
+            const active = (listenMode || 'off') === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setListenMode?.(m.id)}
+                className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                  active ? 'border-[var(--th-accent)]/60 bg-[var(--th-accent)]/15 text-[var(--th-accent)]' : btnCls
+                }`}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          id="step1-quick-record-btn"
+          onClick={async () => {
+            setStep2Open(true);
+            if (!isActive) {
+              try {
+                await startSession?.();
+              } catch {}
+            } else if (!recording) {
+              recordSideBySideSample?.();
+            }
+            window.setTimeout(() => scrollToSection(readinessSectionRef), 120);
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${btnCls} hover:border-[var(--th-accent)]/60`}
+        >
+          <Play className="w-3 h-3 text-[var(--th-accent)]" aria-hidden="true" />
+          {recording ? 'Recording 5s…' : 'Test 5s A/B'}
+        </button>
+      </div>
 
       {/* Promoted Step 1 Live Split Raw/Clean Spectrogram (collapsible to drop UI cost to ~0%) */}
       <div className="space-y-1.5">

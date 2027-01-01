@@ -181,7 +181,7 @@ test('Phase 4: voiceDspMath & voiceAudioDiagnostics fuzzing (NaN, extremes, pres
   assert.equal(fuzzed.rnnoiseStrength, 0.9);
   assert.equal(fuzzed.clarityRestore, 1);
   assert.equal(fuzzed.deReverbStrength, 0);
-  assert.equal(fuzzed.loopbackAecMode, 'balanced');
+  assert.equal(fuzzed.loopbackAecMode, math.DEFAULT_VOICE_PREFS.loopbackAecMode);
   assert.equal(fuzzed.engineMode, 'auto');
 
   // computeSampleLevels ignores NaN safely

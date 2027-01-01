@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { X, ShieldAlert, ShieldCheck, AlertTriangle, Play, CheckCircle2, ExternalLink, Headphones } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import StudioDialog from './StudioDialog';
 import {
   LEAK_PROBE_SCHEDULE,
   analyzeLeakProbePcm,
@@ -44,7 +45,6 @@ function severityIcon(severity) {
 export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck }) {
   const { theme } = useTheme();
   const isLight = Boolean(theme?.isLight);
-  const surfaceCls = isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#0c1017] border-white/10 text-slate-100';
   const wellCls = isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/[0.08]';
   const mutedStyle = { color: 'var(--text-muted)' };
 
@@ -55,8 +55,12 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
     digitalLeakRisks,
     discordReadiness,
     aecStatus,
+    renderDevices,
     openSoundSettings,
     isActive,
+    startSession,
+    useDedicatedHost,
+    runLeakProbeCapture,
     monitorDevices
   } = useVoiceStudio();
 
@@ -70,12 +74,14 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
 
   const abortRef = useRef(false);
   const activeCtxRef = useRef(null);
-  const activeStreamRef = useRef(null);
+  const activeAudioRef = useRef(null);
 
   const cleanupProbe = () => {
     abortRef.current = true;
-    try { activeStreamRef.current?.getTracks?.().forEach((t) => t.stop()); } catch {}
-    activeStreamRef.current = null;
+    if (activeAudioRef.current) {
+      try { activeAudioRef.current.pause(); activeAudioRef.current.srcObject = null; } catch {}
+      activeAudioRef.current = null;
+    }
     try { activeCtxRef.current?.close?.(); } catch {}
     activeCtxRef.current = null;
   };
@@ -90,15 +96,10 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
       setWiringTipOpen(false);
       return undefined;
     }
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('keydown', onKey);
       cleanupProbe();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const diagnosis = useMemo(() => evaluateLeakDiagnosis({
     probeMetrics,
@@ -108,6 +109,9 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
     zeroLeakMode: Boolean(prefs.loopbackAecMode === 'aggressive' && prefs.zeroLeakMode !== false),
     loopbackAecOn: prefs.loopbackAecOn !== false && prefs.loopbackAecMode !== 'off',
     aecActive: Boolean(aecStatus?.active),
+    aecStatus,
+    loopbackDeviceId: prefs.loopbackDeviceId || '',
+    renderDevices,
     discordReadiness,
     micHardwareMuted: micMutedTest,
     micLabel: prefs.selectedDeviceLabel || ''
@@ -119,8 +123,10 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
     prefs.loopbackAecMode,
     prefs.zeroLeakMode,
     prefs.loopbackAecOn,
+    prefs.loopbackDeviceId,
     prefs.selectedDeviceLabel,
-    aecStatus?.active,
+    renderDevices,
+    aecStatus,
     discordReadiness,
     micMutedTest
   ]);
@@ -131,82 +137,58 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
     setProbeError('');
     setProbeMetrics(null);
     setFixAppliedNote('');
+
+    // Strictly require a real, non-bridge headphone/speaker output (ZERO ctx.destination fallback!)
+    const safeMonitorObj = monitorDevices.find((d) => d.deviceId === prefs.monitorOutputId) || monitorDevices[0] || null;
+    if (!safeMonitorObj?.deviceId) {
+      setProbeState('error');
+      setProbeError('No non-bridge headphone or speaker output found. Select real Headphones in Step 2 Monitor Output before running the Leak Probe.');
+      return;
+    }
+
     setProbeState('running');
     setProbePct(5);
 
-    const safeMonitorId = monitorDevices.some((d) => d.deviceId === prefs.monitorOutputId)
-      ? prefs.monitorOutputId
-      : (monitorDevices[0]?.deviceId || '');
-
-    let localStream = null;
     let localCtx = null;
     let audioEl = null;
 
     try {
-      const micConstraints = {
-        noiseSuppression: false,
-        echoCancellation: false,
-        autoGainControl: false,
-        channelCount: 1
-      };
-      if (prefs.selectedDeviceId) micConstraints.deviceId = { exact: prefs.selectedDeviceId };
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints });
-      } catch {
-        const fb = { noiseSuppression: false, echoCancellation: false, autoGainControl: false };
-        if (prefs.selectedDeviceId) fb.deviceId = { exact: prefs.selectedDeviceId };
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: fb });
+      // Reuse the hidden audio host's single mic capture stream (zero duplicate getUserMedia / ScriptProcessorNode!)
+      if (useDedicatedHost && !isActive) {
+        await startSession?.();
       }
-      if (abortRef.current) {
-        localStream.getTracks().forEach((t) => t.stop());
+
+      if (!useDedicatedHost) {
+        setProbeState('error');
+        setProbeError('Active dual-band leak probe runs on the Windows desktop app audio host.');
         return;
       }
-      activeStreamRef.current = localStream;
 
       localCtx = new AudioContext({ latencyHint: 'interactive' });
       activeCtxRef.current = localCtx;
       if (localCtx.state === 'suspended') await localCtx.resume().catch(() => {});
 
-      const sr = localCtx.sampleRate || 48000;
-      const totalSec = LEAK_PROBE_SCHEDULE.totalSeconds;
-      const totalSamples = Math.ceil(totalSec * sr);
-      const captured = new Float32Array(totalSamples);
-      let writeIdx = 0;
-
-      // Capture raw mic directly with zero alteration using a short-lived script/analyser tap
-      const src = localCtx.createMediaStreamSource(localStream);
-      const recorder = localCtx.createScriptProcessor(2048, 1, 1);
-      const silent = localCtx.createGain();
-      silent.gain.value = 0;
-      recorder.onaudioprocess = (ev) => {
-        if (abortRef.current || writeIdx >= captured.length) return;
-        const ch = ev.inputBuffer.getChannelData(0);
-        const take = Math.min(ch.length, captured.length - writeIdx);
-        captured.set(ch.subarray(0, take), writeIdx);
-        writeIdx += take;
-      };
-      src.connect(recorder);
-      recorder.connect(silent);
-      silent.connect(localCtx.destination);
-
-      // Route soft dual-band test sweep strictly to Headphones (NEVER virtual bridge!)
       const toneDest = localCtx.createMediaStreamDestination();
       const masterGain = localCtx.createGain();
       masterGain.gain.value = 0.08; // soft safe headphone level (~-22 dBFS)
       masterGain.connect(toneDest);
 
-      if (safeMonitorId && typeof document !== 'undefined') {
-        audioEl = document.createElement('audio');
-        audioEl.srcObject = toneDest.stream;
-        audioEl.muted = false;
-        audioEl.volume = 1.0;
-        if (typeof audioEl.setSinkId === 'function') {
-          await audioEl.setSinkId(safeMonitorId).catch(() => {});
-        }
-        await audioEl.play().catch(() => {});
-      } else {
-        masterGain.connect(localCtx.destination);
+      audioEl = document.createElement('audio');
+      activeAudioRef.current = audioEl;
+      if (typeof audioEl.setSinkId !== 'function') {
+        cleanupProbe();
+        setProbeState('error');
+        setProbeError('Headphone sink routing (setSinkId) is unavailable — stopped to prevent playing test tones into a virtual mic.');
+        return;
       }
+      await audioEl.setSinkId(safeMonitorObj.deviceId);
+      audioEl.srcObject = toneDest.stream;
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
+      await audioEl.play();
+
+      // Start lazy pcm-capture-worklet on the hidden audio host concurrently with the sweep
+      const capturePromise = runLeakProbeCapture(LEAK_PROBE_SCHEDULE.totalSeconds);
 
       const now = localCtx.currentTime + 0.05;
       const scheduleTone = (freq, startSec, endSec) => {
@@ -228,32 +210,32 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
       scheduleTone(LEAK_PROBE_SCHEDULE.hfFreqHz, LEAK_PROBE_SCHEDULE.hfStartSec, LEAK_PROBE_SCHEDULE.hfEndSec);
 
       const startedAt = performance.now();
-      const durationMs = totalSec * 1000 + 180;
-      await new Promise((resolve) => {
-        const tick = () => {
-          if (abortRef.current) { resolve(); return; }
-          const pct = Math.min(98, Math.round(((performance.now() - startedAt) / durationMs) * 100));
-          setProbePct(pct);
-          if (performance.now() - startedAt >= durationMs) resolve();
-          else window.setTimeout(tick, 80);
-        };
-        tick();
-      });
+      const durationMs = LEAK_PROBE_SCHEDULE.totalSeconds * 1000;
+      const tickTimer = window.setInterval(() => {
+        if (abortRef.current) { window.clearInterval(tickTimer); return; }
+        const pct = Math.min(95, Math.round(((performance.now() - startedAt) / durationMs) * 100));
+        setProbePct(pct);
+      }, 90);
 
-      if (audioEl) {
-        try { audioEl.pause(); audioEl.srcObject = null; } catch {}
-      }
-      try { recorder.disconnect(); src.disconnect(); silent.disconnect(); } catch {}
+      const capRes = await capturePromise;
+      window.clearInterval(tickTimer);
       cleanupProbe();
       abortRef.current = false;
 
-      if (writeIdx < Math.floor(sr * 0.8)) {
+      if (!capRes?.ok || !capRes.rawPcm) {
         setProbeState('error');
-        setProbeError('Captured insufficient audio samples. Ensure microphone permission is granted and no other app locked it.');
+        setProbeError(capRes?.error || 'Could not capture audio from Voice Studio host.');
         return;
       }
 
-      const result = analyzeLeakProbePcm(captured.subarray(0, writeIdx), sr, LEAK_PROBE_SCHEDULE);
+      const sr = Number(capRes.sampleRate) || 48000;
+      if (capRes.rawPcm.length < Math.floor(sr * 0.8)) {
+        setProbeState('error');
+        setProbeError('Captured insufficient audio samples. Ensure Voice Studio is running and your mic is unmuted.');
+        return;
+      }
+
+      const result = analyzeLeakProbePcm(capRes.rawPcm, sr, LEAK_PROBE_SCHEDULE);
       if (!result.ok) {
         setProbeState('error');
         setProbeError(result.error || 'Could not analyze test sweep.');
@@ -273,6 +255,9 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
     if (fixAction === 'enable_zero_leak') {
       setLeakShieldMode('zero_leak');
       setFixAppliedNote('Switched to Zero-Leak Headset Shield (full-band NLP + −60 dB silent floor).');
+    } else if (fixAction === 'reset_loopback_auto') {
+      updatePrefs({ loopbackDeviceId: '' });
+      setFixAppliedNote('Switched Reference Output back to Auto-Track Windows Default (captures both Default & Discord Comms).');
     } else if (fixAction === 'disable_browser_aec') {
       updatePrefs({ echoCancel: false });
       setFixAppliedNote('Disabled conflicting Browser AEC so WASAPI Loopback Shield runs cleanly.');
@@ -292,14 +277,13 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
   if (!isOpen) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="leak-finder-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+    <StudioDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="leak-finder-title"
+      maxWidthClass="max-w-2xl"
     >
-      <div className={`w-full max-w-2xl rounded-xl border p-5 space-y-4 max-h-[88vh] overflow-y-auto ${surfaceCls}`}>
+      <div className="p-5 space-y-4 max-h-[88vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-0.5 min-w-0">
             <h2 id="leak-finder-title" className="text-[16px] font-semibold tracking-tight">
@@ -323,8 +307,20 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
         <div className={`rounded-lg border p-3.5 flex items-start gap-3 ${severityStyle(diagnosis.severity, isLight)}`}>
           {severityIcon(diagnosis.severity)}
           <div className="min-w-0 space-y-0.5">
-            <div className="text-[13px] font-semibold">{diagnosis.verdictTitle}</div>
+            <div className="text-[13px] font-semibold flex flex-wrap items-center gap-2">
+              <span>{diagnosis.verdictTitle}</span>
+              {aecStatus?.dualCapture && (
+                <span className="px-1.5 py-0.5 rounded border border-emerald-400/40 bg-emerald-500/15 text-[10px] font-semibold text-emerald-300">
+                  Dual Capture Active
+                </span>
+              )}
+            </div>
             <p className="text-[12px] opacity-90">{diagnosis.verdictSummary}</p>
+            {aecStatus?.active && (aecStatus.deviceName || aecStatus.commDeviceName) && (
+              <p className="text-[11px] font-mono opacity-80">
+                Capturing: {aecStatus.deviceName || 'Default'}{aecStatus.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}
+              </p>
+            )}
           </div>
         </div>
 
@@ -458,6 +454,6 @@ export default function LeakFinderModal({ isOpen, onClose, onOpenDiscordCheck })
           </div>
         )}
       </div>
-    </div>
+    </StudioDialog>
   );
 }

@@ -5,6 +5,8 @@
  * Uses honest qualitative impact labels — never fabricates fake CPU percentages.
  */
 
+import { normalizeHumDetectedHz } from './voiceDspMath.mjs';
+
 export function formatEcoBadgeLabel(optimizationCount = 0) {
   const n = Math.max(0, Math.round(Number(optimizationCount) || 0));
   if (n === 0) return 'Eco Optimal';
@@ -18,16 +20,17 @@ export function formatEcoBadgeLabel(optimizationCount = 0) {
  */
 export function computeEcoOptimizationPlan(
   prefs = {},
-  { humDetectedHz = 0, gpuOffloadActive = false } = {}
+  { humDetectedHz = 0, gpuOffloadActive = false, isActive = false, inTray = false } = {}
 ) {
   const recommendations = [];
 
   if (prefs.uiSpectrogramOpen !== false) {
+    const liveFeedRunning = Boolean(isActive && !inTray);
     recommendations.push({
       key: 'uiSpectrogramOpen',
       label: 'Live Spectrogram Waterfall',
       category: 'UI Overhead',
-      currentFormatted: 'On (15 Hz)',
+      currentFormatted: liveFeedRunning ? 'On (15 Hz live)' : 'On (0 Hz while idle)',
       recommendedValue: false,
       recommendedFormatted: 'Hidden',
       impact: 'High UI savings',
@@ -50,7 +53,7 @@ export function computeEcoOptimizationPlan(
     });
   }
 
-  const hasDetectedHum = Number(humDetectedHz) > 0;
+  const hasDetectedHum = normalizeHumDetectedHz(humDetectedHz) > 0;
   if (prefs.humAutoDetect !== false && !prefs.humFilterOn && !hasDetectedHum) {
     recommendations.push({
       key: 'humAutoDetect',

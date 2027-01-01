@@ -2,6 +2,23 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.2",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.2 — Voice Studio Polish, Host-Worklet Leak Probe & Unified Undo",
+      "changes": [
+        "Migrated Leak Finder probe off duplicate getUserMedia/ScriptProcessorNode onto the hidden audio host's lazy pcm-capture-worklet with strict setSinkId headphone routing (zero ctx.destination fallback) and dual-capture eConsole/eCommunications diagnostics.",
+        "Added reusable native <dialog> StudioDialog shell across Leak Finder, Auto-Tune, Smart Preset, and 60s Setup Wizard modals for browser-native focus trapping, Escape handling, and unified theme chrome.",
+        "Added unified persistent Undo banner in Voice Studio (survives closing Auto-Tune, Smart Preset, Eco Optimizer, or Setup Wizard) and a slim Step 1 quick-action strip (Hear Raw / Hear Cleaned / Test 5s A/B).",
+        "Expanded Per-Mic Auto-Recall to save and restore gateThresholdDb, gateFloorDb, highPassHz, zeroLeakMode, zeroLeakFloorDb, hfLeakSuppress, and echoCancel."
+      ],
+      "fixes": [
+        "Fixed multi-tone humDetectedHz arrays ([50, 120]) evaluating to NaN/0 in Eco Optimizer, Smart Presets, Setup Wizard, and VoiceInputStudioPanel.",
+        "Fixed Zero-Leak double-talk clipping and HF double-attenuation in rnnoise-worklet.js (dtRatio 0.58, 180 ms tail hold, independent per-band HF floor).",
+        "Fixed ProModeToneDrawer Headset Leak Floor desyncing from Step 1 Echo Shield by syncing loopbackAecMode with zeroLeakMode/zeroLeakFloorDb.",
+        "Fixed Eco Optimizer reporting 'On (15 Hz)' when idle/in tray, NaN duration handling on fresh take A/B flips, and silent 2.5s auto-start timeouts (now explicit 4.5s error feedback)."
+      ]
+    },
+    {
       "version": "2.9.1",
       "date": "2027-01-01",
       "title": "SkullNeel's PC Suite v2.9.1 — Loopback PBFDAF AEC, Dual-Endpoint Capture & Spectrogram Accuracy",

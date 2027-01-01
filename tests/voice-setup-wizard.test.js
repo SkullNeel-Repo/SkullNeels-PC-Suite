@@ -94,12 +94,11 @@ test('VoiceSetupWizardModal, VoiceStudioWalkthrough, VoiceInputStudioPanel, and 
   const panel = read('src/components/discord/VoiceInputStudioPanel.jsx');
   const guide = read('src/components/AppGuideModal.jsx');
 
-  assert.match(modal, /role="dialog"/);
-  assert.match(modal, /aria-modal="true"/);
-  assert.match(modal, /aria-labelledby="voice-setup-wizard-title"/);
+  assert.match(modal, /<StudioDialog\b/);
+  assert.match(modal, /labelledBy="voice-setup-wizard-title"/);
   assert.match(modal, /id="voice-setup-wizard-apply-btn"/);
   assert.match(modal, /id="voice-setup-wizard-undo-btn"/);
-  assert.match(modal, /e\.key === 'Escape'/);
+  assert.match(modal, /applyPrefsWithUndo/);
   assert.match(modal, /Back/);
   assert.match(modal, /Skip/);
   assert.match(modal, /buildWizardSummaryPatch\(/);

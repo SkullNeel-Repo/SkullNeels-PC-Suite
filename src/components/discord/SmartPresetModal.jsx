@@ -3,12 +3,13 @@ import {
   X,
   Sliders,
   CheckCircle2,
-  RotateCcw,
   Sparkles,
   ArrowRight
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import StudioDialog from './StudioDialog';
+import { normalizeHumDetectedHz } from '../../utils/voiceDspMath.mjs';
 import {
   MIC_SETUP_PRESETS,
   getMicPresetById,
@@ -22,7 +23,7 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
   const isLight = Boolean(theme?.isLight);
   const {
     prefs,
-    updatePrefs,
+    applyPrefsWithUndo,
     humDetectedHz,
     digitalLeakRisks,
     setStatusNote
@@ -32,7 +33,7 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
 
   const recommendation = useMemo(
     () => detectRecommendedPresetId(activeMicLabel, {
-      humDetectedHz: Number(humDetectedHz) || 0,
+      humDetectedHz: normalizeHumDetectedHz(humDetectedHz),
       digitalLeakRisk: hasDigitalLeakRisk
     }),
     [activeMicLabel, humDetectedHz, hasDigitalLeakRisk]
@@ -42,7 +43,6 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [showUnchanged, setShowUnchanged] = useState(false);
   const [appliedInfo, setAppliedInfo] = useState(null);
-  const [undoSnapshot, setUndoSnapshot] = useState(null);
 
   const selectedPreset = useMemo(() => getMicPresetById(selectedPresetId), [selectedPresetId]);
 
@@ -63,16 +63,6 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
     // Only reset on open transition so live toggling checkboxes isn't overwritten
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, recommendation.presetId]);
-
-  // Escape key closes modal
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
 
   const handleSelectPreset = (presetId) => {
     setSelectedPresetId(presetId);
@@ -105,23 +95,10 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
   const handleApply = () => {
     const { patch, previous, appliedCount } = buildPresetPatch(diff.rows, selectedKeys);
     if (appliedCount === 0) return;
-    setUndoSnapshot({ presetName: selectedPreset.name, previous, appliedCount });
-    updatePrefs(patch);
+    applyPrefsWithUndo?.(selectedPreset.name, patch, previous);
     setAppliedInfo({ presetName: selectedPreset.name, count: appliedCount });
     setSelectedKeys(new Set());
-    setStatusNote?.(`Applied ${appliedCount} setting${appliedCount === 1 ? '' : 's'} from ${selectedPreset.name}.`);
-  };
-
-  const handleUndo = () => {
-    if (!undoSnapshot) return;
-    updatePrefs(undoSnapshot.previous);
-    const restoredName = undoSnapshot.presetName;
-    const restoredCount = undoSnapshot.appliedCount;
-    setUndoSnapshot(null);
-    setAppliedInfo(null);
-    const nextDiff = computePresetDiffRows({ ...prefs, ...undoSnapshot.previous }, selectedPreset.settings);
-    setSelectedKeys(new Set(nextDiff.rows.filter((r) => r.changed).map((r) => r.key)));
-    setStatusNote?.(`Reverted ${restoredCount} setting${restoredCount === 1 ? '' : 's'} from ${restoredName}.`);
+    setStatusNote?.(`Applied ${appliedCount} setting${appliedCount === 1 ? '' : 's'} from ${selectedPreset.name} — Undo available in Voice Studio.`);
   };
 
   if (!isOpen) return null;
@@ -129,9 +106,6 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
   const visibleRows = showUnchanged ? diff.rows : diff.rows.filter((r) => r.changed);
   const selectedChangedCount = diff.rows.filter((r) => r.changed && selectedKeys.has(r.key)).length;
 
-  const surfaceCls = isLight
-    ? 'bg-white border-slate-200 text-slate-900 shadow-2xl'
-    : 'bg-[#101318] border-white/[0.12] text-slate-100 shadow-2xl';
   const wellCls = isLight
     ? 'bg-slate-50 border-slate-200'
     : 'bg-white/[0.03] border-white/[0.08]';
@@ -139,14 +113,13 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
   const rowBorderCls = isLight ? 'border-slate-200' : 'border-white/[0.06]';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="smart-preset-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
+    <StudioDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="smart-preset-modal-title"
+      maxWidthClass="max-w-2xl"
     >
-      <div className={`w-full max-w-2xl rounded-xl border p-5 space-y-4 max-h-[88vh] overflow-y-auto ${surfaceCls}`}>
+      <div className="p-5 space-y-4 max-h-[88vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-0.5 min-w-0">
@@ -346,19 +319,7 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
         </div>
 
         {/* Footer actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div>
-            {undoSnapshot && (
-              <button
-                type="button"
-                onClick={handleUndo}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer ${wellCls}`}
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Undo Last Preset
-              </button>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -379,6 +340,6 @@ export default function SmartPresetModal({ isOpen, onClose, activeMicLabel = '' 
           </div>
         </div>
       </div>
-    </div>
+    </StudioDialog>
   );
 }

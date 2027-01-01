@@ -210,6 +210,22 @@ export function computeBiquadMagnitudeDb(type, freqHz, q, gainDb, sampleRate, te
 export const MIN_GATE_THRESHOLD_DB = -75;
 export const MAX_GATE_THRESHOLD_DB = -18;
 
+/**
+ * Normalizes `humDetectedHz` (array like `[50, 120]`, number like `60`, or empty `[]`)
+ * to the primary detected hum frequency in Hz, or `0` when none is detected.
+ */
+export function normalizeHumDetectedHz(val) {
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i += 1) {
+      const n = Number(val[i]);
+      if (Number.isFinite(n) && n > 0) return Math.round(n);
+    }
+    return 0;
+  }
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
 export const DEFAULT_VOICE_PREFS = Object.freeze({
   presetId: 'original',
   voiceFocusMode: 'strong', // 'gentle' | 'balanced' | 'strong'

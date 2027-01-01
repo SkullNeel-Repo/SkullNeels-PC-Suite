@@ -134,14 +134,12 @@ test('SmartPresetModal, VoiceInputStudioPanel, and AppGuideModal wiring contract
   const panel = read('src/components/discord/VoiceInputStudioPanel.jsx');
   const guide = read('src/components/AppGuideModal.jsx');
 
-  assert.match(modal, /role="dialog"/);
-  assert.match(modal, /aria-modal="true"/);
-  assert.match(modal, /aria-labelledby="smart-preset-modal-title"/);
+  assert.match(modal, /<StudioDialog\b/);
+  assert.match(modal, /labelledBy="smart-preset-modal-title"/);
   assert.match(modal, /<table/);
   assert.match(modal, /type="checkbox"/);
-  assert.match(modal, /Undo Last Preset/);
+  assert.match(modal, /applyPrefsWithUndo/);
   assert.match(modal, /Apply Selected/);
-  assert.match(modal, /e\.key === 'Escape'/);
   assert.match(modal, /buildPresetPatch\(/);
 
   assert.match(panel, /import SmartPresetModal from '\.\/SmartPresetModal';/);

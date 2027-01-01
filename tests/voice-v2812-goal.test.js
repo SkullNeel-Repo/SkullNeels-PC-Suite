@@ -234,10 +234,10 @@ test('v2.8.12: Step 1 promotes live SpectrogramTestBench and eliminates duplicat
   assert.match(specSrc, /hostSpectrogramRef/);
   assert.equal(specSrc.includes('Hidden audio host active for low CPU/GPU'), false);
 
-  // Duplicate tiny canvas, rAF, Test My Mic, and monitor toggle removed from VoiceInputStudioPanel & Walkthrough
+  // Duplicate tiny canvas, rAF, and Test My Mic removed; Step 1 keeps a slim quick-action monitor strip wired to the single context state
   assert.equal(/requestAnimationFrame\(/.test(panelSrc), false);
   assert.equal(/Test My Mic \(5s\)/.test(panelSrc), false);
-  assert.equal(/setListenMode/.test(panelSrc), false);
+  assert.match(panelSrc, /id="step1-quick-record-btn"/);
   assert.equal(/setListenMode/.test(wtSrc), false);
   assert.equal(/Test Sound/.test(wtSrc), false);
 

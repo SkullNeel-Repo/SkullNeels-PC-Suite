@@ -18,6 +18,39 @@ export function buildPerMicKey(deviceId = '', label = '') {
   return cleanId ? `id:${cleanId}` : '';
 }
 
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function normalizeMicEntry(key, v) {
+  const mode = v.loopbackAecMode === 'off' || v.loopbackAecMode === 'balanced' || v.loopbackAecMode === 'aggressive'
+    ? v.loopbackAecMode
+    : 'aggressive';
+  return {
+    key,
+    label: String(v.label || '').slice(0, 120),
+    inputGainDb: Number.isFinite(Number(v.inputGainDb)) ? Math.max(-12, Math.min(18, Number(v.inputGainDb))) : 0,
+    engineMode: typeof v.engineMode === 'string' ? v.engineMode : 'auto',
+    voiceFocusMode: typeof v.voiceFocusMode === 'string' ? v.voiceFocusMode : 'strong',
+    gateThresholdDb: clampInt(v.gateThresholdDb, -75, -18, -52),
+    gateFloorDb: clampInt(v.gateFloorDb, -60, -6, -16),
+    highPassHz: clampInt(v.highPassHz, 40, 180, 80),
+    dynamicDeEsserOn: Boolean(v.dynamicDeEsserOn),
+    dynamicDeEsserDb: Number.isFinite(Number(v.dynamicDeEsserDb)) ? Math.max(-12, Math.min(0, Number(v.dynamicDeEsserDb))) : -4.5,
+    plosiveGuardOn: typeof v.plosiveGuardOn === 'boolean' ? v.plosiveGuardOn : true,
+    deReverbStrength: Number.isFinite(Number(v.deReverbStrength)) ? Math.max(0, Math.min(1, Number(v.deReverbStrength))) : 0,
+    loopbackAecOn: typeof v.loopbackAecOn === 'boolean' ? v.loopbackAecOn : true,
+    loopbackAecMode: mode,
+    zeroLeakMode: typeof v.zeroLeakMode === 'boolean' ? v.zeroLeakMode : mode === 'aggressive',
+    zeroLeakFloorDb: clampInt(v.zeroLeakFloorDb, -60, -16, mode === 'aggressive' ? -60 : -32),
+    hfLeakSuppress: typeof v.hfLeakSuppress === 'boolean' ? v.hfLeakSuppress : true,
+    echoCancel: Boolean(v.echoCancel),
+    updatedAt: Number(v.updatedAt) || Date.now()
+  };
+}
+
 export function loadPerMicProfilesMap(storage = null) {
   try {
     const store = storage || (typeof window !== 'undefined' ? window.localStorage : null);
@@ -29,20 +62,7 @@ export function loadPerMicProfilesMap(storage = null) {
     const out = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (!k || typeof v !== 'object' || !v) continue;
-      out[k] = {
-        key: k,
-        label: String(v.label || '').slice(0, 120),
-        inputGainDb: Number.isFinite(Number(v.inputGainDb)) ? Math.max(-12, Math.min(18, Number(v.inputGainDb))) : 0,
-        engineMode: typeof v.engineMode === 'string' ? v.engineMode : 'auto',
-        voiceFocusMode: typeof v.voiceFocusMode === 'string' ? v.voiceFocusMode : 'strong',
-        dynamicDeEsserOn: Boolean(v.dynamicDeEsserOn),
-        dynamicDeEsserDb: Number.isFinite(Number(v.dynamicDeEsserDb)) ? Math.max(-12, Math.min(0, Number(v.dynamicDeEsserDb))) : -4.5,
-        plosiveGuardOn: typeof v.plosiveGuardOn === 'boolean' ? v.plosiveGuardOn : true,
-        deReverbStrength: Number.isFinite(Number(v.deReverbStrength)) ? Math.max(0, Math.min(1, Number(v.deReverbStrength))) : 0,
-        loopbackAecOn: typeof v.loopbackAecOn === 'boolean' ? v.loopbackAecOn : true,
-        loopbackAecMode: v.loopbackAecMode === 'off' || v.loopbackAecMode === 'aggressive' ? v.loopbackAecMode : 'balanced',
-        updatedAt: Number(v.updatedAt) || Date.now()
-      };
+      out[k] = normalizeMicEntry(k, v);
     }
     return out;
   } catch {
@@ -53,21 +73,11 @@ export function loadPerMicProfilesMap(storage = null) {
 export function savePerMicProfileEntry(prevMap, entry) {
   const base = prevMap && typeof prevMap === 'object' ? { ...prevMap } : {};
   if (!entry || !entry.key) return base;
-  base[entry.key] = {
+  base[entry.key] = normalizeMicEntry(entry.key, {
     ...(base[entry.key] || {}),
-    key: entry.key,
-    label: String(entry.label || '').slice(0, 120),
-    inputGainDb: Number.isFinite(Number(entry.inputGainDb)) ? Math.max(-12, Math.min(18, Number(entry.inputGainDb))) : 0,
-    engineMode: typeof entry.engineMode === 'string' ? entry.engineMode : 'auto',
-    voiceFocusMode: typeof entry.voiceFocusMode === 'string' ? entry.voiceFocusMode : 'strong',
-    dynamicDeEsserOn: Boolean(entry.dynamicDeEsserOn),
-    dynamicDeEsserDb: Number.isFinite(Number(entry.dynamicDeEsserDb)) ? Math.max(-12, Math.min(0, Number(entry.dynamicDeEsserDb))) : -4.5,
-    plosiveGuardOn: typeof entry.plosiveGuardOn === 'boolean' ? entry.plosiveGuardOn : true,
-    deReverbStrength: Number.isFinite(Number(entry.deReverbStrength)) ? Math.max(0, Math.min(1, Number(entry.deReverbStrength))) : 0,
-    loopbackAecOn: typeof entry.loopbackAecOn === 'boolean' ? entry.loopbackAecOn : true,
-    loopbackAecMode: entry.loopbackAecMode === 'off' || entry.loopbackAecMode === 'aggressive' ? entry.loopbackAecMode : 'balanced',
+    ...entry,
     updatedAt: Date.now()
-  };
+  });
   const keys = Object.keys(base);
   if (keys.length > MAX_MIC_PROFILES) {
     keys.sort((a, b) => (base[a].updatedAt || 0) - (base[b].updatedAt || 0));

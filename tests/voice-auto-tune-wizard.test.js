@@ -159,13 +159,12 @@ test('Auto-Tune wizard modal, VoiceInputStudioPanel, VoiceStudioContext, and App
   const ctx = read('src/context/VoiceStudioContext.jsx');
   const guide = read('src/components/AppGuideModal.jsx');
 
-  assert.match(modal, /role="dialog"/);
-  assert.match(modal, /aria-modal="true"/);
-  assert.match(modal, /aria-labelledby="auto-tune-wizard-title"/);
+  assert.match(modal, /<StudioDialog\b/);
+  assert.match(modal, /labelledBy="auto-tune-wizard-title"/);
   assert.match(modal, /applyCalibration\(\{ applyGate, applyDepth, applyGain \}\)/);
   assert.match(modal, /Start Studio &amp; Auto-Tune|Start Studio & Auto-Tune/);
   assert.match(modal, /Apply Selected/);
-  assert.match(modal, /e\.key === 'Escape'/);
+  assert.match(modal, /applyPrefsWithUndo/);
   assert.match(modal, /calibration\.recommendedGateFloorDb/);
 
   assert.match(panel, /import AutoTuneWizardModal from '\.\/AutoTuneWizardModal';/);

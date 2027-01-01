@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
+import StudioDialog from './StudioDialog';
 import { DEFAULT_VOICE_PREFS } from '../../utils/voiceDspMath.mjs';
 
 function formatGain(val) {
@@ -46,7 +47,8 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
     calibration,
     runTwoStepCalibration,
     cancelCalibration,
-    applyCalibration
+    applyCalibration,
+    applyPrefsWithUndo
   } = useVoiceStudio();
 
   const [applyGate, setApplyGate] = useState(true);
@@ -58,9 +60,6 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
   const [appliedBanner, setAppliedBanner] = useState(false);
   const pendingAutoStartRef = useRef(false);
 
-  const surfaceCls = isLight
-    ? 'bg-white border-slate-200 text-slate-900 shadow-2xl'
-    : 'bg-[#101318] border-white/[0.12] text-slate-100 shadow-2xl';
   const wellCls = isLight
     ? 'bg-slate-50 border-slate-200'
     : 'bg-white/[0.03] border-white/[0.08]';
@@ -85,20 +84,12 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
     }
   }, [isOpen, isActive, calibStep, runTwoStepCalibration]);
 
-  // Escape key closes modal and cancels any in-progress measurement
+  // Cancel any in-progress measurement if modal closes
   useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        pendingAutoStartRef.current = false;
-        setStartingAndRunning(false);
-        if (calibStep === 'quiet' || calibStep === 'speech') cancelCalibration();
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, calibStep, cancelCalibration, onClose]);
+    if (!isOpen && (calibStep === 'quiet' || calibStep === 'speech')) {
+      cancelCalibration();
+    }
+  }, [isOpen, calibStep, cancelCalibration]);
 
   const handleClose = () => {
     pendingAutoStartRef.current = false;
@@ -123,8 +114,9 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
         if (pendingAutoStartRef.current) {
           pendingAutoStartRef.current = false;
           setStartingAndRunning(false);
+          setStartError('Microphone did not start in time — check Windows mic permissions or your selected Input Mic.');
         }
-      }, 2500);
+      }, 4500);
     } catch (err) {
       pendingAutoStartRef.current = false;
       setStartingAndRunning(false);
@@ -134,6 +126,23 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
 
   const handleApply = () => {
     if (!calibration) return;
+    const patch = {};
+    if (applyGate) {
+      patch.noiseGateOn = true;
+      patch.gateThresholdDb = calibration.recommendedGateDb;
+    }
+    if (applyDepth && Number.isFinite(calibration.recommendedGateFloorDb)) {
+      patch.noiseGateOn = true;
+      patch.gateFloorDb = calibration.recommendedGateFloorDb;
+    }
+    if (applyGain) {
+      patch.inputGainDb = calibration.recommendedGainDb;
+    }
+    if (Object.keys(patch).length > 0 && typeof applyPrefsWithUndo === 'function') {
+      const prev = {};
+      for (const k of Object.keys(patch)) prev[k] = prefs[k];
+      applyPrefsWithUndo('Auto-Tune', {}, prev);
+    }
     applyCalibration({ applyGate, applyDepth, applyGain });
     setAppliedBanner(true);
   };
@@ -169,14 +178,13 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
   const curGainDb = prefs.inputGainDb ?? DEFAULT_VOICE_PREFS.inputGainDb;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="auto-tune-wizard-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
-      onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
+    <StudioDialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      labelledBy="auto-tune-wizard-title"
+      maxWidthClass="max-w-xl"
     >
-      <div className={`w-full max-w-xl rounded-xl border p-5 space-y-4 max-h-[88vh] overflow-y-auto ${surfaceCls}`}>
+      <div className="p-5 space-y-4 max-h-[88vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-0.5 min-w-0">
@@ -477,6 +485,6 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
           </div>
         )}
       </div>
-    </div>
+    </StudioDialog>
   );
 }

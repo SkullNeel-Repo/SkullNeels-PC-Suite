@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
-import { LEAK_SHIELD_PRESETS } from '../../utils/voiceDspMath.mjs';
+import StudioDialog from './StudioDialog';
+import { LEAK_SHIELD_PRESETS, normalizeHumDetectedHz } from '../../utils/voiceDspMath.mjs';
 import {
   MIC_SETUP_PRESETS,
   getMicPresetById,
@@ -39,7 +40,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const isLight = Boolean(theme?.isLight);
   const {
     prefs,
-    updatePrefs,
+    applyPrefsWithUndo,
     isActive,
     muted,
     inputDb,
@@ -60,7 +61,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const hasDigitalLeakRisk = Array.isArray(digitalLeakRisks) && digitalLeakRisks.length > 0;
   const recommendation = useMemo(
     () => detectRecommendedPresetId(activeMicLabel, {
-      humDetectedHz: Number(humDetectedHz) || 0,
+      humDetectedHz: normalizeHumDetectedHz(humDetectedHz),
       digitalLeakRisk: hasDigitalLeakRisk
     }),
     [activeMicLabel, humDetectedHz, hasDigitalLeakRisk]
@@ -107,20 +108,12 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
     }
   }, [isOpen, isActive, calibStep, runTwoStepCalibration]);
 
-  // Escape key closes modal and cancels in-progress measurement
+  // Cancel measurement if wizard closes while measuring
   useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        pendingAutoTuneRef.current = false;
-        setStartingMic(false);
-        if (calibStep === 'quiet' || calibStep === 'speech') cancelCalibration();
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, calibStep, cancelCalibration, onClose]);
+    if (!isOpen && (calibStep === 'quiet' || calibStep === 'speech')) {
+      cancelCalibration();
+    }
+  }, [isOpen, calibStep, cancelCalibration]);
 
   const summary = useMemo(
     () => buildWizardSummaryPatch({
@@ -142,9 +135,6 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const curStep = VOICE_SETUP_STEPS[stepIdx];
   const progressScale = (stepIdx + 1) / VOICE_SETUP_STEPS.length;
 
-  const surfaceCls = isLight
-    ? 'bg-white border-slate-200 text-slate-900 shadow-2xl'
-    : 'bg-[#101318] border-white/[0.12] text-slate-100 shadow-2xl';
   const wellCls = isLight
     ? 'bg-slate-50 border-slate-200'
     : 'bg-white/[0.03] border-white/[0.08]';
@@ -173,8 +163,9 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
         if (pendingAutoTuneRef.current) {
           pendingAutoTuneRef.current = false;
           setStartingMic(false);
+          setTuneError('Microphone did not start in time — check Windows mic permissions or your selected Input Mic.');
         }
-      }, 2500);
+      }, 4500);
     } catch (err) {
       pendingAutoTuneRef.current = false;
       setStartingMic(false);
@@ -200,14 +191,14 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const handleApply = () => {
     if (summary.changedCount === 0) return;
     setUndoSnapshot({ previous: summary.previous, count: summary.changedCount });
-    updatePrefs(summary.patch);
+    applyPrefsWithUndo?.('60s Setup Wizard', summary.patch, summary.previous);
     setAppliedInfo({ count: summary.changedCount });
-    setStatusNote?.(`Applied ${summary.changedCount} setting${summary.changedCount === 1 ? '' : 's'} from 60-Second Voice Setup Wizard.`);
+    setStatusNote?.(`Applied ${summary.changedCount} setting${summary.changedCount === 1 ? '' : 's'} from 60-Second Voice Setup Wizard — Undo available in Voice Studio.`);
   };
 
   const handleUndo = () => {
     if (!undoSnapshot) return;
-    updatePrefs(undoSnapshot.previous);
+    applyPrefsWithUndo?.('Setup Wizard Revert', undoSnapshot.previous, summary.patch);
     const n = undoSnapshot.count;
     setUndoSnapshot(null);
     setAppliedInfo(null);
@@ -229,14 +220,13 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
       : 1;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="voice-setup-wizard-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65"
-      onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
+    <StudioDialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      labelledBy="voice-setup-wizard-title"
+      maxWidthClass="max-w-2xl"
     >
-      <div className={`w-full max-w-2xl rounded-xl border overflow-hidden max-h-[90vh] flex flex-col ${surfaceCls}`}>
+      <div className="max-h-[90vh] flex flex-col overflow-hidden">
         {/* Top GPU-composited progress hairline */}
         <div className={`h-[3px] w-full shrink-0 ${isLight ? 'bg-slate-200' : 'bg-white/[0.08]'}`}>
           <div
@@ -626,6 +616,6 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
           </div>
         </div>
       </div>
-    </div>
+    </StudioDialog>
   );
 }

@@ -186,6 +186,8 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [rawSampleUrl, setRawSampleUrl] = useState('');
   const [cleanSampleUrl, setCleanSampleUrl] = useState('');
   const [hasClearedSampleUndo, setHasClearedSampleUndo] = useState(false);
+  const [lastPrefUndo, setLastPrefUndo] = useState(null); // { label, previous, count, at }
+  const leakProbePendingRef = useRef(null); // { resolve, timer }
 
   // Persistent refs for real-time audio graph (zero React re-renders inside audio callback)
   const ctxRef = useRef(null);
@@ -303,12 +305,19 @@ export function VoiceStudioProvider({ children, onLog }) {
       inputGainDb: saved.inputGainDb,
       engineMode: saved.engineMode,
       voiceFocusMode: saved.voiceFocusMode,
+      gateThresholdDb: saved.gateThresholdDb ?? prev.gateThresholdDb,
+      gateFloorDb: saved.gateFloorDb ?? prev.gateFloorDb,
+      highPassHz: saved.highPassHz ?? prev.highPassHz,
       dynamicDeEsserOn: saved.dynamicDeEsserOn,
       dynamicDeEsserDb: saved.dynamicDeEsserDb,
       plosiveGuardOn: saved.plosiveGuardOn,
       deReverbStrength: saved.deReverbStrength,
       loopbackAecOn: saved.loopbackAecOn,
-      loopbackAecMode: saved.loopbackAecMode
+      loopbackAecMode: saved.loopbackAecMode,
+      zeroLeakMode: saved.zeroLeakMode ?? prev.zeroLeakMode,
+      zeroLeakFloorDb: saved.zeroLeakFloorDb ?? prev.zeroLeakFloorDb,
+      hfLeakSuppress: saved.hfLeakSuppress ?? prev.hfLeakSuppress,
+      echoCancel: saved.echoCancel ?? prev.echoCancel
     }));
     window.setTimeout(() => { recallingMicRef.current = false; }, 120);
   }, [activeMicKey, prefs.perMicAutoRecall, prefs.selectedDeviceLabel, micProfiles]);
@@ -324,12 +333,19 @@ export function VoiceStudioProvider({ children, onLog }) {
       inputGainDb: prefs.inputGainDb,
       engineMode: prefs.engineMode,
       voiceFocusMode: prefs.voiceFocusMode,
+      gateThresholdDb: prefs.gateThresholdDb,
+      gateFloorDb: prefs.gateFloorDb,
+      highPassHz: prefs.highPassHz,
       dynamicDeEsserOn: prefs.dynamicDeEsserOn,
       dynamicDeEsserDb: prefs.dynamicDeEsserDb,
       plosiveGuardOn: prefs.plosiveGuardOn,
       deReverbStrength: prefs.deReverbStrength,
       loopbackAecOn: prefs.loopbackAecOn,
-      loopbackAecMode: prefs.loopbackAecMode
+      loopbackAecMode: prefs.loopbackAecMode,
+      zeroLeakMode: prefs.zeroLeakMode,
+      zeroLeakFloorDb: prefs.zeroLeakFloorDb,
+      hfLeakSuppress: prefs.hfLeakSuppress,
+      echoCancel: prefs.echoCancel
     }));
   }, [
     prefs.perMicAutoRecall,
@@ -339,12 +355,19 @@ export function VoiceStudioProvider({ children, onLog }) {
     prefs.inputGainDb,
     prefs.engineMode,
     prefs.voiceFocusMode,
+    prefs.gateThresholdDb,
+    prefs.gateFloorDb,
+    prefs.highPassHz,
     prefs.dynamicDeEsserOn,
     prefs.dynamicDeEsserDb,
     prefs.plosiveGuardOn,
     prefs.deReverbStrength,
     prefs.loopbackAecOn,
-    prefs.loopbackAecMode
+    prefs.loopbackAecMode,
+    prefs.zeroLeakMode,
+    prefs.zeroLeakFloorDb,
+    prefs.hfLeakSuppress,
+    prefs.echoCancel
   ]);
 
   const refreshRenderDevices = useCallback(async () => {
@@ -592,12 +615,31 @@ export function VoiceStudioProvider({ children, onLog }) {
           if (ev.workletStats) setWorkletStats(ev.workletStats);
         }
       } else if (ev.type === 'capture_failed') {
+        if (ev.purpose === 'leak_probe' && leakProbePendingRef.current) {
+          const pending = leakProbePendingRef.current;
+          leakProbePendingRef.current = null;
+          if (pending.timer) clearTimeout(pending.timer);
+          pending.resolve({ ok: false, error: ev.message || 'Leak probe capture failed.' });
+          return;
+        }
         if (recTimerRef.current) { clearTimeout(recTimerRef.current); recTimerRef.current = 0; }
         if (recFailSafeTimerRef.current) { clearTimeout(recFailSafeTimerRef.current); recFailSafeTimerRef.current = 0; }
         if (recCountdownRef.current) { clearInterval(recCountdownRef.current); recCountdownRef.current = 0; }
         setRecording(false);
         setRecordSecondsLeft(0);
         setErrorNote(ev.message || 'PCM capture unavailable in hidden audio host.');
+      } else if (ev.type === 'leak_probe_pcm' && ev.rawPcm) {
+        const pending = leakProbePendingRef.current;
+        if (pending) {
+          leakProbePendingRef.current = null;
+          if (pending.timer) clearTimeout(pending.timer);
+          pending.resolve({
+            ok: true,
+            rawPcm: bytesToFloat32Array(ev.rawPcm),
+            sampleRate: Number(ev.sampleRate) || 48000,
+            rawPeakDb: Number.isFinite(Number(ev.rawPeakDb)) ? Number(ev.rawPeakDb) : -90
+          });
+        }
       } else if (ev.type === 'disconnected') {
         setReconnectState('waiting');
         setStatusNote(`${ev.label || 'Microphone'} disconnected — waiting to reconnect.`);
@@ -2942,6 +2984,71 @@ export function VoiceStudioProvider({ children, onLog }) {
     window.electronAPI?.openWindowsSettings?.('ms-settings:sound').catch(() => {});
   }, []);
 
+  const applyPrefsWithUndo = useCallback((label, patch, explicitPrevious = null) => {
+    if (!patch || typeof patch !== 'object') return 0;
+    const keys = Object.keys(patch);
+    if (keys.length === 0) return 0;
+    let capturedPrev = explicitPrevious;
+    if (!capturedPrev || typeof capturedPrev !== 'object') {
+      capturedPrev = {};
+      for (const k of keys) capturedPrev[k] = prefs[k];
+    }
+    setLastPrefUndo({ label: String(label || 'Change'), previous: capturedPrev, count: keys.length, at: Date.now() });
+    updatePrefs(patch);
+    return keys.length;
+  }, [prefs, updatePrefs]);
+
+  const undoLastPrefChange = useCallback(() => {
+    if (!lastPrefUndo || !lastPrefUndo.previous) return;
+    const { label, previous, count } = lastPrefUndo;
+    setLastPrefUndo(null);
+    updatePrefs(previous);
+    setStatusNote(`Reverted ${count} setting${count === 1 ? '' : 's'} from ${label}.`);
+  }, [lastPrefUndo, updatePrefs]);
+
+  const dismissLastPrefUndo = useCallback(() => {
+    setLastPrefUndo(null);
+  }, []);
+
+  const runLeakProbeCapture = useCallback(async (seconds = 2.8) => {
+    if (!useDedicatedHost || !window.electronAPI?.sendAudioHostCommand) {
+      return { ok: false, error: 'Host leak probe unavailable in browser preview.' };
+    }
+    if (leakProbePendingRef.current) {
+      const old = leakProbePendingRef.current;
+      leakProbePendingRef.current = null;
+      if (old.timer) clearTimeout(old.timer);
+      old.resolve({ ok: false, error: 'Replaced by a newer leak probe.' });
+    }
+    return new Promise((resolve) => {
+      const timeoutMs = Math.max(4500, Math.round(seconds * 1000) + 2800);
+      const timer = setTimeout(() => {
+        if (leakProbePendingRef.current?.timer === timer) {
+          leakProbePendingRef.current = null;
+          resolve({ ok: false, error: 'Timed out waiting for leak probe capture from audio host.' });
+        }
+      }, timeoutMs);
+      leakProbePendingRef.current = { resolve, timer };
+      window.electronAPI.sendAudioHostCommand({
+        type: 'start_capture',
+        purpose: 'leak_probe',
+        seconds: Math.max(1, Math.min(6, Number(seconds) || 2.8))
+      }).then((res) => {
+        if (res && res.ok === false && leakProbePendingRef.current?.timer === timer) {
+          leakProbePendingRef.current = null;
+          clearTimeout(timer);
+          resolve({ ok: false, error: res.error || 'Could not start host leak probe.' });
+        }
+      }).catch((err) => {
+        if (leakProbePendingRef.current?.timer === timer) {
+          leakProbePendingRef.current = null;
+          clearTimeout(timer);
+          resolve({ ok: false, error: err?.message || 'Host leak probe command failed.' });
+        }
+      });
+    });
+  }, [useDedicatedHost]);
+
   const leakShieldId = (prefs.loopbackAecOn === false || prefs.loopbackAecMode === 'off')
     ? 'off'
     : (prefs.loopbackAecMode === 'aggressive' && prefs.zeroLeakMode !== false ? 'zero_leak' : 'balanced');
@@ -3085,6 +3192,11 @@ export function VoiceStudioProvider({ children, onLog }) {
     hasClearedSampleUndo,
     undoClearComparisonSamples,
     dismissClearedSampleUndo,
+    lastPrefUndo,
+    applyPrefsWithUndo,
+    undoLastPrefChange,
+    dismissLastPrefUndo,
+    runLeakProbeCapture,
     startSession,
     stopSession,
     openMicPrivacy,
@@ -3213,6 +3325,11 @@ export function VoiceStudioProvider({ children, onLog }) {
     hasClearedSampleUndo,
     undoClearComparisonSamples,
     dismissClearedSampleUndo,
+    lastPrefUndo,
+    applyPrefsWithUndo,
+    undoLastPrefChange,
+    dismissLastPrefUndo,
+    runLeakProbeCapture,
     startSession,
     stopSession,
     openMicPrivacy,

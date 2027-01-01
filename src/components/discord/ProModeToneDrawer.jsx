@@ -279,9 +279,9 @@ export default function ProModeToneDrawer() {
             </div>
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Headset zero-leak floor">
               {[
-                { label: 'Natural', db: -32 },
-                { label: 'Tight', db: -40 },
-                { label: 'Zero-Leak', db: -60 }
+                { label: 'Natural', db: -32, aecMode: 'balanced', zeroLeak: false },
+                { label: 'Tight', db: -40, aecMode: 'aggressive', zeroLeak: true },
+                { label: 'Zero-Leak', db: -60, aecMode: 'aggressive', zeroLeak: true }
               ].map((opt) => {
                 const active = Math.abs((prefs.zeroLeakFloorDb ?? -60) - opt.db) <= 3;
                 return (
@@ -289,7 +289,12 @@ export default function ProModeToneDrawer() {
                     key={opt.db}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => updatePrefs({ zeroLeakFloorDb: opt.db, zeroLeakMode: opt.db <= -40 })}
+                    onClick={() => updatePrefs({
+                      loopbackAecOn: true,
+                      loopbackAecMode: opt.aecMode,
+                      zeroLeakFloorDb: opt.db,
+                      zeroLeakMode: opt.zeroLeak
+                    })}
                     className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                       active
                         ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'

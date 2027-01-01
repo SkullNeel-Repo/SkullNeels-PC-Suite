@@ -106,17 +106,17 @@ test('EcoOptimizerCard, VoiceInputStudioPanel, and AppGuideModal wiring contract
 
   assert.match(card, /id="voice-eco-optimizer-card"/);
   assert.match(card, /id="voice-eco-apply-btn"/);
-  assert.match(card, /id="voice-eco-undo-btn"/);
+  assert.match(card, /applyPrefsWithUndo/);
   assert.match(card, /<table/);
   assert.match(card, /type="checkbox"/);
   assert.match(card, /buildEcoPatch\(/);
-  assert.match(card, /Undo Eco/);
 
   assert.match(panel, /import EcoOptimizerCard from '\.\/EcoOptimizerCard';/);
   assert.match(panel, /id="voice-eco-optimizer-btn"/);
+  assert.match(panel, /id="voice-unified-undo-btn"/);
   assert.match(panel, /aria-expanded=\{ecoOpen\}/);
   assert.match(panel, /<EcoOptimizerCard/);
 
   assert.match(guide, /Eco Resource Optimizer/i);
-  assert.match(guide, /Undo Eco/);
+  assert.match(guide, /persistent Undo/i);
 });

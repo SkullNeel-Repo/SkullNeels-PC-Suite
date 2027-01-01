@@ -123,8 +123,11 @@ export default function RawVsCleanedPlayer() {
       try {
         await startSession();
         window.setTimeout(() => {
-          pendingAutoRecordRef.current = false;
-        }, 2500);
+          if (pendingAutoRecordRef.current) {
+            pendingAutoRecordRef.current = false;
+            setPlaybackError('Microphone did not start in time — check Windows mic permissions or your selected Input Mic.');
+          }
+        }, 4500);
       } catch (err) {
         pendingAutoRecordRef.current = false;
         setPlaybackError(err?.message || 'Could not start microphone capture.');
@@ -171,11 +174,14 @@ export default function RawVsCleanedPlayer() {
     const toEl = switchToClean ? cleanEl : rawEl;
     try {
       setPlaybackError('');
-      const syncPos = computeSyncFlipPosition({
-        fromTime: fromEl.currentTime,
-        targetDuration: toEl.duration,
-        loop: loopPlayback
-      });
+      const rawDur = Number(toEl.duration);
+      const syncPos = Number.isFinite(rawDur) && rawDur > 0
+        ? computeSyncFlipPosition({
+          fromTime: fromEl.currentTime,
+          targetDuration: rawDur,
+          loop: loopPlayback
+        })
+        : 0;
       fromEl.pause();
       toEl.currentTime = syncPos;
       const playPromise = toEl.play();

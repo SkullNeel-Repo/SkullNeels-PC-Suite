@@ -160,6 +160,9 @@ export function evaluateLeakDiagnosis({
   zeroLeakMode = false,
   loopbackAecOn = true,
   aecActive = false,
+  aecStatus = null,
+  loopbackDeviceId = '',
+  renderDevices = [],
   discordReadiness = null,
   micHardwareMuted = false,
   micLabel = ''
@@ -244,6 +247,20 @@ export function evaluateLeakDiagnosis({
     });
   }
 
+  if (loopbackAecOn && loopbackDeviceId && aecStatus?.dualCapture === false && Array.isArray(renderDevices)) {
+    const commDev = renderDevices.find((d) => d && d.isDefaultComm && d.id !== loopbackDeviceId);
+    if (commDev) {
+      flags.push({
+        id: 'pinned_misses_comm',
+        severity: 'high',
+        title: `Pinned output misses Discord comms device (${commDev.name})`,
+        detail: 'Your manual Reference Output only tracks one device. Switch back to Auto-Track Windows Default Output so both eConsole (YouTube/games) and eCommunications (Discord) are cancelled simultaneously.',
+        fixAction: 'reset_loopback_auto',
+        fixLabel: 'Use Auto-Track'
+      });
+    }
+  }
+
   if (loopbackAecOn && webrtcEchoCancelOn) {
     flags.push({
       id: 'double_aec',
@@ -284,8 +301,11 @@ export function evaluateLeakDiagnosis({
   const severity = hasCritical ? 'critical' : hasHigh ? 'high' : hasMild ? 'mild' : 'clean';
 
   let verdictTitle = 'No playback leak detected';
+  const dualSuffix = aecStatus?.dualCapture && aecStatus?.commDeviceName
+    ? ` (dual capture: ${aecStatus.deviceName || 'Default'} + ${aecStatus.commDeviceName})`
+    : '';
   let verdictSummary = loopbackAecOn && aecActive
-    ? 'Full-band Loopback Leak Shield is live and no routing or crosstalk conflicts were found.'
+    ? `Full-band Loopback Leak Shield is live${dualSuffix} and no routing or crosstalk conflicts were found.`
     : 'No routing leaks or conflicting filters found. Start Voice Studio and run the 3-second active probe while playing audio to verify.';
 
   if (severity === 'critical') {
