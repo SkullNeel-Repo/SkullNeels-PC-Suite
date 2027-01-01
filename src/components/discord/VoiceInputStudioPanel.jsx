@@ -53,6 +53,7 @@ import LeakFinderModal from './LeakFinderModal';
 import AutoTuneWizardModal from './AutoTuneWizardModal';
 import SmartPresetModal from './SmartPresetModal';
 import EcoOptimizerCard from './EcoOptimizerCard';
+import VoiceSetupWizardModal from './VoiceSetupWizardModal';
 import {
   computeEcoOptimizationPlan,
   formatEcoBadgeLabel
@@ -175,6 +176,7 @@ export default function VoiceInputStudioPanel() {
   const [autoTuneOpen, setAutoTuneOpen] = useState(false);
   const [smartPresetOpen, setSmartPresetOpen] = useState(false);
   const [ecoOpen, setEcoOpen] = useState(false);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [copiedDiscordName, setCopiedDiscordName] = useState(false);
   const [showBridgeHelperInDiag, setShowBridgeHelperInDiag] = useState(false);
 
@@ -233,9 +235,15 @@ export default function VoiceInputStudioPanel() {
         onClose={() => setSmartPresetOpen(false)}
         activeMicLabel={activeMicLabel}
       />
+      <VoiceSetupWizardModal
+        isOpen={setupWizardOpen}
+        onClose={() => setSetupWizardOpen(false)}
+        activeMicLabel={activeMicLabel}
+      />
 
       {/* NVIDIA Broadcast-style 4-Step Guided Walkthrough */}
       <VoiceStudioWalkthrough
+        onOpenSetupWizard={() => setSetupWizardOpen(true)}
         onJumpToBridge={() => {
           if (autoVoiceRoute.needsVirtualBridge) {
             scrollToSection(bridgeSectionRef);

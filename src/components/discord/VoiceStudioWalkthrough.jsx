@@ -21,7 +21,8 @@ import { useVoiceStudio } from '../../context/VoiceStudioContext';
  */
 export default function VoiceStudioWalkthrough({
   onJumpToBridge = null,
-  onJumpToReadiness = null
+  onJumpToReadiness = null,
+  onOpenSetupWizard = null
 }) {
   const { theme } = useTheme();
   const isLight = Boolean(theme?.isLight);
@@ -134,14 +135,27 @@ export default function VoiceStudioWalkthrough({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCollapsed((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium cursor-pointer ${btnCls}`}
-          >
-            {collapsed ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />}
-            {collapsed ? 'Show Guide' : 'Hide Guide'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenSetupWizard && (
+              <button
+                type="button"
+                id="voice-setup-wizard-btn"
+                onClick={onOpenSetupWizard}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer bg-[var(--th-accent)] text-slate-950 hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--th-accent)]"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                60s Setup Wizard
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-medium cursor-pointer ${btnCls}`}
+            >
+              {collapsed ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />}
+              {collapsed ? 'Show Guide' : 'Hide Guide'}
+            </button>
+          </div>
         </div>
 
         {/* 4-Step NVIDIA Broadcast-Style Flow */}
