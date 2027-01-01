@@ -19,6 +19,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
     startSession,
     bridgeStatus,
     autoVoiceRoute,
+    selectBridgeMode,
     discordReadiness,
     bridgeInstallState,
     bridgeInstallNote,
@@ -32,15 +33,19 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
   const [copiedDb, setCopiedDb] = useState(false);
   const [copiedDevice, setCopiedDevice] = useState(false);
   const [copyError, setCopyError] = useState('');
+  const [showCableInstall, setShowCableInstall] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setStep(0);
       setCopyError('');
+      setShowCableInstall(false);
     }
   }, [isOpen]);
 
   const hasCable = virtualCableOutputs.length > 0;
+  const detectedModes = Array.isArray(autoVoiceRoute?.availableBridgeModes) ? autoVoiceRoute.availableBridgeModes : [];
+  const showInstallChoices = detectedModes.length === 0 || showCableInstall;
   const selectedOut = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
   const cableSelected = Boolean(selectedOut && isVirtualCableLabel(selectedOut.label));
   const recDb = calibration?.discordSensitivityDb ?? prefs.gateThresholdDb;
@@ -164,13 +169,51 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                   </p>
                 </div>
               </div>
+              {detectedModes.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Detected Bridge Modes — choose one to use:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Detected bridge modes">
+                    {detectedModes.map((m) => {
+                      const isCurrent = m.kind === 'gpu_vendor'
+                        ? (autoVoiceRoute.routeId === m.id || prefs.selectedDeviceId === m.deviceId)
+                        : (autoVoiceRoute.bridgeOutputId === m.deviceId || prefs.selectedOutputId === m.deviceId);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          aria-pressed={isCurrent}
+                          onClick={() => selectBridgeMode?.(m)}
+                          className={`text-left rounded-lg border px-3 py-2 cursor-pointer transition-colors ${
+                            isCurrent
+                              ? 'border-[var(--th-accent)] text-[var(--th-accent)]'
+                              : btnCls
+                          }`}
+                          style={isCurrent ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 12%, transparent)' } : undefined}
+                        >
+                          <div className="text-[12.5px] font-bold flex items-center justify-between gap-2">
+                            <span>{m.label}</span>
+                            <span className="text-[10px] font-mono uppercase opacity-80">
+                              {isCurrent ? 'Selected' : (m.kind === 'gpu_vendor' ? 'GPU' : 'Bridge')}
+                            </span>
+                          </div>
+                          <div className="text-[11px] mt-0.5 opacity-80" style={{ color: 'var(--text-muted)' }}>
+                            {m.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {bridgeInstallState !== 'idle' && (
                 <div className={`text-[11.5px] ${bridgeInstallState === 'error' ? 'text-red-400' : bridgeInstallState === 'ready' ? 'text-emerald-400' : ''}`}>
                   {bridgeInstallNote}
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                {autoVoiceRoute.needsVirtualBridge && (
+                {showInstallChoices ? (
                   <>
                     <button
                       type="button"
@@ -190,6 +233,15 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                       {isInstalling ? 'Installing...' : 'Optional: Install Voicemeeter'}
                     </button>
                   </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowCableInstall(true)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12px] font-medium cursor-pointer ${btnCls}`}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Add Virtual Cable
+                  </button>
                 )}
                 <button
                   type="button"

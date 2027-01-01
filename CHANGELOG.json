@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.5",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.5 — Bridge Mode Chooser, Unavailable GPU Toggle & Stage 2 Support Bundle",
+      "changes": [
+        "Added strictly detected availableBridgeModes and hasVendorGpuDriver to resolveAutoVoiceRoute() covering NVIDIA Broadcast, AMD Noise Suppression, Intel AI Audio, VB-CABLE, and Voicemeeter.",
+        "Added clean minimal Bridge Mode Chooser (selectBridgeMode) in both Step 1 and DiscordBridgeWizardModal Step 0 showing only detected modes, with automatic fallback to VB-CABLE (primary) / Voicemeeter (optional) when none are detected or when adding a virtual cable.",
+        "Updated buildRedactedSupportBundle() to include Stage 2 telemetry (ns2CutDb, shadowSwitches, transientCuts, tonalNotches) and Stage 2 NS preferences (studioNsOn, transientSuppressOn, tonalCleanerOn, comfortNoiseOn)."
+      ],
+      "fixes": [
+        "Disabled and labeled the GPU Driver engine toggle as GPU Driver (N/A) when no vendor GPU mic driver endpoint is detected on the rig."
+      ]
+    },
+    {
       "version": "2.9.4",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.4 — AEC3 Dual-Path Echo Shield, Full-Band MMSE-STSA NS, Auto-Tune & Reset Defaults",

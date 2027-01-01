@@ -1035,6 +1035,34 @@ export function VoiceStudioProvider({ children, onLog }) {
     [prefs.selectedDeviceLabel, inputDevices, voicemeeterRunning]
   );
 
+  const selectBridgeMode = useCallback((mode) => {
+    const target = typeof mode === 'string'
+      ? (autoVoiceRoute?.availableBridgeModes || []).find((m) => m.id === mode)
+      : mode;
+    if (!target || !target.id) return false;
+    if (target.kind === 'gpu_vendor') {
+      updatePrefs({
+        selectedDeviceId: target.deviceId || '',
+        selectedDeviceLabel: target.deviceLabel || target.label || '',
+        manualMicOverride: true,
+        engineMode: 'auto'
+      });
+      setStatusNote(`Switched bridge mode to ${target.label}.`);
+      return true;
+    }
+    if (target.kind === 'virtual_bridge') {
+      const nextEngine = prefs.engineMode === 'gpu_driver' ? 'auto' : prefs.engineMode;
+      updatePrefs({
+        selectedOutputId: target.deviceId || '',
+        bridgeAutoOn: true,
+        engineMode: nextEngine
+      });
+      setStatusNote(`Switched bridge mode to ${target.label}.`);
+      return true;
+    }
+    return false;
+  }, [autoVoiceRoute, prefs.engineMode, updatePrefs]);
+
   // Honest output voice-leak protection mode: WASAPI Loopback AEC on desktop, browser AEC on fallback
   const leakCancelMode = useMemo(() => {
     if (useDedicatedHost && prefs.loopbackAecOn !== false && prefs.loopbackAecMode !== 'off') return 'loopback';
@@ -3272,6 +3300,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     selectMicrophone,
     engine,
     autoVoiceRoute,
+    selectBridgeMode,
     autoStages,
     bridgeDiagnostics,
     humDetectedHz,
@@ -3415,6 +3444,7 @@ export function VoiceStudioProvider({ children, onLog }) {
     selectMicrophone,
     engine,
     autoVoiceRoute,
+    selectBridgeMode,
     autoStages,
     bridgeDiagnostics,
     humDetectedHz,

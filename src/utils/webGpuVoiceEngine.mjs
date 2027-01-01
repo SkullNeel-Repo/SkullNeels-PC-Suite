@@ -328,8 +328,87 @@ export function resolveAutoVoiceRoute({
     || mics.find((d) => NVIDIA_MIC_RE.test(String(d.label || '')));
   const amdMic = mics.find((d) => isRealHw(d) && AMD_MIC_RE.test(String(d.label || '')))
     || mics.find((d) => AMD_MIC_RE.test(String(d.label || '')));
+  const intelMic = mics.find((d) => isRealHw(d) && INTEL_MIC_RE.test(String(d.label || '')))
+    || mics.find((d) => INTEL_MIC_RE.test(String(d.label || '')));
   const virtualBridgeOut = pickPreferredBridgeOutput(outs);
   const virtualBridgeMicName = pickPreferredDiscordBridgeMic(mics, outs, windowsEndpointInputs);
+
+  // Strictly detected bridge & vendor GPU mic modes (no phantom/uninstalled entries)
+  const validBridgeOuts = outs.filter((o) => isValidVirtualBridgeOutputLabel(o?.label));
+  const vbCableOut = validBridgeOuts.find((o) => !/voicemeeter/i.test(String(o.label || '')) && /\b(cable\s+input|hi-fi\s+cable\s+input|vb-?audio)\b/i.test(String(o.label || ''))) || null;
+  const voicemeeterOut = validBridgeOuts.find((o) => /\bvoicemeeter\s+input\b/i.test(String(o.label || '')) && !/aux|vaio3/i.test(String(o.label || '')))
+    || validBridgeOuts.find((o) => /voicemeeter/i.test(String(o.label || '')))
+    || null;
+  const availableBridgeModes = [];
+  if (nvidiaMic) {
+    const label = stripChromiumDevicePrefix(nvidiaMic.label) || 'Microphone (NVIDIA Broadcast)';
+    availableBridgeModes.push({
+      id: 'nvidia_broadcast',
+      kind: 'gpu_vendor',
+      label: 'NVIDIA Broadcast',
+      shortLabel: 'NVIDIA GPU',
+      desc: 'Hardware Tensor Core denoising — zero virtual cable needed.',
+      deviceId: nvidiaMic.deviceId,
+      deviceLabel: label,
+      discordInputDevice: label
+    });
+  }
+  if (amdMic) {
+    const label = stripChromiumDevicePrefix(amdMic.label) || 'AMD Streaming Audio Device';
+    availableBridgeModes.push({
+      id: 'amd_noise_suppression',
+      kind: 'gpu_vendor',
+      label: 'AMD Noise Suppression',
+      shortLabel: 'AMD GPU',
+      desc: 'GPU Compute denoising — zero virtual cable needed.',
+      deviceId: amdMic.deviceId,
+      deviceLabel: label,
+      discordInputDevice: label
+    });
+  }
+  if (intelMic) {
+    const label = stripChromiumDevicePrefix(intelMic.label) || 'Intel AI Audio';
+    availableBridgeModes.push({
+      id: 'intel_ai_audio',
+      kind: 'gpu_vendor',
+      label: 'Intel AI Audio',
+      shortLabel: 'Intel GPU',
+      desc: 'Intel GPU-assisted audio endpoint detected locally.',
+      deviceId: intelMic.deviceId,
+      deviceLabel: label,
+      discordInputDevice: label
+    });
+  }
+  if (vbCableOut) {
+    const cleanOut = stripChromiumDevicePrefix(vbCableOut.label) || 'CABLE Input';
+    const pairMic = getDiscordPairForBridgeOutput(vbCableOut.label) || 'CABLE Output (VB-Audio Virtual Cable)';
+    availableBridgeModes.push({
+      id: 'vb_cable',
+      kind: 'virtual_bridge',
+      label: 'VB-CABLE',
+      shortLabel: 'VB-CABLE',
+      desc: 'Direct wire virtual bridge (zero mixer app required).',
+      deviceId: vbCableOut.deviceId,
+      deviceLabel: cleanOut,
+      discordInputDevice: pairMic
+    });
+  }
+  if (voicemeeterOut) {
+    const cleanOut = stripChromiumDevicePrefix(voicemeeterOut.label) || 'Voicemeeter Input';
+    const pairMic = getDiscordPairForBridgeOutput(voicemeeterOut.label) || 'Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)';
+    availableBridgeModes.push({
+      id: 'voicemeeter',
+      kind: 'virtual_bridge',
+      label: 'Voicemeeter',
+      shortLabel: 'Voicemeeter',
+      desc: 'Virtual mixer bridge (requires Voicemeeter running with B1 ON).',
+      deviceId: voicemeeterOut.deviceId,
+      deviceLabel: cleanOut,
+      discordInputDevice: pairMic
+    });
+  }
+  const hasVendorGpuDriver = Boolean(nvidiaMic || amdMic || intelMic);
+  const routeMeta = { availableBridgeModes, hasVendorGpuDriver };
 
   const hasNvidiaInstalled = installedOptions.some((o) => o.id === 'nvidia_broadcast' && o.installed);
   const hasAmdInstalled = installedOptions.some((o) => o.id === 'amd_noise_suppression' && o.installed);
@@ -351,6 +430,7 @@ export function resolveAutoVoiceRoute({
   if (allowVendorAuto && (effectiveVendor === 'nvidia_broadcast' || (!manualMicOverride && nvidiaMic))) {
     const micName = stripChromiumDevicePrefix((nvidiaMic || effectiveMic)?.label) || 'Microphone (NVIDIA Broadcast)';
     return {
+      ...routeMeta,
       routeId: 'nvidia_broadcast',
       activeEngine: 'gpu_vendor',
       priority: 1,
@@ -373,6 +453,7 @@ export function resolveAutoVoiceRoute({
   if (allowVendorAuto && (effectiveVendor === 'amd_noise_suppression' || (!manualMicOverride && amdMic))) {
     const micName = stripChromiumDevicePrefix((amdMic || effectiveMic)?.label) || 'AMD Streaming Audio Device';
     return {
+      ...routeMeta,
       routeId: 'amd_noise_suppression',
       activeEngine: 'gpu_vendor',
       priority: 2,
@@ -400,6 +481,7 @@ export function resolveAutoVoiceRoute({
 
   if (engineMode === 'transparent') {
     return {
+      ...routeMeta,
       routeId: 'transparent_dsp',
       activeEngine: 'transparent',
       priority: 4,
@@ -423,6 +505,7 @@ export function resolveAutoVoiceRoute({
 
   if (engineMode === 'gpu_driver') {
     return {
+      ...routeMeta,
       routeId: 'gpu_driver_missing',
       activeEngine: 'transparent',
       priority: 4,
@@ -444,6 +527,7 @@ export function resolveAutoVoiceRoute({
 
   if (rnnoiseActive && virtualBridgeOut) {
     return {
+      ...routeMeta,
       routeId: 'rnnoise_bridge_ready',
       activeEngine: 'rnnoise_wasm',
       priority: 3,
@@ -465,6 +549,7 @@ export function resolveAutoVoiceRoute({
 
   if (rnnoiseActive && !virtualBridgeOut) {
     return {
+      ...routeMeta,
       routeId: 'rnnoise_needs_bridge',
       activeEngine: 'rnnoise_wasm',
       priority: 3,
@@ -485,6 +570,7 @@ export function resolveAutoVoiceRoute({
   }
 
   return {
+    ...routeMeta,
     routeId: 'transparent_dsp',
     activeEngine: 'transparent',
     priority: 4,

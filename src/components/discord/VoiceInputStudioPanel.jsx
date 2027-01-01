@@ -121,6 +121,7 @@ export default function VoiceInputStudioPanel() {
     selectMicrophone,
     engine,
     autoVoiceRoute,
+    selectBridgeMode,
     autoStages,
     bridgeDiagnostics,
     humDetectedHz,
@@ -595,9 +596,37 @@ export default function VoiceInputStudioPanel() {
                   {/* Step 1 Inline Bridge Mode · Output Device Name · Discord Check Strip */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0" style={{ borderColor: 'var(--th-accent)', color: 'var(--th-accent)' }}>
-                        Bridge: {autoVoiceRoute.needsVirtualBridge ? 'Needed' : outputIsVoicemeeter ? 'Voicemeeter' : outputIsVirtualCable ? 'VB-CABLE' : 'GPU Direct'}
-                      </span>
+                      {Array.isArray(autoVoiceRoute?.availableBridgeModes) && autoVoiceRoute.availableBridgeModes.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Detected bridge modes">
+                          <span className="font-semibold shrink-0 mr-0.5" style={{ color: 'var(--text-muted)' }}>Bridge:</span>
+                          {autoVoiceRoute.availableBridgeModes.map((m) => {
+                            const isCurrent = m.kind === 'gpu_vendor'
+                              ? (autoVoiceRoute.routeId === m.id || prefs.selectedDeviceId === m.deviceId)
+                              : (autoVoiceRoute.bridgeOutputId === m.deviceId || prefs.selectedOutputId === m.deviceId);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                title={m.desc}
+                                aria-pressed={isCurrent}
+                                onClick={() => selectBridgeMode?.(m)}
+                                className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                                  isCurrent
+                                    ? 'border-[var(--th-accent)] text-[var(--th-accent)]'
+                                    : btnCls
+                                }`}
+                                style={isCurrent ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
+                              >
+                                {m.shortLabel || m.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0" style={{ borderColor: 'var(--th-accent)', color: 'var(--th-accent)' }}>
+                          Bridge: Needed
+                        </span>
+                      )}
                       <span className="font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
                         Output Mic (Discord Input):
                       </span>
@@ -851,22 +880,27 @@ export default function VoiceInputStudioPanel() {
                 Engine
               </span>
               {ENGINE_MODE_OPTIONS.map((opt) => {
+                const isGpuOpt = opt.id === 'gpu_driver';
+                const gpuUnavailable = isGpuOpt && !autoVoiceRoute?.hasVendorGpuDriver;
                 const selected = (prefs.engineMode || 'auto') === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    title={opt.desc}
+                    disabled={gpuUnavailable}
+                    title={gpuUnavailable ? 'No NVIDIA Broadcast, AMD Noise Suppression, or Intel AI Audio mic detected on this PC' : opt.desc}
                     aria-pressed={selected}
                     onClick={() => setEngineMode?.(opt.id)}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                      selected
-                        ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)]'
-                        : btnCls
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                      gpuUnavailable
+                        ? 'opacity-40 cursor-not-allowed border-white/10'
+                        : selected
+                          ? 'border-[var(--th-accent)]/60 text-[var(--th-accent)] cursor-pointer'
+                          : `${btnCls} cursor-pointer`
                     }`}
-                    style={selected ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
+                    style={selected && !gpuUnavailable ? { backgroundColor: 'color-mix(in srgb, var(--th-accent) 14%, transparent)' } : undefined}
                   >
-                    {opt.label}
+                    {gpuUnavailable ? `${opt.label} (N/A)` : opt.label}
                   </button>
                 );
               })}
