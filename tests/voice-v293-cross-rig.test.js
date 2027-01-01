@@ -102,7 +102,8 @@ test('M6: buildRedactedSupportBundle strictly redacts usernames, paths, tokens, 
 test('M1-M3 & MED2: DiscordBridgeWizardModal uses StudioDialog, VB-CABLE primary, Copy Name & resets step', () => {
   const src = readText('src/components/discord/DiscordBridgeWizardModal.jsx');
   assert.match(src, /import StudioDialog from '\.\/StudioDialog'/);
-  assert.match(src, /<StudioDialog[\s\S]*titleId="bridge-wizard-title"/);
+  assert.match(src, /<StudioDialog[\s\S]*labelledBy="bridge-wizard-title"/);
+  assert.match(src, /id="bridge-wizard-title"/);
   assert.ok(!/createPortal\(/.test(src), 'DiscordBridgeWizardModal should not use raw createPortal div dialog');
   assert.match(src, /Get VB-CABLE \(Recommended\)/);
   assert.match(src, /Optional: Install Voicemeeter/);

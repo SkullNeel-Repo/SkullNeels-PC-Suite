@@ -4179,6 +4179,7 @@ public static class SkullNeelTelemetry {
 
         lastDefaultCheckMs = MonotonicMs();
         lastEmitMs = lastDefaultCheckMs;
+        long nextEmitMs = lastEmitMs + 10;
         WaitHandle[] waitHandles = comm != null && primary.ReadyEvent != null && comm.ReadyEvent != null
           ? new WaitHandle[] { primary.ReadyEvent, comm.ReadyEvent }
           : (primary.ReadyEvent != null ? new WaitHandle[] { primary.ReadyEvent } : null);
@@ -4190,8 +4191,18 @@ public static class SkullNeelTelemetry {
             comm = null;
           }
 
-          bool emitted = false;
-          while (primary.RingCount >= FRAME_SAMPLES) {
+          // Clock 10 ms emission symmetrically from BOTH primary (eConsole) and comm (eCommunications)
+          // plus a true 10 ms monotonic scheduler so Discord voice never gets throttled to 0.5-0.8x speed
+          // when eConsole is idle or bursting slowly!
+          long nowMs = MonotonicMs();
+          if (nowMs - nextEmitMs > 60) nextEmitMs = nowMs;
+          int emittedThisTick = 0;
+          while (
+            emittedThisTick < 3
+            && (primary.RingCount >= FRAME_SAMPLES
+              || (comm != null && comm.RingCount >= FRAME_SAMPLES)
+              || nowMs >= nextEmitMs)
+          ) {
             for (int i = 0; i < FRAME_SAMPLES; i++) {
               float s = primary.PopSampleOrZero();
               if (comm != null && comm.RingCount > 0) s += comm.PopSampleOrZero();
@@ -4200,28 +4211,20 @@ public static class SkullNeelTelemetry {
               outFrame[i] = (short)(s * 32767.0f);
             }
             WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
-            emitted = true;
+            emittedThisTick++;
             lastEmitMs = MonotonicMs();
+            nextEmitMs += 10;
+            if (nextEmitMs < lastEmitMs - 40) nextEmitMs = lastEmitMs;
+            nowMs = lastEmitMs;
           }
 
-          long nowMs = MonotonicMs();
-          if (!emitted && (nowMs - lastEmitMs >= 12)) {
-            // Drain any Discord-only audio even when eConsole is idle, else emit silence keepalive
-            for (int i = 0; i < FRAME_SAMPLES; i++) {
-              float s = (comm != null && comm.RingCount > 0) ? comm.PopSampleOrZero() : 0f;
-              if (s > 1f) s = 1f;
-              else if (s < -1f) s = -1f;
-              outFrame[i] = (short)(s * 32767.0f);
-            }
-            WriteLoopbackFrame(stdout, rawPacket, outFrame, FRAME_SAMPLES);
-            lastEmitMs = nowMs;
-          }
-
-          if (primary.RingCount < FRAME_SAMPLES) {
+          if (primary.RingCount < FRAME_SAMPLES && (comm == null || comm.RingCount < FRAME_SAMPLES)) {
+            long waitLong = nextEmitMs - MonotonicMs();
+            int waitMs = waitLong <= 1 ? 1 : (waitLong >= 8 ? 8 : (int)waitLong);
             if (waitHandles != null) {
-              try { WaitHandle.WaitAny(waitHandles, 8); } catch { Thread.Sleep(4); }
+              try { WaitHandle.WaitAny(waitHandles, waitMs); } catch { Thread.Sleep(waitMs); }
             } else {
-              Thread.Sleep(5);
+              Thread.Sleep(waitMs);
             }
           }
 

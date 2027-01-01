@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink, AlertTriangle } from 'lucide-react';
+import { X, CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
 import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
@@ -98,14 +98,30 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
     <StudioDialog
       isOpen={isOpen}
       onClose={onClose}
-      titleId="bridge-wizard-title"
-      title="Guided Discord Mic Bridge Wizard"
-      subtitle="100% user-mode & anti-cheat safe · VB-CABLE direct wire recommended."
-      icon={<Radio className="w-4 h-4 text-[var(--th-accent)]" aria-hidden="true" />}
+      labelledBy="bridge-wizard-title"
       maxWidthClass="max-w-xl"
-      closeLabel="Close setup wizard"
     >
-      <div className="space-y-4">
+      <div>
+        <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
+          <div className="min-w-0">
+            <h2 id="bridge-wizard-title" className="text-[16px] font-bold flex items-center gap-2">
+              <Radio className="w-4 h-4 text-[var(--th-accent)]" aria-hidden="true" />
+              Guided Discord Mic Bridge Wizard
+            </h2>
+            <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              100% user-mode &amp; anti-cheat safe · VB-CABLE direct wire recommended.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close setup wizard"
+            className={`p-1.5 rounded-lg cursor-pointer transition-colors ${isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-slate-300'}`}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-5 space-y-4">
         {/* Step pills */}
         <div className="flex items-center gap-2">
           {steps.map((s, idx) => (
@@ -313,6 +329,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
             )}
           </div>
         </div>
+      </div>
       </div>
     </StudioDialog>
   );

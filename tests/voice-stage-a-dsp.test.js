@@ -85,7 +85,7 @@ test('Stage A: phase-aligned RNNoise dry/wet eliminates comb filtering across mi
       const startIdx = 12000;
       const endIdx = 40000;
       let bestNormCorr = -1;
-      for (let lag = 1800; lag <= 2200; lag += 1) {
+      for (let lag = 1800; lag <= 2600; lag += 1) {
         let dot = 0;
         let ea = 0;
         let eb = 0;

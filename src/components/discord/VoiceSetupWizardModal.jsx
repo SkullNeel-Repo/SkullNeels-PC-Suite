@@ -44,6 +44,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
     isActive,
     muted,
     inputDb,
+    errorNote,
     startSession,
     refreshDevices,
     isScanningDevices,
@@ -80,6 +81,14 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const [undoSnapshot, setUndoSnapshot] = useState(null);
   const [copiedMic, setCopiedMic] = useState(false);
   const pendingAutoTuneRef = useRef(false);
+  const startTimerRef = useRef(0);
+
+  const clearStartTimer = () => {
+    if (startTimerRef.current) {
+      window.clearTimeout(startTimerRef.current);
+      startTimerRef.current = 0;
+    }
+  };
 
   // Reset wizard cleanly whenever opened
   useEffect(() => {
@@ -103,17 +112,34 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   useEffect(() => {
     if (isOpen && pendingAutoTuneRef.current && isActive && calibStep !== 'quiet' && calibStep !== 'speech') {
       pendingAutoTuneRef.current = false;
+      clearStartTimer();
       setStartingMic(false);
       runTwoStepCalibration();
     }
   }, [isOpen, isActive, calibStep, runTwoStepCalibration]);
 
-  // Cancel measurement if wizard closes while measuring
+  // Surface real audio-host / mic start errors immediately instead of waiting on timeout
   useEffect(() => {
-    if (!isOpen && (calibStep === 'quiet' || calibStep === 'speech')) {
-      cancelCalibration();
+    if (isOpen && pendingAutoTuneRef.current && errorNote) {
+      pendingAutoTuneRef.current = false;
+      clearStartTimer();
+      setStartingMic(false);
+      setTuneError(errorNote);
+    }
+  }, [isOpen, errorNote]);
+
+  // Cancel measurement and pending start timer if wizard closes
+  useEffect(() => {
+    if (!isOpen) {
+      pendingAutoTuneRef.current = false;
+      clearStartTimer();
+      if (calibStep === 'quiet' || calibStep === 'speech') {
+        cancelCalibration();
+      }
     }
   }, [isOpen, calibStep, cancelCalibration]);
+
+  useEffect(() => () => clearStartTimer(), []);
 
   const summary = useMemo(
     () => buildWizardSummaryPatch({
@@ -143,6 +169,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
 
   const handleClose = () => {
     pendingAutoTuneRef.current = false;
+    clearStartTimer();
     setStartingMic(false);
     if (isMeasuring) cancelCalibration();
     onClose?.();
@@ -151,6 +178,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
   const handleStartMeasure = async () => {
     setTuneError('');
     setApplyTuneStep(true);
+    clearStartTimer();
     if (isActive) {
       runTwoStepCalibration();
       return;
@@ -158,8 +186,15 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
     try {
       setStartingMic(true);
       pendingAutoTuneRef.current = true;
-      await startSession?.();
-      window.setTimeout(() => {
+      const res = await startSession?.();
+      if (res && res.ok === false) {
+        pendingAutoTuneRef.current = false;
+        setStartingMic(false);
+        setTuneError(res.error || 'Could not start microphone capture.');
+        return;
+      }
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = 0;
         if (pendingAutoTuneRef.current) {
           pendingAutoTuneRef.current = false;
           setStartingMic(false);
@@ -168,6 +203,7 @@ export default function VoiceSetupWizardModal({ isOpen, onClose, activeMicLabel 
       }, 4500);
     } catch (err) {
       pendingAutoTuneRef.current = false;
+      clearStartTimer();
       setStartingMic(false);
       setTuneError(err?.message || 'Could not start microphone capture.');
     }

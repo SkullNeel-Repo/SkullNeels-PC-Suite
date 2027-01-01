@@ -179,6 +179,8 @@ export default function VoiceInputStudioPanel() {
     lastPrefUndo,
     undoLastPrefChange,
     dismissLastPrefUndo,
+    hasModifiedDspDefaults,
+    resetPrefsToDefaults,
     openMicPrivacy,
     openSoundSettings
   } = useVoiceStudio();
@@ -357,6 +359,17 @@ export default function VoiceInputStudioPanel() {
               >
                 <Radio className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
                 60s Setup Wizard
+              </button>
+              <button
+                type="button"
+                id="voice-reset-defaults-btn"
+                disabled={!hasModifiedDspDefaults}
+                onClick={() => resetPrefsToDefaults?.()}
+                title={hasModifiedDspDefaults ? 'Revert all Voice Studio DSP settings to safe defaults (preserves your selected mic & output; Undo available)' : 'All Voice Studio DSP settings are already at defaults'}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+                Reset Defaults
               </button>
             </div>
 
@@ -952,11 +965,11 @@ export default function VoiceInputStudioPanel() {
                           ? 'bg-amber-500/15 text-amber-300'
                           : 'bg-emerald-500/15 text-emerald-300'
                       }`}
-                      title={`Ref: ${workletStats.aecRefDb ?? -90} dB · Delay: ${workletStats.aecDelayMs ?? 0} ms · Cut: ${workletStats.aecEchoCutDb ?? 0} dB · HF Cut: ${workletStats.hfLeakCutDb ?? 0} dB · Gate: ${workletStats.leakGateState || 'open'}${aecStatus?.deviceName ? ` · ${aecStatus.deviceName}` : ''}${aecStatus?.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}`}
+                      title={`AEC3 130 ms Dual-Path · Ref: ${workletStats.aecRefDb ?? -90} dB · Delay: ${workletStats.aecDelayMs ?? 0} ms · Cut: ${workletStats.aecEchoCutDb ?? 0} dB · HF Cut: ${workletStats.hfLeakCutDb ?? 0} dB · NS Stage 2: ${workletStats.nsStageCutDb ?? 0} dB · Gate: ${workletStats.leakGateState || 'open'}${aecStatus?.deviceName ? ` · ${aecStatus.deviceName}` : ''}${aecStatus?.commDeviceName ? ` + ${aecStatus.commDeviceName}` : ''}`}
                     >
                       {(workletStats.aecRefDb ?? -90) <= -72
                         ? 'Ref Silent — wrong output?'
-                        : `Ref ${Math.round(workletStats.aecRefDb)} dB · ${workletStats.aecDelayMs ?? 0} ms · Cut ${workletStats.aecEchoCutDb < -0.5 ? workletStats.aecEchoCutDb.toFixed(0) : '0'} dB${workletStats.hfLeakCutDb < -1 ? ` · HF ${workletStats.hfLeakCutDb.toFixed(0)} dB` : ''}${workletStats.leakGateState === 'sealed' ? ' · Sealed' : (workletStats.aecDoubleTalk ? ' · DT' : '')}`}
+                        : `AEC3 · Ref ${Math.round(workletStats.aecRefDb)} dB · ${workletStats.aecDelayMs ?? 0} ms · Cut ${workletStats.aecEchoCutDb < -0.5 ? workletStats.aecEchoCutDb.toFixed(0) : '0'} dB${workletStats.hfLeakCutDb < -1 ? ` · HF ${workletStats.hfLeakCutDb.toFixed(0)} dB` : ''}${workletStats.nsStageCutDb < -1 ? ` · NS2 ${workletStats.nsStageCutDb.toFixed(0)} dB` : ''}${workletStats.leakGateState === 'sealed' ? ' · Sealed' : (workletStats.aecDoubleTalk ? ' · DT' : '')}`}
                     </span>
                   ) : aecStatus?.error ? (
                     <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]" title={aecStatus.error}>

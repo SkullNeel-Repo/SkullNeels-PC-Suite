@@ -2,6 +2,23 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.4",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.4 — AEC3 Dual-Path Echo Shield, Full-Band MMSE-STSA NS, Auto-Tune & Reset Defaults",
+      "changes": [
+        "Upgraded WASAPI Loopback AEC to AEC3-grade dual-path (Main + fast Shadow) 130 ms PBFDAF with 257-bin subband ERLE + coherence NLP, 4-point cubic Hermite 16→48 kHz upsampling, and independent 6.8–24 kHz HF bleed floor (strictly <= 1% CPU, zero heap allocations).",
+        "Added Stage 2 full-band 0–24 kHz zero-alloc MMSE-STSA / Wiener MCRA spectral denoiser (sqrt-Hann 512-pt 50% overlap-add), impulsive mechanical keyboard click suppressor, narrowband stationary USB coil-whine cleaner, and subtle -68 dBFS pink-tilted comfort noise generator (+0 MB installer).",
+        "Added one-click Reset Defaults (Step 1 + Pro Mode Drawer) reverting all DSP preferences to safe defaults while preserving selected mic, bridge, headphones & loopback device, backed by full 1-click Undo.",
+        "Upgraded electric hum/buzz detection in voice-audio-host.js to Hann-windowed Goertzel across 50/60/100/120/150/180/240 Hz with flat unity peaking no-ops when inactive and surgical Q=14 notches when detected."
+      ],
+      "fixes": [
+        "Fixed dual eConsole + eCommunications loopback pacing bug in sn_telemetry.exe by driving emission on a symmetric 10 ms monotonic scheduler so Discord voice is never throttled when primary output is idle.",
+        "Fixed quiet-playback Zero-Leak blind spot (farActive 0.002 → 0.0006, idle 0.0008 → 0.00035, adapt 0.0015 → 0.0006) and forced 100% denoised mix during non-speech pauses when strength >= 0.75 to stop 10% raw electric buzz/hiss dry-bleed.",
+        "Fixed Auto-Tune in both AutoTuneWizardModal and VoiceSetupWizardModal (explicit want_meters: true on start/calibrate, safe 0 dBFS parsing, immediate errorNote surfacing, cleared startTimerRef, and fixed silent no-op Auto-Tune Undo patch).",
+        "Fixed DiscordBridgeWizardModal header rendering by switching StudioDialog prop from titleId to labelledBy with header rendered inside the dialog."
+      ]
+    },
+    {
       "version": "2.9.3",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.3 — Cross-Rig End-User Polish & Redacted Support Bundle",

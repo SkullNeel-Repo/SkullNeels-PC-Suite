@@ -41,6 +41,7 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
     isActive,
     muted,
     inputDb,
+    errorNote,
     startSession,
     calibStep,
     calibSecondsLeft,
@@ -59,6 +60,14 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
   const [copiedDiscord, setCopiedDiscord] = useState(false);
   const [appliedBanner, setAppliedBanner] = useState(false);
   const pendingAutoStartRef = useRef(false);
+  const startTimerRef = useRef(0);
+
+  const clearStartTimer = () => {
+    if (startTimerRef.current) {
+      window.clearTimeout(startTimerRef.current);
+      startTimerRef.current = 0;
+    }
+  };
 
   const wellCls = isLight
     ? 'bg-slate-50 border-slate-200'
@@ -79,20 +88,39 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
   useEffect(() => {
     if (isOpen && pendingAutoStartRef.current && isActive && calibStep !== 'quiet' && calibStep !== 'speech') {
       pendingAutoStartRef.current = false;
+      clearStartTimer();
       setStartingAndRunning(false);
       runTwoStepCalibration();
     }
   }, [isOpen, isActive, calibStep, runTwoStepCalibration]);
 
-  // Cancel any in-progress measurement if modal closes
+  // Surface host / mic start errors immediately instead of hanging on the start timer
   useEffect(() => {
-    if (!isOpen && (calibStep === 'quiet' || calibStep === 'speech')) {
-      cancelCalibration();
+    if (isOpen && pendingAutoStartRef.current && errorNote) {
+      pendingAutoStartRef.current = false;
+      clearStartTimer();
+      setStartingAndRunning(false);
+      setStartError(errorNote);
     }
+  }, [isOpen, errorNote]);
+
+  // Cancel any in-progress measurement or pending start timer if modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      pendingAutoStartRef.current = false;
+      clearStartTimer();
+      if (calibStep === 'quiet' || calibStep === 'speech') {
+        cancelCalibration();
+      }
+    }
+    return undefined;
   }, [isOpen, calibStep, cancelCalibration]);
+
+  useEffect(() => () => clearStartTimer(), []);
 
   const handleClose = () => {
     pendingAutoStartRef.current = false;
+    clearStartTimer();
     setStartingAndRunning(false);
     if (calibStep === 'quiet' || calibStep === 'speech') cancelCalibration();
     onClose?.();
@@ -101,6 +129,7 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
   const handleStart = async () => {
     setStartError('');
     setAppliedBanner(false);
+    clearStartTimer();
     if (isActive) {
       runTwoStepCalibration();
       return;
@@ -108,9 +137,16 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
     try {
       setStartingAndRunning(true);
       pendingAutoStartRef.current = true;
-      await startSession?.();
+      const res = await startSession?.();
+      if (res && res.ok === false) {
+        pendingAutoStartRef.current = false;
+        setStartingAndRunning(false);
+        setStartError(res.error || 'Could not start microphone capture.');
+        return;
+      }
       // Safety fallback in case preview/headless host resolves without flipping isActive immediately
-      window.setTimeout(() => {
+      startTimerRef.current = window.setTimeout(() => {
+        startTimerRef.current = 0;
         if (pendingAutoStartRef.current) {
           pendingAutoStartRef.current = false;
           setStartingAndRunning(false);
@@ -119,6 +155,7 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
       }, 4500);
     } catch (err) {
       pendingAutoStartRef.current = false;
+      clearStartTimer();
       setStartingAndRunning(false);
       setStartError(err?.message || 'Could not start microphone capture.');
     }
@@ -138,12 +175,15 @@ export default function AutoTuneWizardModal({ isOpen, onClose }) {
     if (applyGain) {
       patch.inputGainDb = calibration.recommendedGainDb;
     }
-    if (Object.keys(patch).length > 0 && typeof applyPrefsWithUndo === 'function') {
-      const prev = {};
-      for (const k of Object.keys(patch)) prev[k] = prefs[k];
-      applyPrefsWithUndo('Auto-Tune', {}, prev);
+    if (Object.keys(patch).length > 0) {
+      if (typeof applyPrefsWithUndo === 'function') {
+        const prev = {};
+        for (const k of Object.keys(patch)) prev[k] = prefs[k];
+        applyPrefsWithUndo('Auto-Tune', patch, prev);
+      } else {
+        applyCalibration({ applyGate, applyDepth, applyGain });
+      }
     }
-    applyCalibration({ applyGate, applyDepth, applyGain });
     setAppliedBanner(true);
   };
 

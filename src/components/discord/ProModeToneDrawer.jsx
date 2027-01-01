@@ -1,4 +1,4 @@
-import { Sliders, ChevronDown, ChevronRight } from 'lucide-react';
+import { Sliders, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
 import {
@@ -16,7 +16,7 @@ export default function ProModeToneDrawer() {
   const wellCls = isLight ? 'bg-slate-50 border-slate-200' : 'chrono-well border-white/[0.08]';
   const borderCls = isLight ? 'border-slate-200' : 'border-white/[0.08]';
 
-  const { prefs, updatePrefs, recalledMicLabel } = useVoiceStudio();
+  const { prefs, updatePrefs, recalledMicLabel, hasModifiedDspDefaults, resetPrefsToDefaults } = useVoiceStudio();
   const open = Boolean(prefs.proMode);
 
   return (
@@ -310,6 +310,38 @@ export default function ProModeToneDrawer() {
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+              Stage 2 Full-Band Noise Suppression (0–24 kHz)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Full-band noise suppression toggles">
+              {[
+                { key: 'studioNsOn', label: 'MMSE-STSA NS', title: 'Full-band 0–24 kHz MCRA spectral noise suppressor (<= 1% CPU)' },
+                { key: 'transientSuppressOn', label: 'Click Cut', title: 'Suppresses mechanical keyboard clicks during pauses' },
+                { key: 'tonalCleanerOn', label: 'Coil-Whine Cut', title: 'Notches narrowband stationary USB buzz & whine tones' },
+                { key: 'comfortNoiseOn', label: 'Comfort Noise', title: 'Subtle -68 dBFS pink-tilted floor during deep cuts' }
+              ].map((t) => {
+                const on = prefs[t.key] !== false;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    title={t.title}
+                    aria-pressed={on}
+                    onClick={() => updatePrefs({ [t.key]: !on })}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                      on
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                        : wellCls
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-muted)' }}>
               Ring-Buffer Latency Profile
             </span>
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Ring buffer latency profile">
@@ -333,6 +365,22 @@ export default function ProModeToneDrawer() {
                 );
               })}
             </div>
+          </div>
+
+          <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 ${borderCls}`}>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Reverts all Voice Studio DSP settings to safe defaults (preserves your selected mic, bridge &amp; headphones; Undo available).
+            </span>
+            <button
+              type="button"
+              id="pro-reset-defaults-btn"
+              disabled={!hasModifiedDspDefaults}
+              onClick={() => resetPrefsToDefaults?.()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11.5px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${wellCls}`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+              Reset DSP Defaults
+            </button>
           </div>
         </div>
       )}

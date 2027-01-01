@@ -21,7 +21,11 @@
   let hpNode = null;
   let hum50 = null;
   let hum60 = null;
+  let hum100 = null;
   let hum120 = null;
+  let hum150 = null;
+  let hum180 = null;
+  let hum240 = null;
   let mudCut = null;
   let eqLow = null;
   let eqMid = null;
@@ -76,10 +80,11 @@
   let activeMonitorLabel = '';
   let lastTrackConstraintsKey = '';
   let constraintRestartInFlight = false;
+  const HUM_FREQS = [50, 60, 100, 120, 150, 180, 240];
   let humTicks = 0;
-  const humHits = { 50: 0, 60: 0, 120: 0 };
-  const humMisses = { 50: 0, 60: 0, 120: 0 };
-  const humActive = { 50: false, 60: false, 120: false };
+  const humHits = { 50: 0, 60: 0, 100: 0, 120: 0, 150: 0, 180: 0, 240: 0 };
+  const humMisses = { 50: 0, 60: 0, 100: 0, 120: 0, 150: 0, 180: 0, 240: 0 };
+  const humActive = { 50: false, 60: false, 100: false, 120: false, 150: false, 180: false, 240: false };
   let sourceNode = null;
   let silentSink = null;
   let captureModuleLoaded = false;
@@ -101,26 +106,38 @@
   function detectHum(samples, sr) {
     const n = samples.length;
     if (n < 1024) return [];
+    const invNm1 = 1 / (n - 1);
     const goertzel = (hz) => {
-      const k = Math.round((n * hz) / sr);
-      const w = (2 * Math.PI * k) / n;
+      const w = (2 * Math.PI * hz) / sr;
       const coeff = 2 * Math.cos(w);
       let s1 = 0;
       let s2 = 0;
+      let winSum = 0;
       for (let i = 0; i < n; i += 1) {
-        const s0 = samples[i] + coeff * s1 - s2;
+        const win = 0.5 * (1 - Math.cos(2 * Math.PI * i * invNm1));
+        winSum += win;
+        const s0 = samples[i] * win + coeff * s1 - s2;
         s2 = s1;
         s1 = s0;
       }
-      return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / n;
+      const norm = Math.max(1, winSum * 0.5);
+      return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / norm;
     };
     const found = [];
-    for (const hz of [50, 60, 120]) {
+    const energies = {};
+    for (const hz of HUM_FREQS) {
       const e = goertzel(hz);
+      energies[hz] = e;
       const nLo = goertzel(hz - 8);
       const nHi = goertzel(hz + 8);
       const floor = Math.max(1e-6, (nLo + nHi) * 0.5);
-      if (e > 0.0007 && e / floor >= 6.5) found.push(hz);
+      if (e > 0.0003 && e / floor >= 3.2) found.push(hz);
+    }
+    // Avoid adjacent 50/60 Hz mains spectral bleed triggering both fundamentals
+    if (found.includes(50) && found.includes(60)) {
+      const dropHz = energies[50] >= energies[60] ? 60 : 50;
+      const idx = found.indexOf(dropHz);
+      if (idx !== -1) found.splice(idx, 1);
     }
     return found;
   }
@@ -202,7 +219,11 @@
     if (hpNode) hpNode.frequency.setTargetAtTime(!bypass && currentCfg.highPassOn ? (currentCfg.highPassHz || 80) : 20, t, 0.025);
     setHumFilterState(hum50, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(50))), t, 10);
     setHumFilterState(hum60, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(60))), t, 10);
+    setHumFilterState(hum100, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(100)), t, 14);
     setHumFilterState(hum120, !bypass && Boolean(currentCfg.humFilterOn || (currentCfg.humAutoDetect && activeHumHz.includes(120))), t, 10);
+    setHumFilterState(hum150, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(150)), t, 14);
+    setHumFilterState(hum180, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(180)), t, 14);
+    setHumFilterState(hum240, !bypass && Boolean(currentCfg.humAutoDetect && activeHumHz.includes(240)), t, 14);
     if (mudCut) mudCut.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? -1.5 : 0, t, 0.025);
     if (eqLow) eqLow.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqLowDb || 0) : 0, t, 0.025);
     if (eqMid) eqMid.gain.setTargetAtTime(!bypass && currentCfg.eqOn ? (currentCfg.eqMidDb || 0) : 0, t, 0.025);
@@ -242,6 +263,10 @@
           zeroLeakMode: Boolean(currentCfg.zeroLeakMode),
           zeroLeakFloorDb: currentCfg.zeroLeakFloorDb ?? -60,
           hfLeakSuppress: currentCfg.hfLeakSuppress !== false,
+          studioNsOn: currentCfg.studioNsOn !== false,
+          transientSuppressOn: currentCfg.transientSuppressOn !== false,
+          tonalCleanerOn: currentCfg.tonalCleanerOn !== false,
+          comfortNoiseOn: currentCfg.comfortNoiseOn !== false,
           strength: currentCfg.rnnoiseStrength ?? 0.9,
           toneGuardOn: currentCfg.toneGuardOn !== false,
           tonePreserve: currentCfg.tonePreserve ?? 0.35,
@@ -411,17 +436,17 @@
       if (!wantMeters && !needHum) return;
 
       humTicks += 1;
-      if (needHum && humTicks >= 8) {
+      if (needHum && humTicks >= 5) {
         humTicks = 0;
         if (rawHumAnalyser && humAnalyserConnected) rawHumAnalyser.getFloatTimeDomainData(rawHumBuf);
         else rawAnalyser.getFloatTimeDomainData(rawBuf);
         const det = detectHum(rawHumAnalyser && humAnalyserConnected ? rawHumBuf : rawBuf, ctx.sampleRate);
         let changed = false;
-        [50, 60, 120].forEach((hz) => {
+        HUM_FREQS.forEach((hz) => {
           if (det.includes(hz)) {
             humHits[hz] = Math.min(5, humHits[hz] + 1);
             humMisses[hz] = 0;
-            if (humHits[hz] >= 3 && !humActive[hz]) { humActive[hz] = true; changed = true; }
+            if (humHits[hz] >= 2 && !humActive[hz]) { humActive[hz] = true; changed = true; }
           } else {
             humHits[hz] = 0;
             humMisses[hz] = Math.min(5, humMisses[hz] + 1);
@@ -429,7 +454,7 @@
           }
         });
         if (changed) {
-          activeHumHz = [50, 60, 120].filter((hz) => humActive[hz]);
+          activeHumHz = HUM_FREQS.filter((hz) => humActive[hz]);
           applyConfig({});
           send({ type: 'hum_detected', hz: activeHumHz });
         }
@@ -587,7 +612,7 @@
     monitorNote = '';
     workletStats = null;
     humTicks = 0;
-    [50, 60, 120].forEach((hz) => {
+    HUM_FREQS.forEach((hz) => {
       humHits[hz] = 0;
       humMisses[hz] = 0;
       humActive[hz] = false;
@@ -685,7 +710,11 @@
       };
       hum50 = mkNotch(50);
       hum60 = mkNotch(60);
+      hum100 = mkNotch(100);
       hum120 = mkNotch(120);
+      hum150 = mkNotch(150);
+      hum180 = mkNotch(180);
+      hum240 = mkNotch(240);
 
       mudCut = ctx.createBiquadFilter();
       mudCut.type = 'peaking';
@@ -740,7 +769,11 @@
               loopbackAecMode: currentCfg.loopbackAecMode || 'aggressive',
               zeroLeakMode: Boolean(currentCfg.zeroLeakMode),
               zeroLeakFloorDb: currentCfg.zeroLeakFloorDb ?? -60,
-              hfLeakSuppress: currentCfg.hfLeakSuppress !== false
+              hfLeakSuppress: currentCfg.hfLeakSuppress !== false,
+              studioNsOn: currentCfg.studioNsOn !== false,
+              transientSuppressOn: currentCfg.transientSuppressOn !== false,
+              tonalCleanerOn: currentCfg.tonalCleanerOn !== false,
+              comfortNoiseOn: currentCfg.comfortNoiseOn !== false
             }
           });
           rnnoiseNode.port.onmessage = (ev) => {
@@ -769,12 +802,16 @@
       source.connect(hp);
       hp.connect(hum50);
       hum50.connect(hum60);
-      hum60.connect(hum120);
+      hum60.connect(hum100);
+      hum100.connect(hum120);
+      hum120.connect(hum150);
+      hum150.connect(hum180);
+      hum180.connect(hum240);
       if (rnnoiseNode) {
-        hum120.connect(rnnoiseNode);
+        hum240.connect(rnnoiseNode);
         rnnoiseNode.connect(mudCut);
       } else {
-        hum120.connect(mudCut);
+        hum240.connect(mudCut);
       }
       mudCut.connect(eqLow);
       eqLow.connect(eqMid);

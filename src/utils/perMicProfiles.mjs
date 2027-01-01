@@ -46,6 +46,10 @@ function normalizeMicEntry(key, v) {
     zeroLeakMode: typeof v.zeroLeakMode === 'boolean' ? v.zeroLeakMode : mode === 'aggressive',
     zeroLeakFloorDb: clampInt(v.zeroLeakFloorDb, -60, -16, mode === 'aggressive' ? -60 : -32),
     hfLeakSuppress: typeof v.hfLeakSuppress === 'boolean' ? v.hfLeakSuppress : true,
+    studioNsOn: typeof v.studioNsOn === 'boolean' ? v.studioNsOn : true,
+    transientSuppressOn: typeof v.transientSuppressOn === 'boolean' ? v.transientSuppressOn : true,
+    tonalCleanerOn: typeof v.tonalCleanerOn === 'boolean' ? v.tonalCleanerOn : true,
+    comfortNoiseOn: typeof v.comfortNoiseOn === 'boolean' ? v.comfortNoiseOn : true,
     echoCancel: Boolean(v.echoCancel),
     updatedAt: Number(v.updatedAt) || Date.now()
   };

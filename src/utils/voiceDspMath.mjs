@@ -260,6 +260,10 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   zeroLeakMode: true, // Headset/IEM Zero-Leak NLP + -60 dB floor + RNNoise dry-blend clamp
   zeroLeakFloorDb: -60, // -60 dB (Zero-Leak) | -40 dB (Tight) | -32 dB (Natural)
   hfLeakSuppress: true, // Full-band 6.8–24 kHz HF crosstalk suppressor
+  studioNsOn: true, // Stage 2 full-band 0–24 kHz MMSE-STSA / Wiener MCRA spectral denoiser
+  transientSuppressOn: true, // Impulsive mechanical keyboard click suppressor during pauses
+  tonalCleanerOn: true, // Narrowband stationary USB coil-whine / buzz bin cleaner
+  comfortNoiseOn: true, // Subtle -68 dBFS pink-tilted comfort noise during deep cuts
   uiSpectrogramOpen: true, // Collapse to freeze analysers & cut UI overhead to near zero
   loopbackDeviceId: '', // '' = auto-track Windows Default Output
   perMicAutoRecall: true, // Automatically saves/restores settings per physical mic
@@ -332,6 +336,10 @@ export function sanitizeVoicePrefs(raw) {
     zeroLeakMode: typeof raw.zeroLeakMode === 'boolean' ? raw.zeroLeakMode : DEFAULT_VOICE_PREFS.zeroLeakMode,
     zeroLeakFloorDb: clampInt(raw.zeroLeakFloorDb, -60, -16, DEFAULT_VOICE_PREFS.zeroLeakFloorDb),
     hfLeakSuppress: typeof raw.hfLeakSuppress === 'boolean' ? raw.hfLeakSuppress : DEFAULT_VOICE_PREFS.hfLeakSuppress,
+    studioNsOn: typeof raw.studioNsOn === 'boolean' ? raw.studioNsOn : DEFAULT_VOICE_PREFS.studioNsOn,
+    transientSuppressOn: typeof raw.transientSuppressOn === 'boolean' ? raw.transientSuppressOn : DEFAULT_VOICE_PREFS.transientSuppressOn,
+    tonalCleanerOn: typeof raw.tonalCleanerOn === 'boolean' ? raw.tonalCleanerOn : DEFAULT_VOICE_PREFS.tonalCleanerOn,
+    comfortNoiseOn: typeof raw.comfortNoiseOn === 'boolean' ? raw.comfortNoiseOn : DEFAULT_VOICE_PREFS.comfortNoiseOn,
     uiSpectrogramOpen: typeof raw.uiSpectrogramOpen === 'boolean' ? raw.uiSpectrogramOpen : DEFAULT_VOICE_PREFS.uiSpectrogramOpen,
     loopbackDeviceId: typeof raw.loopbackDeviceId === 'string' ? raw.loopbackDeviceId.slice(0, 260) : '',
     perMicAutoRecall: typeof raw.perMicAutoRecall === 'boolean' ? raw.perMicAutoRecall : DEFAULT_VOICE_PREFS.perMicAutoRecall,

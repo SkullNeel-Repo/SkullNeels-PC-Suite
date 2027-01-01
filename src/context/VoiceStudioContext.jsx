@@ -321,6 +321,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       zeroLeakMode: saved.zeroLeakMode ?? prev.zeroLeakMode,
       zeroLeakFloorDb: saved.zeroLeakFloorDb ?? prev.zeroLeakFloorDb,
       hfLeakSuppress: saved.hfLeakSuppress ?? prev.hfLeakSuppress,
+      studioNsOn: saved.studioNsOn ?? prev.studioNsOn,
+      transientSuppressOn: saved.transientSuppressOn ?? prev.transientSuppressOn,
+      tonalCleanerOn: saved.tonalCleanerOn ?? prev.tonalCleanerOn,
+      comfortNoiseOn: saved.comfortNoiseOn ?? prev.comfortNoiseOn,
       echoCancel: saved.echoCancel ?? prev.echoCancel
     }));
     window.setTimeout(() => { recallingMicRef.current = false; }, 120);
@@ -349,6 +353,10 @@ export function VoiceStudioProvider({ children, onLog }) {
       zeroLeakMode: prefs.zeroLeakMode,
       zeroLeakFloorDb: prefs.zeroLeakFloorDb,
       hfLeakSuppress: prefs.hfLeakSuppress,
+      studioNsOn: prefs.studioNsOn,
+      transientSuppressOn: prefs.transientSuppressOn,
+      tonalCleanerOn: prefs.tonalCleanerOn,
+      comfortNoiseOn: prefs.comfortNoiseOn,
       echoCancel: prefs.echoCancel
     }));
   }, [
@@ -371,6 +379,10 @@ export function VoiceStudioProvider({ children, onLog }) {
     prefs.zeroLeakMode,
     prefs.zeroLeakFloorDb,
     prefs.hfLeakSuppress,
+    prefs.studioNsOn,
+    prefs.transientSuppressOn,
+    prefs.tonalCleanerOn,
+    prefs.comfortNoiseOn,
     prefs.echoCancel
   ]);
 
@@ -542,6 +554,9 @@ export function VoiceStudioProvider({ children, onLog }) {
         setTrackRateHz(ev.trackRateHz || null);
         setLiveLatencyMs(ev.liveLatencyMs ?? null);
         setRnnoiseReady(Boolean(ev.rnnoiseReady));
+        if (document.visibilityState === 'visible') {
+          window.electronAPI?.sendAudioHostCommand?.({ type: 'want_meters', enabled: true })?.catch?.(() => {});
+        }
         setStatusNote(`Hidden audio host active at ${Math.round((ev.liveRateHz || 48000) / 1000)} kHz — UI window can hibernate cleanly in tray.`);
       } else if (ev.type === 'stopped') {
         setIsActive(false);
@@ -609,7 +624,8 @@ export function VoiceStudioProvider({ children, onLog }) {
       } else if (ev.type === 'hum_detected' && Array.isArray(ev.hz)) {
         setHumDetectedHz(ev.hz);
       } else if (ev.type === 'meters') {
-        const rawDbVal = Number(ev.inputDb) || -90;
+        const parsedInDb = Number(ev.inputDb);
+        const rawDbVal = Number.isFinite(parsedInDb) ? parsedInDb : -90;
         if (calibDataRef.current.phase === 'quiet') {
           calibDataRef.current.quiet.push(rawDbVal);
         } else if (calibDataRef.current.phase === 'speech') {
@@ -1402,6 +1418,10 @@ export function VoiceStudioProvider({ children, onLog }) {
           zeroLeakMode: Boolean(prefs.zeroLeakMode),
           zeroLeakFloorDb: prefs.zeroLeakFloorDb ?? -60,
           hfLeakSuppress: prefs.hfLeakSuppress !== false,
+          studioNsOn: prefs.studioNsOn !== false,
+          transientSuppressOn: prefs.transientSuppressOn !== false,
+          tonalCleanerOn: prefs.tonalCleanerOn !== false,
+          comfortNoiseOn: prefs.comfortNoiseOn !== false,
           strength: effectiveWorkletDenoise ? prefs.rnnoiseStrength : 0,
           toneGuardOn: prefs.toneGuardOn,
           tonePreserve: prefs.tonePreserve,
@@ -1711,9 +1731,11 @@ export function VoiceStudioProvider({ children, onLog }) {
         }
       });
       if (!res?.ok) {
-        setErrorNote(res?.error || 'Could not launch isolated hidden audio host.');
+        const msg = res?.error || 'Could not launch isolated hidden audio host.';
+        setErrorNote(msg);
+        return { ok: false, error: msg };
       }
-      return;
+      return { ok: true };
     }
 
     try {
@@ -1900,6 +1922,10 @@ export function VoiceStudioProvider({ children, onLog }) {
                   zeroLeakMode: Boolean(curPrefs.zeroLeakMode),
                   zeroLeakFloorDb: curPrefs.zeroLeakFloorDb ?? -60,
                   hfLeakSuppress: curPrefs.hfLeakSuppress !== false,
+                  studioNsOn: curPrefs.studioNsOn !== false,
+                  transientSuppressOn: curPrefs.transientSuppressOn !== false,
+                  tonalCleanerOn: curPrefs.tonalCleanerOn !== false,
+                  comfortNoiseOn: curPrefs.comfortNoiseOn !== false,
                   strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                   toneGuardOn: curPrefs.toneGuardOn,
                   tonePreserve: curPrefs.tonePreserve,
@@ -1973,6 +1999,10 @@ export function VoiceStudioProvider({ children, onLog }) {
                 zeroLeakMode: Boolean(curPrefs.zeroLeakMode),
                 zeroLeakFloorDb: curPrefs.zeroLeakFloorDb ?? -60,
                 hfLeakSuppress: curPrefs.hfLeakSuppress !== false,
+                studioNsOn: curPrefs.studioNsOn !== false,
+                transientSuppressOn: curPrefs.transientSuppressOn !== false,
+                tonalCleanerOn: curPrefs.tonalCleanerOn !== false,
+                comfortNoiseOn: curPrefs.comfortNoiseOn !== false,
                 strength: effectiveWorkletDenoise ? curPrefs.rnnoiseStrength : 0,
                 toneGuardOn: curPrefs.toneGuardOn,
                 tonePreserve: curPrefs.tonePreserve,
@@ -2368,6 +2398,10 @@ export function VoiceStudioProvider({ children, onLog }) {
     cancelCalibration();
     setCalibration(null);
     setRecalibrateHint(false);
+    // Guarantee hidden audio host streams raw inputDb meters during the 6s measurement
+    if (useDedicatedHost && window.electronAPI?.sendAudioHostCommand) {
+      window.electronAPI.sendAudioHostCommand({ type: 'want_meters', enabled: true })?.catch?.(() => {});
+    }
     calibDataRef.current = { phase: 'quiet', quiet: [], speech: [] };
     setCalibStep('quiet');
     setCalibSecondsLeft(3);
@@ -2403,7 +2437,7 @@ export function VoiceStudioProvider({ children, onLog }) {
       setCalibSecondsLeft(0);
       setStatusNote(`Calibration ready: Gate ${res.recommendedGateDb} dB · Gain ${res.recommendedGainDb >= 0 ? '+' : ''}${res.recommendedGainDb} dB · Discord ${res.discordSensitivityDb} dB.`);
     }, 1000);
-  }, [isActive, calibStep, cancelCalibration]);
+  }, [isActive, calibStep, cancelCalibration, useDedicatedHost]);
 
   const applyCalibration = useCallback((overrides = null) => {
     if (!calibration) return;
@@ -3113,6 +3147,49 @@ export function VoiceStudioProvider({ children, onLog }) {
     setLastPrefUndo(null);
   }, []);
 
+  const PRESERVED_DEVICE_KEYS = useMemo(() => new Set([
+    'selectedDeviceId',
+    'selectedDeviceLabel',
+    'manualMicOverride',
+    'selectedOutputId',
+    'monitorOutputId',
+    'loopbackDeviceId',
+    'bridgeAutoOn',
+    'autoStartBridge',
+    'hotkeysEnabled',
+    'perMicAutoRecall',
+    'proMode',
+    'uiSpectrogramOpen',
+    'vizMode'
+  ]), []);
+
+  const dspDefaultDiff = useMemo(() => {
+    const patch = {};
+    const prev = {};
+    for (const [k, defVal] of Object.entries(DEFAULT_VOICE_PREFS)) {
+      if (PRESERVED_DEVICE_KEYS.has(k)) continue;
+      if (prefs[k] !== defVal) {
+        patch[k] = defVal;
+        prev[k] = prefs[k];
+      }
+    }
+    return { patch, prev, count: Object.keys(patch).length };
+  }, [prefs, PRESERVED_DEVICE_KEYS]);
+
+  const hasModifiedDspDefaults = dspDefaultDiff.count > 0;
+
+  const resetPrefsToDefaults = useCallback(() => {
+    const { patch, prev, count } = dspDefaultDiff;
+    if (count === 0) {
+      setStatusNote('All Voice Studio DSP settings are already at safe defaults.');
+      return 0;
+    }
+    applyPrefsWithUndo('Reset to Defaults', patch, prev);
+    setRecalibrateHint(false);
+    setStatusNote(`Reverted ${count} Voice Studio setting${count === 1 ? '' : 's'} to safe defaults (mic & output preserved).`);
+    return count;
+  }, [dspDefaultDiff, applyPrefsWithUndo]);
+
   const runLeakProbeCapture = useCallback(async (seconds = 2.8) => {
     if (!useDedicatedHost || !window.electronAPI?.sendAudioHostCommand) {
       return { ok: false, error: 'Host leak probe unavailable in browser preview.' };
@@ -3302,6 +3379,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     applyPrefsWithUndo,
     undoLastPrefChange,
     dismissLastPrefUndo,
+    hasModifiedDspDefaults,
+    resetPrefsToDefaults,
     runLeakProbeCapture,
     startSession,
     stopSession,
@@ -3438,6 +3517,8 @@ export function VoiceStudioProvider({ children, onLog }) {
     applyPrefsWithUndo,
     undoLastPrefChange,
     dismissLastPrefUndo,
+    hasModifiedDspDefaults,
+    resetPrefsToDefaults,
     runLeakProbeCapture,
     startSession,
     stopSession,

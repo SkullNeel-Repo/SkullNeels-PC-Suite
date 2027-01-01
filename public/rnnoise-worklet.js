@@ -45,7 +45,7 @@ const AEC_FRAME_16K = 160; // 10.0 ms @ 16 kHz (exact 3:1 decimation from 48 kHz
 const AEC_FFT_N = 512; // Overlap-save FFT size
 const AEC_BINS = 257; // Unique non-negative frequency bins (0..N/2)
 const AEC_OS_OFF = AEC_FFT_N - AEC_FRAME_16K; // 352
-const AEC_PARTS = 8; // 8 × 160 = 1280 taps = 80 ms adaptive echo tail (room reverb + jitter safe!)
+const AEC_PARTS = 13; // 13 × 160 = 2080 taps = 130 ms adaptive echo tail (AEC3-grade reverb + jitter safe!)
 const AEC_REF_SIZE = 16384; // Power-of-2 ring buffer (~1.02s @ 16 kHz)
 const AEC_REF_MASK = AEC_REF_SIZE - 1;
 const AEC_NEAR_DELAY_SIZE = 8192; // 48 kHz power-of-2 ring (~170 ms max bidirectional align lookahead)
@@ -63,6 +63,18 @@ const AEC_RES_FLOOR_ZERO_LEAK = 0.001; // -60 dB effective digital silence floor
 const AEC_HF_SPLIT_ALPHA = 1 - Math.exp((-2 * Math.PI * 6800) / INTERNAL_SR); // 48 kHz 6.8 kHz split for HF bleed cut
 const AEC_PWR_EPS = 0.0005;
 const AEC_LEAK = 0.9994;
+
+// Stage 2 full-band 0-24 kHz MMSE-STSA / Wiener MCRA spectral denoiser constants (zero alloc!)
+const NS_FFT_N = 512;
+const NS_HOP = 256; // exact 50% overlap-add @ 48 kHz (5.33 ms hop, 93.75 Hz bin width)
+const NS_BINS = 257;
+const NS_COLA_WIN = new Float32Array(NS_FFT_N); // sqrt(Hann) -> exact 1.0 unity COLA
+for (let i = 0; i < NS_FFT_N; i += 1) {
+  NS_COLA_WIN[i] = Math.sqrt(0.5 * (1.0 - Math.cos((2.0 * Math.PI * i) / NS_FFT_N)));
+}
+const CNG_RMS_TARGET = 0.0003981; // -68 dBFS subtle comfort noise during deep cuts
+const NS_RING_SIZE = 1024;
+const NS_RING_MASK = NS_RING_SIZE - 1;
 
 // Precomputed 512-pt radix-2 FFT tables (zero heap allocations inside process())
 const AEC_FFT_BITS = 9;
@@ -227,6 +239,34 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecXIm = new Float32Array(AEC_PARTS * AEC_BINS);
     this.aecWRe = new Float32Array(AEC_PARTS * AEC_BINS);
     this.aecWIm = new Float32Array(AEC_PARTS * AEC_BINS);
+    // AEC3-grade Shadow dual-filter path (adapts fast on echo-path shifts, promotes cleanly to main)
+    this.aecShRe = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecShIm = new Float32Array(AEC_PARTS * AEC_BINS);
+    this.aecShYRe = new Float32Array(AEC_FFT_N);
+    this.aecShYIm = new Float32Array(AEC_FFT_N);
+    this.aecMainErrPow = 0;
+    this.aecShErrPow = 0;
+    this.aecShWinFrames = 0;
+    this.aecShadowSwitches = 0;
+    this.aecShDivCount = 0;
+    // Per-frequency-bin (257-bin) subband ERLE + coherence NLP state
+    this.aecBinFarPow = new Float32Array(AEC_BINS);
+    this.aecBinNearPow = new Float32Array(AEC_BINS);
+    this.aecBinErrPow = new Float32Array(AEC_BINS);
+    this.aecBinCrossRe = new Float32Array(AEC_BINS);
+    this.aecBinCrossIm = new Float32Array(AEC_BINS);
+    this.aecBinGain = new Float32Array(AEC_BINS);
+    this.aecBinGain.fill(1.0);
+    this.aecBinGainSmooth = new Float32Array(AEC_BINS);
+    this.aecBinGainSmooth.fill(1.0);
+    this.aecNRe = new Float32Array(AEC_FFT_N);
+    this.aecNIm = new Float32Array(AEC_FFT_N);
+    this.aecEResRe = new Float32Array(AEC_FFT_N);
+    this.aecEResIm = new Float32Array(AEC_FFT_N);
+    this.aecSub16 = new Float32Array(AEC_FRAME_16K);
+    this.aecPrevYHatM1 = 0;
+    this.aecPrevYHat0 = 0;
+    this.aecPrevSub = 0;
     this.aecPow = new Float32Array(AEC_BINS);
     this.aecPartHead = 0;
     this.aecFar16 = new Float32Array(AEC_FRAME_16K);
@@ -254,6 +294,44 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecRefDropped = false;
     this.leakGateState = 'open'; // 'open' | 'hold' | 'sealed'
     this.aecSuppressingNow = false;
+
+    // Stage 2 full-band 0-24 kHz MMSE-STSA / Wiener MCRA + transient click + coil-whine cleaner + CNG
+    this.studioNsOn = true;
+    this.transientSuppressOn = true;
+    this.tonalCleanerOn = true;
+    this.comfortNoiseOn = true;
+    this.nsInBuf = new Float32Array(NS_FFT_N);
+    this.nsOutRing = new Float32Array(NS_RING_SIZE);
+    this.nsInHopBuf = new Float32Array(NS_HOP);
+    this.nsInHopPos = 0;
+    this.nsOutRead = 0;
+    this.nsOutWrite = NS_HOP; // 5.33 ms exact overlap-add prime
+    this.nsFftRe = new Float32Array(NS_FFT_N);
+    this.nsFftIm = new Float32Array(NS_FFT_N);
+    this.nsNoisePow = new Float32Array(NS_BINS);
+    this.nsNoisePow.fill(1e-7);
+    this.nsSmPow = new Float32Array(NS_BINS);
+    this.nsMinPow = new Float32Array(NS_BINS);
+    this.nsMinPow.fill(1e-7);
+    this.nsMinTmp = new Float32Array(NS_BINS);
+    this.nsMinTmp.fill(1e-2);
+    this.nsPrevGain = new Float32Array(NS_BINS);
+    this.nsPrevGain.fill(1.0);
+    this.nsPrevGamma = new Float32Array(NS_BINS);
+    this.nsPrevGamma.fill(1.0);
+    this.nsGainSmooth = new Float32Array(NS_BINS);
+    this.nsGainSmooth.fill(1.0);
+    this.nsToneHits = new Uint16Array(NS_BINS);
+    this.nsMinCounter = 0;
+    this.nsPrevHopEnergy = 0;
+    this.nsTransientHold = 0;
+    this.nsTransientCutCount = 0;
+    this.nsTonalNotchCount = 0;
+    this.nsStageCutDb = 0;
+    this.nsFrameGainAvg = 1.0;
+    this.cngSeed = 0x51A7C3D9;
+    this.cngLp = 0;
+    this.cngGain = 0;
 
     // Live quality telemetry accumulators
     this.clipCount = 0;
@@ -360,6 +438,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.zeroLeakFloorLin = Math.pow(10, this.zeroLeakFloorDb / 20);
     }
     if (typeof procOpts.hfLeakSuppress === 'boolean') this.hfLeakSuppress = procOpts.hfLeakSuppress;
+    if (typeof procOpts.studioNsOn === 'boolean') this.studioNsOn = procOpts.studioNsOn;
+    if (typeof procOpts.transientSuppressOn === 'boolean') this.transientSuppressOn = procOpts.transientSuppressOn;
+    if (typeof procOpts.tonalCleanerOn === 'boolean') this.tonalCleanerOn = procOpts.tonalCleanerOn;
+    if (typeof procOpts.comfortNoiseOn === 'boolean') this.comfortNoiseOn = procOpts.comfortNoiseOn;
     if (Number.isFinite(procOpts.strength)) {
       this.strength = Math.max(0, Math.min(1, procOpts.strength));
       this.smoothedMix = this.strength;
@@ -434,6 +516,16 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
           this.hfLeakSuppress = msg.hfLeakSuppress;
           if (!this.hfLeakSuppress) this.aecHfGain = 1.0;
         }
+        if (typeof msg.studioNsOn === 'boolean') this.studioNsOn = msg.studioNsOn;
+        if (typeof msg.transientSuppressOn === 'boolean') this.transientSuppressOn = msg.transientSuppressOn;
+        if (typeof msg.tonalCleanerOn === 'boolean') {
+          this.tonalCleanerOn = msg.tonalCleanerOn;
+          if (!this.tonalCleanerOn) this.nsToneHits.fill(0);
+        }
+        if (typeof msg.comfortNoiseOn === 'boolean') {
+          this.comfortNoiseOn = msg.comfortNoiseOn;
+          if (!this.comfortNoiseOn) this.cngGain = 0;
+        }
         if (typeof msg.bypassAll === 'boolean') this.bypassAll = msg.bypassAll;
         if (typeof msg.autoLevelOn === 'boolean') {
           this.autoLevelOn = msg.autoLevelOn;
@@ -497,6 +589,19 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
   _resetAecLag() {
     this.aecWRe.fill(0);
     this.aecWIm.fill(0);
+    this.aecShRe.fill(0);
+    this.aecShIm.fill(0);
+    this.aecMainErrPow = 0;
+    this.aecShErrPow = 0;
+    this.aecShWinFrames = 0;
+    this.aecShDivCount = 0;
+    this.aecBinFarPow.fill(0);
+    this.aecBinNearPow.fill(0);
+    this.aecBinErrPow.fill(0);
+    this.aecBinCrossRe.fill(0);
+    this.aecBinCrossIm.fill(0);
+    this.aecBinGain.fill(1.0);
+    this.aecBinGainSmooth.fill(1.0);
     this.aecPow.fill(AEC_PWR_EPS);
     this.aecFarEnv.fill(0);
     this.aecNearEnv.fill(0);
@@ -529,6 +634,19 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecXIm.fill(0);
     this.aecWRe.fill(0);
     this.aecWIm.fill(0);
+    this.aecShRe.fill(0);
+    this.aecShIm.fill(0);
+    this.aecMainErrPow = 0;
+    this.aecShErrPow = 0;
+    this.aecShWinFrames = 0;
+    this.aecShDivCount = 0;
+    this.aecBinFarPow.fill(0);
+    this.aecBinNearPow.fill(0);
+    this.aecBinErrPow.fill(0);
+    this.aecBinCrossRe.fill(0);
+    this.aecBinCrossIm.fill(0);
+    this.aecBinGain.fill(1.0);
+    this.aecBinGainSmooth.fill(1.0);
     this.aecPow.fill(AEC_PWR_EPS);
     this.aecPartHead = 0;
     this.aecFarEnv.fill(0);
@@ -547,6 +665,9 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aaZ1b = 0; this.aaZ2b = 0;
     this.aecResGain = 1.0;
     this.aecPrevYHat = 0;
+    this.aecPrevYHatM1 = 0;
+    this.aecPrevYHat0 = 0;
+    this.aecPrevSub = 0;
     this.aecLastRefRms = 0;
     this.aecDoubleTalk = false;
     this.lastAecCutDb = 0;
@@ -588,6 +709,16 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.prevFinalOut = 0;
     this.inResampPos = 0;
     this.inPrevSample = 0;
+    this.nsInBuf.fill(0);
+    this.nsInHopBuf.fill(0);
+    this.nsOutRing.fill(0);
+    this.nsInHopPos = 0;
+    this.nsOutRead = 0;
+    this.nsOutWrite = NS_HOP;
+    this.nsToneHits.fill(0);
+    this.nsTransientHold = 0;
+    this.cngGain = 0;
+    this.cngLp = 0;
     this._resetAec();
   }
 
@@ -752,8 +883,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     // VAD-guided adaptive wet/dry mix (phase-aligned to prevDryFrame — ZERO comb filtering!)
     // CRITICAL: When AEC/Leak Shield is actively suppressing far-end playback bleed, NEVER re-inject
     // raw playback-contaminated audio via tonePreserve dry-blending!
+    // Also force 100% denoised mix during silence when strength >= 0.75 so raw electric buzz/hiss
+    // never leaks back into pauses via dry-blending.
     let targetMix = this.strength;
     if (this.aecSuppressingNow) {
+      targetMix = 1.0;
+    } else if (!isSpeechActive && this.strength >= 0.75) {
       targetMix = 1.0;
     } else if (this.toneGuardOn && this.tonePreserve > 0.001) {
       const speechFactor = isSpeechActive ? Math.max(0.55, Math.min(1, (vad - 0.15) / 0.45)) : 0;
@@ -895,6 +1030,11 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         blended += (blended - clLp) * clAmt;
       }
 
+      // Stage 2: Full-band 0-24 kHz MMSE-STSA / Wiener MCRA spectral denoiser + click/whine cleaner
+      if (this.studioNsOn) {
+        blended = this._processNsSample(blended, isSpeechActive, curGate * this.aecResGain);
+      }
+
       // Track chest/fundamental low-band energy before makeup gain for honest tone match %
       dLp += LOW_LPF_ALPHA * (dryAligned - dLp);
       wLp += LOW_LPF_ALPHA * (blended - wLp);
@@ -907,8 +1047,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       const preLimAbs = (blended * curGain * curLvl * curGate);
       if (preLimAbs > 0.99 || preLimAbs < -0.99) clips += 1;
 
-      // Transparent tone-preserving soft-knee gain + inter-sample -1.0 dBTP guard
+      // Transparent tone-preserving soft-knee gain + post-gate subtle -68 dBFS comfort noise + inter-sample -1.0 dBTP guard
       let finalS = this._applyTonePreservingGain(blended, curLvl * curGate, curGain);
+      const deepMask = (this.nsFrameGainAvg < 0.08 || (curGate * this.aecResGain) < 0.08) ? 1.0 : 0.0;
+      if (this.comfortNoiseOn && (deepMask > 0 || this.cngGain > 0.001)) {
+        finalS += this._nextComfortNoise(deepMask);
+      }
       if (!Number.isFinite(finalS)) finalS = 0;
       const midEst = (prevOut + finalS) * 0.5;
       const midAbs = midEst < 0 ? -midEst : midEst;
@@ -978,10 +1122,189 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     }
   }
 
+  _nextComfortNoise(depthWeight) {
+    // Fast zero-alloc xorshift32 PRNG + 1-pole -3 dB/oct pink tilt @ ~ -68 dBFS RMS
+    let s = this.cngSeed | 0;
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    this.cngSeed = s;
+    const white = (s / 2147483648.0);
+    this.cngLp = this.cngLp * 0.85 + white * 0.15;
+    const target = this.comfortNoiseOn ? depthWeight : 0;
+    this.cngGain += (target - this.cngGain) * 0.004;
+    // Scale compensation for 1-pole pink tilt RMS (~0.28) so final output sits at -68 dBFS
+    return this.cngLp * (CNG_RMS_TARGET * 3.55) * this.cngGain;
+  }
+
+  _processNsSample(sample, isSpeechActive) {
+    this.nsInHopBuf[this.nsInHopPos] = sample;
+    this.nsInHopPos += 1;
+    if (this.nsInHopPos >= NS_HOP) {
+      this._runNsHop(isSpeechActive);
+      this.nsInHopPos = 0;
+    }
+    const out = this.nsOutRing[this.nsOutRead];
+    this.nsOutRing[this.nsOutRead] = 0;
+    this.nsOutRead = (this.nsOutRead + 1) & NS_RING_MASK;
+    return out;
+  }
+
+  _runNsHop(isSpeechActive) {
+    // Shift 512-sample analysis buffer left by 256 hop and append new 256 samples
+    const inBuf = this.nsInBuf;
+    inBuf.copyWithin(0, NS_HOP);
+    inBuf.set(this.nsInHopBuf, NS_HOP);
+
+    const re = this.nsFftRe;
+    const im = this.nsFftIm;
+    let inSq = 0;
+    for (let i = 0; i < NS_FFT_N; i += 1) {
+      const v = inBuf[i];
+      inSq += v * v;
+      re[i] = v * NS_COLA_WIN[i];
+      im[i] = 0;
+    }
+    aecFft512(re, im, false);
+
+    // Track wideband + high-band (>2.5 kHz, bin >= 27) energy for transient click suppression
+    let eAll = 0;
+    let eHi = 0;
+    const smPow = this.nsSmPow;
+    const nPow = this.nsNoisePow;
+    const minPow = this.nsMinPow;
+    const minTmp = this.nsMinTmp;
+    const pGain = this.nsPrevGain;
+    const pGamma = this.nsPrevGamma;
+    const gSmooth = this.nsGainSmooth;
+    const toneHits = this.nsToneHits;
+
+    for (let k = 0; k < NS_BINS; k += 1) {
+      const p = re[k] * re[k] + im[k] * im[k];
+      smPow[k] = smPow[k] * 0.65 + p * 0.35;
+      eAll += p;
+      if (k >= 27) eHi += p;
+    }
+    eAll /= NS_BINS;
+    eHi /= NS_BINS;
+
+    // 1. MCRA recursive noise-floor tracker (tracks fan, AC, USB coil whine & electric hiss)
+    this.nsMinCounter += 1;
+    const resetMin = this.nsMinCounter >= 220; // ~1.17 s rolling window
+    if (resetMin) this.nsMinCounter = 0;
+    const noiseAlpha = isSpeechActive ? 0.004 : 0.085;
+    for (let k = 0; k < NS_BINS; k += 1) {
+      const sp = smPow[k];
+      if (sp < minTmp[k]) minTmp[k] = sp;
+      if (resetMin) {
+        minPow[k] = minTmp[k];
+        minTmp[k] = sp + 1e-10;
+      } else if (sp < minPow[k]) {
+        minPow[k] = sp;
+      }
+      // Track toward minPow smoothly; lift faster only when clearly non-speech
+      const targetN = isSpeechActive ? Math.min(nPow[k], sp) : (minPow[k] * 1.35 + sp * 0.15);
+      nPow[k] = Math.max(1e-9, nPow[k] + (targetN - nPow[k]) * noiseAlpha);
+    }
+
+    // 2. Impulsive Transient / Mechanical Keyboard Click Suppressor
+    let transMult = 1.0;
+    if (this.transientSuppressOn && !isSpeechActive) {
+      const hiRatio = eHi / Math.max(1e-12, eAll);
+      if (eAll > this.nsPrevHopEnergy * 4.5 && eAll > 0.00025 && hiRatio > 0.38) {
+        this.nsTransientHold = 4; // ~21 ms smooth transient duck
+        this.nsTransientCutCount += 1;
+      }
+    }
+    if (this.nsTransientHold > 0) {
+      if (isSpeechActive) {
+        this.nsTransientHold = 0; // never chop consonant attacks during active speech
+      } else {
+        transMult = 0.063; // -24 dB clean click cut
+        this.nsTransientHold -= 1;
+      }
+    }
+    this.nsPrevHopEnergy = this.nsPrevHopEnergy * 0.6 + eAll * 0.4;
+
+    // 3. Decision-directed Ephraim-Malah / Wiener gain + narrowband tonal coil-whine cleaner
+    const gainFloor = isSpeechActive
+      ? 0.14
+      : (this.zeroLeakMode && this.loopbackAecMode === 'aggressive' ? 0.004 : 0.0316);
+    const ddAlpha = 0.94;
+    let tonalNotches = 0;
+
+    for (let k = 0; k < NS_BINS; k += 1) {
+      const p = smPow[k];
+      const np = nPow[k];
+      const gamma = Math.min(1000, p / (np + 1e-10));
+      const excess = gamma > 1.0 ? gamma - 1.0 : 0.0;
+      const xi = ddAlpha * (pGain[k] * pGain[k] * pGamma[k]) + (1.0 - ddAlpha) * excess;
+      let g = xi / (1.0 + xi);
+
+      // Tonal coil-whine / USB buzz bin cleaner (stationary +11 dB narrowband spikes)
+      if (this.tonalCleanerOn && k >= 3 && k <= 253) {
+        const sideMax = Math.max(smPow[k - 3], smPow[k - 2], smPow[k + 2], smPow[k + 3], 1e-10);
+        if (p > sideMax * 12.6 && p > 1e-6) {
+          if (toneHits[k] < 600) toneHits[k] += 1;
+        } else if (toneHits[k] > 0) {
+          toneHits[k] -= 1;
+        }
+        if (toneHits[k] >= 12 && (!isSpeechActive || toneHits[k] >= 48)) {
+          g = Math.min(g, 0.0316); // -30 dB surgical single-bin whine cut
+          tonalNotches += 1;
+        }
+      }
+
+      g = Math.max(gainFloor, Math.min(1.0, g * transMult));
+      pGain[k] = g;
+      pGamma[k] = gamma;
+    }
+    this.nsTonalNotchCount = tonalNotches;
+
+    // 4. 3-tap frequency smoothing eliminates musical-noise "watery" artifacts
+    let gSum = 0;
+    for (let k = 0; k < NS_BINS; k += 1) {
+      const gl = k > 0 ? pGain[k - 1] : pGain[k];
+      const gc = pGain[k];
+      const gr = k < NS_BINS - 1 ? pGain[k + 1] : pGain[k];
+      const gs = gl * 0.2 + gc * 0.6 + gr * 0.2;
+      gSmooth[k] = gs;
+      gSum += gs;
+      re[k] *= gs;
+      im[k] *= gs;
+    }
+    this.nsFrameGainAvg = gSum / NS_BINS;
+
+    // Mirror conjugate symmetry for strictly real IFFT
+    for (let k = 1; k < NS_FFT_N >> 1; k += 1) {
+      re[NS_FFT_N - k] = re[k];
+      im[NS_FFT_N - k] = -im[k];
+    }
+    aecFft512(re, im, true);
+
+    // 5. Overlap-add synthesis into ring buffer (exact sqrt(Hann) COLA unity reconstruction)
+    const outRing = this.nsOutRing;
+    let ow = this.nsOutWrite;
+    let outSq = 0;
+    for (let i = 0; i < NS_FFT_N; i += 1) {
+      const y = re[i] * NS_COLA_WIN[i];
+      outRing[ow] += y;
+      outSq += y * y;
+      ow = (ow + 1) & NS_RING_MASK;
+    }
+    this.nsOutWrite = (this.nsOutWrite + NS_HOP) & NS_RING_MASK;
+    if (inSq > 1e-8) {
+      const db = 20 * Math.log10(Math.max(1e-6, Math.sqrt(outSq / NS_FFT_N)) / Math.sqrt(inSq / NS_FFT_N));
+      this.nsStageCutDb = Math.round(Math.max(-48, Math.min(0, db)) * 10) / 10;
+    } else {
+      this.nsStageCutDb = 0;
+    }
+  }
+
   /**
-   * Zero-allocation 16 kHz Partitioned-Block Frequency-Domain Adaptive Filter (PBFDAF, 80 ms tail)
+   * Zero-allocation 16 kHz AEC3-grade Dual-Path (Shadow + Main) Partitioned-Block FDAF (130 ms tail)
    * with 4th-order Butterworth anti-aliasing LPF, bidirectional delay search (-80..+250 ms),
-   * coherence-based residual echo suppression, divergence safety guard, and 160 ms burst-jitter hold.
+   * 257-bin subband ERLE + coherence NLP, cubic Hermite 48 kHz upsampling, divergence guard, and jitter hold.
    */
   _runLoopbackAec(dryFrame, f32, inIdx) {
     const far16 = this.aecFar16;
@@ -1100,8 +1423,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.aecEnvFrames += 1;
     }
 
+    const isAggPre = this.loopbackAecMode === 'aggressive';
+    const lagSearchFloor = isAggPre ? 0.0010 : 0.0020;
     const needFastLock = !this.aecLagLocked && this.aecEnvFrames >= 10;
-    if (hasRef && farRms >= 0.0025 && (needFastLock || this.aecEnvFrames >= 20)) {
+    if (hasRef && farRms >= lagSearchFloor && (needFastLock || this.aecEnvFrames >= 20)) {
       this.aecEnvFrames = 0;
       let bestLag = 0;
       let bestCorr = 0;
@@ -1204,7 +1529,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       }
     }
 
-    if (farRms < 0.0008 && this.aecResHoldFrames <= 0 && this.aecTailHoldFrames <= 0) {
+    const idleFarFloor = this.loopbackAecMode === 'aggressive' ? 0.00035 : 0.0008;
+    if (farRms < idleFarFloor && this.aecResHoldFrames <= 0 && this.aecTailHoldFrames <= 0) {
       this.aecDoubleTalk = false;
       this.aecSuppressingNow = false;
       this.leakGateState = 'open';
@@ -1262,11 +1588,17 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       xImAll[headOff + k] = fftIm[k];
     }
 
-    // Frequency-domain filter output Y = sum_{p=0..P-1} X[pHead - p] * W[p]
+    // Frequency-domain Main & Shadow filter outputs: Y = sum_{p=0..P-1} X[pHead - p] * W[p]
     const yRe = this.aecYRe;
     const yIm = this.aecYIm;
+    const shReAll = this.aecShRe;
+    const shImAll = this.aecShIm;
+    const shYRe = this.aecShYRe;
+    const shYIm = this.aecShYIm;
     yRe.fill(0);
     yIm.fill(0);
+    shYRe.fill(0);
+    shYIm.fill(0);
     for (let p = 0; p < AEC_PARTS; p += 1) {
       let slot = pHead - p;
       if (slot < 0) slot += AEC_PARTS;
@@ -1279,29 +1611,69 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         const wi = wImAll[wOff + k];
         yRe[k] += xr * wr - xi * wi;
         yIm[k] += xr * wi + xi * wr;
+        const sr = shReAll[wOff + k];
+        const si = shImAll[wOff + k];
+        shYRe[k] += xr * sr - xi * si;
+        shYIm[k] += xr * si + xi * sr;
       }
     }
-    // Mirror conjugate symmetry for strictly real IFFT
+    // Mirror conjugate symmetry for strictly real IFFTs
     for (let k = 1; k < AEC_FFT_N >> 1; k += 1) {
       yRe[AEC_FFT_N - k] = yRe[k];
       yIm[AEC_FFT_N - k] = -yIm[k];
+      shYRe[AEC_FFT_N - k] = shYRe[k];
+      shYIm[AEC_FFT_N - k] = -shYIm[k];
     }
     aecFft512(yRe, yIm, true);
+    aecFft512(shYRe, shYIm, true);
 
-    // Error signal e = near - yHat (exact overlap-save tail [352..511])
+    // Error signals e = near - yHat & shadow error e_sh = near - yHat_sh (exact overlap-save tail [352..511])
     let errSq = 0;
+    let shErrSq = 0;
     let ySq = 0;
     let dotNearErr = 0;
     let dotErrFar = 0;
     for (let k = 0; k < AEC_FRAME_16K; k += 1) {
       let y = yRe[AEC_OS_OFF + k];
       if (!Number.isFinite(y)) y = 0;
+      let sy = shYRe[AEC_OS_OFF + k];
+      if (!Number.isFinite(sy)) sy = 0;
       yHat16[k] = y;
       const err = near16[k] - y;
+      const shErr = near16[k] - sy;
       ySq += y * y;
       errSq += err * err;
+      shErrSq += shErr * shErr;
       dotNearErr += near16[k] * err;
       dotErrFar += err * farDel16[k];
+    }
+
+    // Track smoothed main vs shadow error power (promote shadow when clearly superior!)
+    this.aecMainErrPow = this.aecMainErrPow * 0.8 + errSq * 0.2;
+    this.aecShErrPow = this.aecShErrPow * 0.8 + shErrSq * 0.2;
+    const shDiverged = farDelRms >= 0.002 && Math.sqrt(shErrSq / AEC_FRAME_16K) > nearRms * 1.15 && nearRms > 0.0005;
+    if (shDiverged) {
+      this.aecShDivCount += 1;
+      if (this.aecShDivCount >= 2) {
+        shReAll.fill(0);
+        shImAll.fill(0);
+        this.aecShDivCount = 0;
+        this.aecShWinFrames = 0;
+      }
+    } else {
+      this.aecShDivCount = 0;
+      if (farDelRms >= 0.001 && this.aecShErrPow < this.aecMainErrPow * 0.86 && shErrSq < nearSq * 0.85) {
+        this.aecShWinFrames += 1;
+        if (this.aecShWinFrames >= 2) {
+          wReAll.set(shReAll);
+          wImAll.set(shImAll);
+          this.aecMainErrPow = this.aecShErrPow;
+          this.aecShWinFrames = 0;
+          this.aecShadowSwitches += 1;
+        }
+      } else {
+        this.aecShWinFrames = 0;
+      }
     }
 
     let errRms = Math.sqrt(errSq / AEC_FRAME_16K);
@@ -1337,7 +1709,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     const erle = 1.0 - Math.min(1.0, errSq / Math.max(1e-10, nearSq));
     const corrNearErr = dotNearErr / Math.sqrt(Math.max(1e-10, nearSq * errSq));
     const corrErrFar = Math.abs(dotErrFar) / Math.sqrt(Math.max(1e-10, errSq * farDelSq));
-    const farActive = farDelRms >= 0.002 || farRms >= 0.002;
+    const farActiveFloor = isZeroLeak ? 0.0006 : (isAggressive ? 0.0010 : 0.0018);
+    const farActive = farDelRms >= farActiveFloor || farRms >= farActiveFloor;
     const dtRatio = isZeroLeak ? 0.58 : (isAggressive ? 0.55 : 0.48);
     const isGenuineDoubleTalk = nearRms >= 0.004
       && nearRms > Math.max(farDelRms, farRms) * dtRatio
@@ -1384,19 +1757,28 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       this.leakGateState = 'open';
     }
 
-    // 8. Per-bin power-normalized PBFDAF weight update + round-robin gradient constraint
+    // 8. Per-bin power-normalized Dual-Path (Main + fast Shadow) PBFDAF update + round-robin constraint
     const pow = this.aecPow;
-    const allowAdapt = !diverged && farDelRms >= 0.0015 && !isGenuineDoubleTalk;
-    if (allowAdapt) {
-      const eRe = this.aecERe;
-      const eIm = this.aecEIm;
-      eRe.fill(0);
-      eIm.fill(0);
-      for (let k = 0; k < AEC_FRAME_16K; k += 1) {
-        eRe[AEC_OS_OFF + k] = near16[k] - yHat16[k];
-      }
-      aecFft512(eRe, eIm, false);
+    const eRe = this.aecERe;
+    const eIm = this.aecEIm;
+    eRe.fill(0);
+    eIm.fill(0);
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      eRe[AEC_OS_OFF + k] = near16[k] - yHat16[k];
+    }
+    aecFft512(eRe, eIm, false);
 
+    // Near-end spectrum for 257-bin subband ERLE + coherence NLP
+    const nRe = this.aecNRe;
+    const nIm = this.aecNIm;
+    nRe.fill(0);
+    nIm.fill(0);
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) nRe[AEC_OS_OFF + k] = near16[k];
+    aecFft512(nRe, nIm, false);
+
+    const adaptFloor = isZeroLeak ? 0.0006 : 0.0012;
+    const allowAdapt = !diverged && farDelRms >= adaptFloor && !isGenuineDoubleTalk;
+    if (allowAdapt) {
       // Update per-bin smoothed power estimate across all partitions
       for (let k = 0; k < AEC_BINS; k += 1) {
         let pSum = 0;
@@ -1408,6 +1790,16 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
       }
 
       const muScale = muBase / AEC_PARTS;
+      const muShScale = 0.50 / AEC_PARTS; // fast Shadow filter for instant echo-path tracking
+      // Shadow error spectrum (reuses fftRe/fftIm scratch)
+      fftRe.fill(0);
+      fftIm.fill(0);
+      for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+        const sy = Number.isFinite(shYRe[AEC_OS_OFF + k]) ? shYRe[AEC_OS_OFF + k] : 0;
+        fftRe[AEC_OS_OFF + k] = near16[k] - sy;
+      }
+      aecFft512(fftRe, fftIm, false);
+
       for (let p = 0; p < AEC_PARTS; p += 1) {
         let slot = pHead - p;
         if (slot < 0) slot += AEC_PARTS;
@@ -1416,11 +1808,12 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         for (let k = 0; k < AEC_BINS; k += 1) {
           const denom = pow[k] + AEC_PWR_EPS;
           const step = muScale / denom;
+          const shStep = muShScale / denom;
           const xr = xReAll[xOff + k];
           const xi = xImAll[xOff + k];
           const er = eRe[k];
           const ei = eIm[k];
-          // conj(X) * E
+          // conj(X) * E (Main)
           const gr = xr * er + xi * ei;
           const gi = xr * ei - xi * er;
           let wr = wReAll[wOff + k] * AEC_LEAK + step * gr;
@@ -1429,10 +1822,23 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
           if (wi > 8.0) wi = 8.0; else if (wi < -8.0) wi = -8.0;
           wReAll[wOff + k] = wr;
           wImAll[wOff + k] = wi;
+          // conj(X) * E_sh (Shadow)
+          if (!shDiverged) {
+            const ser = fftRe[k];
+            const sei = fftIm[k];
+            const sgr = xr * ser + xi * sei;
+            const sgi = xr * sei - xi * ser;
+            let swr = shReAll[wOff + k] * AEC_LEAK + shStep * sgr;
+            let swi = shImAll[wOff + k] * AEC_LEAK + shStep * sgi;
+            if (swr > 8.0) swr = 8.0; else if (swr < -8.0) swr = -8.0;
+            if (swi > 8.0) swi = 8.0; else if (swi < -8.0) swi = -8.0;
+            shReAll[wOff + k] = swr;
+            shImAll[wOff + k] = swi;
+          }
         }
       }
 
-      // Constrain 1 partition per frame (round-robin) to keep exact 160-tap linear impulse per partition
+      // Constrain 1 partition per frame (round-robin) on Main + Shadow
       const cPart = this.aecFrameIdx % AEC_PARTS;
       const cOff = cPart * AEC_BINS;
       for (let k = 0; k < AEC_BINS; k += 1) {
@@ -1451,6 +1857,86 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         wReAll[cOff + k] = fftRe[k];
         wImAll[cOff + k] = fftIm[k];
       }
+      // Mirror constraint for shadow partition
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        fftRe[k] = shReAll[cOff + k];
+        fftIm[k] = shImAll[cOff + k];
+      }
+      for (let k = 1; k < AEC_FFT_N >> 1; k += 1) {
+        fftRe[AEC_FFT_N - k] = fftRe[k];
+        fftIm[AEC_FFT_N - k] = -fftIm[k];
+      }
+      aecFft512(fftRe, fftIm, true);
+      for (let i = AEC_FRAME_16K; i < AEC_FFT_N; i += 1) fftRe[i] = 0;
+      fftIm.fill(0);
+      aecFft512(fftRe, fftIm, false);
+      for (let k = 0; k < AEC_BINS; k += 1) {
+        shReAll[cOff + k] = fftRe[k];
+        shImAll[cOff + k] = fftIm[k];
+      }
+    }
+
+    // 8b. AEC3 Per-Frequency-Bin (257-bin) Subband ERLE & Coherence NLP mask
+    const bFar = this.aecBinFarPow;
+    const bNear = this.aecBinNearPow;
+    const bErr = this.aecBinErrPow;
+    const bCr = this.aecBinCrossRe;
+    const bCi = this.aecBinCrossIm;
+    const bGain = this.aecBinGain;
+    const bSmooth = this.aecBinGainSmooth;
+    const eResRe = this.aecEResRe;
+    const eResIm = this.aecEResIm;
+    for (let k = 0; k < AEC_BINS; k += 1) {
+      const xr = xReAll[headOff + k];
+      const xi = xImAll[headOff + k];
+      const er = eRe[k];
+      const ei = eIm[k];
+      const nr = nRe[k];
+      const ni = nIm[k];
+      const fp = xr * xr + xi * xi;
+      const np = nr * nr + ni * ni;
+      const ep = er * er + ei * ei;
+      bFar[k] = bFar[k] * 0.72 + fp * 0.28;
+      bNear[k] = bNear[k] * 0.72 + np * 0.28;
+      bErr[k] = bErr[k] * 0.72 + ep * 0.28;
+      bCr[k] = bCr[k] * 0.72 + (er * xr + ei * xi) * 0.28;
+      bCi[k] = bCi[k] * 0.72 + (ei * xr - er * xi) * 0.28;
+
+      const coh = (bCr[k] * bCr[k] + bCi[k] * bCi[k]) / (bErr[k] * bFar[k] + 1e-10);
+      const erleK = 1.0 - Math.min(1.0, bErr[k] / (bNear[k] + 1e-10));
+      let gTarget = 1.0;
+      if (isGenuineDoubleTalk) {
+        // Double-talk: preserve voice bins at 1.0, gently trim only strongly echo-coherent bins
+        gTarget = (coh > 0.58 && bErr[k] <= bNear[k] * 0.72) ? 0.25 : 1.0;
+      } else if (echoLikely || this.aecResHoldFrames > 0 || (isZeroLeak && this.aecTailHoldFrames > 0)) {
+        gTarget = resFloor;
+      } else if (farActive) {
+        const subCut = Math.max(coh * 1.35, erleK * 1.3);
+        gTarget = Math.max(resFloor, Math.min(1.0, 1.0 - subCut));
+      }
+      const cA = gTarget < bGain[k] ? 0.45 : (isGenuineDoubleTalk ? 0.72 : 0.22);
+      bGain[k] += (gTarget - bGain[k]) * cA;
+    }
+    // Smooth 257-bin mask across neighbors (eliminates musical residual echo) & apply to residual spectrum
+    for (let k = 0; k < AEC_BINS; k += 1) {
+      const gl = k > 0 ? bGain[k - 1] : bGain[k];
+      const gc = bGain[k];
+      const gr = k < AEC_BINS - 1 ? bGain[k + 1] : bGain[k];
+      const gs = gl * 0.2 + gc * 0.6 + gr * 0.2;
+      bSmooth[k] = gs;
+      // Blend subband mask cleanly with wideband target inside eRes
+      eResRe[k] = eRe[k] * gs;
+      eResIm[k] = eIm[k] * gs;
+    }
+    for (let k = 1; k < AEC_FFT_N >> 1; k += 1) {
+      eResRe[AEC_FFT_N - k] = eResRe[k];
+      eResIm[AEC_FFT_N - k] = -eResIm[k];
+    }
+    aecFft512(eResRe, eResIm, true);
+    const sub16 = this.aecSub16;
+    for (let k = 0; k < AEC_FRAME_16K; k += 1) {
+      const sv = eResRe[AEC_OS_OFF + k];
+      sub16[k] = Number.isFinite(sv) ? sv : 0;
     }
 
     this.aecPartHead = (pHead + 1) % AEC_PARTS;
@@ -1473,30 +1959,43 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
     this.aecHfGain += (hfTarget - this.aecHfGain) * hfCoeff;
     const hfStep = (this.aecHfGain - hfStart) / FRAME_SIZE;
 
-    // Upsample echo estimate to 48 kHz, subtract from full-band dryFrame, and apply HF bleed cut
+    // Upsample echo estimate (4-pt Catmull-Rom cubic Hermite!) + subband-NLP low band + independent HF band
     let curRes = resStart;
     let curHf = hfStart;
     let hfLp = this.aecHfLp;
-    let prevY = this.aecPrevYHat;
+    let yM1 = this.aecPrevYHatM1;
+    let y0 = this.aecPrevYHat0;
+    let prevSub = this.aecPrevSub;
     let outSq = 0;
     let hfInSq = 0;
     let hfOutSq = 0;
     for (let k = 0; k < AEC_FRAME_16K; k += 1) {
-      const yCur = yHat16[k];
-      const dY = (yCur - prevY) * (1.0 / 3.0);
+      const y1 = yHat16[k];
+      const y2 = k + 1 < AEC_FRAME_16K ? yHat16[k + 1] : y1;
+      const subCur = sub16[k];
+      const dSub = (subCur - prevSub) * (1.0 / 3.0);
       const base = k * 3;
+      // Precompute cubic Hermite coefficients for interval [y0, y1]
+      const c0 = y0;
+      const c1 = 0.5 * (y1 - yM1);
+      const c2 = yM1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+      const c3 = 0.5 * (y2 - yM1) + 1.5 * (y0 - y1);
       for (let s = 0; s < 3; s += 1) {
         const idx = base + s;
-        const y48 = prevY + dY * (s + 1);
-        const sub = alignedDry[idx] - y48;
-        hfLp += AEC_HF_SPLIT_ALPHA * (sub - hfLp);
-        const hfBand = sub - hfLp;
+        const t = (s + 1) * (1.0 / 3.0);
+        const y48 = ((c3 * t + c2) * t + c1) * t + c0;
+        const subRaw = alignedDry[idx] - y48;
+        hfLp += AEC_HF_SPLIT_ALPHA * (subRaw - hfLp);
+        const hfBand = subRaw - hfLp;
         // Independent per-band floor — never double-attenuates curHf * curRes!
         const totalHfGain = curHf < curRes ? curHf : curRes;
         const hfScaled = hfBand * totalHfGain;
         hfInSq += hfBand * hfBand;
         hfOutSq += hfScaled * hfScaled;
-        let cleaned = hfLp * curRes + hfScaled;
+        // Combine 257-bin subband-NLP residual on low band with independent HF band
+        const subNlp48 = prevSub + dSub * (s + 1);
+        const loCleaned = (isGenuineDoubleTalk && !echoLikely) ? (hfLp * curRes) : (subNlp48 * 0.7 + hfLp * curRes * 0.3);
+        let cleaned = loCleaned + hfScaled;
         if (!Number.isFinite(cleaned)) cleaned = 0;
         dryFrame[idx] = cleaned;
         f32[inIdx + idx] = cleaned * SCALE_TO_INT16;
@@ -1504,10 +2003,15 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         curRes += resStep;
         curHf += hfStep;
       }
-      prevY = yCur;
+      yM1 = y0;
+      y0 = y1;
+      prevSub = subCur;
     }
+    this.aecPrevYHatM1 = yM1;
+    this.aecPrevYHat0 = y0;
+    this.aecPrevYHat = y0;
+    this.aecPrevSub = prevSub;
     this.aecHfLp = hfLp;
-    this.aecPrevYHat = prevY;
     const outRms = Math.sqrt(outSq / FRAME_SIZE);
     if (nearRms > 0.0005) {
       this.lastAecCutDb = Math.round(Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(0.000001, outRms) / nearRms))) * 10) / 10;
@@ -1771,6 +2275,10 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         aecDelayMs: this.aecSignedLagMs || Math.round((this.aecDelaySamples / 16) * 10) / 10,
         aecDoubleTalk: this.aecDoubleTalk,
         aecLagLocked: this.aecLagLocked,
+        aecShadowSwitches: this.aecShadowSwitches,
+        nsStageCutDb: this.nsStageCutDb,
+        transientCutCount: this.nsTransientCutCount,
+        tonalNotchCount: this.nsTonalNotchCount,
         toneMatchPct: this.lastToneScore,
         activeMixPct: Math.round(this.smoothedMix * 100),
         peakDbfs,

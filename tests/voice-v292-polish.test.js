@@ -80,7 +80,7 @@ test('v2.9.2: rnnoise-worklet tunes Zero-Leak double-talk (0.58 / 180ms) and rem
   assert.match(src, /const AEC_TAIL_HOLD_FRAMES = 18;/);
   assert.match(src, /const dtRatio = isZeroLeak \? 0\.58/);
   assert.match(src, /const totalHfGain = curHf < curRes \? curHf : curRes;/);
-  assert.match(src, /let cleaned = hfLp \* curRes \+ hfScaled;/);
+  assert.match(src, /let cleaned = loCleaned \+ hfScaled;/);
   assert.equal(/\(hfLp \+ hfScaled\) \* curRes/.test(src), false, 'Must not double-attenuate HF band');
 
   const procBody = src.match(/process\(inputs, outputs\)\s*\{[\s\S]*?\n  \}/);
