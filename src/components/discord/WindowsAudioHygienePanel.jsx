@@ -122,18 +122,30 @@ export default function WindowsAudioHygienePanel({ onLog }) {
       detectedDriverCount,
       totalDriverCount: options.length
     });
-    navigator.clipboard?.writeText?.(text).then(() => {
+    if (!navigator.clipboard?.writeText) {
+      setNote('Clipboard unavailable — select and copy text manually.');
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
       setCopiedSummary(true);
       window.setTimeout(() => setCopiedSummary(false), 1800);
-    }).catch(() => {});
+    }).catch(() => {
+      setNote('Clipboard access blocked — select and copy text manually.');
+    });
   };
 
   const handleCopyFix = (item) => {
     const text = `${item.symptom}\nCause: ${item.cause}\nFix: ${item.fix}`;
-    navigator.clipboard?.writeText?.(text).then(() => {
+    if (!navigator.clipboard?.writeText) {
+      setNote('Clipboard unavailable — select and copy fix manually.');
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
       setCopiedFixId(item.id);
       window.setTimeout(() => setCopiedFixId(''), 1800);
-    }).catch(() => {});
+    }).catch(() => {
+      setNote('Clipboard access blocked — select and copy fix manually.');
+    });
   };
 
   const allOptimal = summary.total > 0 && summary.attentionCount === 0;

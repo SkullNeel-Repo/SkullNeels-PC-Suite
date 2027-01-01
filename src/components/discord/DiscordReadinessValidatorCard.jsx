@@ -64,6 +64,7 @@ export default function DiscordReadinessValidatorCard() {
     bridgeLoopbackState,
     bridgeLoopbackResult,
     verifyBridgeLoopback,
+    copySupportBundle,
     setWizardOpen,
     openSoundSettings,
     openMicPrivacy
@@ -73,13 +74,35 @@ export default function DiscordReadinessValidatorCard() {
   const selectedIsVoicemeeter = /voicemeeter/i.test(String(selectedOutputObj?.label || discordReadiness?.expectedDevice || ''));
 
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
+  const [bundleCopied, setBundleCopied] = useState(false);
+  const [bundleError, setBundleError] = useState('');
 
   const handleCopyDevice = () => {
     const name = discordReadiness?.expectedDevice || '';
     if (!name) return;
-    navigator.clipboard?.writeText(name).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    setCopyError('');
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Clipboard access unavailable — copy the device name manually.');
+      return;
+    }
+    navigator.clipboard.writeText(name).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {
+      setCopyError('Clipboard access blocked — copy the device name manually.');
+    });
+  };
+
+  const handleCopySupportBundle = async () => {
+    setBundleError('');
+    const res = await copySupportBundle?.();
+    if (res?.ok) {
+      setBundleCopied(true);
+      setTimeout(() => setBundleCopied(false), 2000);
+    } else {
+      setBundleError(res?.error || 'Could not copy redacted support bundle.');
+    }
   };
 
   const handleToggleConfirm = () => {
@@ -115,10 +138,19 @@ export default function DiscordReadinessValidatorCard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <span className="text-[10.5px] font-mono hidden md:inline" style={{ color: 'var(--text-muted)' }}>
             {checkedText}
           </span>
+          <button
+            type="button"
+            onClick={handleCopySupportBundle}
+            title="Copy redacted diagnostic snapshot (zero usernames, paths, tokens, or IPs)"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${btnCls}`}
+          >
+            {bundleCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+            {bundleCopied ? 'Bundle Copied' : 'Copy Support Bundle'}
+          </button>
           <button
             type="button"
             disabled={validatingDiscord}
@@ -209,6 +241,20 @@ export default function DiscordReadinessValidatorCard() {
             {bridgeLoopbackState === 'fail' && 'FAIL — check Voicemeeter B1 or use VB-CABLE'}
             {bridgeLoopbackState === 'missing' && (bridgeLoopbackResult?.message || 'Paired Discord mic not found')}
           </span>
+        </div>
+      )}
+
+      {(copyError || bundleError) && (
+        <div role="alert" className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-300 flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{copyError || bundleError}</span>
+        </div>
+      )}
+
+      {selectedIsVoicemeeter && voicemeeterRunning === null && (
+        <div className={`rounded-xl border px-3 py-2 flex items-center gap-2 text-[11.5px] ${wellCls}`}>
+          <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          <span>Checking Voicemeeter process status…</span>
         </div>
       )}
 

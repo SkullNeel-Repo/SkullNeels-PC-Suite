@@ -2,6 +2,23 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "2.9.3",
+      "date": "2027-01-02",
+      "title": "SkullNeel's PC Suite v2.9.3 — Cross-Rig End-User Polish & Redacted Support Bundle",
+      "changes": [
+        "Added 1-click redacted Copy Support Bundle (`buildRedactedSupportBundle()`) inside both Diagnostics and Discord Voice Readiness — reports OS/GPU/sample rates/endpoint roles/AEC metrics/leak risks/DSP prefs with usernames, C:\\Users\\ paths, tokens, MACs, and IPs stripped.",
+        "Migrated DiscordBridgeWizardModal to native StudioDialog (focus trap, Escape, theme sync), unified on VB-CABLE (Direct Wire) primary with optional Voicemeeter, reset wizard step on re-open, and added exact expected Discord input name + Copy Name in Step 3.",
+        "Added automatic Echo Shield bidirectional lag re-lock (`aec_reset_lag`) across worklet, hidden audio host, and main process whenever eConsole or eCommunications output changes mid-call, plus inline Dual Capture endpoint chip in Step 2.",
+        "Added cross-rig plain-English Core Audio HRESULT messages (0x8889000A/0x88890004/0x88890017) with exponential retry backoff (250→2000 ms) in sn_telemetry.exe and plain-English getUserMedia errors in voice-audio-host.js."
+      ],
+      "fixes": [
+        "Fixed VirtualBridgeInstallerCard and DiscordReadinessValidatorCard falsely warning 'Voicemeeter Not Running' while process status is still scanning (`voicemeeterRunning === null`), and disabled Reinstall while Voicemeeter is active.",
+        "Fixed stale saved monitorOutputId/selectedOutputId failing silently on fresh hardware by surfacing a clear auto-fallback notice and auto-refreshing renderDevices inside the devicechange handler.",
+        "Fixed silent clipboard failures in DiscordBridgeWizardModal, DiscordReadinessValidatorCard, and WindowsAudioHygienePanel with honest error notices.",
+        "Upgraded VoiceStudioFloatingPill with responsive DPI sizing, Echo Shield Ref Silent / error indicator, and concise Cancel label when waiting to reconnect; updated Krisp guard copy to cover Voice Studio RNNoise & GPU mics."
+      ]
+    },
+    {
       "version": "2.9.2",
       "date": "2027-01-02",
       "title": "SkullNeel's PC Suite v2.9.2 — Voice Studio Polish, Host-Worklet Leak Probe & Unified Undo",

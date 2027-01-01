@@ -165,24 +165,30 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
               <div className={`rounded-lg border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] ${
                 voicemeeterRunning === true
                   ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-300'
-                  : 'bg-amber-500/12 border-amber-400/40 text-amber-300'
+                  : voicemeeterRunning === null
+                    ? 'bg-white/[0.04] border-white/15 text-slate-300'
+                    : 'bg-amber-500/12 border-amber-400/40 text-amber-300'
               }`}>
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-1.5 font-semibold">
                     {voicemeeterRunning === true
                       ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      : <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      : voicemeeterRunning === null
+                        ? <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                        : <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
                     <span>
                       {voicemeeterRunning === true
                         ? 'Voicemeeter Running'
-                        : "Voicemeeter Not Running — B1 won't send audio"}
+                        : voicemeeterRunning === null
+                          ? 'Checking status…'
+                          : "Voicemeeter Not Running — B1 won't send audio"}
                     </span>
                   </div>
                   <div className="text-[10.5px] opacity-90">
-                    Turn ON B1 on Virtual Input
+                    {voicemeeterRunning === null ? 'Scanning active audio processes' : 'Turn ON B1 on Virtual Input'}
                   </div>
                 </div>
-                {voicemeeterRunning !== true && (
+                {voicemeeterRunning === false && (
                   <button
                     type="button"
                     onClick={() => launchVoicemeeter?.()}
@@ -197,7 +203,8 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
           </div>
           <button
             type="button"
-            disabled={isInstalling}
+            disabled={isInstalling || (hasVoicemeeter && voicemeeterRunning === true)}
+            title={hasVoicemeeter && voicemeeterRunning === true ? 'Close Voicemeeter first before reinstalling to avoid interrupting calls.' : undefined}
             onClick={installVoicemeeterBridge}
             className={`w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer disabled:opacity-55 ${btnCls}`}
           >
@@ -207,8 +214,8 @@ export default function VirtualBridgeInstallerCard({ compact = false }) {
               : bridgeInstallState === 'rescanning'
                 ? 'Re-Scanning Audio Devices...'
                 : hasVoicemeeter
-                  ? 'Detected — Reinstall'
-                  : needsRescanAfterInstall
+                  ? (voicemeeterRunning === true ? 'Voicemeeter Active (Close to Reinstall)' : 'Detected — Reinstall')
+                  : needsRescanAfterInstall && !hasCable
                     ? 'Installed — Reboot or Re-Scan'
                     : 'Install Optional Voicemeeter'}
           </button>

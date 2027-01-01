@@ -43,6 +43,24 @@
   let specTimer = 0;
   let wasmBytes = null;
   let currentCfg = null;
+  let lastTrackRateHz = null;
+
+  function formatUserMediaError(err) {
+    const name = String(err?.name || '');
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Microphone is busy or locked by another app — close exclusive-mode apps (or reboot Voicemeeter) and try again.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'Selected microphone was unplugged or is unavailable — pick another microphone in Step 1.';
+    }
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Microphone access is blocked by Windows Privacy settings — allow desktop apps under Settings → Privacy → Microphone.';
+    }
+    if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+      return 'Selected microphone does not support the requested audio format — switch to another mic or reset constraints.';
+    }
+    return err?.message || 'Could not start hidden audio host.';
+  }
   let wantMeters = false;
   let wantSpectrogram = false;
   let activeCapture = null;
@@ -440,6 +458,8 @@
         outputDb,
         vadScore: vadValue,
         gateOpen: vadValue >= 0.45 || inputDb >= (currentCfg?.gateThresholdDb ?? -52),
+        liveRateHz: ctx ? ctx.sampleRate : null,
+        trackRateHz: lastTrackRateHz,
         rawWavePreview,
         wavePreview,
         workletStats
@@ -602,6 +622,7 @@
 
       const track = stream.getAudioTracks()[0];
       const trackRateHz = Number(track?.getSettings?.()?.sampleRate) || null;
+      lastTrackRateHz = trackRateHz;
       const trackLabel = track?.label || '';
       lastTrackConstraintsKey = `${currentCfg.webrtcNs ? 1 : 0}:${currentCfg.echoCancel ? 1 : 0}:${currentCfg.autoGain ? 1 : 0}`;
       if (track) {
@@ -792,7 +813,7 @@
       send({
         type: 'error',
         name: err?.name || 'Error',
-        message: err?.message || 'Could not start hidden audio host.'
+        message: formatUserMediaError(err)
       });
       await stopSession();
     }
@@ -830,6 +851,17 @@
         if (typeof cmd.deviceId === 'string') currentCfg.loopbackDeviceId = cmd.deviceId;
       }
       applyConfig({});
+    } else if (cmd.type === 'aec_reset_lag') {
+      if (rnnoiseNode) {
+        try { rnnoiseNode.port.postMessage({ type: 'aec_reset_lag' }); } catch {}
+      }
+      if (ctx) {
+        send({
+          type: 'sample_rates',
+          liveRateHz: ctx.sampleRate,
+          trackRateHz: lastTrackRateHz
+        });
+      }
     } else if (cmd.type === 'bridge') {
       void applyBridgeOutput(Boolean(cmd.enabled), cmd.outputId || '', cmd.outputLabel || '');
     } else if (cmd.type === 'monitor') {

@@ -3841,11 +3841,11 @@ public static class SkullNeelTelemetry {
         object clientObj;
         Guid iidClient = IID_IAudioClient;
         int hr = Dev.Activate(ref iidClient, 23 /* CLSCTX_ALL */, IntPtr.Zero, out clientObj);
-        if (hr != 0 || clientObj == null) { err = "Activate failed (0x" + hr.ToString("X8") + ")"; return false; }
+        if (hr != 0 || clientObj == null) { err = FormatAudioHResult("Activate", hr); return false; }
         Client = (IAudioClient)clientObj;
 
         hr = Client.GetMixFormat(out FormatPtr);
-        if (hr != 0 || FormatPtr == IntPtr.Zero) { err = "GetMixFormat failed (0x" + hr.ToString("X8") + ")"; return false; }
+        if (hr != 0 || FormatPtr == IntPtr.Zero) { err = FormatAudioHResult("GetMixFormat", hr); return false; }
 
         ushort wFormatTag = (ushort)Marshal.ReadInt16(FormatPtr, 0);
         Channels = (ushort)Marshal.ReadInt16(FormatPtr, 2);
@@ -3892,20 +3892,20 @@ public static class SkullNeelTelemetry {
           try { Marshal.ReleaseComObject(Client); } catch {}
           Client = null;
           hr = Dev.Activate(ref iidClient, 23, IntPtr.Zero, out clientObj);
-          if (hr != 0 || clientObj == null) { err = "Re-activate failed (0x" + hr.ToString("X8") + ")"; return false; }
+          if (hr != 0 || clientObj == null) { err = FormatAudioHResult("Re-activate", hr); return false; }
           Client = (IAudioClient)clientObj;
           hr = Client.Initialize(0 /* SHARED */, loopbackFlag, 200000, 0, FormatPtr, IntPtr.Zero);
-          if (hr != 0) { err = "Initialize failed (0x" + hr.ToString("X8") + ")"; return false; }
+          if (hr != 0) { err = FormatAudioHResult("Initialize", hr); return false; }
         }
 
         object capObj;
         Guid iidCap = IID_IAudioCaptureClient;
         hr = Client.GetService(ref iidCap, out capObj);
-        if (hr != 0 || capObj == null) { err = "GetService(Capture) failed (0x" + hr.ToString("X8") + ")"; return false; }
+        if (hr != 0 || capObj == null) { err = FormatAudioHResult("GetService(Capture)", hr); return false; }
         Capture = (IAudioCaptureClient)capObj;
 
         hr = Client.Start();
-        if (hr != 0) { err = "Start failed (0x" + hr.ToString("X8") + ")"; return false; }
+        if (hr != 0) { err = FormatAudioHResult("Start", hr); return false; }
         return true;
       } catch (Exception ex) {
         err = ex.Message;
@@ -4018,6 +4018,20 @@ public static class SkullNeelTelemetry {
     }
   }
 
+  static string FormatAudioHResult(string stage, int hr) {
+    uint u = (uint)hr;
+    switch (u) {
+      case 0x8889000Au:
+        return "Output device is in exclusive use by another app (0x8889000A) — close exclusive-mode apps or uncheck Exclusive Mode in Windows Sound.";
+      case 0x88890004u:
+        return "Output device was disconnected or changed (0x88890004) — re-plug headset or switch Reference Output to Auto-Track.";
+      case 0x88890017u:
+        return "Windows could not open this output endpoint for loopback (0x88890017) — check Windows Sound output format and try 48 kHz.";
+      default:
+        return stage + " failed (0x" + u.ToString("X8") + ")";
+    }
+  }
+
   static void EmitLoopbackStatus(bool ok, bool active, string deviceId, string deviceName, string commDeviceName, int sampleRate, bool dualCapture, bool eventDriven, string error) {
     try {
       var sb = new StringBuilder();
@@ -4083,6 +4097,7 @@ public static class SkullNeelTelemetry {
     long lastDefaultCheckMs = 0;
     long lastEmitMs = MonotonicMs();
     string lastErr = "";
+    int retryBackoffMs = 250;
 
     IMMDeviceEnumerator enumerator = null;
     try {
@@ -4105,12 +4120,13 @@ public static class SkullNeelTelemetry {
           hr = enumerator.GetDevice(requestedDeviceId, out dev);
         }
         if (hr != 0 || dev == null) {
-          string errMsg = "No active render endpoint (0x" + hr.ToString("X8") + ")";
+          string errMsg = FormatAudioHResult("No active render endpoint", hr);
           if (errMsg != lastErr) {
             lastErr = errMsg;
             EmitLoopbackStatus(false, false, requestedDeviceId, "", "", 0, false, false, errMsg);
           }
-          Thread.Sleep(500);
+          Thread.Sleep(retryBackoffMs);
+          retryBackoffMs = Math.Min(2000, retryBackoffMs * 2);
           continue;
         }
         string openErr;
@@ -4119,7 +4135,8 @@ public static class SkullNeelTelemetry {
             lastErr = openErr;
             EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, openErr);
           }
-          Thread.Sleep(500);
+          Thread.Sleep(retryBackoffMs);
+          retryBackoffMs = Math.Min(2000, retryBackoffMs * 2);
           continue;
         }
 
@@ -4147,6 +4164,7 @@ public static class SkullNeelTelemetry {
         }
 
         lastErr = "";
+        retryBackoffMs = 250;
         EmitLoopbackStatus(
           true,
           true,
@@ -4242,7 +4260,8 @@ public static class SkullNeelTelemetry {
           lastErr = ex.Message;
           EmitLoopbackStatus(false, false, primary.DeviceId, primary.DeviceName, "", 0, false, false, ex.Message);
         }
-        Thread.Sleep(350);
+        Thread.Sleep(retryBackoffMs);
+        retryBackoffMs = Math.Min(2000, retryBackoffMs * 2);
       } finally {
         if (comm != null) comm.Dispose();
         primary.Dispose();

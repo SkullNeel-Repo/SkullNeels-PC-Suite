@@ -480,6 +480,8 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         if (Number.isFinite(msg.tonePreserve)) this.tonePreserve = Math.max(0, Math.min(1, msg.tonePreserve));
         if (Number.isFinite(msg.outputGain)) this.outputGain = Math.max(0.1, Math.min(16, msg.outputGain));
         if (typeof msg.latencyProfile === 'string') this._applyProfile(msg.latencyProfile);
+      } else if (msg.type === 'aec_reset_lag') {
+        this._resetAecLag();
       } else if (msg.type === 'reset_stats') {
         this.underruns = 0;
         this.overruns = 0;
@@ -490,6 +492,27 @@ class RnnoiseWorkletProcessor extends AudioWorkletProcessor {
         this._cleanup();
       }
     };
+  }
+
+  _resetAecLag() {
+    this.aecWRe.fill(0);
+    this.aecWIm.fill(0);
+    this.aecPow.fill(AEC_PWR_EPS);
+    this.aecFarEnv.fill(0);
+    this.aecNearEnv.fill(0);
+    this.aecEnvWrite = 0;
+    this.aecEnvFrames = 0;
+    this.aecDelaySamples = 0;
+    this.aecNearAlign48 = 0;
+    this.aecTargetNearAlign48 = 0;
+    this.aecSignedLagMs = 0;
+    this.aecBestLagCorr = 0;
+    this.aecLagLocked = false;
+    this.aecDivCount = 0;
+    this.aecResGain = 1.0;
+    this.aecResHoldFrames = 0;
+    this.aecTailHoldFrames = 0;
+    this.lastAecCutDb = 0;
   }
 
   _resetAec() {

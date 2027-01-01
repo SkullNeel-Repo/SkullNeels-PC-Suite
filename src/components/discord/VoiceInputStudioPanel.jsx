@@ -152,6 +152,9 @@ export default function VoiceInputStudioPanel() {
     bridgeLoopbackState,
     bridgeLoopbackResult,
     verifyBridgeLoopback,
+    copySupportBundle,
+    staleDeviceNotice,
+    setStaleDeviceNotice,
     inputDb,
     outputDb,
     gateOpen,
@@ -183,6 +186,20 @@ export default function VoiceInputStudioPanel() {
   const [diagOpen, setDiagOpen] = useState(false);
   const [step2Open, setStep2Open] = useState(false);
   const [leakFinderOpen, setLeakFinderOpen] = useState(false);
+  const [bundleCopyState, setBundleCopyState] = useState('idle'); // 'idle' | 'copied' | 'error'
+  const [bundleCopyErr, setBundleCopyErr] = useState('');
+
+  const handleDiagCopyBundle = async () => {
+    setBundleCopyErr('');
+    const res = await copySupportBundle?.();
+    if (res?.ok) {
+      setBundleCopyState('copied');
+      window.setTimeout(() => setBundleCopyState('idle'), 2000);
+    } else {
+      setBundleCopyState('error');
+      setBundleCopyErr(res?.error || 'Could not copy redacted support bundle.');
+    }
+  };
   const [autoTuneOpen, setAutoTuneOpen] = useState(false);
   const [smartPresetOpen, setSmartPresetOpen] = useState(false);
   const [ecoOpen, setEcoOpen] = useState(false);
@@ -321,15 +338,27 @@ export default function VoiceInputStudioPanel() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLeakFinderOpen(true)}
-              title="Run instant audit and 3-second dual-band probe to find earphone/headset playback leak"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${btnCls}`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
-              Find Leak
-            </button>
+            <div className={`inline-flex items-center gap-1 p-0.5 rounded-lg border ${wellCls}`} role="group" aria-label="Voice Studio setup helpers">
+              <button
+                type="button"
+                onClick={() => setLeakFinderOpen(true)}
+                title="Run instant audit and 3-second dual-band probe to find earphone/headset playback leak"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-white/[0.08]"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+                Find Leak
+              </button>
+              <button
+                type="button"
+                id="voice-setup-wizard-chip"
+                onClick={() => setSetupWizardOpen(true)}
+                title="Launch guided 60-second Voice Setup Wizard"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors hover:bg-white/[0.08]"
+              >
+                <Radio className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+                60s Setup Wizard
+              </button>
+            </div>
 
             <button
               type="button"
@@ -378,6 +407,26 @@ export default function VoiceInputStudioPanel() {
         </div>
 
         <EcoOptimizerCard isOpen={ecoOpen} onClose={() => setEcoOpen(false)} />
+
+        {staleDeviceNotice && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200 flex items-center justify-between gap-2"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+              <span>{staleDeviceNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setStaleDeviceNotice?.('')}
+              aria-label="Dismiss saved device notice"
+              className="p-1 rounded-md hover:bg-amber-400/20 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {/* Unified persistent Undo banner (survives closing Auto-Tune, Smart Preset, Eco, or Setup Wizard) */}
         {lastPrefUndo && (
@@ -1228,6 +1277,15 @@ export default function VoiceInputStudioPanel() {
                     </option>
                   ))}
                 </select>
+                {aecStatus?.dualCapture && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 text-[10.5px] font-semibold text-emerald-300"
+                    title={`Dual Capture active: ${aecStatus.deviceName || 'Default'} + ${aecStatus.commDeviceName || 'Comm'}`}
+                  >
+                    <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    Dual Capture: {aecStatus.deviceName || 'eConsole'} + {aecStatus.commDeviceName || 'eCommunications'}
+                  </span>
+                )}
                 {aecStatus?.error && (
                   <span className="text-[11px] text-amber-300">{aecStatus.error}</span>
                 )}
@@ -1374,6 +1432,26 @@ export default function VoiceInputStudioPanel() {
 
         {diagOpen && (
           <div className={`px-4 pb-4 pt-3 border-t space-y-3 ${borderCls}`}>
+            <div className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${wellCls}`}>
+              <div className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                <strong style={{ color: isLight ? '#0f172a' : '#f1f5f9' }}>Cross-Rig Support Snapshot</strong> — copies OS/GPU/endpoint/AEC telemetry with usernames, paths, tokens &amp; IPs redacted.
+              </div>
+              <button
+                type="button"
+                id="diag-copy-support-bundle-btn"
+                onClick={handleDiagCopyBundle}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${btnCls}`}
+              >
+                <Copy className="w-3.5 h-3.5 text-[var(--th-accent)]" aria-hidden="true" />
+                {bundleCopyState === 'copied' ? 'Bundle Copied' : 'Copy Support Bundle'}
+              </button>
+            </div>
+            {bundleCopyState === 'error' && bundleCopyErr && (
+              <div role="alert" className="text-[11.5px] text-amber-400 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{bundleCopyErr}</span>
+              </div>
+            )}
             {sampleRateWarning && (
               <div className="px-3 py-2 rounded-xl border border-amber-400/35 bg-amber-500/10 text-[12px] flex flex-wrap items-center justify-between gap-2 text-amber-200">
                 <span className="flex items-center gap-2">

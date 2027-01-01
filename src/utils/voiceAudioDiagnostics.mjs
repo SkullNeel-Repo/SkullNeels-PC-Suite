@@ -403,3 +403,119 @@ export function diagnoseVoicemeeterAndBridge({
     readOnlyNote: 'Read-only diagnostics — SkullNeel\'s PC Suite never modifies Voicemeeter settings.'
   };
 }
+
+/**
+ * Strips Windows user paths, usernames, email addresses, tokens, MACs, and IPv4 addresses
+ * from arbitrary diagnostic strings before sharing a support bundle.
+ */
+export function redactDiagnosticText(value) {
+  let s = String(value ?? '');
+  if (!s) return '';
+  s = s.replace(/[A-Za-z]:\\Users\\[^\\/\s"'<>|]+/gi, '<USER_DIR>');
+  s = s.replace(/\/(?:Users|home)\/[^/\s"'<>|]+/gi, '<USER_DIR>');
+  s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{16,}\b/g, '<REDACTED_TOKEN>');
+  s = s.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer <REDACTED>');
+  s = s.replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, '<REDACTED_TOKEN>');
+  s = s.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<REDACTED_EMAIL>');
+  s = s.replace(/\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, '<REDACTED_MAC>');
+  s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<REDACTED_IP>');
+  return s.slice(0, 400);
+}
+
+/**
+ * Builds a strictly redacted, single-click Support Bundle JSON object for cross-rig
+ * end-user bug reports (zero usernames, C:\Users\ paths, tokens, MACs, or public IPs).
+ */
+export function buildRedactedSupportBundle({
+  appVersion = '',
+  platform = 'win32',
+  gpuName = '',
+  gpuBackend = '',
+  liveRateHz = null,
+  trackRateHz = null,
+  micLabel = '',
+  bridgeLabel = '',
+  monitorLabel = '',
+  isActive = false,
+  bridgeStatus = 'idle',
+  listenMode = 'off',
+  voicemeeterRunning = null,
+  aecStatus = null,
+  workletStats = null,
+  lastError = '',
+  leakRisks = [],
+  prefs = null,
+  renderDeviceCount = 0,
+  inputDeviceCount = 0,
+  outputDeviceCount = 0
+} = {}) {
+  const safePrefs = prefs && typeof prefs === 'object'
+    ? {
+        loopbackAecOn: Boolean(prefs.loopbackAecOn !== false),
+        loopbackAecMode: String(prefs.loopbackAecMode || 'aggressive'),
+        zeroLeakMode: Boolean(prefs.zeroLeakMode),
+        zeroLeakFloorDb: Number.isFinite(Number(prefs.zeroLeakFloorDb)) ? Number(prefs.zeroLeakFloorDb) : -60,
+        hfLeakSuppress: prefs.hfLeakSuppress !== false,
+        echoCancel: Boolean(prefs.echoCancel),
+        webrtcNs: Boolean(prefs.webrtcNs),
+        autoGain: Boolean(prefs.autoGain),
+        noiseGateOn: Boolean(prefs.noiseGateOn),
+        gateThresholdDb: Number.isFinite(Number(prefs.gateThresholdDb)) ? Number(prefs.gateThresholdDb) : -52,
+        gateFloorDb: Number.isFinite(Number(prefs.gateFloorDb)) ? Number(prefs.gateFloorDb) : -30,
+        highPassHz: Number.isFinite(Number(prefs.highPassHz)) ? Number(prefs.highPassHz) : 80,
+        latencyProfile: String(prefs.latencyProfile || 'balanced'),
+        strength: Number.isFinite(Number(prefs.strength)) ? Number(prefs.strength) : 0.72
+      }
+    : null;
+
+  return {
+    schema: 'skullneel-voice-support-v1',
+    redacted: true,
+    generatedAt: new Date().toISOString(),
+    appVersion: redactDiagnosticText(appVersion || 'unknown'),
+    platform: redactDiagnosticText(platform || 'win32'),
+    gpu: {
+      name: redactDiagnosticText(gpuName || 'unknown'),
+      backend: redactDiagnosticText(gpuBackend || 'unknown')
+    },
+    devices: {
+      inputCount: Number(inputDeviceCount) || 0,
+      outputCount: Number(outputDeviceCount) || 0,
+      renderCount: Number(renderDeviceCount) || 0,
+      mic: redactDiagnosticText(micLabel || 'none'),
+      bridge: redactDiagnosticText(bridgeLabel || 'none'),
+      monitor: redactDiagnosticText(monitorLabel || 'none')
+    },
+    session: {
+      active: Boolean(isActive),
+      bridgeStatus: redactDiagnosticText(bridgeStatus || 'idle'),
+      listenMode: redactDiagnosticText(listenMode || 'off'),
+      voicemeeterRunning: voicemeeterRunning === null ? null : Boolean(voicemeeterRunning),
+      liveRateHz: Number(liveRateHz) > 0 ? Number(liveRateHz) : null,
+      trackRateHz: Number(trackRateHz) > 0 ? Number(trackRateHz) : null
+    },
+    aec: {
+      ok: Boolean(aecStatus?.ok),
+      active: Boolean(aecStatus?.active),
+      dualCapture: Boolean(aecStatus?.dualCapture),
+      eventDriven: Boolean(aecStatus?.eventDriven),
+      deviceName: redactDiagnosticText(aecStatus?.deviceName || ''),
+      commDeviceName: redactDiagnosticText(aecStatus?.commDeviceName || ''),
+      sampleRate: Number(aecStatus?.sampleRate) || 0,
+      error: redactDiagnosticText(aecStatus?.error || ''),
+      refDb: Number.isFinite(Number(workletStats?.aecRefDb)) ? Math.round(Number(workletStats.aecRefDb) * 10) / 10 : null,
+      delayMs: Number.isFinite(Number(workletStats?.aecDelayMs)) ? Math.round(Number(workletStats.aecDelayMs)) : null,
+      cutDb: Number.isFinite(Number(workletStats?.aecEchoCutDb)) ? Math.round(Number(workletStats.aecEchoCutDb) * 10) / 10 : null,
+      hfCutDb: Number.isFinite(Number(workletStats?.hfLeakCutDb)) ? Math.round(Number(workletStats.hfLeakCutDb) * 10) / 10 : null,
+      doubleTalk: Boolean(workletStats?.aecDoubleTalk),
+      underruns: Number(workletStats?.underruns) || 0,
+      overruns: Number(workletStats?.overruns) || 0,
+      driftPpm: Number.isFinite(Number(workletStats?.driftPpm)) ? Math.round(Number(workletStats.driftPpm)) : 0
+    },
+    leakRisks: (Array.isArray(leakRisks) ? leakRisks : []).slice(0, 10).map((r) => redactDiagnosticText(
+      typeof r === 'string' ? r : `${r?.severity || 'warn'}:${r?.title || r?.id || ''}`
+    )),
+    lastError: redactDiagnosticText(lastError || ''),
+    prefs: safePrefs
+  };
+}

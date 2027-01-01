@@ -1744,7 +1744,7 @@ const CHANNEL_VALIDATORS = {
   'audio:hostCommand': (args) => {
     const cmd = args[0];
     if (!cmd || typeof cmd !== 'object' || Array.isArray(cmd)) return fail('audio:hostCommand payload must be an object.');
-    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'monitor', 'loopback_aec', 'want_meters', 'want_spectrogram', 'start_capture', 'stop_capture']);
+    const allowed = new Set(['start', 'stop', 'config', 'bridge', 'monitor', 'loopback_aec', 'aec_reset_lag', 'want_meters', 'want_spectrogram', 'start_capture', 'stop_capture']);
     if (!allowed.has(cmd.type)) return fail(`Invalid audio host command: ${String(cmd.type)}`);
     if (cmd.type === 'loopback_aec' && typeof cmd.deviceId === 'string' && cmd.deviceId.length > 260) {
       return fail('Invalid loopback device ID.');

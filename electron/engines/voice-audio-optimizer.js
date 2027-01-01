@@ -157,7 +157,7 @@ function buildVoiceCompanionGuidance(gpuInfo = null, installedTools = {}) {
       officialUrl: '',
       summary: installedTools.amdNoiseSuppression
         ? 'AMD Software detected locally — enable Noise Suppression inside Adrenalin Audio & Video and select AMD Streaming Audio Device as your mic.'
-        : 'AMD Radeon RX GPU detected, but AMD Software noise suppression driver is not currently detected on this PC.'
+        : 'AMD Radeon RX GPU detected, but AMD Software noise suppression driver is not currently detected on this PC. Voice Studio stays lightweight on RNNoise WASM without claiming GPU denoising.'
     });
   }
 
@@ -171,7 +171,7 @@ function buildVoiceCompanionGuidance(gpuInfo = null, installedTools = {}) {
       officialUrl: '',
       summary: installedTools.intelAiAudio
         ? 'Intel audio acceleration driver detected locally — route your mic through the Intel vendor audio endpoint for GPU-assisted cleanup.'
-        : 'Intel GPU detected. No Intel vendor noise-suppression audio endpoint is currently installed on this PC.'
+        : 'Intel GPU detected, with no Intel vendor noise-suppression audio endpoint installed. Voice Studio falls back cleanly to lightweight RNNoise WASM.'
     });
   }
 
@@ -186,7 +186,7 @@ function buildVoiceCompanionGuidance(gpuInfo = null, installedTools = {}) {
     officialUrl: '',
     summary: installedTools.vbCable
       ? 'Local virtual audio endpoint detected — select it in Voice Input Studio Routing and match the paired output inside Discord → Voice & Video.'
-      : 'No local virtual audio bridge endpoint detected on this PC. You can route your GPU vendor microphone directly inside Discord without installing extra apps.'
+      : 'No local virtual audio bridge endpoint detected on this PC. Install VB-CABLE (direct wire) for cleaned Discord routing, or select your mic directly inside Discord.'
   });
 
   const hasVendorDriver = Boolean(

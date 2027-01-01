@@ -51,7 +51,8 @@ import {
   encodeMonoWavPcm16,
   bytesToFloat32Array,
   concatFloat32Chunks,
-  diagnoseVoicemeeterAndBridge
+  diagnoseVoicemeeterAndBridge,
+  buildRedactedSupportBundle
 } from '../utils/voiceAudioDiagnostics.mjs';
 import {
   MIC_PROFILES_STORAGE_KEY,
@@ -157,6 +158,9 @@ export function VoiceStudioProvider({ children, onLog }) {
   const [resourceUsage, setResourceUsage] = useState(null);
   const [lastExportPath, setLastExportPath] = useState('');
   const [exportingKind, setExportingKind] = useState('');
+  const [staleDeviceNotice, setStaleDeviceNotice] = useState('');
+  const [appVersion, setAppVersion] = useState('');
+  const lastAecEndpointKeyRef = useRef('');
 
   // Throttled live meters (~12 Hz)
   const [inputDb, setInputDb] = useState(-90);
@@ -565,6 +569,13 @@ export function VoiceStudioProvider({ children, onLog }) {
       } else if (ev.type === 'rnnoise_ready') {
         setRnnoiseReady(Boolean(ev.ok));
       } else if (ev.type === 'aec_status') {
+        const nextKey = ev.ok && ev.active
+          ? `${ev.deviceName || ''}|${ev.commDeviceName || ''}`
+          : '';
+        if (nextKey && lastAecEndpointKeyRef.current && nextKey !== lastAecEndpointKeyRef.current) {
+          window.electronAPI?.sendAudioHostCommand?.({ type: 'aec_reset_lag' })?.catch?.(() => {});
+        }
+        if (nextKey) lastAecEndpointKeyRef.current = nextKey;
         setAecStatus({
           ok: Boolean(ev.ok),
           active: Boolean(ev.active),
@@ -576,6 +587,9 @@ export function VoiceStudioProvider({ children, onLog }) {
           eventDriven: Boolean(ev.eventDriven),
           error: ev.error || ''
         });
+      } else if (ev.type === 'sample_rates') {
+        if (Number(ev.liveRateHz) > 0) setLiveRateHz(Number(ev.liveRateHz));
+        if (Number(ev.trackRateHz) > 0) setTrackRateHz(Number(ev.trackRateHz));
       } else if (ev.type === 'bridge_status') {
         setBridgeStatus(ev.bridgeStatus || 'idle');
         setBridgeNote(ev.bridgeNote || '');
@@ -606,6 +620,8 @@ export function VoiceStudioProvider({ children, onLog }) {
           setOutputDb(Number(ev.outputDb) || -90);
           setVadScore(Number(ev.vadScore) || 0);
           setGateOpen(Boolean(ev.gateOpen));
+          if (Number(ev.liveRateHz) > 0) setLiveRateHz(Number(ev.liveRateHz));
+          if (Number(ev.trackRateHz) > 0) setTrackRateHz(Number(ev.trackRateHz));
           if (Array.isArray(ev.wavePreview)) {
             setHostWavePreview({
               raw: Array.isArray(ev.rawWavePreview) ? ev.rawWavePreview : ev.wavePreview,
@@ -846,8 +862,13 @@ export function VoiceStudioProvider({ children, onLog }) {
           }
         }
         // Auto-pick the right virtual audio bridge output (CABLE Input / Voicemeeter Input, never Headphones/monitors/In 1..5)
+        const prevSelectedOutId = next.selectedOutputId;
         const selectedOut = outs.find((o) => o.deviceId === next.selectedOutputId);
         const needsBridgePick = !selectedOut || !isValidVirtualBridgeOutputLabel(selectedOut.label);
+        const staleWarnings = [];
+        if (prevSelectedOutId && !selectedOut) {
+          staleWarnings.push('Saved virtual bridge output was not found on this PC');
+        }
         if (needsBridgePick) {
           const cable = pickPreferredBridgeOutput(outs);
           if (cable && cable.deviceId && next.selectedOutputId !== cable.deviceId) {
@@ -855,14 +876,23 @@ export function VoiceStudioProvider({ children, onLog }) {
           }
         }
         // Auto-pick a real physical Headphones / Speakers monitor output (never a virtual bridge or default alias!)
+        const prevSelectedMonId = next.monitorOutputId;
         const cleanMons = getCleanMonitorOutputs(outs);
         const selectedMon = cleanMons.find((o) => o.deviceId === next.monitorOutputId);
+        if (prevSelectedMonId && !selectedMon) {
+          staleWarnings.push('saved headphone monitor output was not found');
+        }
         if (!selectedMon) {
           const hp = cleanMons[0] || null;
           if (hp && hp.deviceId && next.monitorOutputId !== hp.deviceId) {
             next = { ...next, monitorOutputId: hp.deviceId };
           }
         }
+        setStaleDeviceNotice(
+          staleWarnings.length > 0
+            ? `${staleWarnings.join(' and ')} — auto-selected available hardware instead.`
+            : ''
+        );
         return next;
       });
 
@@ -896,12 +926,18 @@ export function VoiceStudioProvider({ children, onLog }) {
 
   useEffect(() => {
     refreshDevices();
+    window.electronAPI?.getAppVersion?.().then((v) => {
+      if (v) setAppVersion(typeof v === 'string' ? v : String(v.version || ''));
+    }).catch(() => {});
     const md = navigator?.mediaDevices;
     if (!md?.addEventListener) return undefined;
-    const onDeviceChange = () => { refreshDevices(); };
+    const onDeviceChange = () => {
+      refreshDevices();
+      refreshRenderDevices();
+    };
     md.addEventListener('devicechange', onDeviceChange);
     return () => md.removeEventListener('devicechange', onDeviceChange);
-  }, [refreshDevices]);
+  }, [refreshDevices, refreshRenderDevices]);
 
   const windowsEndpoints = useMemo(
     () => audioStatus?.windowsEndpoints || { inputs: [], outputs: [], all: [] },
@@ -2817,12 +2853,21 @@ export function VoiceStudioProvider({ children, onLog }) {
       : null;
 
     if (!pairedMic) {
+      const bridgeOption = audioStatus?.guidance?.options?.find((o) => o.id === 'local_virtual_bridge');
+      const isVmTarget = /voicemeeter/i.test(targetOutput);
+      const isVbTarget = /\bcable\s+input\b/i.test(targetOutput) && !isVmTarget;
+      let extraHint = 'Click Re-Scan after checking Windows Sound Recording devices.';
+      if (isVmTarget && voicemeeterRunning === false) {
+        extraHint = 'Voicemeeter is not running — open Voicemeeter and turn ON B1 on Virtual Input, then retry.';
+      } else if (isVbTarget && bridgeOption?.vbCableInstalledOnDisk) {
+        extraHint = 'VB-CABLE is installed on disk but Windows has not activated CABLE Output yet — restart your PC once.';
+      }
       const res = {
         ok: false,
         peakDb: -90,
         targetOutput,
         discordMic: expectedDiscordName,
-        message: `Paired Discord mic${expectedDiscordName ? ` "${expectedDiscordName}"` : ''} was not found for ${targetOutput}. Click Re-Scan after checking Windows Sound Recording devices.`
+        message: `Paired Discord mic${expectedDiscordName ? ` "${expectedDiscordName}"` : ''} was not found for ${targetOutput}. ${extraHint}`
       };
       setBridgeLoopbackState('missing');
       setBridgeLoopbackResult(res);
@@ -2974,7 +3019,65 @@ export function VoiceStudioProvider({ children, onLog }) {
         try { await tempCtx.close(); } catch {}
       }
     }
-  }, [bridgeLoopbackState, outputDevices, inputDevices, prefs.selectedOutputId]);
+  }, [bridgeLoopbackState, outputDevices, inputDevices, prefs.selectedOutputId, audioStatus, voicemeeterRunning]);
+
+  const copySupportBundle = useCallback(async () => {
+    const selectedMic = inputDevices.find((d) => d.deviceId === prefs.selectedDeviceId);
+    const selectedOut = outputDevices.find((d) => d.deviceId === prefs.selectedOutputId);
+    const selectedMon = monitorDevices.find((d) => d.deviceId === prefs.monitorOutputId);
+    const bundle = buildRedactedSupportBundle({
+      appVersion: appVersion || '2.9.3',
+      platform: typeof navigator !== 'undefined' ? (navigator.platform || 'win32') : 'win32',
+      gpuName: audioStatus?.guidance?.gpuName || gpuProbe?.name || '',
+      gpuBackend: audioStatus?.guidance?.gpuHardware?.backendLabel || '',
+      liveRateHz,
+      trackRateHz,
+      micLabel: selectedMic?.label || prefs.selectedDeviceLabel || '',
+      bridgeLabel: selectedOut?.label || '',
+      monitorLabel: selectedMon?.label || '',
+      isActive,
+      bridgeStatus,
+      listenMode,
+      voicemeeterRunning,
+      aecStatus,
+      workletStats,
+      lastError: errorNote || aecStatus?.error || '',
+      leakRisks: digitalLeakRisks,
+      prefs,
+      renderDeviceCount: renderDevices?.length || 0,
+      inputDeviceCount: inputDevices?.length || 0,
+      outputDeviceCount: outputDevices?.length || 0
+    });
+    const text = JSON.stringify(bundle, null, 2);
+    if (!navigator?.clipboard?.writeText) {
+      return { ok: false, error: 'Clipboard access is unavailable in this environment.', bundle };
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return { ok: true, bundle };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Clipboard permission denied.', bundle };
+    }
+  }, [
+    appVersion,
+    audioStatus,
+    gpuProbe,
+    liveRateHz,
+    trackRateHz,
+    inputDevices,
+    outputDevices,
+    monitorDevices,
+    renderDevices,
+    prefs,
+    isActive,
+    bridgeStatus,
+    listenMode,
+    voicemeeterRunning,
+    aecStatus,
+    workletStats,
+    errorNote,
+    digitalLeakRisks
+  ]);
 
   const openMicPrivacy = useCallback(() => {
     window.electronAPI?.openWindowsSettings?.('ms-settings:privacy-microphone').catch(() => {});
@@ -3108,6 +3211,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeLoopbackState,
     bridgeLoopbackResult,
     verifyBridgeLoopback,
+    copySupportBundle,
+    staleDeviceNotice,
+    setStaleDeviceNotice,
     discordScan,
     validatingDiscord,
     discordValidatedAt,
@@ -3246,6 +3352,9 @@ export function VoiceStudioProvider({ children, onLog }) {
     bridgeLoopbackState,
     bridgeLoopbackResult,
     verifyBridgeLoopback,
+    copySupportBundle,
+    staleDeviceNotice,
+    setStaleDeviceNotice,
     discordScan,
     validatingDiscord,
     discordValidatedAt,

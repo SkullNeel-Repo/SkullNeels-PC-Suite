@@ -310,7 +310,9 @@ export default function DiscordOptimizerPanel({ onLog }) {
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <div>
                 <span className="font-semibold">Krisp Double-Suppression Guard ({krispGuard.driverName}): </span>
-                <span className="opacity-90">{krispGuard.message}</span>
+                <span className="opacity-90">
+                  {krispGuard.message} Turn Discord Krisp / Noise Suppression to <strong>None</strong> whenever <strong>Voice Studio RNNoise / Echo Shield</strong> or a <strong>GPU vendor mic</strong> (NVIDIA Broadcast / AMD Noise Suppression) is active.
+                </span>
               </div>
             </div>
             <button

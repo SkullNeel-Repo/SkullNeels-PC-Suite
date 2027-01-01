@@ -22,6 +22,7 @@ function createVoiceAudioWindowController({
   let lastError = '';
   let loopbackHandle = null;
   let loopbackDeviceId = '';
+  let lastAecEndpointKey = '';
 
   function stopLoopbackAec() {
     if (loopbackHandle) {
@@ -50,6 +51,13 @@ function createVoiceAudioWindowController({
           try { hostWin.webContents.send('voice-host:aecRef', pcm); } catch {}
         },
         onStatus: (st) => {
+          const nextKey = st?.ok && st?.active
+            ? `${st.deviceName || ''}|${st.commDeviceName || ''}`
+            : '';
+          if (nextKey && lastAecEndpointKey && nextKey !== lastAecEndpointKey && hostWin && !hostWin.isDestroyed()) {
+            try { hostWin.webContents.send('voice-host:command', { type: 'aec_reset_lag' }); } catch {}
+          }
+          if (nextKey) lastAecEndpointKey = nextKey;
           if (typeof onHostEvent === 'function') {
             onHostEvent({ type: 'aec_status', ...st });
           }
@@ -57,6 +65,7 @@ function createVoiceAudioWindowController({
         onExit: () => {
           loopbackHandle = null;
           loopbackDeviceId = '';
+          lastAecEndpointKey = '';
         }
       });
       if (res?.ok) {

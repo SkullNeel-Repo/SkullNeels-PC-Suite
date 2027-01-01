@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { X, CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink } from 'lucide-react';
+import { CheckCircle2, Radio, Mic, ShieldCheck, Copy, Check, RefreshCw, SlidersHorizontal, Download, ExternalLink, AlertTriangle } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useVoiceStudio } from '../../context/VoiceStudioContext';
 import { isVirtualCableLabel } from '../../utils/voiceDspMath.mjs';
 import { getCleanVirtualBridgeOutputs } from '../../utils/webGpuVoiceEngine.mjs';
+import StudioDialog from './StudioDialog';
 
 export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
   const { theme } = useTheme();
@@ -19,6 +19,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
     startSession,
     bridgeStatus,
     autoVoiceRoute,
+    discordReadiness,
     bridgeInstallState,
     bridgeInstallNote,
     installVoicemeeterBridge,
@@ -29,22 +30,21 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
 
   const [step, setStep] = useState(0);
   const [copiedDb, setCopiedDb] = useState(false);
+  const [copiedDevice, setCopiedDevice] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
+    if (isOpen) {
+      setStep(0);
+      setCopyError('');
+    }
+  }, [isOpen]);
 
   const hasCable = virtualCableOutputs.length > 0;
   const selectedOut = outputDevices.find((o) => o.deviceId === prefs.selectedOutputId);
   const cableSelected = Boolean(selectedOut && isVirtualCableLabel(selectedOut.label));
   const recDb = calibration?.discordSensitivityDb ?? prefs.gateThresholdDb;
+  const expectedDevice = discordReadiness?.expectedDevice || autoVoiceRoute?.discordInputDevice || 'CABLE Output (VB-Audio Virtual Cable)';
   const isInstalling = bridgeInstallState === 'installing' || bridgeInstallState === 'rescanning';
 
   const cardCls = isLight ? 'bg-white border-slate-200 text-slate-900' : 'chrono-plate border-white/15 text-slate-100';
@@ -61,9 +61,31 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
   };
 
   const handleCopyDb = () => {
-    navigator.clipboard?.writeText(`${recDb} dB`).catch(() => {});
-    setCopiedDb(true);
-    setTimeout(() => setCopiedDb(false), 1800);
+    setCopyError('');
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Clipboard access unavailable — copy the value manually.');
+      return;
+    }
+    navigator.clipboard.writeText(`${recDb} dB`).then(() => {
+      setCopiedDb(true);
+      setTimeout(() => setCopiedDb(false), 1800);
+    }).catch(() => {
+      setCopyError('Clipboard access blocked — copy the value manually.');
+    });
+  };
+
+  const handleCopyDevice = () => {
+    setCopyError('');
+    if (!navigator.clipboard?.writeText) {
+      setCopyError('Clipboard access unavailable — copy the device name manually.');
+      return;
+    }
+    navigator.clipboard.writeText(expectedDevice).then(() => {
+      setCopiedDevice(true);
+      setTimeout(() => setCopiedDevice(false), 1800);
+    }).catch(() => {
+      setCopyError('Clipboard access blocked — copy the device name manually.');
+    });
   };
 
   const steps = [
@@ -72,39 +94,20 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
     { id: 'discord', label: '3. Discord Setup' }
   ];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[1200] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="bridge-wizard-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
-      }}
+  return (
+    <StudioDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="bridge-wizard-title"
+      title="Guided Discord Mic Bridge Wizard"
+      subtitle="100% user-mode & anti-cheat safe · VB-CABLE direct wire recommended."
+      icon={<Radio className="w-4 h-4 text-[var(--th-accent)]" aria-hidden="true" />}
+      maxWidthClass="max-w-xl"
+      closeLabel="Close setup wizard"
     >
-      <div className={`w-full max-w-xl rounded-2xl border shadow-2xl overflow-hidden ${cardCls}`}>
-        <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-          <div className="min-w-0">
-            <h2 id="bridge-wizard-title" className="text-[16px] font-bold flex items-center gap-2">
-              <Radio className="w-4 h-4 text-[var(--th-accent)]" aria-hidden="true" />
-              Guided Discord Mic Bridge Wizard
-            </h2>
-            <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              100% user-mode &amp; anti-cheat safe · vendor GPU mic priority first.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close setup wizard"
-            className={`p-1.5 rounded-lg cursor-pointer transition-colors ${isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-slate-300'}`}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
+      <div className="space-y-4">
         {/* Step pills */}
-        <div className="px-5 pt-4 flex items-center gap-2">
+        <div className="flex items-center gap-2">
           {steps.map((s, idx) => (
             <button
               key={s.id}
@@ -121,7 +124,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
           ))}
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="space-y-4">
           {step === 0 && (
             <div className={`rounded-xl border p-4 space-y-3 ${wellCls}`}>
               <div className="flex items-start gap-2.5">
@@ -138,10 +141,10 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                   </div>
                   <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                     {hasCable
-                      ? `Found ${virtualCableOutputs.map((c) => c.label).join(', ')}. You are ready to route your enhanced Auto Studio mic to Discord.`
+                      ? `Found ${virtualCableOutputs.map((c) => c.label).join(', ')}. VB-CABLE is recommended for zero-setup direct routing to Discord.`
                       : !autoVoiceRoute.needsVirtualBridge
                         ? autoVoiceRoute.summary
-                        : 'No NVIDIA Broadcast or AMD Noise Suppression virtual mic was detected. Install free, WHQL-signed VB-Audio Voicemeeter via official Winget, or get standalone VB-CABLE from VB-Audio.'}
+                        : 'No GPU vendor mic was detected. Start with free, WHQL-signed VB-CABLE (Direct Wire: CABLE Input → CABLE Output, zero mixer app needed), or optionally install Voicemeeter via Winget if you want a full mixer.'}
                   </p>
                 </div>
               </div>
@@ -155,20 +158,20 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                   <>
                     <button
                       type="button"
-                      disabled={isInstalling}
-                      onClick={installVoicemeeterBridge}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--th-accent)] text-slate-950 text-[12.5px] font-semibold cursor-pointer disabled:opacity-55"
+                      onClick={openVbCableUrl}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--th-accent)] text-slate-950 text-[12.5px] font-semibold cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      {isInstalling ? 'Installing...' : '1-Click Install Voicemeeter'}
+                      Get VB-CABLE (Recommended)
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={openVbCableUrl}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer ${btnCls}`}
+                      disabled={isInstalling}
+                      onClick={installVoicemeeterBridge}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-[12px] font-semibold cursor-pointer disabled:opacity-55 ${btnCls}`}
                     >
-                      Get VB-CABLE
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <Download className="w-3.5 h-3.5" />
+                      {isInstalling ? 'Installing...' : 'Optional: Install Voicemeeter'}
                     </button>
                   </>
                 )}
@@ -203,7 +206,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                 onChange={(e) => updatePrefs({ selectedOutputId: e.target.value })}
                 className={`w-full px-3 py-2 rounded-lg border text-[12.5px] cursor-pointer focus:outline-none focus:border-[var(--th-accent)] ${cardCls}`}
               >
-                <option value="">Choose virtual cable (e.g. Voicemeeter / CABLE Input)...</option>
+                <option value="">Choose virtual cable (e.g. CABLE Input / Voicemeeter)...</option>
                 {getCleanVirtualBridgeOutputs(outputDevices).map((d, idx) => (
                   <option key={d.deviceId || idx} value={d.deviceId}>
                     {d.displayLabel}{d.discordPair ? ` → Discord: ${d.discordPair}` : (d.isBridge ? ' (Virtual Bridge)' : '')}
@@ -213,7 +216,7 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[12px]" style={{ color: bridgeStatus === 'active' ? '#34d399' : 'var(--text-muted)' }}>
                   {bridgeStatus === 'active'
-                    ? 'Live 48 kHz voice stream is flowing to your virtual cable.'
+                    ? 'Live voice stream is flowing to your virtual cable.'
                     : cableSelected
                       ? 'Ready — click below to arm the bridge & start live audio.'
                       : 'Select CABLE Input (not your speakers) to prevent feedback.'}
@@ -236,12 +239,36 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
                 <ShieldCheck className="w-4 h-4 text-[var(--th-accent)]" />
                 Confirm These Settings in Discord
               </div>
+
+              <div className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${isLight ? 'bg-white border-slate-200' : 'bg-black/20 border-white/10'}`}>
+                <div className="min-w-0 text-[12px]">
+                  <span className="opacity-75 mr-1">Discord Input Device:</span>
+                  <strong className="font-mono text-[var(--th-accent)]">{expectedDevice}</strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyDevice}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11.5px] font-medium cursor-pointer shrink-0 ${btnCls}`}
+                >
+                  {copiedDevice ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedDevice ? 'Copied' : 'Copy Name'}
+                </button>
+              </div>
+
               <ol className="list-decimal list-inside space-y-2 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                 <li>Open <strong>Discord → User Settings → Voice &amp; Video</strong>.</li>
-                <li>Set <strong>Input Device</strong> to your GPU vendor mic (or local virtual bridge output).</li>
-                <li>Set <strong>Noise Suppression</strong> to <strong>None</strong> when a GPU mic driver is active (prevents double suppression).</li>
+                <li>Set <strong>Input Device</strong> to <strong>{expectedDevice}</strong>.</li>
+                <li>Set <strong>Noise Suppression (Krisp)</strong> to <strong>None</strong> whenever <strong>Voice Studio RNNoise / Echo Shield</strong> or a <strong>GPU mic driver</strong> (NVIDIA Broadcast / AMD Noise Suppression) is active.</li>
                 <li>Turn <strong>Automatic Gain Control</strong> <strong>Off</strong> and keep Windows mic level at <strong>80–95%</strong>.</li>
               </ol>
+
+              {copyError && (
+                <div className="flex items-center gap-1.5 text-[11.5px] text-amber-400" role="alert">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{copyError}</span>
+                </div>
+              )}
+
               <div className={`pt-2 border-t flex flex-wrap items-center justify-between gap-2 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
                 <span className="text-[12px] font-mono tabular-nums">
                   Suggested Discord Sensitivity: <strong>{recDb} dB</strong>
@@ -287,7 +314,6 @@ export default function DiscordBridgeWizardModal({ isOpen, onClose }) {
           </div>
         </div>
       </div>
-    </div>,
-    document.body
+    </StudioDialog>
   );
 }
